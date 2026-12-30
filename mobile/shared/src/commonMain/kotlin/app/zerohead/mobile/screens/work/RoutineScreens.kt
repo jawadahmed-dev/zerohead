@@ -168,6 +168,7 @@ private fun RoutineList(here: Here, width: Dp) {
                     DeskRow(
                         AnnotatedString(routine.title), { here.go(RoutineRoute(routine.id)) },
                         note = if (columns) scheduleWords(routine.schedule) else listOfNotNull(scheduleWords(routine.schedule), next).joinToString(" · "),
+                        noteLines = Int.MAX_VALUE,
                         acts = listOf(
                             Act("Run now", Lucide.Play) { running = routine },
                             Act(if (routine.paused) "Resume" else "Pause", if (routine.paused) Lucide.Repeat else Lucide.Moon, enabled = !work.busy) {

@@ -9,7 +9,7 @@ import kotlin.test.assertFalse
 
 class RoutineTimesScreensTest {
     private val schedule = """{"kind":"weekdays","days":["mon","tue","wed","thu","fri"],"at":"09:00","also":["11:00","13:00","15:00","17:00"]}"""
-    private val routine = """{"id":"rt1","title":"Check the inbox","instructions":"Answer new questions and leave the rest for me.","agent_id":"a1","schedule":$schedule,"time_zone":"Asia/Kuala_Lumpur","paused":false,"next_due_at":${NOW + 3600000}}"""
+    private val routine = """{"id":"rt1","title":"Check the inbox","instructions":"Answer new questions and leave the rest for me.","agent_id":"a1","schedule":$schedule,"time_zone":"Asia/Kuala_Lumpur","paused":false,"next_due_at":${kotlin.time.Instant.parse("2027-01-04T01:00:00Z").toEpochMilliseconds()}}"""
     private val answers = ANSWERS + mapOf(
         "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
         "routines.list" to """{"routines":[$routine]}""",

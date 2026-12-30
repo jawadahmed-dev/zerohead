@@ -401,6 +401,7 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     for bad in [
         json!({"op":"create_team","name":"Child","parent_team_id":foreign}),
         json!({"op":"create_task","title":"/mode auto"}),
+        json!({"op":"create_routine","name":"Too often","prompt":"Check","schedule":{"kind":"daily","at":"08:00","also":["08:30"]},"assignee_agent_id":a}),
         json!({"op":"update_company_policy","field":"agents_hire_without_approval","enabled":true}),
         json!({"op":"update_agent","agent_id":a,"patch":{"adapter_config":{"command":"no"}}}),
     ] {
@@ -413,7 +414,7 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     let ops = json!([
     {"op":"create_team","name":"Review"},
     {"op":"create_task","title":"Prepare report"},
-    {"op":"create_routine","name":"Daily","prompt":"Prepare briefing","schedule":{"kind":"daily","at":"08:00"},"assignee_agent_id":a},
+    {"op":"create_routine","name":"Daily","prompt":"Prepare briefing","schedule":{"kind":"daily","at":"08:00","also":["10:00","13:15"]},"assignee_agent_id":a},
     {"op":"set_budget","scope":"company","monthly_limit_cents":3000},
     {"op":"update_agent","agent_id":a,"patch":{"role":"Lead"}},
     {"op":"create_agent","name":"Writer","role":"Writer","instructions":"Write reviews","adapter":"claude_code"},
@@ -467,6 +468,18 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     }
     assert!(steps[5]["approval_id"].is_string(), "{steps}");
     assert!(steps[2]["approval_id"].is_string(), "{steps}");
+    let review = client
+        .ok(
+            "approvals.get",
+            json!({"company_id":c,"approval_id":steps[2]["approval_id"]}),
+        )
+        .await;
+    assert!(
+        review["approval"]["details"]
+            .as_str()
+            .unwrap()
+            .contains("08:00, 10:00, 13:15")
+    );
     // The role edit in the same proposal leaves what this request shows as it was.
     let result = client
         .ok(
@@ -475,6 +488,10 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
         )
         .await;
     assert_eq!(result["approval"]["status"], "approved");
+    assert_eq!(
+        client.ok("routines.list", company.clone()).await["routines"][0]["schedule"]["also"],
+        json!(["10:00", "13:15"])
+    );
     assert_eq!(steps[6]["status"], "skipped");
     assert_eq!(steps[7]["status"], "failed");
     for (method, field, n) in [

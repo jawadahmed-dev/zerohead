@@ -162,6 +162,14 @@ private val PARTS = mapOf(
             Opening(Section.GRAPH), Opening(Section.VIEWS), Opening(Section.VIEWS, ViewRoute("l1")), Opening(Section.PROJECTS), Opening(Section.ROUTINES), Opening(Section.ROUTINES, RoutineRoute("rt1")),
             Opening(Section.ACTIVITY), Opening(Section.LIBRARY, MediaRoute),
         ),
+        listOf("Every few hours", "At times I choose").map { choice ->
+            Shown(Opening(Section.ROUTINES, RoutineRoute("rt1"), mapOf(
+                "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+            ))) {
+                press("When"); press("Once a day"); press(choice)
+                if (choice == "At times I choose") { press("Add a time"); type("Time 2", "14:30") }
+            }
+        },
     ),
     "answers" to Part(
         listOf("screens/inbox", "screens/approvals"),

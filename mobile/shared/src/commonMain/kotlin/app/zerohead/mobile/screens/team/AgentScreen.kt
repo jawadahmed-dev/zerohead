@@ -165,7 +165,8 @@ fun AgentScreen(here: Here, id: String) {
                 val own = list.filter { it.agentId == id }
                 if (own.isEmpty()) Note("No routine gives ${agent.name} work on a schedule.")
                 for (routine in own) key(routine.id) {
-                    DeskRow(AnnotatedString(routine.title), { here.go(RoutineRoute(routine.id)) }, note = "${scheduleWords(routine.schedule)} (${routine.timeZone}) · ${nextWords(routine, here.all.now)}")
+                    DeskRow(AnnotatedString(routine.title), { here.go(RoutineRoute(routine.id)) }, noteLines = Int.MAX_VALUE,
+                        note = "${scheduleWords(routine.schedule)} (${routine.timeZone}) · ${nextWords(routine, here.all.now)}")
                 }
             }
             if (!retired) TextLink("New routine") { asking = "routine" }

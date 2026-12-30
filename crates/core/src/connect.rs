@@ -221,9 +221,11 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// bot's own files alone, with all of its text. Also every task of a bot in its chat
 /// (`BotEntry.task_card`, `chat_task_id` and `key` of `tasks.create`; `plan/63`), and `cancelled`
 /// with `include_subtasks` on `tasks.update`, which stops a task with its parts.
+/// `also` on daily and weekday routines gives more times on those days (`plan/65`).
 pub const API_LEVEL: u32 = 90;
 pub const ACCOUNT_API_LEVEL: u32 = 90;
 pub const STEPS_API_LEVEL: u32 = 89;
+pub const ROUTINE_TIMES_API_LEVEL: u32 = 90;
 pub const BACKUP_API_LEVEL: u32 = 90;
 pub const DOCUMENT_ATTACHMENTS_API_LEVEL: u32 = 88;
 pub const TIME_LIMIT_API_LEVEL: u32 = 87;
