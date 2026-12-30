@@ -327,7 +327,9 @@ class Entering internal constructor(
                 .map { it to it.takesMore(seen, lost, withComputers, stopAgents) }.sortedBy { (_, more) -> more != null }
             for ((last, more) in again) {
                 if (more != null) throw more
-                val theirs = seen.hosts.filter { withComputers && it.record.app in lost }.map { it.record.computerId }
+                // The signed entries can move a lost app's computer to this app.
+                val kept = last.entries.mapNotNull { (readEntry(it.fromBase64Url()).entry.body as? Body.Host)?.host?.computerId }
+                val theirs = seen.hosts.filter { withComputers && it.record.app in lost }.map { it.record.computerId } - kept.toSet()
                 try {
                     return sent { goOn(last.copy(devices = lost.toList(), computers = theirs, stopAgents = stopAgents)) }
                 } catch (error: ServiceError) {

@@ -202,7 +202,7 @@ class Member internal constructor(
      */
     suspend fun remove(devices: Set<Hex>, computers: Set<String> = emptySet(), stopAgents: Boolean = true, seen: TrustList? = null) {
         change(if (devices.size + computers.size == 1) "Remove ${nameOf(devices.firstOrNull() ?: computers.first())}" else "Remove devices") { list ->
-            if (seen != null && list.broughtBy(devices, seen).let { (new, hosts) -> new.isNotEmpty() || hosts.isNotEmpty() }) throw ListChanged(list)
+            if (seen != null && list.broughtBy(devices, seen, self).let { (new, hosts) -> new.isNotEmpty() || hosts.isNotEmpty() }) throw ListChanged(list)
             computers.filter { list.host(it) != null }.map { Body.RemoveHost(it, stopAgents) } +
                 devices.filter { list.device(it) != null }.map { Body.RemoveDevice(it) }
         }
@@ -215,13 +215,13 @@ class Member internal constructor(
      */
     internal suspend fun removeLost(devices: Set<Hex>, computers: Set<String>, stopAgents: Boolean, seen: TrustList, met: MutableSet<String>): Boolean {
         change("Remove devices") { list ->
-            val (new, hosts) = list.broughtBy(devices, seen)
+            val (new, hosts) = list.broughtBy(devices, seen, self)
             met += new.map { shown(it.record.name) } + hosts.map { shown(it.record.name) }
             // The devices first: after that they let nothing more in.
-            (devices.filter { list.device(it) != null } + new.map { it.id }).map { Body.RemoveDevice(it) } +
-                (computers.filter { list.host(it) != null } + hosts.map { it.record.computerId }).distinct().map { Body.RemoveHost(it, stopAgents) }
+            (devices.filter { it != self && list.device(it) != null } + new.map { it.id }).map { Body.RemoveDevice(it) } +
+                (computers + hosts.map { it.record.computerId }).filter { id -> list.host(id)?.let { it.record.app != self } == true }.map { Body.RemoveHost(it, stopAgents) }
         }
-        return state.value.list.run { recoveryBy in devices + letInBy(devices, seen) }
+        return state.value.list.run { recoveryBy in devices + letInBy(devices, self, seen) }
     }
 
     /** Whoever made the code that counts now has a lost device. Until there is a new one the person is asked for it. */
@@ -586,21 +586,22 @@ internal suspend fun SavedMembership.settled(list: TrustList): SavedMembership {
 
 /**
  * Everything that [devices] let in, and what those let in after them, also through ones that are gone again. What the
- * list [kept] has is not among them, and neither is what that let in.
+ * list [kept] has is not among them, and neither is what that let in. Stop at [self]: the person may
+ * have used the lost device's code to get back in here.
  */
-internal fun TrustList.letInBy(devices: Set<Hex>, kept: TrustList? = null): Set<Hex> {
+internal fun TrustList.letInBy(devices: Set<Hex>, self: Hex, kept: TrustList? = null): Set<Hex> {
     val by = devices.toMutableSet()
     do {
-        val more = by.addAll(letIn.filter { (id, who) -> who in by && kept?.device(id) == null }.keys)
+        val more = by.addAll(letIn.filter { (id, who) -> id != self && who in by && kept?.device(id) == null }.keys)
     } while (more)
     return by - devices
 }
 
 /** What [devices], and whatever they let in, brought into the list after it was [seen] and is still there. */
-internal fun TrustList.broughtBy(devices: Set<Hex>, seen: TrustList): Pair<List<TrustDevice>, List<TrustHost>> {
-    val new = letInBy(devices, seen)
+internal fun TrustList.broughtBy(devices: Set<Hex>, seen: TrustList, self: Hex): Pair<List<TrustDevice>, List<TrustHost>> {
+    val new = letInBy(devices, self, seen)
     val by = devices + new
-    return new.mapNotNull(::device) to hosts.filter { seen.host(it.record.computerId) == null && (it.record.app in by || it.addedBy in by) }
+    return new.mapNotNull(::device) to hosts.filter { it.record.app != self && seen.host(it.record.computerId) == null && (it.record.app in by || it.addedBy in by) }
 }
 
 /** The name of the device or the computer that these entries put into the list, if they do. */

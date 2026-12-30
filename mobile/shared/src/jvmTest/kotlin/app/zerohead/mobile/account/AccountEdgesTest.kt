@@ -682,7 +682,7 @@ class AccountEdgesTest {
         eventually("the other one to be in") { other.member != null }
         val changed = assertFailsWith<ListChanged> { phone.member!!.remove(setOf(id), seen = seen) }.list
         assertEquals(3, service.list!!.devices.size)
-        phone.member!!.remove(setOf(id) + changed.letInBy(setOf(id)), seen = changed)
+        phone.member!!.remove(setOf(id) + changed.letInBy(setOf(id), phone.member!!.state.value.saved.keyId), seen = changed)
         assertEquals(listOf("Pixel 9"), service.list!!.devices.map { it.record.name })
     }
 
@@ -1008,7 +1008,7 @@ class AccountEdgesTest {
         assertFalse(service.list!!.removedHosts.values.single())
     }
 
-    // The sixth review. Each of these fails and proves the finding it names.
+    // The sixth review
 
     /**
      * Finding A. The app was installed again on the computer it stands on, and its zerohead is still there. The first
@@ -1033,7 +1033,30 @@ class AccountEdgesTest {
         assertEquals(listOf(pc.computerId), service.list!!.hosts.map { it.record.computerId }, "this computer was taken out, with its agents to stop: ${service.list!!.removedHosts}, and the person is told ${new.notice}")
     }
 
-    /** Finding B. The stolen phone made a new code, and another device came in with that. Nobody let it in, says the list. */
+    @Test
+    fun gettingBackInWithTheLostPhonesCodeKeepsThisDeviceAndItsComputer() = world {
+        val (_, phone) = first()
+        val code = phone.member!!.newRecoveryCode().words
+        val lost = setOf(phone.member!!.state.value.saved.keyId)
+        val pc = StandInBeside("server-a", "Office PC", service)
+        val (platform, laptop) = device("Laptop", "windows", pc)
+        laptop.signIn(EMAIL, PASSWORD)
+        val seen = laptop.entering().checkCode(code)
+        val _ = refusedWayBackIn(platform, laptop, code)
+        laptop.entering().recover(code, lost, stopAgents = true)
+        val member = assertNotNull(laptop.member)
+        val self = member.state.value.saved.keyId
+        assertEquals(listOf(self), service.list!!.devices.map { it.id })
+        assertTrue(service.list!!.letInBy(lost, self).isEmpty())
+        assertNull(laptop.addThisComputer())
+        val met = mutableSetOf<String>()
+        assertFalse(member.removeLost(lost, setOf(service.list!!.hosts.single().record.computerId), true, seen, met))
+        assertTrue(met.isEmpty())
+        assertEquals(self, service.list!!.hosts.single().record.app)
+        assertTrue(service.list!!.removedHosts.isEmpty())
+    }
+
+    /** Finding B. The stolen phone made a new code, and another device came in with that. */
     @Test
     fun removingADeviceStopsWhenItsCodeLetInAnother() = world {
         val (_, phone) = first()
@@ -1050,9 +1073,10 @@ class AccountEdgesTest {
         other.signIn(EMAIL, PASSWORD)
         other.entering().recover(code, emptySet(), stopAgents = true)
         assertNotNull(other.member)
-        val said = runCatching { phone.member!!.remove(setOf(id), seen = seen) }.exceptionOrNull()
-        val left = service.list!!.devices.map { it.record.name + if (it.mayApprove) " (may approve)" else "" }
-        assertTrue(said is ListChanged || left.none { "Another" in it }, "the page said $said, and in the account are $left")
+        val before = service.list!!.head
+        val changed = assertFailsWith<ListChanged> { phone.member!!.remove(setOf(id), seen = seen) }.list
+        assertEquals(before, service.list!!.head)
+        assertEquals(setOf(other.member!!.state.value.saved.keyId), changed.letInBy(setOf(id), phone.member!!.state.value.saved.keyId))
     }
 
     /** Finding C. The code that counts was made by the device that is removed. On the way back in that is seen to, and here it is not. */

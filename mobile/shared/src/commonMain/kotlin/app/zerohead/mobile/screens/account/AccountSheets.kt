@@ -138,7 +138,7 @@ private fun RemoveSheet(account: Account, member: Member, asked: Installation, o
     val name = shown(one.name)
     val first = remember { state.list }
     // For a stolen device: what it let in may be the thief's.
-    val letIn = state.list.letInBy(setOfNotNull(one.device?.id))
+    val letIn = state.list.letInBy(setOfNotNull(one.device?.id), state.saved.keyId)
     val by = letIn + setOfNotNull(one.device?.id)
     val approved = state.installations.filter { other -> other.key != one.key && other.device?.id != state.saved.keyId && if (other.device != null) other.device.id in letIn else other.hosts.any { it.addedBy in by } }
     var also by remember { mutableStateOf(emptySet<String>()) }
@@ -173,6 +173,9 @@ private fun RemoveSheet(account: Account, member: Member, asked: Installation, o
             for (other in approved) Check(
                 shown(other.name), other.key in also, { also = if (it) also + other.key else also - other.key }, enabled = !work.busy,
                 hint = listOfNotNull(
+                    other.device?.takeIf { it.addedBy == null && it.id in letIn }?.let {
+                        if (state.list.letIn[it.id] == one.device?.id) "Signed in with a recovery code made on $name" else "Signed in with a recovery code"
+                    },
                     "New since you opened this".takeIf { if (other.device != null) first.device(other.device.id) == null else other.hosts.any { first.host(it.record.computerId) == null } },
                     other.hosts.takeIf { it.isNotEmpty() && other.device != null }?.let { hosts -> "With ${hosts.joinToString(", ") { shown(it.record.name) }}" },
                 ).joinToString(". ").ifEmpty { null },
