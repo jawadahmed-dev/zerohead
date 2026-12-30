@@ -32,6 +32,18 @@ What is there already: work a bot starts from its chat is a card in that chat, a
 * Tasks and Inbox stay as the overview. A task opens to the same conversation from everywhere, and in a wide window beside the chat it was opened from.
 * Tasks from before get no card. There is no filling in.
 
+## 3a. An agent's task is started in its chat, and nowhere else (part C, apps)
+
+The owner, 2026-12-30: tasks cannot be started from the Tasks view. Only in a chat, with a slash command or the plus in its box, where **Create task** opens a dialog for the agent of that chat only.
+
+* **In the chat's box** the plus opens a small menu: **Add files** and **Create task**. `/task` does the same as **Create task**, and words behind it, or words that are in the box already, are filled in.
+* **The dialog** is for this agent ("New task for Ada", with its face) and has no choice of another one, no team and no todo: title, what to do, files, and under **More options** priority, project, model, a parent task and what it waits for. After **Create task** one stays in the chat, and the card stands there. In a thread the card and the result stand in the thread.
+* **Gone from everywhere else:** **New task** in Tasks and its box, the plus in the sidebar and in the phone's top bar, the shortcut outside of a chat (in a chat it opens the dialog), the line in Search, the box on an agent's page, and **Add subtask** on a task (one writes it to the agent, or picks the parent in the dialog). The setup step on Today opens the chat of the lead with the dialog.
+* **Quick Capture** gives words for an agent to its chat and makes no task by itself.
+* **Tasks** can only add a todo for the owner himself, which never runs an agent.
+* **Stay as they are:** routines, triggers, steps, agents that make tasks, messages from connected chat apps, the commands, and "make a skill of this" on a finished run. An agent that has no chat (a program or a web service) keeps **Create task** on its own page. A task that is there can still be changed, given to somebody else and opened again.
+* The server refuses nothing new: this is a rule of the screens.
+
 ## 4. How
 
 * Company migration `0061_task_entries.sql`. The entries come from one place in the store, in the transaction that makes, gives, starts, ends or reopens a task, as for `handoffs::settle` (`crates/store/src/company/handoffs.rs`, whose list of such places holds for this too), and a sweep in the scheduler's pass catches what was missed. State moves by compare and swap, so a result comes once for each time a task ends.
