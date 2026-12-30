@@ -84,8 +84,9 @@ private fun Layer(account: Account, platform: Platform, watches: Boolean, conten
         state.standing == Standing.REMOVED || state.standing == Standing.CLOSED || (state.standing != Standing.IN && platform.beside == null) -> OutScreen(account, platform, member, state.standing)
         code != null -> SaveCodeScreen(code, state.saved.email) { saved ->
             if (saved) member.recoverySaved()
-            account.putCodeAway()
+            if (account.newCode == code) account.putCodeAway()
         }
+        account.codeReplaced -> ReplacedCodeScreen(account, state.mayApprove)
         account.looking && approver != null -> RequestScreen(account, platform, member, approver)
         account.showing -> AccountScreen(account, platform, member) { account.showing = false }
         else -> kept.SaveableStateProvider("app") {

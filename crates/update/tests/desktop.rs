@@ -54,6 +54,22 @@ fn interrupted_move_is_repaired_once_and_never_over_an_installed_app() {
     repair(&app, &work).unwrap();
     assert_eq!(fs::read_to_string(launcher(&app)).unwrap(), "old");
     assert!(!work.exists());
+
+    // A setup before the next login must recover a self-update too. Even a setup that then fails.
+    fs::create_dir(&work).unwrap();
+    fs::write(
+        work.join("zerohead-staging-v1"),
+        app.as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    fs::rename(&app, &previous).unwrap();
+    let notes = root.path().join("notes");
+    fs::write(&notes, work.to_str().unwrap()).unwrap();
+    zerohead_update::desktop::clean_elsewhere(&notes, true).unwrap();
+    zerohead_update::desktop::setup::begin(&app).unwrap();
+    zerohead_update::desktop::setup::undo(&app).unwrap();
+    assert_eq!(fs::read_to_string(launcher(&app)).unwrap(), "old");
+    assert!(!work.exists());
 }
 
 /// The setup unpacks beside the app, so what was there starts until the very end, and also when the
@@ -103,12 +119,37 @@ fn a_setup_that_was_cut_short_leaves_the_app_that_was_there() {
     assert!(old() && !work.exists());
     // A folder that this setup did not make is none of its business.
     fs::create_dir_all(work.join("new")).unwrap();
+    fs::write(work.join("mine"), "keep").unwrap();
     assert!(setup::finish(&app, "1.2.3", |_| Ok(())).is_err());
+    assert!(setup::begin(&app).is_err());
+    assert_eq!(fs::read_to_string(work.join("mine")).unwrap(), "keep");
     assert!(old() && work.exists());
     // The app since then is told apart by where its updater is.
     fs::create_dir_all(app.join("app/resources")).unwrap();
     fs::write(app.join("app/resources/zerohead-app-update.exe"), "").unwrap();
     assert!(registers(&app));
+}
+
+#[cfg(windows)]
+#[test]
+fn setup_leaves_an_unrelated_installation_folder_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead-desktop");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("mine"), "keep").unwrap();
+    assert!(zerohead_update::desktop::setup::begin(&app).is_err());
+    fs::write(zerohead_update::desktop::launcher(&app), "old").unwrap();
+    assert!(zerohead_update::desktop::setup::begin(&app).is_err());
+    assert_eq!(fs::read_to_string(app.join("mine")).unwrap(), "keep");
+    // What Windows and Java write there by themselves is nobody's, and holds up no setup.
+    fs::remove_file(app.join("mine")).unwrap();
+    for file in ["desktop.ini", "Thumbs.db", "hs_err_pid1234.log"] {
+        fs::write(app.join(file), "").unwrap();
+    }
+    zerohead_update::desktop::setup::begin(&app).unwrap();
+    // A folder of such a name is somebody's all the same.
+    fs::create_dir(app.join("hs_err_pid1.log")).unwrap();
+    assert!(zerohead_update::desktop::setup::begin(&app).is_err());
 }
 
 fn publish(bucket: &Bucket, system: &str, version: &str, payload: &[u8]) -> PathBuf {
@@ -339,6 +380,27 @@ fn an_update_never_replaces_the_appimage_of_another_program() {
     assert!(updater.stage_app(&unmarked, &browser).is_err());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_download_changed_while_waiting_for_quit_never_replaces_the_app() {
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    publish(&bucket, PLATFORM, "1.2.3", &marked(QUICK_APP, ""));
+    let updater = server.updater("1.2.2", &[bucket.key.public]).desktop();
+    let Outcome::Available(found) = updater.check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead.AppImage");
+    let old = marked(b"working", "");
+    fs::write(&app, &old).unwrap();
+    let work = updater.fetch_app(&found, &app).unwrap();
+    let staged = updater.stage_app(&found, &app).unwrap();
+    fs::write(work.join(found.file()), marked(b"damaged", "")).unwrap();
+    assert!(staged.replace().is_err());
+    assert_eq!(fs::read(app).unwrap(), old);
+}
+
 /// Most people never quit an app in the tray: they switch the computer off. The helper is ended with
 /// everything else then, and the next start may not fetch the same 100 MB again, every day.
 #[cfg(target_os = "linux")]
@@ -526,6 +588,20 @@ fn what_was_fetched_before_is_used_only_when_it_fits() {
     // Answered with the first half again, and not put behind the one that is there.
     cut();
     clean(&app, "1.2.2").unwrap();
+    #[cfg(windows)]
+    {
+        // Windows denies reads of locked bytes, even through another handle in this process.
+        let held = fs::File::options()
+            .write(true)
+            .open(part().unwrap())
+            .unwrap();
+        held.lock().unwrap();
+        let error = updater.fetch_app(&found, &app).unwrap_err();
+        assert!(!zerohead_update::desktop::no_room(&error), "{error}");
+        assert!(cut_off(&error), "a locked download is not a failed release");
+        drop(held);
+        assert_eq!(fs::read(part().unwrap()).unwrap(), &payload[..50_000]);
+    }
     fs::write(part().unwrap(), [0; 50_000]).unwrap();
     server.behave(&path, Behaviour::Slowly(Duration::ZERO));
     let work = updater.fetch_app(&found, &app).unwrap();
@@ -650,4 +726,24 @@ fn nothing_stays_where_the_appimage_was_before() {
     fs::write(&notes, foreign.to_str().unwrap()).unwrap();
     clean_elsewhere(&notes, true).unwrap();
     assert!(foreign.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn removing_an_appimage_before_the_helper_hears_about_it_still_discards_the_download() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("gone.AppImage");
+    let work = root.path().join(".zerohead-abc123");
+    fs::create_dir(&work).unwrap();
+    fs::write(
+        work.join("zerohead-staging-v1"),
+        app.as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    fs::write(work.join("download"), "ours").unwrap();
+    let foreign = root.path().join(".zerohead-abc124");
+    fs::create_dir(&foreign).unwrap();
+    fs::write(foreign.join("zerohead-staging-v1"), "other").unwrap();
+    zerohead_update::desktop::discard(&app).unwrap();
+    assert!(!work.exists() && foreign.exists());
 }

@@ -217,10 +217,17 @@ pub enum Failure {
     /// Connection, timeout, a status other than 200, or a body cut short. Tried again later.
     CouldNotReach { host: String },
     /// The folder could not be written. Tried again later.
-    Disk { why: String },
+    Disk { kind: io::ErrorKind, why: String },
 }
 
 impl Failure {
+    fn disk(error: io::Error) -> Self {
+        Self::Disk {
+            kind: error.kind(),
+            why: error.to_string(),
+        }
+    }
+
     /// The version that must not be tried again until a later one appears.
     pub fn skip_version(&self) -> Option<&Version> {
         match self {
@@ -229,6 +236,8 @@ impl Failure {
         }
     }
 }
+
+impl std::error::Error for Failure {}
 
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -239,7 +248,7 @@ impl std::fmt::Display for Failure {
                 "The download of {version} could not be used ({why}), so nothing was changed."
             ),
             Failure::CouldNotReach { host } => write!(f, "Could not reach {host}."),
-            Failure::Disk { why } => write!(f, "Could not write the download ({why})."),
+            Failure::Disk { why, .. } => write!(f, "Could not write the download ({why})."),
         }
     }
 }
@@ -426,10 +435,6 @@ impl Updater {
             version: release.version.clone(),
             why: why.to_owned(),
         };
-        let disk = |error: io::Error| Failure::Disk {
-            why: error.to_string(),
-        };
-
         self.fetch_archive(release, &archive_path)?;
 
         let inside = inside_name(&release.version.to_string(), &self.platform);
@@ -443,7 +448,7 @@ impl Updater {
             Ok(true) => {}
             Ok(false) => return Err(skip("the archive has no program in it")),
             Err(Unpack::Bad) => return Err(skip("the archive could not be unpacked")),
-            Err(Unpack::Disk(error)) => return Err(disk(error)),
+            Err(Unpack::Disk(error)) => return Err(Failure::disk(error)),
         }
         let _ = fs::remove_file(&archive_path);
         match self.program_says(&program_path) {
@@ -459,18 +464,14 @@ impl Updater {
     }
 
     fn fetch_archive(&self, release: &Release, archive_path: &Path) -> Result<(), Failure> {
-        let file = File::create_new(archive_path).map_err(|error| Failure::Disk {
-            why: error.to_string(),
-        })?;
+        let file = File::create_new(archive_path).map_err(Failure::disk)?;
         self.fetch_into(release, file)
     }
 
     /// `file` can have the beginning of the archive from a try that was cut off, and only the rest is
     /// asked for then. Whatever it came from, all of it is compared with what was signed.
     fn fetch_into(&self, release: &Release, mut file: File) -> Result<(), Failure> {
-        let disk = |error: io::Error| Failure::Disk {
-            why: error.to_string(),
-        };
+        let disk = Failure::disk;
         let max = self.tuning.max_archive;
         let too_large = || Failure::BadRelease {
             version: release.version.clone(),

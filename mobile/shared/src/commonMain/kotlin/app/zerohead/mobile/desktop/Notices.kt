@@ -41,6 +41,7 @@ interface DeskSystem {
     fun service(version: String, automatic: Boolean, oldest: String = version, oldestName: String = ""): Boolean = false
     val followsUpdates: Boolean get() = false
     val appUpdate: AppUpdate? get() = null
+    fun cancelAppUpdate() = Unit
 
     /** Opens the download when a part of the app is gone. Null when it is complete. */
     val repairApp: (() -> Unit)? get() = null

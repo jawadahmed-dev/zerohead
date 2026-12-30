@@ -4,11 +4,30 @@ use semver::Version;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use zerohead_update::{Outcome, Updater, desktop};
 
 /// Beside this helper: the folders it made, and the version that could not be put in place at the end.
 const FOLDERS: &str = "app-update.folders";
 const FAILED: &str = "app-update.failed";
+
+/// An earlier helper can still be fetching, or waiting for its app to quit. The installer
+/// knows exit 6. Never time out a move itself, only the wait to start.
+fn wait_for_update(lock: &std::fs::File) -> io::Result<()> {
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if Instant::now() >= until {
+                    std::process::exit(6);
+                }
+                std::thread::park_timeout(Duration::from_millis(100));
+            }
+        }
+    }
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -30,7 +49,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .truncate(false)
         .write(true)
         .open(home.join("app-update.lock"))?;
-    if ceiling == "--clean" {
+    let clean = ceiling == "--clean";
+    let target = args.next();
+    let all = clean && args.next().is_some_and(|word| word == "all");
+    #[cfg(windows)]
+    let uninstall = all && args.next().is_some_and(|word| word == "uninstall");
+    if all
+        || matches!(
+            ceiling.to_str(),
+            Some("--setup-begin" | "--setup-undo" | "--setup")
+        )
+    {
+        wait_for_update(&lock)?;
+    } else if clean {
         lock.try_lock()?;
     } else {
         lock.lock()?;
@@ -39,31 +70,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(step @ ("--repair" | "--setup-begin" | "--setup-undo" | "--setup")) =
         ceiling.to_str()
     {
-        return windows_step(step, args.next());
+        return windows_step(step, target);
     }
     // Its folder looks like one of an update that is over. The app can be opened while it unpacks.
     #[cfg(windows)]
-    if setup_runs(&home) {
+    if !uninstall && setup_runs(&home) {
         println!("nothing");
         return Ok(());
     }
-    if ceiling == "--clean" {
-        if let Some(path) = args.next() {
+    if clean {
+        if let Some(path) = target {
             let app = PathBuf::from(path);
-            let all = args.next().is_some_and(|word| word == "all");
             // After a removal the app can be gone already, and what was fetched for it goes all the same.
-            let valid = validate(&app);
-            if valid.is_ok() {
+            let gone =
+                all && cfg!(target_os = "linux") && app.is_absolute() && !app.try_exists()?;
+            if !gone && let Err(error) = validate(&app) {
                 if all {
-                    desktop::discard(&app)?;
-                } else {
-                    desktop::clean(&app, env!("CARGO_PKG_VERSION"))?;
+                    desktop::clean_elsewhere(&home.join(FOLDERS), true)?;
                 }
+                return Err(error);
             }
-            if all || valid.is_ok() {
-                desktop::clean_elsewhere(&home.join(FOLDERS), all)?;
+            if all {
+                remove_downloads(&home, &app)?;
+            } else {
+                desktop::clean(&app, env!("CARGO_PKG_VERSION"))?;
+                desktop::clean_elsewhere(&home.join(FOLDERS), false)?;
             }
-            valid?;
         }
         for entry in std::fs::read_dir(&home)?.flatten() {
             let name = entry.file_name();
@@ -74,7 +106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "-zerohead-app-update"
             };
             if let Some(version) = name.strip_suffix(suffix)
-                && version != env!("CARGO_PKG_VERSION")
+                && (all || version != env!("CARGO_PKG_VERSION"))
                 && Version::parse(version).is_ok()
             {
                 let _ = std::fs::remove_file(entry.path());
@@ -96,7 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let version = release.version();
-    let Some(path) = args.next() else {
+    let Some(path) = target else {
         println!("package {version}");
         return Ok(());
     };
@@ -149,8 +181,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     io::stdin().take(16).read_to_string(&mut answer)?;
     if answer == "remove\n" {
         drop(staged);
-        desktop::discard(&app)?;
-        desktop::clean_elsewhere(&home.join(FOLDERS), true)?;
+        remove_downloads(&home, &app)?;
         return Ok(());
     }
     if answer != "quit\n" && answer != "restart\n" {
@@ -198,6 +229,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     result?;
     Ok(())
+}
+
+fn remove_downloads(home: &Path, app: &Path) -> io::Result<()> {
+    let here = desktop::discard(app);
+    desktop::clean_elsewhere(&home.join(FOLDERS), true)?;
+    here
 }
 
 fn validate(app: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -280,11 +317,12 @@ fn windows_step(
                     .status()?;
             }
         }
-        "--setup-begin" => desktop::setup::begin(&app)?,
-        "--setup-undo" => {
-            desktop::setup::undo(&app)?;
-            forget_repair();
-        }
+        "--setup-begin" => match desktop::setup::begin(&app) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => std::process::exit(7),
+            result => result?,
+        },
+        // A pending repair may belong to an earlier update. Only forget it after registration.
+        "--setup-undo" => desktop::setup::undo(&app)?,
         _ => {
             let version = word.ok_or("missing version")?;
             let version = version.to_str().ok_or("invalid version")?;

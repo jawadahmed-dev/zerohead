@@ -88,7 +88,6 @@ fun main(args: Array<String>) {
     shown = "--hidden" !in args || !system.stays
     fun ask() = desk.askToRemove {
         removed = it
-        if (it) system.updates.cancel()
         // After a yes it is said at the very end, when nothing of the app runs any more.
         if (!it) RemoveCall.answer(folder, false)
         if (!it && removes) over = true
