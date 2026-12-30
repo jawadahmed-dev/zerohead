@@ -818,6 +818,29 @@ class DataScreensTest {
         }
     }
 
+    /** Ctrl+Enter does not remove anything, so the last button has to be reached. The test of the installer does the same. */
+    @Test
+    fun removeIsOneShiftTabAway() {
+        for (runs in listOf(true, false)) {
+            val local = GivenComputer()
+            openDesk(DATA, local = local) { at ->
+                see("need you")
+                if (!runs) computer.stop()
+                main { at.desk.askToRemove {} }
+                waitFor("the button") { presses("Remove") && enabled("Remove") }
+                key(at, Key.Enter, control = true)
+                assertTrue(local.removed.isEmpty())
+                key(at, Key.Tab, shift = true)
+                key(at, Key.Enter)
+                see("zerohead is removed")
+                waitFor("the last button") { presses("Finish") && enabled("Finish") }
+                key(at, Key.Enter, control = true)
+                assertEquals(1, local.quits)
+                assertEquals(listOf(false), local.removed)
+            }
+        }
+    }
+
     @Test
     fun aFileIsSavedBeforeItIsRemoved() = openDesk(DATA, local = GivenComputer()) {
         openRemove()

@@ -78,10 +78,15 @@ $shell = New-Object -ComObject WScript.Shell
 function Within($folder) { Get-Process | Where-Object { $_.Path -like "$folder\*" } }
 function Files { (Get-ChildItem $app -File -Recurse | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n" }
 function Login {
-    $said = (Get-ItemProperty $once -ErrorAction SilentlyContinue).'zerohead-repair'
+    $said = (Get-ItemProperty $once -ErrorAction SilentlyContinue).'!zerohead-repair'
     if (!$said) { return }
-    Remove-ItemProperty $once 'zerohead-repair'
     Start-Process cmd.exe "/d /s /c `"$said`"" -Wait -WindowStyle Hidden
+    # Because of the ! Windows does this only now.
+    Remove-ItemProperty $once '!zerohead-repair' -ErrorAction SilentlyContinue
+}
+function Arranged {
+    $values = Get-ItemProperty $once -ErrorAction SilentlyContinue
+    return [bool]($values.'!zerohead-repair' -or $values.'zerohead-repair')
 }
 Run-App "$work\old.exe" '/S'
 $old = Files
@@ -114,14 +119,14 @@ foreach ($repair in 'login','setup') {
     } else {
         Run-App $setup '/P /UPDATE'
         Window
-        if ((Test-Path $beside) -or (Test-Path "$app\zerohead.exe") -or (Get-ItemProperty $once).'zerohead-repair') { $problems += 'The next setup leaves something behind' }
+        if ((Test-Path $beside) -or (Test-Path "$app\zerohead.exe") -or (Arranged)) { $problems += 'The next setup leaves something behind' }
     }
 }
 # And when only Windows was not told yet: its menu and its list of apps are still those of before.
 $link = $shell.CreateShortcut($menu); $link.WorkingDirectory = $app; $link.Save()
 Set-ItemProperty $key DisplayVersion '0.0.1'
 if (!(Test-Path $once)) { New-Item $once | Out-Null }
-Set-ItemProperty $once 'zerohead-repair' "`"$env:LOCALAPPDATA\zerohead-desktop\$($index.version)-zerohead-app-update.exe`" --repair `"$beside`""
+Set-ItemProperty $once '!zerohead-repair' "`"$env:LOCALAPPDATA\zerohead-desktop\$($index.version)-zerohead-app-update.exe`" --repair `"$beside`""
 Login
 if ($shell.CreateShortcut($menu).WorkingDirectory -eq $app -or (Get-ItemProperty $key).DisplayVersion -ne $index.version) { $problems += 'After a login Windows still knows the old app' }
 Window
@@ -152,12 +157,13 @@ Copy-Item "$app\app\resources\zerohead-app-update.exe" $helper
 Copy-Item "$app\zerohead-desktop.exe" "$left\previous"
 [IO.File]::WriteAllText("$left\zerohead-staging-v1", $app)
 if (!(Test-Path $once)) { New-Item $once | Out-Null }
-Set-ItemProperty $once 'zerohead-repair' "`"$helper`" --repair `"$left`""
+# One name is of today, and the other of a version before.
+foreach ($name in '!zerohead-repair','zerohead-repair') { Set-ItemProperty $once $name "`"$helper`" --repair `"$left`"" }
 Run-App "$app\uninstall.exe" '/S'
 if (Test-Path $app) { throw 'Removal failed' }
-if ((Get-ItemProperty $once).'zerohead-repair') { $repaired = Ends $helper "--repair `"$left`"" 60 }
+if (Arranged) { $repaired = Ends $helper "--repair `"$left`"" 60 }
 if (Test-Path $app) { $problems += "The login repair brings back an app that was removed ($repaired)" }
-Remove-ItemProperty $once 'zerohead-repair' -ErrorAction SilentlyContinue
+foreach ($name in '!zerohead-repair','zerohead-repair') { Remove-ItemProperty $once $name -ErrorAction SilentlyContinue }
 Remove-Item $left,$app -Recurse -Force -ErrorAction SilentlyContinue
 
 # The setup has no first page, and it unpacks for a while. Somebody who sees nothing yet starts it once more.
@@ -172,6 +178,7 @@ $null = $second.Handle
 Both $first $second
 Write-Host "Two setups at once, the first one unpacks: $there. They ended with $($first.ExitCode) and $($second.ExitCode). The app is there: $(Test-Path $app)"
 if (!(Test-Path "$app\zerohead-desktop.exe")) { $problems += 'The setup was started twice, and neither of the two puts the app there' }
+if ($there -and ($first.ExitCode -ne 0 -or $second.ExitCode -ne 5)) { $problems += 'The second setup does not leave it to the first one' }
 
 # Somebody opens the app while the setup unpacks beside it. This is what the app does at each start.
 Run-App $setup '/S'
@@ -184,18 +191,22 @@ Write-Host "The app was opened while the setup unpacked: $there. The setup ended
 if ($first.ExitCode -ne 0) { $problems += 'The app that is opened takes away what the setup unpacks' }
 Window
 
-# The app's own question when somebody uninstalls. Esc is "Keep it", Ctrl+Enter is "Remove" and then "Close".
+# The app's own question when somebody uninstalls. Esc is "Keep it". "Remove" is the last button, one Shift+Tab
+# from the start, and it has to be pressed itself (`OnlyByPressing`). Ctrl+Enter is "Finish" after that.
 Add-Type -AssemblyName System.Windows.Forms
 $asked = $false
-function Answer($keys, $programs) {
+function Answer($keys, $programs, $reads = 2) {
     $script:asked = $false
+    $script:pause = $reads
     Start-Process "$app\uninstall.exe"
     $answered = Until 180 {
         $open = @(Get-Process zerohead-desktop -ErrorAction SilentlyContinue)
         $window = $open | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
         if ($window -and $open.Count -ge $programs) { $script:asked = $true }
         if ($window -and $asked) {
-            Start-Sleep -Seconds 2
+            # The question comes over the app that is open, and its button works only after a look at the companies.
+            Start-Sleep -Seconds $pause
+            $script:pause = 2
             try { if ($shell.AppActivate($window.Id)) { [System.Windows.Forms.SendKeys]::SendWait($keys) } } catch { Write-Host "No keys: $_" }
         }
         $asked -and !$open.Count
@@ -223,9 +234,9 @@ if ($kept -eq 'gone') { $problems += 'The person said Keep it, and the app was t
 Run-App $setup '/S'
 Start-Process "$app\zerohead-desktop.exe"
 $there = Until 90 { Get-Process zerohead-desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } }
-$removed = Answer '^{ENTER}' 3
+$removed = Answer '+{TAB}{ENTER}^{ENTER}' 3 20
 Write-Host "The app was open: $there. Remove: the app is $removed"
-if ($removed -eq 'there') { $problems += 'The person said Remove while the app was open, and the app stays' }
+if ($removed -ne 'gone') { $problems += "The person said Remove while the app was open, and the app is not gone ($removed)" }
 
 # A browser that was opened from the app stands in the folder the app stands in, and keeps it from being moved.
 Run-App $setup '/S'
@@ -242,6 +253,19 @@ if ($folder) {
 # asked, and the answer is Yes.
 Run-App $setup '/S'
 Copy-Item "$env:SystemRoot\System32\where.exe" "$app\zerohead-desktop.exe" -Force
+# When zerohead cannot be stopped either, the app has to stay: its agents would go on with nobody to see them.
+$server = "$app\app\resources\zerohead.exe"
+Copy-Item $server "$work\server.exe"
+Copy-Item "$env:SystemRoot\System32\where.exe" $server -Force
+Start-Process "$app\uninstall.exe"
+$gone = Until 20 {
+    try { if ($shell.AppActivate('zerohead Uninstall')) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } } catch { Write-Host "No keys: $_" }
+    Start-Sleep -Milliseconds 500
+    !(Test-Path "$app\uninstall.exe")
+}
+if ($gone -or !(Test-Path "$app\app")) { $problems += 'The app was removed though zerohead could not be stopped' }
+Get-Process | Where-Object { $_.Path -like "$env:TEMP\~nsu*" } | Stop-Process -Force
+Copy-Item "$work\server.exe" $server -Force
 Start-Process "$app\uninstall.exe"
 $removed = Until 60 {
     try { if ($shell.AppActivate('zerohead Uninstall')) { [System.Windows.Forms.SendKeys]::SendWait('y') } } catch { Write-Host "No keys: $_" }
