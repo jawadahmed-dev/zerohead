@@ -97,6 +97,11 @@ private val PARTS = mapOf(
         listOf(
             Opening(Section.TEAM, ChatRoute("ch1", "Ada")), Opening(Section.TEAM, ChatRoute("th2", "Ada")),
             Opening(Section.TEAM, ChatRoute("th6", "Ada"), mapOf(WORK)),
+            Opening(Section.TEAM, ChatRoute("th9", "Ada"), mapOf(
+                "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+                "agents.hold_status" to """{"held":false}""",
+                chat("th9", "", """,{"seq":2,"kind":"result","at":$NOW,"text":"The boxes arrived.","task":${taskJson("boxes", 14, "Check delivery", "done", "a1")},"task_card":{"state":"done","ended":"done","newest":true,"cost_e7":0,"unpriced":true}}"""),
+            )),
             Opening(Section.TEAM, ChatRoute("th7", "Ada"), mapOf(chat("th7", ""","asks":[],"archived_at":$NOW"""))),
             Opening(Section.TEAM, ChatRoute("th8", "Ada"), mapOf(chat("th8", ""","asks":[],"start":{"source":"summary","text":"The paper is matt.","source_task_id":"ch1"}"""))),
         ),

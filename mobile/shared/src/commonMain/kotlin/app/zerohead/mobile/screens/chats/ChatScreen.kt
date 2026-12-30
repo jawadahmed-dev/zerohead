@@ -122,14 +122,15 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     var firstOpen by rememberSaveable(scope) { mutableStateOf(true) }
     var jump by remember(scope) { mutableStateOf(if (firstOpen) at ?: api.place(task) else api.place(task)) }
     var offset by rememberSaveable(scope) { mutableStateOf(0) }
-    val restore = remember(scope) { if (firstOpen) 0 else offset }
+    var restore by remember(scope) { mutableStateOf(if (firstOpen) 0 else offset) }
     var through by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var unreadAt by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var bringing by remember(scope) { mutableStateOf<BringTarget?>(null) }
     var actionSeq by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     val atBottom by remember(list) { derivedStateOf { list.atNewest } }
     val reading = !atBottom || center != null
-    val newest = live?.entries?.lastOrNull()?.seq
+    val lastEntry = live?.entries?.lastOrNull()
+    val newest = lastEntry?.seq
     val archive = chat?.archivedAt != null
     val writable = chat != null && !archive && chat.closed == null && row?.closed == null
 
@@ -161,15 +162,14 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         api.entries(task, around = around)
     }
     val firstLive = live?.entries?.firstOrNull()?.seq
-    LaunchedEffect(loaded, firstLive, jump) {
+    LaunchedEffect(loaded, firstLive, jump, back.value) {
         if (!here.levels.hasTasksInChat || firstLive == null || jump != null) return@LaunchedEffect
         snapshotFlow {
-            if (list.isScrollInProgress) null else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { row ->
+            if (list.isScrollInProgress) around else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { row ->
                 row.entrySeq()?.takeIf { it < firstLive && loaded[it]?.taskCard != null }
             }
         }.collect { seq ->
-            if (seq == null) return@collect
-            if (around == null) around = seq
+            if (seq == null || around == null) around = seq
             else if (around != seq && back.value?.entries?.none { it.seq == seq } == true) {
                 around = seq
                 back.refresh()
@@ -196,16 +196,17 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         paging.run {
             val visible = drawn.indexOfFirst { it.holds(seq) }
             if (visible >= 0) {
-                list.scrollToItem(visible + 1, restore.takeIf { seq == api.place(task) } ?: 0)
+                list.scrollToItem(visible + 1, restore)
             } else {
                 val target = api.entries(task, around = seq)
                 kept = emptyList()
                 center = target
                 older = null
                 val index = drawnEntries(target.entries.asReversed().filter { it.kind !in UNSEEN }).indexOfFirst { it.holds(seq) }
-                if (index >= 0) list.requestScrollToItem(index + 1, restore.takeIf { seq == api.place(task) } ?: 0)
+                if (index >= 0) list.requestScrollToItem(index + 1, restore)
                 withFrameNanos {}
             }
+            restore = 0
             jump = null
             dialog = ""
         }
@@ -219,14 +220,14 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(newest, jump, chat?.generation, chat?.unread, lifecycle) {
+    LaunchedEffect(newest, jump, chat?.generation, chat?.unread, chat?.lastReadSeq, lifecycle) {
         if (newest == null || chat == null || jump != null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             snapshotFlow {
                 val rows = list.layoutInfo.visibleItemsInfo
                 when {
                     list.isScrollInProgress || rows.isEmpty() -> null
-                    atBottom && center == null && rows.any { it.key == "now" } -> newest
+                    atBottom && center == null && rows.any { it.key == "now" } && (rows.any { it.entrySeq() == newest } || lastEntry.kind in UNSEEN) -> newest
                     else -> rows.firstNotNullOfOrNull { it.entrySeq() }
                 }
             }.collect { seen ->

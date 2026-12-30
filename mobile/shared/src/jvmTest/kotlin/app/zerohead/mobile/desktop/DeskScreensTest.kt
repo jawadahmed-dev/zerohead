@@ -48,7 +48,7 @@ internal fun TestPhone.written(field: String): String =
     ui.onAllNodes(hasContentDescription(field) and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).onFirst()
         .fetchSemanticsNode().config[SemanticsProperties.EditableText].text
 
-private fun TestPhone.insert(field: String, text: String) {
+internal fun TestPhone.insert(field: String, text: String) {
     val box = ui.onAllNodes(hasContentDescription(field) and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.InsertTextAtCursor)).onFirst().fetchSemanticsNode()
     main { check(box.config[SemanticsActions.InsertTextAtCursor].action!!(androidx.compose.ui.text.AnnotatedString(text))) }
     ui.waitForIdle()

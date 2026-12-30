@@ -1,16 +1,27 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+
 package app.zerohead.mobile.screens
 
+import androidx.compose.ui.input.key.Key
+import app.zerohead.mobile.desktop.escape
+import app.zerohead.mobile.desktop.insert
+import app.zerohead.mobile.desktop.key
 import app.zerohead.mobile.desktop.openAda
 import app.zerohead.mobile.desktop.openDesk
+import app.zerohead.mobile.desktop.written
 import app.zerohead.mobile.lib.TaskStates
+import app.zerohead.mobile.lib.safePath
 import app.zerohead.mobile.model.BotTask
 import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.platform.Pressed
+import app.zerohead.mobile.shell.placeOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.measureTime
 
 class TaskCardsTest {
     private val task = taskJson("t2", 2, "Compare the prices", "in_progress", "a1")
@@ -39,7 +50,8 @@ class TaskCardsTest {
     private fun answers(entries: String, source: Map<String, String> = QUIET) = source + mapOf(
         "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
         "agents.hold_status" to """{"held":false}""", "agents.run_now" to "{}", "bot_chats.looking" to "{}",
-        "bot_chats.list" to ANSWERS.getValue("bot_chats.list").replace("\"agent_id\":\"a2\"", "\"agent_id\":\"a2\",\"task_id\":\"ch3\""),
+        "bot_chats.list" to ANSWERS.getValue("bot_chats.list").replace("\"agent_id\":\"a2\"", "\"agent_id\":\"a2\",\"task_id\":\"ch3\"")
+            .replace(Regex("\"threads\":\\[\\{.*?}]"), "\"threads\":[]"),
         "bot_chats.entries" to page(entries, Regex("\"seq\":(\\d+)").findAll(entries).last().groupValues[1].toInt()), "bot_chats.results" to """{"items":[]}""",
         "bot_chats.content" to """{"text":"**Nordic** can deliver by Friday. Shipping is included."}""",
         "ui_blocks.list" to "[$block,${block.replace("r9", "r8").replace("Packing list", "Older list").replace("b1", "b2")}]",
@@ -50,6 +62,128 @@ class TaskCardsTest {
         press("Team, 1 with something new")
         pressFirst("Ada")
         see("Message Ada")
+    }
+
+    private val needs = "inbox.list" to ANSWERS.getValue("inbox.list").replace("\"t2\"", "\"other\"")
+
+    @Test
+    fun theManagerShowsWhoWorksForIt() = openApp(answers(running, PARTS) + ("agents.list" to
+        ANSWERS.getValue("agents.list").replace("\"id\":\"a3\"", "\"id\":\"a3\",\"reports_to\":\"a1\""))) {
+        phoneChat()
+        press("Open Ada’s panel")
+        see("Works for Ada")
+        see("Kit")
+        assertTrue(top("Kit") < top("Threads"))
+        see("Waiting on you")
+    }
+
+    @Test
+    fun aTaskAndItsDetailsAgreeOnWhatAPartNeeds() = openDesk(answers(running, PARTS), width = 1600, height = 1280) {
+        see("Today")
+        press("Tasks")
+        see("Test the housing")
+        press("Compare the prices of three suppliers")
+        see("Write to this task")
+        press("Hide the list")
+        see("#23 Test the housing")
+        see("Waiting on you · 0 of 1 done")
+        see("Waiting on you · 1 of 3 done")
+        assertTrue(count("Waiting on you") >= 2, "the question stands on both parts in Details")
+        picture("task-card-agreement")
+    }
+
+    @Test
+    fun besideTheChatAndBackWithTheDraft() {
+        for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) openDesk(answers(finished, FINISHED) + needs,
+            look, 1440, 940, chosen = mapOf("zerohead.design" to design)) {
+            openAda()
+            type("Message Ada", "And the samples?")
+            press("Open")
+            see("Write to this task")
+            assertTrue(left("Write to this task") > left("Message Ada"))
+            assertEquals("t2", sent("inbox.mark_read").word("task_id"))
+            picture("task-card-beside-$design-${look.file}")
+            check("task beside a chat")
+            escape()
+            gone("Write to this task")
+            assertEquals("And the samples?", written("Message Ada"))
+        }
+    }
+
+    @Test
+    fun aPartCanCountWithoutANewMessage() = openApp(answers(running, PARTS)) {
+        phoneChat()
+        assertTrue(computer.params("bot_chats.read").isEmpty())
+        computer.answers["bot_chats.entries"] = page(running, unread = 1)
+        computer.event("bot_chat.changed", """{"task_id":"ch1"}""")
+        assertEquals("1", sent("bot_chats.read").word("through_seq"))
+    }
+
+    @Test
+    fun theNoticeShowsTheOlderCardAndKeepsItLive() {
+        val path = "/chats/a1?at=17"
+        assertEquals(path, placeOf(safePath(path)))
+        assertEquals("/chats/a1", safePath("/chats/a1?at=7&other=1"))
+        assertEquals(null, placeOf("/chats/a1?at=-1"))
+        val last = page("""{"seq":99,"kind":"reply","at":$NOW,"text":"The newest message."}""", 99, 12, 2).replace("\"chat\":", "\"has_before\":true,\"chat\":")
+        val before = page(entry(""""state":"working","run_id":"r5","step":"planning"""", 17), 99, 12, 2).replace("\"chat\":", "\"has_after\":true,\"chat\":")
+        openDesk(answers(received) + needs + mapOf(
+            "agents.get" to """{"agent":${agentJson("a1", "Ada", "Writes")}}""",
+            "bot_chats.open" to """{"chat":{"task_id":"ch1","agent_id":"a1","state":"working","generation":4}}""",
+            "bot_chats.entries" to last, "bot_chats.entries around_seq=17" to before,
+        )) { at ->
+            see("need you")
+            main { at.desk.pressed.value = Pressed(path) }
+            see("Planning")
+            assertEquals("17", sent("bot_chats.read").word("through_seq"))
+            val y = top("Compare the prices")
+            computer.answers["bot_chats.entries around_seq=17"] = before.replace("planning", "writing")
+            computer.event("bot_chat.changed", """{"task_id":"ch1"}""")
+            see("Writing")
+            assertEquals(y, top("Compare the prices"))
+            press("New messages")
+            see("The newest message.")
+            waitFor("the end to be read") { computer.params("bot_chats.read").last().word("through_seq") == "99" }
+        }
+    }
+
+    @Test
+    fun backOnAPhoneReturnsToTheCard() = openApp(answers((1..32).joinToString(",") {
+        if (it == 7) received.replace("\"seq\":1", "\"seq\":7") else """{"seq":$it,"kind":"reply","at":$NOW,"text":"Message $it"}"""
+    }, AT_WORK)) {
+        phoneChat()
+        scrollTo("Compare the prices")
+        see("Back to latest")
+        val y = top("Compare the prices")
+        press("Open")
+        see("Write to this task")
+        press("Back")
+        see("Back to latest")
+        waitFor("the place in the chat") { has("Compare the prices") && top("Compare the prices") == y }
+    }
+
+    @Test
+    fun typingAndScrollingWithSixtyCards() {
+        val entries = (1..300).joinToString(",") { seq ->
+            if (seq % 5 == 0) entry(""""state":"done","ended":"done"""", seq, taskJson("work$seq", seq, "Order $seq", "done", "a1"), ""","text":"Delivered."""")
+            else """{"seq":$seq,"kind":"reply","at":$NOW,"text":"Message $seq"}"""
+        }
+        openDesk(answers(entries) + needs + ("bot_chats.search" to """{"hits":[{"task_id":"ch1","seq":50,"text":"Order 50","bot":"Ada","kind":"result"}]}""")) { at ->
+            openAda()
+            see("Order 300")
+            assertFalse(has("Order 50"))
+            val words = "Where is my order?"
+            val took = measureTime { for (letter in words) insert("Message Ada", letter.toString()) }
+            assertEquals(words, written("Message Ada"))
+            println("300 entries, 60 cards: ${took.inWholeMilliseconds / words.length} ms per letter")
+            key(at, Key.F, control = true)
+            type("Find in this chat", "Order 50")
+            see("The result of Order 50")
+            press("Back to latest")
+            see("The result of Order 300")
+            assertTrue(computer.params("ui_blocks.list").size <= 2)
+            assertTrue(computer.params("tasks.get").isEmpty())
+        }
     }
 
     @Test
@@ -149,6 +283,9 @@ class TaskCardsTest {
             fun TestPhone.cards(width: String) {
                 for ((name, fixture) in scenes) {
                     computer.answers.putAll(fixture)
+                    computer.event("run.updated")
+                    computer.event("task.updated")
+                    computer.event("inbox.updated")
                     computer.event("bot_chat.changed", """{"task_id":"ch1"}""")
                     when (name) {
                         "parts" -> see("May I spend")
@@ -167,7 +304,7 @@ class TaskCardsTest {
                 phoneChat()
                 cards("$width-x$size")
             }
-            openDesk(scenes.getValue("parts") + ("inbox.list" to ANSWERS.getValue("inbox.list")), look, 1440, 1000, chosen) { openAda(); cards("window") }
+            openDesk(scenes.getValue("parts") + needs, look, 1440, 1000, chosen) { openAda(); cards("window") }
         }
     }
 }

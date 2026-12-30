@@ -157,7 +157,6 @@ data class BotEntry(
     val waiting: Boolean = false,
     val run: BotRun? = null,
     @SerialName("comment_id") val commentId: String? = null,
-    @SerialName("from_agent_id") val fromAgentId: String? = null,
     @SerialName("approval_id") val approvalId: String? = null,
     val attachments: List<Attachment> = emptyList(),
     val starred: Boolean = false,

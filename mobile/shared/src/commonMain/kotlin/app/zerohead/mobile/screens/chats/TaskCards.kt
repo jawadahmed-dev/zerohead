@@ -98,7 +98,7 @@ internal fun ChatTask(
     val open = { here.go(TaskRoute(task.id)) }
     val agent = chat.agentId
     val result = entry.kind == "result"
-    val state = cards.states.card(task, agent, card.state)
+    val state = cards.states.card(task, agent, card.state, card.ended)
     if (card.givenAway || !card.newest) {
         val to = card.givenTo
         val other = to?.let { id -> here.all.bots.value?.bots?.find { it.agentId == id } }
@@ -188,7 +188,7 @@ private fun List<BotTaskPart>.flat(): List<BotTaskPart> = flatMap { listOf(it) +
 private fun TaskParts(here: Here, cards: TaskCards, parts: List<BotTaskPart>, count: Int, depth: Int = 0) {
     for (part in parts) key(part.task.id) {
         val name = part.agentId?.let(here.all::nameOf) ?: "Unassigned"
-        val state = cards.states.card(part.task, part.agentId, part.state)
+        val state = cards.states.card(part.task, part.agentId, part.state, part.ended)
         val ring = when (state.tone) { Tone.YOU -> Ring.YOU; Tone.ALIVE -> Ring.WORKING; else -> null }
         Column(Modifier.padding(start = if (depth in 1..3) 12.dp else 0.dp)) {
             Row(Modifier.fillMaxWidth().press { here.go(TaskRoute(part.task.id)) }.heightIn(min = 44.dp).padding(vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -259,7 +259,7 @@ private fun Earlier(here: Here, card: BotTaskCard) {
     var show by rememberSaveable { mutableStateOf(false) }
     PlainButton("${card.earlierCount} earlier", icon = if (show) Lucide.ChevronDown else Lucide.ChevronRight) { show = !show }
     if (show) {
-        for (one in card.earlier) TextLink("${chatDay(one.at, here.all.now)} · ${clockTime(one.at, here.all.now)} · ${endWords(one.ended)}") {
+        for (one in card.earlier) TextLink("${chatDay(one.at, here.all.now)} · ${clockTime(one.at, one.at)} · ${endWords(one.ended)}") {
             here.go(TaskRoute(one.task.id))
         }
         if (card.earlier.size < card.earlierCount) Note("Showing the latest ${card.earlier.size}.")
