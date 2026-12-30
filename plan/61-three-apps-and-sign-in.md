@@ -247,7 +247,7 @@ Built after the old apps are gone. The person picks **Move everything from Offic
 |---|---|
 | Start until Today can be used | It takes over 3 seconds, or over 1 second longer than now |
 | Memory after an hour, with everything the app starts | Over 150 MB more than now |
-| Download | Over 150 MB |
+| Download | Over 250 MB (the owner, 2026-12-30: size matters less than a smooth and fast app) |
 | Typing in a chat of 2,000 messages | You notice a delay, or it is over 50 ms |
 | Selecting and copying text | You cannot select across paragraphs of a message, or copying loses the text's structure |
 | Scrolling back in a long chat while a bot writes | The text jumps |

@@ -105,6 +105,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("kotlinx.coroutines.test.default_timeout", if (providers.environmentVariable("ZEROHEAD_LIVE_STAGE").isPresent) "10m" else "6m")
     // On GitHub a line for each test, and what a long one says of itself: a run that says nothing any more is stopped (branch-tests.yml).
     if (System.getenv("CI") != null) testLogging { events("passed", "failed", "skipped", "standard_out") }
+    // scripts/desktop-archive.sh wants to know which classes were used.
+    System.getenv("ZEROHEAD_CLASS_LIST")?.let { jvmArgs("-XX:DumpLoadedClassList=$it") }
     inputs.dir(repo.resolve("connect/protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(repo.resolve("contract")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(repo.resolve("design/tokens.css")).withPathSensitivity(PathSensitivity.RELATIVE)

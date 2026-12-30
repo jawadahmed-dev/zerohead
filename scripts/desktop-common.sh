@@ -38,6 +38,13 @@ chmod 755 "$helpers"/zerohead*
 test "$("$helpers/zerohead$ext" --version | tr -d '\r')" = "zerohead $version"
 (cd mobile && ./gradlew --no-daemon -PdesktopShipping=true :desktopApp:createDistributable)
 images=mobile/desktopApp/build/compose/binaries/main/app
+# A release talks to the real Connect only.
+for jar in $(find "$images" -name 'desktopApp*.jar' | tr ' ' '?'); do
+  # grep reads to the end: with -q it can end unzip early, and pipefail then hides what was found.
+  # shellcheck disable=SC2086
+  if unzip -l $jar | grep test-connect >&2; then echo 'made for a test' >&2; exit 1; fi
+done
+bash scripts/desktop-archive.sh "$(ls -d "$images"/zerohead*)"
 bundle=mobile/desktopApp/bundle
 # shellcheck source=/dev/null
 source "scripts/desktop-${system%%-*}.sh"
@@ -47,7 +54,8 @@ bash scripts/release-files.sh "desktop-$system" "$version" > "$stage/list"
 while read -r file; do
   size=$(wc -c < "$release/$file")
   echo "$file: $size bytes" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  test "$size" -lt 150000000
+  # The owner's limit (plan 61 §7). The updater of an app that is installed takes more (crates/update).
+  test "$size" -lt 250000000
   sum=$(sha "$release/$file")
   echo "$sum  $file" > "$release/$file.sha256"
   printf 'file=%s\nsha256=%s\n' "$file" "$sum" >> "$index"

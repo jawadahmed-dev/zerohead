@@ -10,6 +10,7 @@ import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.LocalFinder
 import app.zerohead.mobile.desktop.desktopDesk
+import java.awt.EventQueue
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.net.ssl.SSLContext
@@ -47,17 +48,20 @@ internal fun check(folder: Path, offscreen: Boolean): Int = try {
     val desk = desktopDesk(platform.settings)
     val state = DesktopState(LocalFinder(), platform.settings)
     if (offscreen) {
-        // No native window, focus request, tray or taskbar entry in a post-quit check.
-        val scene = androidx.compose.ui.ImageComposeScene(960, 640, layoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr) {
-            DesktopApp(platform, desk, state)
-        }
-        try {
-            repeat(60) {
-                scene.render(System.nanoTime()).close()
-                frames++
+        // No native window, focus request, tray or taskbar entry while an update is tried. On the window's
+        // thread all the same: the app may ask for it, and then no update would ever pass.
+        EventQueue.invokeAndWait {
+            val scene = androidx.compose.ui.ImageComposeScene(960, 640, layoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                DesktopApp(platform, desk, state)
             }
-        } finally {
-            scene.close()
+            try {
+                repeat(60) {
+                    scene.render(System.nanoTime()).close()
+                    frames++
+                }
+            } finally {
+                scene.close()
+            }
         }
     } else application(exitProcessOnExit = false) {
         // Do not search for a service: on Windows that would start WSL at quit.

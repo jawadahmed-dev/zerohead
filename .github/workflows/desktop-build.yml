@@ -10,6 +10,18 @@ on:
         type: choice
         options: [all, linux-x86_64, macos-aarch64, windows-x86_64]
         default: all
+      start:
+        description: Measure how long the released app and this one take to start, and build no installers
+        type: boolean
+        default: false
+      starts:
+        description: How many starts of each
+        type: string
+        default: '10'
+      rest:
+        description: How many minutes both stay open afterwards, for their memory (0, 10, ... 60)
+        type: string
+        default: '0'
   workflow_call:
     inputs:
       part:
@@ -22,13 +34,13 @@ permissions:
   contents: read
 jobs:
   web:
-    if: inputs.part == ''
+    if: inputs.part == '' && !inputs.start
     uses: ./.github/workflows/release-build.yml
     with:
       part: web
 
   hello:
-    if: inputs.part == '' && inputs.system == 'all'
+    if: inputs.part == '' && inputs.system == 'all' && !inputs.start
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -63,7 +75,7 @@ jobs:
     needs: web
     # In a dry run the same runner builds the server and app, so one missing Mac
     # cannot hold up Windows or Linux or leave a second Mac with nothing to pack.
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !inputs.start }}
     strategy:
       fail-fast: false
       matrix:
@@ -128,4 +140,85 @@ jobs:
           name: desktop-${{ matrix.system }}
           path: dist
           if-no-files-found: error
+          retention-days: 7
+
+  # Both apps on one clean machine, by the pictures on its screen (scripts/desktop-start.py).
+  start:
+    if: inputs.part == '' && inputs.start
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.system != 'all' && format('["{0}"]', inputs.system) || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
+    runs-on: ${{ startsWith(matrix.system, 'linux') && 'ubuntu-22.04' || startsWith(matrix.system, 'macos') && 'macos-latest' || 'windows-latest' }}
+    timeout-minutes: 170
+    defaults:
+      run:
+        shell: bash
+    env:
+      SYSTEM: ${{ matrix.system }}
+      ZEROHEAD_MEASURE_PORT: 47931
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.98.1
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: desktop-start-${{ matrix.system }}
+          cache-on-failure: true
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -q xvfb xauth openbox dbus-x11 libasound2 libgl1 libxtst6
+          sudo loginctl enable-linger "$(id -un)"
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Build the server, the helpers and the app
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then ext=.exe; else ext=''; fi
+          cargo build --locked --release -p zerohead -p zerohead-presence -p zerohead-update --bins
+          mkdir -p mobile/desktopApp/helpers/common
+          for name in zerohead zerohead-presence zerohead-app-update; do cp "target/release/$name$ext" mobile/desktopApp/helpers/common/; done
+          cd mobile
+          ./gradlew --console=plain -PdesktopShipping=true "-PdesktopTestConnect=https://127.0.0.1:$ZEROHEAD_MEASURE_PORT" :desktopApp:createDistributable :shared:jvmTestClasses
+          chmod 755 desktopApp/build/compose/binaries/main/app/*/lib/app/resources/zerohead* desktopApp/build/compose/binaries/main/app/*/Contents/app/resources/zerohead* 2>/dev/null || true
+          cd ..
+          bash scripts/desktop-archive.sh "$(ls -d mobile/desktopApp/build/compose/binaries/main/app/zerohead*)"
+      - name: Measure
+        env:
+          STARTS: ${{ inputs.starts }}
+          REST: ${{ inputs.rest }}
+        run: |
+          case "$SYSTEM" in
+            linux*) file=.deb sum=684cd5163f5dc76752f915b31eb07f4788fe18f9becea8a0292a0ab46e8d8c44 python=python3 ext='' ;;
+            macos*) file=.app.tar.gz sum=ec3124f5228f1789d2d5f075237cb35cce2ebbee95f8b8c37fcec485058c3d4e python=python3 ext='' ;;
+            windows*) file=-setup.exe sum=d7b6ae6d924b38b32574b6ba6eb83a2b4c491cd51d95b772ca9f629c8c1eb747 python=python ext=.exe ;;
+          esac
+          curl -fsSL --retry 3 "https://zerohead.app/download/releases/0.41.0/zerohead-desktop-0.41.0-$SYSTEM$file" -o "old$file"
+          "$python" -m venv venv
+          if [ -d venv/Scripts ]; then python=venv/Scripts/python; else python=venv/bin/python; fi
+          "$python" -m pip install -q mss==10.2.0 numpy pillow psutil==7.2.2 websocket-client==1.9.2 pynput
+          image=$(ls -d mobile/desktopApp/build/compose/binaries/main/app/zerohead*)
+          run=("$python" -u scripts/desktop-start.py --old "./old$file" --sha256 "$sum" --new "$image" --server "target/release/zerohead$ext" --out start --starts "$STARTS" --rest "$REST")
+          if [ "$RUNNER_OS" = Linux ]; then
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)" DISPLAY=:97
+            Xvfb :97 -screen 0 1600x1000x24 > /dev/null 2>&1 &
+            sleep 2
+            openbox > /dev/null 2>&1 &
+            run=(dbus-run-session -- "${run[@]}")
+          fi
+          "${run[@]}"
+          cat start/result.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: "!cancelled()"
+        with:
+          name: start-${{ matrix.system }}
+          path: start
           retention-days: 7

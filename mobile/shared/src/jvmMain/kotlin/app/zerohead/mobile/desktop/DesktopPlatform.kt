@@ -92,9 +92,16 @@ internal class WordsFile(private val path: Path) {
     }
 }
 
+/**
+ * Zerohead Connect. A package that is made to be tried or measured carries a file with the address of a
+ * service on this computer instead (`-PdesktopTestConnect`). No release has it: `scripts/desktop-common.sh` looks.
+ */
+private val CONNECT: String = DesktopPlatform::class.java.getResource("/test-connect")?.readText()?.trim()
+    ?.also { require(Regex("https?://127\\.0\\.0\\.1:\\d+").matches(it)) { "Only a service on this computer." } } ?: "https://connect.zerohead.app"
+
 /** The computer the desktop app runs on. [folder] is the app's own. */
 class DesktopPlatform(private val folder: Path, override val appVersion: String) : Platform, AutoCloseable {
-    override val serviceUrl = "https://connect.zerohead.app"
+    override val serviceUrl = CONNECT
     override val deviceName: String by lazy { runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.substringBefore('.')?.takeIf { it.isNotBlank() } ?: "This computer" }
 
     private val kept = KeptSettings(WordsFile(folder.resolve("settings.json")))
