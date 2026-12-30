@@ -336,7 +336,7 @@ jobs:
 
   trial-mac:
     if: inputs.devices != '' && inputs.system != 'linux-x86_64'
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 70
     env:
       ORIGIN: ${{ inputs.devices == 'local' && 'http://127.0.0.1:47936' || inputs.devices }}

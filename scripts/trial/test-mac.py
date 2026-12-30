@@ -44,7 +44,10 @@ def checksum(path):
 
 
 def contents(folder):
-    return {str(p.relative_to(folder)): checksum(p) for p in folder.rglob('*') if p.is_file()}
+    # SQLite's live shared-memory lock table changes on reads by the old
+    # service itself. Compare its presence, and every byte of the DB and WAL.
+    return {str(p.relative_to(folder)): ('present' if folder == old and p.name.endswith('.sqlite-shm') else checksum(p))
+            for p in folder.rglob('*') if p.is_file()}
 
 
 def get(file, digest):
