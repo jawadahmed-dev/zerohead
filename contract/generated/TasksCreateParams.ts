@@ -42,4 +42,15 @@ model_override?: string,
 /**
  * Per-task effort override (`plan/49`, API level 49).
  */
-effort_override?: string, staged_upload_ids?: Array<string>, };
+effort_override?: string, staged_upload_ids?: Array<string>, 
+/**
+ * The chat the owner makes it in (`plan/63` §3a, API level 90): the main chat or a thread of
+ * `assignee_agent_id`, which is not archived. Its card stands there at once, and its result
+ * comes there. Needs `key`.
+ */
+chat_task_id?: TaskId, 
+/**
+ * The same key in the same chat gives the same task, so a request whose answer was lost can be
+ * sent again as it was. With other words under it the request is refused.
+ */
+key?: string, };

@@ -18,7 +18,7 @@ use zerohead_engine::{Engine, EngineConfig};
 use zerohead_runner::{AgentAdapter, CancelHandle, RunHandle, RunSpec, RunnerError};
 use zerohead_store::{
     AgentNoticeParams, BotEntryKind, ChatCursor, CompanyDb, MadeIn, NewAgent, NewTask, RunFilter,
-    Store, TaskCardView, TaskPatch,
+    Store, TaskCardView, TaskFilter, TaskPatch,
 };
 
 const HOUR: i64 = 60 * 60 * 1000;
@@ -347,16 +347,12 @@ impl World {
     fn card(&self, agent: &Agent) -> TaskCardView {
         let chat = self.db.main_chat(&agent.id).unwrap().unwrap().task_id;
         let page = self.db.chat_page(&chat, ChatCursor::Newest, 200).unwrap();
-        let cards = page.entries.into_iter().filter_map(|view| view.task_card);
-        cards
-            .filter(|card| card.newest)
-            .last()
-            .expect("a card is there")
+        let mut cards = page.entries.into_iter().filter_map(|view| view.task_card);
+        cards.rfind(|card| card.newest).expect("a card is there")
     }
 
     fn part(&self, title: &str) -> Task {
-        let runs = self.db.list_tasks(&zerohead_store::TaskFilter::default());
-        let tasks = runs.unwrap();
+        let tasks = self.db.list_tasks(&TaskFilter::default()).unwrap();
         let part = tasks.iter().find(|task| task.title == title);
         part.unwrap_or_else(|| panic!("no task {title}")).clone()
     }

@@ -869,13 +869,11 @@ async fn the_apps_hear_of_a_card_when_it_begins_goes_on_and_ends() {
         summary: "/home/me/secret.txt".into(),
     };
     f.send(&run, call).await;
-    let mut all = Vec::new();
     eventually("the step", || {
-        all.extend(heard());
-        all.contains(&f.main)
+        f.engine.step_of_run(&run.id) == Some(WorkStep::Reading)
     })
     .await;
-    assert_eq!(f.engine.step_of_run(&run.id), Some(WorkStep::Reading));
+    eventually("the apps hear of it", || heard().contains(&f.main)).await;
     f.end(&run, RunOutcome::Succeeded, "Up by a third.").await;
     eventually("the end", || heard().contains(&f.main)).await;
 }
