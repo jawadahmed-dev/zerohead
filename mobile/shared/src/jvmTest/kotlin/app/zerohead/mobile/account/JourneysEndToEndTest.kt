@@ -12,6 +12,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
@@ -290,13 +292,16 @@ class JourneysEndToEndTest {
         }
 
         fun TestPhone.opensAda() {
-            comes("Ada in the sidebar") { ada() != null }
-            press(checkNotNull(ada()))
+            comes("Ada in the sidebar") { ui.onAllNodes(ada).fetchSemanticsNodes().isNotEmpty() }
+            ui.onAllNodes(ada).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+            ui.waitForIdle()
             shows("Message Ada")
         }
 
-        private fun TestPhone.ada(): String? = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes()
-            .flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }.firstOrNull { it.startsWith("Ada, ") }
+        // By the beginning of her name: the rest changes while her chats are still being read.
+        private val ada = SemanticsMatcher("Ada's row") { node ->
+            SemanticsActions.OnClick in node.config && node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith("Ada, ") }
+        }
 
         /** [phone] signs in, and the person lets it in here. */
         fun TestPhone.letsIn(at: Window, phone: LiveDevice, mayApprove: Boolean = false, asks: suspend LiveWorld.() -> Joiner = { signIn(phone) }) {
