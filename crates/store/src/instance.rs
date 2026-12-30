@@ -9,7 +9,6 @@ use zerohead_core::{Company, CompanyId, Device, DeviceId, now_ms};
 
 use crate::company::CompanyDb;
 use crate::db::{self, get_id};
-#[cfg(any(test, feature = "test-support"))]
 use crate::secret;
 use crate::{Result, StoreError};
 
@@ -362,6 +361,19 @@ impl Store {
             ],
         )?;
         Ok((device, token))
+    }
+
+    /// The installed app's old local identity, for the one-way updater bridge.
+    /// Reading the version does not change any saved device or trust state.
+    pub fn old_update_device(&self, token: &str) -> Result<Option<Device>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT * FROM devices WHERE token_hash = ?1 AND connect_device_id IS NULL",
+                [secret::hash_token(token)],
+                device_from_row,
+            )
+            .optional()?)
     }
 
     /// The device holding this token, marking it as seen now.

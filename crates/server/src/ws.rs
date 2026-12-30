@@ -29,11 +29,13 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) async fn upgrade(
     State(state): State<AppState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let session = Session {
         here: loopback_host(&headers),
+        loopback: peer.ip().is_loopback(),
         ..Session::default()
     };
     // Reserve a slot unless the cap is reached. A plain compare-and-swap loop: it reads the
@@ -152,6 +154,10 @@ pub(crate) struct Session {
     operator: crate::operator::Drawer,
     /// Set by a successful `auth.login`.
     device: Option<DeviceId>,
+    /// A pre-account updater may only read the server version and update mode.
+    /// Never set `device` for it: that would enable events and background calls.
+    updater: Option<DeviceId>,
+    loopback: bool,
     subscriptions: HashSet<CompanyId>,
     live_chat: Option<(CompanyId, zerohead_core::TaskId, std::time::Instant)>,
     /// The `seq` of the last event sent.
@@ -370,6 +376,12 @@ async fn serve_inner<T: Transport>(
                     continue;
                 }
                 let response = respond(state, session, text.as_str()).await;
+                if let Some(device) = &session.updater {
+                    if !device_exists(state,device).await { return Ended::Revoked; }
+                    if send(transport,&response).await.is_err() {return Ended::Gone;}
+                    drop(unauthenticated);
+                    return follow_update(transport,state,device,revoked).await;
+                }
                 if session.device.is_some()
                     && let Some(slot) = unauthenticated.as_mut()
                 {
@@ -658,6 +670,42 @@ async fn serve_inner<T: Transport>(
                 Err(_) => {},
             },
             () = state.shutdown.cancelled() => return Ended::ServerStopping,
+        }
+    }
+}
+
+/// The old desktop updater waits on its socket. Keep it completely outside
+/// event delivery and normal dispatch, including calls which run in the background.
+async fn follow_update(
+    transport: &mut impl Transport,
+    state: &AppState,
+    device: &DeviceId,
+    mut revoked: tokio::sync::broadcast::Receiver<DeviceId>,
+) -> Ended {
+    use zerohead_core::Response;
+    loop {
+        tokio::select! {
+            () = state.shutdown.cancelled() => return Ended::ServerStopping,
+            notice = revoked.recv() => match notice {
+                Ok(id) if id != *device => continue,
+                _ => return Ended::Revoked,
+            },
+            incoming = transport.recv() => {
+                let Some(incoming) = incoming else {return Ended::Gone};
+                let Incoming::Text(text)=incoming else {continue};
+                if !device_exists(state,device).await { return Ended::Revoked; }
+                let response = match serde_json::from_str::<Request>(&text) {
+                    Ok(request) if request.method=="update.status" => {
+                        match crate::update::dispatch(state,"update.status",Value::Null).await {
+                            Ok(status)=>Response::success(request.id,status),
+                            Err(Failure(error))=>Response::failure(request.id,error),
+                        }
+                    }
+                    Ok(request)=>Response::failure(request.id,RpcError::forbidden("zerohead has a new app. Download it at https://zerohead.app/docs/get-started/install")),
+                    Err(_)=>Response::failure(String::new(),RpcError::invalid("not a request")),
+                };
+                if send(transport,&response).await.is_err(){return Ended::Gone;}
+            }
         }
     }
 }
@@ -1109,8 +1157,24 @@ async fn handle(
         }
         let AuthLoginParams { token } = params(raw)?;
         let open_apps = state.open_apps.clone();
-        let signed_in =
-            blocking(move || Ok(state.account.access.sign_in(&state.store, &token)?)).await?;
+        let updater_allowed = session.loopback && !session.remote;
+        let (signed_in, legacy) = blocking(move || {
+            let signed_in = state.account.access.sign_in(&state.store, &token)?;
+            let legacy = if updater_allowed && signed_in.is_none() {
+                state.store.old_update_device(&token)?
+            } else {
+                None
+            };
+            Ok((signed_in, legacy))
+        })
+        .await?;
+        if let Some(device) = legacy {
+            session.updater = Some(device.id.clone());
+            return rpc::result(AuthLoginResult {
+                device,
+                server: Some(crate::server_info()),
+            });
+        }
         let Some((device, local)) = signed_in else {
             return Err(RpcError::unauthenticated("unknown or revoked device token").into());
         };
