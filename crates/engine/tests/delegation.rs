@@ -481,6 +481,82 @@ async fn everybody_runs_once_and_goes_on_once_after_their_parts() {
 }
 
 #[tokio::test]
+async fn only_a_part_left_for_oneself_needs_the_owner_and_wakes_nobody() {
+    let runs = in_every_way(|way| async move {
+        let w = World::new(way);
+        let whole = w.give("Launch");
+        let ada = w.tick().await.remove(0);
+        let own = w.hand(&ada, "Check links", &w.ada);
+        w.hand(&ada, "Text", &w.milo);
+        assert!(w.asking().is_empty());
+        w.end(&ada, RunOutcome::Succeeded).await;
+        let milo = w.tick().await.remove(0);
+        assert_eq!(w.name(&milo), "Milo");
+        assert!(w.asking().is_empty(), "Milo is still working");
+        w.end(&milo, RunOutcome::Succeeded).await;
+        w.until_quiet(|_, _| panic!("a part for oneself starts nothing"))
+            .await;
+        assert!(!w.part("Launch").status.is_closed());
+        if w.cards() {
+            assert_eq!(w.asking(), ["Ada"]);
+            assert_eq!(w.unread(), [0; 4]);
+            assert_eq!(w.results(&w.ada), 0);
+            let card = w.card(&w.ada);
+            assert!(!card.held_up);
+            assert_eq!(card.parts.need, 1);
+            assert_eq!(card.parts.lines[0].state, ThreadState::Needs);
+            let items = w.db.list_inbox_items(false, now_ms()).unwrap().items;
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].title, "Ada left this open: Check links");
+            assert_eq!(items[0].task_id.as_ref(), Some(&whole.id));
+            assert_eq!(card.asks[0].id, items[0].id);
+        }
+        w.hand_over(&own, &w.nia);
+        assert!(w.asking().is_empty());
+        w.until_quiet(|_, _| RunOutcome::Succeeded).await;
+        if w.cards() {
+            assert_eq!(w.unread(), [1, 0, 0, 0]);
+            assert_eq!(w.card(&w.ada).parts.need, 0);
+        }
+        w.history()
+    })
+    .await;
+    assert_eq!(
+        runs,
+        [
+            "Ada: Launch, succeeded",
+            "Milo: Text, succeeded",
+            "Nia: Check links, succeeded",
+            "Ada: Launch, succeeded"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_part_that_ends_after_the_whole_does_not_start_it_again() {
+    let runs = in_every_way(|way| async move {
+        let w = World::new(way);
+        let whole = w.give("Launch");
+        let ada = w.tick().await.remove(0);
+        w.hand(&ada, "Text", &w.milo);
+        w.end(&ada, RunOutcome::Succeeded).await;
+        let milo = w.tick().await.remove(0);
+        w.change(
+            &whole,
+            TaskPatch {
+                status: Some(TaskStatus::Done),
+                ..TaskPatch::default()
+            },
+        );
+        w.end(&milo, RunOutcome::Succeeded).await;
+        w.until_quiet(|_, _| panic!("the whole is closed")).await;
+        w.history()
+    })
+    .await;
+    assert_eq!(runs, ["Ada: Launch, succeeded", "Milo: Text, succeeded"]);
+}
+
+#[tokio::test]
 async fn a_failed_part_goes_back_once_when_all_the_others_have_ended() {
     let runs = in_every_way(|way| async move {
         let w = World::new(way);

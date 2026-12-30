@@ -583,6 +583,9 @@ pub(crate) enum TaskAction {
         /// The task this one belongs under.
         #[arg(long)]
         parent: Option<String>,
+        /// Give someone else separate work instead of a part of your current task.
+        #[arg(long, conflicts_with = "parent")]
+        separate: bool,
         #[arg(long)]
         priority: Option<String>,
         /// In-scope task ID that blocks this task (repeatable).
@@ -1022,6 +1025,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 project,
                 no_project,
                 parent,
+                separate,
                 priority,
                 blocked_by,
                 workspace_mode,
@@ -1042,6 +1046,9 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 ]);
                 if no_project {
                     arguments["project_id"] = Value::Null;
+                }
+                if separate {
+                    arguments["parent_task_id"] = Value::Null;
                 }
                 if !blocked_by.is_empty() {
                     arguments["blocked_by"] = json!(blocked_by);

@@ -77,6 +77,8 @@ struct Facts {
     waits: bool,
     /// Something in it waits for the owner's answer.
     asks: bool,
+    /// The owner is asked about a part left for the same agent, once on the whole.
+    left_open: bool,
     /// It waits for a part of it, for another task, or for a bot it asked.
     held_up: bool,
 }
@@ -100,7 +102,10 @@ const FACTS: &str =
     EXISTS (SELECT 1 FROM wakeups WHERE task_id = t.id AND status = 'pending') AS waits,
     EXISTS (SELECT 1 FROM approvals WHERE task_id = t.id AND status = 'pending')
         OR EXISTS (SELECT 1 FROM inbox_items WHERE task_id = t.id AND done_at IS NULL
-            AND kind IN ('question', 'action_needed', 'decision')) AS asks,
+            AND kind IN ('question', 'action_needed', 'decision')
+            AND cause_key IS NOT 'left_open:' || t.id) AS asks,
+    EXISTS (SELECT 1 FROM inbox_items WHERE cause_key = 'left_open:' || t.id
+            AND done_at IS NULL) AS left_open,
     EXISTS (SELECT 1 FROM task_blockers b JOIN tasks o ON o.id = b.blocked_by_task_id
             WHERE b.task_id = t.id AND o.status NOT IN ('done', 'cancelled'))
         OR EXISTS (SELECT 1 FROM tasks c WHERE c.parent_task_id = t.id
@@ -123,6 +128,7 @@ fn facts_from_row(row: &Row<'_>) -> rusqlite::Result<Facts> {
         going: row.get("going")?,
         waits: row.get("waits")?,
         asks: row.get("asks")?,
+        left_open: row.get("left_open")?,
         held_up: row.get("held_up")?,
     })
 }
@@ -145,7 +151,7 @@ impl Facts {
         match self.status {
             TaskStatus::Done => return Some(TaskEnd::Done),
             TaskStatus::Cancelled => return Some(TaskEnd::Stopped),
-            _ if self.waits || self.asks => return None,
+            _ if self.waits || self.asks || self.left_open => return None,
             TaskStatus::InReview => return Some(TaskEnd::Review),
             _ => {}
         }
@@ -370,6 +376,85 @@ pub(super) fn look(tx: &Transaction<'_>, now: i64) -> Result<()> {
     settle_due(tx, AT_ONCE, now).map(|_| ())
 }
 
+/// A part made for oneself has no assignment wake-up, card or Inbox item. Ask on the
+/// whole so a reply goes to the run's task. Another open part may still bring it back.
+fn left_open(
+    tx: &Transaction<'_>,
+    task: &TaskId,
+    facts: &Facts,
+    bot: Option<&AgentId>,
+    now: i64,
+) -> Result<bool> {
+    use super::inbox::{SystemInboxDraft, close_by_cause, upsert_system_item};
+
+    let cause_key = format!("left_open:{task}");
+    if let Some(agent) = bot
+        && facts.held_up
+        && !facts.going
+        && !facts.waits
+        && !facts.asks
+        && !facts.status.is_closed()
+        && facts.status != TaskStatus::InReview
+        && let Some((run, RunStatus::Succeeded)) = last_run(tx, task, agent, None)?
+        && let Some(title) = idle_parts(tx, task)?
+    {
+        upsert_system_item(
+            tx,
+            SystemInboxDraft {
+                cause_key,
+                kind: zerohead_core::InboxItemKind::ActionNeeded,
+                title,
+                body: "Ask the agent to finish the part, or give it to somebody else.".into(),
+                agent_id: Some(agent.clone()),
+                task_id: Some(task.clone()),
+                run_id: Some(run),
+                routine_id: facts.routine.clone(),
+                approval_id: None,
+                connector_id: None,
+            },
+            now,
+        )?;
+        return Ok(true);
+    }
+    if facts.left_open {
+        close_by_cause(tx, &cause_key, now)?;
+    }
+    Ok(false)
+}
+
+/// Name the first one only if every open part is an idle note its agent made for itself.
+/// A part from another conversation can hold up the task but must never be named here.
+fn idle_parts(conn: &Connection, task: &TaskId) -> Result<Option<String>> {
+    let mut query = conn.prepare_cached(&format!(
+        "SELECT {FACTS}, t.title, a.name,
+             t.origin_chat_id IS p.origin_chat_id AND t.created_by IS 'agent:' || a.id
+             AND t.kind = 'work'
+             AND NOT EXISTS (SELECT 1 FROM wakeups WHERE task_id = t.id)
+             AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id = t.id) AS own
+         FROM tasks t JOIN tasks p ON p.id = t.parent_task_id {MARKS}
+         LEFT JOIN agents a ON a.id = t.assignee_agent_id
+         WHERE p.id = ?1 AND t.status NOT IN ('done', 'cancelled') ORDER BY t.number"
+    ))?;
+    let mut rows = query.query([task.as_str()])?;
+    let mut title = None;
+    while let Some(row) = rows.next()? {
+        let part = facts_from_row(row)?;
+        if !row.get::<_, bool>("own")?
+            || part.held_up
+            || part.asks
+            || part.status == TaskStatus::InReview
+        {
+            return Ok(None);
+        }
+        if title.is_none() {
+            let name: String = row.get("name")?;
+            let part: String = row.get("title")?;
+            title = Some(format!("{name} left this open: {part}"));
+        }
+    }
+    Ok(title)
+}
+
 fn settle_in(tx: &Transaction<'_>, task: &TaskId, now: i64) -> Result<()> {
     let known = tx
         .prepare_cached("UPDATE task_marks SET due = 0 WHERE task_id = ?1")?
@@ -377,8 +462,9 @@ fn settle_in(tx: &Transaction<'_>, task: &TaskId, now: i64) -> Result<()> {
     if known == 0 || !super::run_lanes::chats_on(tx)? {
         return Ok(());
     }
-    let facts = facts(tx, task)?;
+    let mut facts = facts(tx, task)?;
     let bot = bot_of(tx, &facts)?;
+    facts.left_open = left_open(tx, task, &facts, bot.as_ref(), now)?;
     leave(tx, task, bot.as_ref())?;
     let Some(bot) = bot else {
         return Ok(());
@@ -444,7 +530,9 @@ fn settle_in(tx: &Transaction<'_>, task: &TaskId, now: i64) -> Result<()> {
     match end {
         Some(end) => finish(tx, task, &facts, &card, end, &last, now),
         // It needs the owner in the middle of a routine's work, so there is something to show.
-        None if facts.asks && notify_of(tx, &facts)? != Some(RoutineNotify::Never) => {
+        None if (facts.asks || facts.left_open)
+            && notify_of(tx, &facts)? != Some(RoutineNotify::Never) =>
+        {
             counts_in(tx, task, now)?;
             show(tx, task, &home(tx, &facts, &bot, now)?, now)
         }
@@ -915,7 +1003,15 @@ fn fold(tx: &Transaction<'_>, main: &BotChat, routine: &RoutineId) -> Result<(i6
 
 /// The tasks somebody has to look at.
 fn due(conn: &Connection, most: i64) -> Result<Vec<TaskId>> {
-    let mut due = conn.prepare_cached("SELECT task_id FROM task_marks WHERE due = 1 LIMIT ?1")?;
+    // A wake-up of a part can also clear the question on its parent.
+    let mut due = conn.prepare_cached(
+        "WITH marked AS (SELECT task_id FROM task_marks WHERE due = 1 LIMIT ?1)
+         SELECT task_id FROM marked UNION SELECT t.parent_task_id FROM marked m
+         JOIN tasks t ON t.id = m.task_id WHERE t.parent_task_id IS NOT NULL
+             AND (t.created_by = 'agent:' || t.assignee_agent_id OR EXISTS
+                 (SELECT 1 FROM inbox_items WHERE cause_key = 'left_open:' || t.parent_task_id
+                  AND done_at IS NULL))",
+    )?;
     let due = due.query_map([most], |row| get_id(row, "task_id"))?;
     Ok(due.collect::<rusqlite::Result<_>>()?)
 }
@@ -988,7 +1084,7 @@ fn part_from_row(row: &Row<'_>) -> rusqlite::Result<PartRow> {
         last.is_none() && row.get("woken")?,
     );
     let state = match ended {
-        _ if facts.asks => ThreadState::Needs,
+        _ if facts.asks || facts.left_open => ThreadState::Needs,
         Some(TaskEnd::Done) => ThreadState::Done,
         Some(TaskEnd::Review) => ThreadState::Needs,
         Some(TaskEnd::Failed) => ThreadState::Failed,
@@ -996,13 +1092,15 @@ fn part_from_row(row: &Row<'_>) -> rusqlite::Result<PartRow> {
         None if facts.going => ThreadState::Working,
         // Its agent was archived, or a team was not told whom to give it to.
         None if facts.agent.is_none() && !facts.waits => ThreadState::Needs,
+        None if !facts.waits && row.get("parent_needs")? => ThreadState::Needs,
         None => ThreadState::Waiting,
     };
     Ok(PartRow {
         parent: get_id(row, "parent_task_id")?,
-        asks: facts.asks,
+        asks: facts.asks || facts.left_open,
         // Nobody goes on while a part is open and at rest.
-        need: (matches!(state, ThreadState::Needs | ThreadState::Failed)
+        need: (!facts.left_open
+            && matches!(state, ThreadState::Needs | ThreadState::Failed)
             && !row.get::<_, bool>("with_agent")?)
             || (state == ThreadState::Stopped && !facts.status.is_closed()),
         line: BotTaskPart {
@@ -1033,6 +1131,8 @@ fn parts_of(conn: &Connection, task: &TaskId, chat: &TaskId) -> Result<Parts> {
           SELECT {FACTS}, t.id, t.title, t.kind, t.parent_task_id,
               EXISTS(SELECT 1 FROM part_failures f WHERE f.run_id=(SELECT max(id) FROM runs
                   WHERE task_id=t.id) AND f.state IN ('waiting','sent')) AS with_agent,
+              EXISTS (SELECT 1 FROM inbox_items WHERE cause_key = 'left_open:' || t.parent_task_id
+                  AND done_at IS NULL) AS parent_needs,
              (SELECT id FROM runs WHERE task_id = t.id AND status IN ('queued', 'running')
               ORDER BY id LIMIT 1) AS going_run,
              (SELECT r.status FROM runs r WHERE r.task_id = t.id AND r.agent_id = t.assignee_agent_id
@@ -1258,7 +1358,7 @@ pub(super) fn view(
             Vec::new()
         },
         waits: live && facts.waits,
-        held_up: live && facts.held_up,
+        held_up: live && facts.held_up && !facts.left_open,
         task: task_line(conn, &task)?,
         ended,
         newest,
