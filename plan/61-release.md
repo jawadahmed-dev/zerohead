@@ -68,7 +68,7 @@ The rehearsal uses read-only GitHub access, disposable keys, a directory per upl
 
 ### Only after the owner says go
 
-Check **main**, **MERGEABLE**, the exact head, green checks and `7/7 ready` for the stage above. Stop if a check is missing. Merge once; never push a tag. These commands assume the same shell as above.
+Check **main**, **MERGEABLE**, the exact head, green checks (a draft shows them too) and `7/7 ready` for the stage above. Stop if a check is missing. Merge once; never push a tag. These commands assume the same shell as above.
 
 ```sh
 git fetch origin main "$branch"
@@ -76,6 +76,7 @@ git merge-base --is-ancestor origin/main "$head" || exit 1
 test "$(git rev-parse "origin/$branch")" = "$head" || exit 1
 gh pr checks "$pr" || exit 1
 scripts/release-status.sh "$branch" || exit 1
+gh pr ready "$pr" || exit 1  # it is a draft until go, so nobody merges it by accident
 gh pr merge "$pr" --merge --match-head-commit "$head" || exit 1
 sha=$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)
 gh run list --branch main --commit "$sha" --json databaseId,workflowName,status,conclusion,url
