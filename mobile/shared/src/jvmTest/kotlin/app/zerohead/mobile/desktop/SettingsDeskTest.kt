@@ -47,7 +47,7 @@ class SettingsDeskTest {
                 override val followsUpdates = true
                 override val appUpdate = AppUpdate.Service("0.36.0")
                 var heard: Boolean? = null
-                override fun service(version: String, automatic: Boolean, oldest: String): Boolean {
+                override fun service(version: String, automatic: Boolean, oldest: String, oldestName: String): Boolean {
                     heard = automatic
                     return true // Even a mistaken request must not override the owner's choice.
                 }
