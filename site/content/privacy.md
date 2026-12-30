@@ -101,7 +101,7 @@ zerohead needs an account. Our service for it is **zerohead Connect**, at connec
 
 To limit guesses and unwanted email, Connect counts requests, failed sign-ins, emails and new accounts. It uses the account or device, a hash of the email address or a keyed hash of the network address. It keeps times, counts and whether it recognised the network for about a day. The account database does not store the network address itself.
 
-To let you in when somebody else is guessing your password, Connect remembers the 10 newest networks you signed in from, also only as keyed hashes, for up to 90 days. A new password removes them, except for the network you set it from.
+To let you in when somebody else is guessing your password, Connect remembers the 10 newest networks you signed in from as keyed hashes for up to 90 days. Resetting a forgotten password replaces them with the network you reset it from.
 
 Cloudflare runs Connect for us. Its logs of requests, which include the network address and the kind of browser or app, are kept for up to 7 days.
 
@@ -125,7 +125,7 @@ Cloudflare runs Connect for us. Its logs of requests, which include the network 
 
 ### Left from an older zerohead
 
-Before zerohead had its own apps, a browser could be let in with a pairing code. As long as you still have such a browser, Connect keeps its name, its public key, when it last connected, and the address the browser gave for notifications. A pairing code is kept only as a hash, and wrong codes are counted by a keyed hash of the network address. Remove such a browser under **From before** in **Account and devices**.
+An older browser or phone could join with a pairing code. Connect keeps the device name, public key, sign-in hash, computer ID, connection times and any notification address. For a code it keeps a hash, the computer it came from, when it expires and whether a device used it. A new code replaces that record. Once an account has a signed list, old codes cannot add devices. Review old devices under **Account and devices → From before**.
 
 ## Chat apps
 
@@ -146,7 +146,15 @@ The confirmation link works once for 48 hours. We clear its record about a week 
 
 ## Services you choose to use
 
-zerohead can work with outside services you turn on: the AI tools your agents run on (such as Claude Code, Codex or Gemini CLI), OpenRouter, Composio and the connectors you add. Your computer talks to them directly, with your own accounts and keys. When you sign in to Linear, ClickUp, Notion or Granola from zerohead, that app gives your computer its own access to your account. Your computer keeps it sealed, renews it, and asks the app to end it when you remove the connection, if the app has a way to do that. ClickUp does not, so end it in ClickUp's own settings. When you connect an AI tool, run **Check**, refresh its models or once a day while zerohead runs, your computer asks that tool locally for the models and effort levels your account can use, without sending a prompt or spending tokens; zerohead keeps only the plan label if the tool reports one (such as "Claude Max" or "ChatGPT Free"), never your email address or account ID. When you use OpenRouter, zerohead fetches OpenRouter's public model list from `https://openrouter.ai/api/v1/models` without sending your key. With a Composio key saved, your computer reads the list of accounts connected in your Composio project when zerohead starts, once an hour, and when you press **Import from Composio**, so they appear as connectors. You can instead sign in through Composio's CLI on your computer. zerohead runs that program locally, signed in to your Composio account, and does not keep the CLI's key. Nothing from that sign-in goes through zerohead's services. Their IDs and states are kept in your company's database on your computer, and nowhere else. What you send outside services is covered by their own privacy policies, not this one.
+**AI tools.** Your tools use your accounts. Their providers can receive your requests, instructions, memory, files and tool results. Your computer checks what a tool supports when you connect it, choose **Check again**, refresh its models or leave zerohead running for its daily check. These checks send no prompt. zerohead keeps model choices, effort levels and the plan label when available. It fetches OpenRouter’s public model list without sending your key.
+
+**Connected apps.** When you sign in to Linear, ClickUp, Notion or Granola, the app grants your computer access. Your computer encrypts that sign-in, renews it and asks the app to end it when you remove the connection, where supported. For ClickUp, also end access in ClickUp’s own settings. If you set up a project tracker, the sync settings determine which tickets, comments and status changes travel between the tracker and your computer.
+
+**Composio.** With a project key saved, zerohead reads your connected accounts at startup, once an hour and when you select **Import from Composio**. It keeps their IDs and connection status in your company’s database. You can also sign in through Composio’s own program on your computer. zerohead does not keep that program’s key.
+
+**Voice.** With local transcription, your computer converts the recording to text. If you choose an outside transcription service, your computer sends the recording there. Review the text before sending it to an agent.
+
+Each outside service handles what it receives under its own privacy policy.
 
 ## What we don't do
 

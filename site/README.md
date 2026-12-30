@@ -73,7 +73,7 @@ In a page, lines between `::if-analytics` or `::unless-analytics` and `::end-if`
 - **Date of the privacy page:** `[RELEASE DATE]` at its top stands for the day of the release that needs an account. Write the day in before that release.
 - **Pictures of the app:** a line such as `![What it shows](/pictures/sign-in.png)` stays out of the build until `public/pictures/sign-in.png` is there. Add the file and the picture appears. `grep -rn '(/pictures/' content` lists them.
   Run `branch-tests.yml` with `-f gradle=":shared:jvmTest --tests *SignedInTest.sitePictures -PsitePictures=true"`.
-  Copy the four PNGs from `pictures/` in the `apps` artifact into `site/public/pictures/`.
+  Copy the four PNGs from `_temp/pictures/` in the `apps` artifact into `site/public/pictures/`. Check them with `-f site=true`.
 
 ## The installer switch
 

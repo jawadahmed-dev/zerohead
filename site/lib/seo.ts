@@ -84,7 +84,6 @@ function installGraph(description: string) {
     '@id': `${siteUrl}/docs/get-started/install#howto`,
     name: 'Install zerohead locally',
     description,
-    totalTime: 'PT3M',
     tool: [
       {
         '@type': 'HowToTool',
@@ -92,14 +91,14 @@ function installGraph(description: string) {
       },
       {
         '@type': 'HowToTool',
-        name: 'At least one supported agent CLI installed and signed in (Claude Code, Antigravity, Codex, OpenCode, Cursor, or Pi)'
+        name: 'An AI tool and your account with its provider'
       }
     ],
     step: app ? [
       ['Download zerohead', `Download the file for your system. ${app.downloads.map(({ heading, needs }) => `${heading}: ${needs}.`).join(' ')}`, '/docs/get-started/install'],
       ['Open it and allow it once', 'Open the file. The first time, Windows asks you to select More info and then Run anyway, and macOS asks you to allow zerohead under System Settings, Privacy & Security.', '/docs/get-started/install#open-it-the-first-time'],
-      ['Let it set itself up', 'Sign in or make a free account. The first start then installs and starts zerohead for your user and checks for Git. No terminal is needed.', '/docs/get-started/install#what-it-does'],
-      ['Connect an agent tool and run your first task', 'Connect your agent tool in Settings, create a company and a bot, and give it something to do.', '/docs/get-started/your-first-task'],
+      ['Set up zerohead here', 'Sign in or make a free account. Save your recovery code. Choose Set up zerohead here to run agents on this computer.', '/docs/get-started/install#what-it-does'],
+      ['Give your bot a task', 'Choose Open Agent tools, connect your tool and start chatting. Select the plus in the chat and choose Create task.', '/docs/get-started/your-first-task'],
     ].map(([name, text, path], index) => ({ '@type': 'HowToStep', position: index + 1, name, text, url: siteUrl + path })) : [
       {
         '@type': 'HowToStep',
@@ -178,9 +177,9 @@ export function homeGraph() {
     featureList: [
       'Single local Rust server with an app for Windows, macOS, Linux and Android',
       'Org tree of AI agents with roles, managers, nested teams, subtasks with transactional completion, blockers, and instant task dispatch',
-      'Finite runs with plain-English summaries, raw logs, inline media attachments, and no automatic retry loops',
+      'Tasks in chat with results, follow-up messages, charts, interactive pages and limited retries',
       'Git-backed Markdown company memory and Company Skills with commit history, undo, and run-feedback learning loop',
-      'Decision-only owner Inbox with manager report_up escalation and automatic spend-anomaly alerts',
+      'An Inbox for approvals, questions, reports and spending alerts',
       'Fail-closed monthly dollar budgets, subscription usage windows, automatic fallback model chains, and per-call tool approvals',
       'Built-in adapters for Claude Code, Antigravity, Codex, OpenCode, Cursor, Pi, seven more tools through the Agent Client Protocol, Process scripts, and HTTP services',
       'Scheduled Routines and Composio event Triggers with per-tool enable switches and per-call owner approvals',

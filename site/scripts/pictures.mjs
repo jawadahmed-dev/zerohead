@@ -28,7 +28,7 @@ export async function checkPictures(root, routes, files) {
           const { alt, fits } = await picture.evaluate(async image => {
             await image.decode()
             const box = image.getBoundingClientRect()
-            const text = image.closest('.prose').getBoundingClientRect()
+            const text = image.closest('p').getBoundingClientRect()
             return { alt: image.alt.trim(), fits: box.width > 0 && box.height > 0 &&
               box.left >= Math.max(0, text.left) && box.right <= Math.min(innerWidth, text.right) }
           })

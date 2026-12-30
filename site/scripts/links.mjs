@@ -160,8 +160,8 @@ for (const section of search) {
   } catch (error) { problems.push(`search.json: ${section.id}: ${error.message}`) }
 }
 
-// GitHub's Linux runners have Chrome. Check the exported pages with their own styles, offline.
-if (process.env.GITHUB_ACTIONS && process.platform === 'linux') {
+// The manual site job has Chrome. Keep the normal link check independent of a browser.
+if (process.env.GITHUB_WORKFLOW === 'Branch tests') {
   const { checkPictures } = await import('./pictures.mjs')
   await checkPictures(root, routes, files)
 }
