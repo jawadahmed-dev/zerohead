@@ -1,7 +1,7 @@
 -- Every task of a bot in its main chat (plan 63 §3): one card for the task, and one result for each
 -- time it ends. `task_entries.rs` is the only writer besides the triggers below.
 --
--- A row here never starts a run. Nothing of this wakes an agent or is a cause.
+-- Only a failed turn or an explicit go_on_in_chat asks for a reply when the result is written.
 
 -- One row for each task made from now on. A task from before has none, so it never gets a card.
 -- `due`: something about it changed and nobody has looked yet. Whatever changes a task looks in its
@@ -33,6 +33,10 @@ CREATE TABLE task_cards (
     turn         INTEGER NOT NULL DEFAULT 1,
     after_run_id TEXT,
     began_at     INTEGER NOT NULL,
+    wish_run     TEXT,
+    wish_why     TEXT,
+    wish_epoch   INTEGER,
+    wish_generation INTEGER,
     PRIMARY KEY (task_id, agent_id)
 ) WITHOUT ROWID;
 
@@ -56,14 +60,40 @@ CREATE TABLE task_ends (
     counts_in    TEXT,
     read_at      INTEGER,
     ended_at     INTEGER NOT NULL,
+    -- Frozen when the reply is queued: NULL for no reply, empty for a failure without a wish.
+    go_on_why    TEXT,
     PRIMARY KEY (task_id, agent_id, turn),
     FOREIGN KEY (task_id, agent_id) REFERENCES task_cards (task_id, agent_id) ON DELETE CASCADE
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX task_ends_place ON task_ends (chat_id, seq) WHERE seq IS NOT NULL;
 CREATE INDEX task_ends_run ON task_ends (run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX task_ends_replies ON task_ends (ended_at) WHERE go_on_why IS NOT NULL AND read_at IS NULL;
 CREATE INDEX task_ends_counts ON task_ends (counts_in) WHERE counts_in IS NOT NULL AND read_at IS NULL;
 -- The parts of a task are looked for by it.
 CREATE INDEX tasks_parent ON tasks (parent_task_id) WHERE parent_task_id IS NOT NULL;
+
+-- A failed part waits for its siblings. A single input of the parent can take several such
+-- failures. Keep the receipt independently of cards, including for work from before the migration.
+CREATE TABLE part_failures (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    parent_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    low_trust INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('waiting','sent','owner','closed')),
+    delivery TEXT,
+    asked_on TEXT
+) WITHOUT ROWID;
+CREATE INDEX part_failures_open ON part_failures(state,parent_id) WHERE state!='closed';
+CREATE INDEX part_failures_sent ON part_failures(delivery);
+CREATE INDEX part_failures_task ON part_failures(task_id);
+
+-- One try of this failed run, also for a part inside a thread that has no card of its own.
+CREATE TABLE task_tries (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    note TEXT NOT NULL,
+    model TEXT,
+    effort TEXT
+) WITHOUT ROWID;
 CREATE INDEX task_ends_routine ON task_ends (chat_id, routine_id, seq)
     WHERE routine_id IS NOT NULL AND seq IS NOT NULL;
 

@@ -1584,17 +1584,20 @@ async fn work_prompts_are_the_same_with_chats_on() {
         f.db.request_owner_run(&ada.id, None).unwrap();
         f.engine.tick_at(now).await.unwrap();
         let run = f.runs().pop().unwrap();
-        // Only a task with chats on gets the rule about parts (plan 63).
-        let parts = " Work you give another agent or team is part of this task unless you name another parent or pass parent_task_id: null for separate work; finish any part you give yourself in this run.";
-        assert_eq!(work.contains(parts), on);
-        // Acting on its own stands at the end.
+        // Plan 63 adds the rule for giving work to another agent on the task_create line.
+        // The instructions about initiative and asking to go on stand at the end.
+        let part = " Work you give another agent or team is part of this task unless you name another parent \
+                    or pass parent_task_id: null for separate work; finish any part you give yourself in this run.";
+        assert_eq!(work.contains(part), on);
+        assert_eq!(work.contains("go_on_in_chat"), on);
         let without = |prompt: String| {
             let at = prompt.find("\n## Taking the initiative\n");
             assert_eq!(at.is_some(), on, "{prompt}");
             prompt[..at.unwrap_or(prompt.len())].to_owned()
         };
         let next = without(f.given(&run.id).prompt);
-        let mut both = format!("{}\n{next}", without(work.replace(parts, "")));
+        assert!(!next.contains("go_on_in_chat"));
+        let mut both = format!("{}\n{next}", without(work.replace(part, "")));
         for id in ids {
             both = both.replace(&id, "<id>");
         }

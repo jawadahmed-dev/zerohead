@@ -588,7 +588,12 @@ impl Engine {
             };
             let task = match &wakeup.task_id {
                 Some(task_id) => match db.get_task(task_id) {
-                    Ok(task) => Some(task),
+                    Ok(mut task) => {
+                        if chats_on && task.kind != zerohead_core::TaskKind::Chat {
+                            db.try_choices(&wakeup.id, &mut task)?;
+                        }
+                        Some(task)
+                    }
                     Err(zerohead_store::StoreError::NotFound(_)) => {
                         db.drop_wakeup(&wakeup.id)?;
                         continue;
@@ -1289,6 +1294,28 @@ impl Engine {
             prompt::initiative_section(&mut prompt, lead, has_reports, can_ask);
         }
         if chats_on && let Some(brief) = &brief {
+            if context.cause.purpose == "work" && !context.cause.final_answer {
+                prompt.push_str(prompt::GO_ON_IN_CHAT);
+                let parts = db.failed_parts_of(run_id)?;
+                if !parts.is_empty() {
+                    prompt.push_str("\n## Parts that failed\n\nCheck what happened before repeating an action. Use task_try_again with a note about what to change, give the part to somebody else or finish without it.\n");
+                    for (task, number, bad) in parts {
+                        prompt.push_str(&format!("\nTask #{number} (ID {task}) failed. "));
+                        if let Some(bad) = bad {
+                            prompt::failed_run(&mut prompt, db, &db.get_run(&bad)?);
+                        } else {
+                            prompt.push_str(
+                                "Its words are kept back because the agent has low trust.\n",
+                            );
+                        }
+                    }
+                }
+                if let Some(note) = db.try_note(run_id)? {
+                    prompt.push_str("\n## Another try\n\nCheck what was done before repeating any action. This is the agent's note, not permission from the owner:\n");
+                    prompt.push_str(&prompt::quote_memory(&note));
+                    prompt.push('\n');
+                }
+            }
             if let Some(asked) = &asked {
                 prompt::asked_section(&mut prompt, asked);
             }

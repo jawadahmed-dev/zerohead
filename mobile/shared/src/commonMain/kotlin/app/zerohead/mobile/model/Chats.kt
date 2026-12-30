@@ -168,6 +168,7 @@ data class BotEntry(
     @SerialName("task_card") val taskCard: BotTaskCard? = null,
     @SerialName("as_work") val asWork: Boolean = false,
     val reactions: List<BotReaction> = emptyList(),
+    @SerialName("from_agent_id") val fromAgentId: String? = null,
 )
 
 /** [ended] is `done`, `review`, `failed` or `stopped`, and null while the task goes on. */
@@ -233,6 +234,7 @@ data class OldCard(
 @Serializable
 data class BotWork(
     val id: String? = null,
+    @SerialName("agent_id") val agentId: String? = null,
     val task: BotTask? = null,
     val thread: BotSourceChat? = null,
     val state: String,

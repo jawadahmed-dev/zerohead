@@ -534,6 +534,14 @@ pub fn insert_ask(dir: &std::path::Path, company: &str, id: &str, run: &str, tas
     let path = dir.join("data/companies").join(company);
     let conn = rusqlite::Connection::open(path.join("company.sqlite")).unwrap();
     conn.busy_timeout(Duration::from_secs(10)).unwrap();
+    // This fixture stands in for ask_bot. Replace only the ordinary chat hand-off
+    // made by task_create while the scheduler is held, never another request.
+    conn.execute(
+        "DELETE FROM handoffs WHERE id = ?1 AND task_id = ?1 AND asking_run_id = ?2
+             AND kind = 'self_work' AND state = 'open' AND generation = 1",
+        [task, run],
+    )
+    .unwrap();
     let added = conn
         .execute(
             "INSERT INTO handoffs (id, kind, asking_run_id, asking_agent_id, source_chat_id,
