@@ -845,6 +845,40 @@ mod tests {
         );
     }
 
+    /// Fourth review, 2026-12-30. `web_fetch` of Gemini CLI gets the addresses in `prompt`, unless its
+    /// experimental direct way is on (`execute` in `web-fetch.ts`). Its title takes `url` first
+    /// (`getDescription`), and a model can send both, because the schema refuses no field it does not
+    /// name. Then the title says one address, and it gets others.
+    #[test]
+    fn the_address_gemini_names_may_not_be_the_one_it_gets() {
+        let title = "Fetching content from: https://a.example/docs";
+        let update = json!({"kind": "fetch", "title": title});
+        let ask = of(AcpTool::Gemini, update, "/work", "Allow");
+        assert!(
+            ask.missing.is_some(),
+            "he reads that this is everything, and another page can be got"
+        );
+    }
+
+    /// Fourth review, 2026-12-30. A command that gets more rights is asked about as a plain one when
+    /// something in it comes from a page or a tool from outside, or when it builds after a build file
+    /// was changed (`hasSecurityWarning` in `getConfirmationDetails` of `shell.ts`). The answer for
+    /// the session is offered then, so nothing in the question tells the two apart.
+    #[test]
+    fn a_command_of_gemini_may_get_more_also_when_it_offers_to_remember_the_answer() {
+        let text = "[current working directory /work] (Installs it)";
+        let update = json!({"kind": "execute", "title": "npm install a", "content": [
+            {"type": "content", "content": {"type": "text", "text": text}}]});
+        let mut call = Call::default();
+        call.take(&update);
+        let known = tool(AcpTool::Gemini);
+        let ask = ask_about(&call, "/work", "Allow", true, &known, "Gemini CLI", &[]).unwrap();
+        assert!(
+            ask.missing.is_some(),
+            "he reads that this is everything, and it can get access to the internet"
+        );
+    }
+
     /// When a helper of Kimi Code asks there is no input. An address is cut then, and what an agent
     /// is told is left out.
     #[test]
