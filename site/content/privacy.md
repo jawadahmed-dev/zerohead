@@ -5,15 +5,15 @@ description: What zerohead, this website and your zerohead account keep about yo
 
 Updated [RELEASE DATE].
 
-zerohead runs on your own computer. Your companies, agents, tasks, memory and keys stay there, and we cannot see them.
+zerohead runs on your own computer. It stores your companies there. The AI tools and apps you use can receive messages, files and other parts of your work.
 
-Two things reach us. Your **account** says who you are and which devices are yours, and zerohead needs one. **Usage statistics** are counts that zerohead sends once a day, and you can turn them off. This page says exactly what that is, how long we keep it and what you can do about it.
+You need an **account** so your devices can find each other. **Usage statistics** are counts that zerohead sends once a day. You can turn them off. Below we explain what reaches us when you use zerohead, visit the site or connect another service.
 
 Questions or requests: [support@zerohead.app](mailto:support@zerohead.app).
 
 ## zerohead on your computer
 
-Everything zerohead keeps is in its data folder on your computer: your companies, tasks, runs, chats, company memory, each agent's own files and notes, budgets, your decisions, and the keys you enter. Keys and connector credentials are sealed with a key that never leaves your computer, except in a file you save yourself.
+The data folder on your computer holds your companies, tasks, runs, chats, company memory, each agent’s files and notes, budgets and decisions. zerohead encrypts saved sign-ins for connected apps with a key on that computer. A file you save to move your companies includes private information and keys.
 
 Your computer also keeps its own sign-in to your account and a copy of the list of your devices, so it can check by itself who may open it.
 
@@ -25,9 +25,9 @@ If you [save everything to a file](/docs/using-zerohead/save-and-restore), the f
 
 Your computer keeps a copy of documents and other files you or your agents attach to tasks, comments and chats. Agents working on them can read those files. Previews are made on your device. If you open a document in another app on your phone, that app receives a copy.
 
-Your computer keeps a page an agent makes and its preview pictures with the company. Your device receives the picture when you view the card and the page when you open it. The desktop app holds the last 12 pages you opened in memory for your browser until you quit the app. The page works offline. If you choose to follow a link, your browser visits that address.
+Your computer keeps a page an agent makes and its previews with the company. Your device receives the picture when you view the card and the page when you open it. The desktop app keeps the last 12 openings in memory until you quit. Anyone on that computer who knows a page’s local address can open it while it is there. Your browser may keep the address in its history. The page itself has no network access. If you choose to follow a link, your browser visits that address.
 
-Once a day, zerohead checks for a new version. It asks our download server which version is the newest and sends nothing about you. You can turn the check off in Settings → Updates, or with `zerohead update --mode off`.
+Once a day, zerohead asks our download server for the latest version for your system. The server sees the network address and time of the request. You can turn the check off in **Settings → General → Updates**.
 
 ### Usage statistics
 
@@ -72,9 +72,9 @@ This is about the website only. The zerohead you install, the phone app and zero
 ::if-desktop
 ## The desktop app
 
-The desktop app has a version of its own and asks our download server which one is the newest. That request carries no account and no ID. The setting in Settings → Updates is for both, so **Off** stops this check too.
+When the background service is newer, the desktop app asks our download server for a matching update. This can happen after a manual update too. The request carries no account or install ID.
 
-The app keeps your device's keys and its sign-in in files on your computer that only your user can read. If you let it install Git on Windows, your computer downloads Git for Windows, which is not ours.
+The desktop app has its own local settings. It keeps its sign-in, device keys and unsent drafts on your computer. Signing out clears those drafts. If you let it install Git on Windows, your computer downloads Git for Windows, which is not ours.
 
 Downloads of the desktop app and of the Android app are counted like the other downloads, as described under "This website".
 
@@ -85,23 +85,23 @@ zerohead needs an account. Our service for it is **zerohead Connect**, at connec
 
 ### What we keep
 
-- **You:** your email address, a name and a hash of your password. The name is the start of your email address. We never keep the password itself.
+- **Your account:** its ID, email address, whether you confirmed it, name, plan and limits, and when the account was created or changed. For email sign-up the name comes from your email address. We keep a hash of your password and counters for password changes and ended sign-ins. We never keep the password itself.
 ::if-google
-- **If you sign in with Google:** Google tells us your name, your email address and an ID for you, and learns that you signed in to zerohead. We keep those three. We do not keep your picture, and nothing that would let us into your Google account.
+- **If you sign in with Google:** Google tells us your name, email address and Google ID and learns that you signed in to zerohead. We keep those three details. We also keep temporary details to return you to the right app, including a hash of a one-use code valid for two minutes. We do not keep your picture or access to your Google account.
 ::end-if
-- **Your sign-ins:** when you signed in, whether you did it directly, and which browser or app you used, so that a sign-in can be checked and ended.
-- **Your devices and computers:** the name you or the system gave each one, its system, its public keys, when it was added and when it last connected.
-- **The signed list of your devices:** who was added, removed or changed, when, by which device, and who can let others in. Each step is signed by one of your devices. Earlier steps stay, so that your devices can check the whole list and nobody can put an old one back. When you start again, we keep the ID of the earlier list for the same reason.
+- **Your sign-ins:** the session ID and secret, when it started and expires, whether you signed in directly, the browser or app, and which device joined with that session. Signing in from a computer without a screen also uses temporary codes. We keep the codes, who approved the sign-in, its status and times.
+- **Your devices and computers:** names, systems, IDs, public keys, hashes of sign-in secrets, when they were added and last connected, and which app belongs to which computer. We record which computers are waiting to join, who asked to add them and which were linked before device approval began.
+- **The signed list of your devices:** each change, its time, signature and signer, who can approve others and whether agents should stop after removal or deletion. We keep counts, the ID of the data on each computer and which copy of it is current. The history lets your devices check changes. Starting again replaces the list. We keep previous list IDs to prevent reuse.
 - **Your recovery code:** only the public half of its key. We never get the code, or any private key of your devices.
-- **Requests that wait:** a new device that wants to be let in, with its name, its system and the numbers the two devices use to check that they agree, and a request to start again or to delete the account.
+- **Requests:** who asked, when, the outcome, and when the request expires. For device approval we keep the proposed device and computer details, the approving device, a hash of the request ticket and the values both devices use to make the six digits. A request to start again includes the proposed first entry of the new list.
 - **Notifications on Android:** if you turn them on, Google's Firebase service gives the app an ID, and we keep that ID. Your computer encrypts each message. Google delivers it, and sees the ID and when it was sent, but not what it says. A short notice that something about your account changed, or that a new device waits, goes the same way and has no name or details in it. The app does not contact Firebase before you turn them on, and gives the ID back when you turn them off.
-- **News by email:** whether you asked for it, and the date you last changed that. See [Email from us](#email-from-us).
+- **News by email:** your choice and when it changed, a hash of the confirmation link and when it was used, and delivery records described under [Email from us](#email-from-us).
 
 ### Network addresses
 
-So that nobody can guess your password, flood you with email or make accounts in bulk, Connect counts attempts, emails and new accounts. It counts them by a hash of the email address and a keyed hash of the network address, for up to a day. We do not store the network address itself.
+To limit guesses and unwanted email, Connect counts requests, failed sign-ins, emails and new accounts. It uses the account or device, a hash of the email address or a keyed hash of the network address. It keeps times, counts and whether it recognised the network for about a day. The account database does not store the network address itself.
 
-To let you in when somebody else is guessing your password, Connect remembers the 10 newest networks you signed in from, also only as keyed hashes, for up to 90 days. A new password removes them, except for the network you set it from.
+To let you in when somebody else is guessing your password, Connect remembers the 10 newest networks you signed in from as keyed hashes for up to 90 days. Resetting a forgotten password replaces them with the network you reset it from.
 
 Cloudflare runs Connect for us. Its logs of requests, which include the network address and the kind of browser or app, are kept for up to 7 days.
 
@@ -109,22 +109,23 @@ Cloudflare runs Connect for us. Its logs of requests, which include the network 
 
 | What | How long |
 |---|---|
-| Your account, your devices and the signed list | Until you delete the account |
-| A device or computer you removed | A hash of its sign-in secret for 400 days, so we can tell it that it was removed. A removed computer can read the list up to its own removal for that time, to know whether its agents should stop |
-| After you deleted the account | Hashes of the sign-in secrets, and the signed instruction to delete, for 400 days. The signed list with its device names until each of your computers has read the end of it, for at most 400 days |
-| The digits we email you | Only a hash, for the 10 minutes they work. It is deleted within minutes after that |
+| Account and current signed list | The account lasts until deletion. The list includes removed devices until you start again or delete the account, subject to the records below. Computers waiting to rejoin after a restart stay until removed or the account is deleted. |
+| Sign-in sessions and computer codes | Sessions until ended or expired. The codes for signing in through a browser work for 15 minutes. Leftover records are cleared about a day after expiry. |
+| A device or computer you removed | A hash of its sign-in secret for 400 days. For a removed computer we also keep the signed history through its removal, including names, for up to 400 days even after account deletion. It can check whether its agents should stop. |
+| After account deletion | Hashes of sign-in secrets for 400 days. If a device signed the deletion, we keep that instruction for 400 days and the signed history until the remaining computers acknowledge it, for up to 400 days. |
+| The digits we email you | We keep a hash, the purpose, expiry and try count. A password reset also has a request hash. Codes last 10 minutes or five wrong tries. We clear expired records every few minutes. |
 | A request to let a device in | It lasts 10 minutes, and a record of it stays for about an hour |
-| A new computer that nobody approved | 24 hours |
-| A request to start again or to delete the account | Until it is done or stopped, at most 7 days |
+| A new computer that nobody approved | 24 hours. A computer’s permission for a local app to join it lasts 10 minutes. |
+| A request to start again or to delete the account | Until completed or cancelled. The waiting period is normally 7 days. Some changes take effect immediately. |
 
 ### What else passes through Connect
 
-- **Composio triggers and WhatsApp:** events from these reach your computer through Connect. Each one is sealed to your computer's key as soon as it arrives, and waits for your computer for at most 72 hours.
+- **Composio triggers and WhatsApp:** Connect keeps the computer ID, hashes of the secrets used to check deliveries and when they were set up. Connect receives each event, encrypts it for your computer and queues it for up to 72 hours.
 - **Signing in to an app** such as Linear or Notion from a device that is not your computer: the app sends your browser back through Connect, which seals the answer to your computer's key and passes it on in the same way. The answer holds a code that works once and that only your computer can use. Cloudflare's request logs can include it. Until the answer comes, Connect keeps a hash that says which computer it belongs to, and not which app, for at most about 15 minutes. Connect never gets access to your account in the app.
 
 ### Left from an older zerohead
 
-Before zerohead had its own apps, a browser could be let in with a pairing code. As long as you still have such a browser, Connect keeps its name, its public key, when it last connected, and the address the browser gave for notifications. A pairing code is kept only as a hash, and wrong codes are counted by a keyed hash of the network address. Remove such a browser under **From before** in **Account and devices**.
+An older browser or phone could join with a pairing code. Connect keeps the device name, public key, sign-in hash, computer ID, connection times and any notification address. For a code it keeps a hash, the computer it came from, when it expires and whether a device used it. A new code replaces that record. Once an account has a signed list, old codes cannot add devices. Review old devices under **Account and devices → From before**.
 
 ## Chat apps
 
@@ -139,11 +140,21 @@ Every email goes through [Resend](https://resend.com), so Resend sees your addre
 - digits to confirm your address, to set a new password, to start again or to delete the account
 - a short message when a device joins, when your recovery code is used, and when someone asks to start again or to delete the account
 
-**News.** We send news only if you asked for it and confirmed it with the link in an email. The zerohead app does not ask. When you confirmed, we gave your name and your email address to Resend so it can send you news about zerohead. To stop it, use the unsubscribe link in any news email. You are then opted out at once, and we delete your contact at Resend.
+**News.** Turn on **Email me news about zerohead** in **Account and devices** and confirm through the email to subscribe. We give Resend your name and email address. Turn it off there or unsubscribe in any news email. We record your choice at once and ask Resend to remove your contact.
+
+The confirmation link works once for 48 hours. We clear its record about a week after expiry. We keep IDs of unsubscribe notices for two days to avoid processing one twice. We queue the address, retry times, attempt count and last error until Resend accepts the change.
 
 ## Services you choose to use
 
-zerohead can work with outside services you turn on: the AI tools your agents run on (such as Claude Code, Codex or Gemini CLI), OpenRouter, Composio and the connectors you add. Your computer talks to them directly, with your own accounts and keys. When you sign in to Linear, ClickUp, Notion or Granola from zerohead, that app gives your computer its own access to your account. Your computer keeps it sealed, renews it, and asks the app to end it when you remove the connection, if the app has a way to do that. ClickUp does not, so end it in ClickUp's own settings. When you connect an AI tool, run **Check**, refresh its models or once a day while zerohead runs, your computer asks that tool locally for the models and effort levels your account can use, without sending a prompt or spending tokens; zerohead keeps only the plan label if the tool reports one (such as "Claude Max" or "ChatGPT Free"), never your email address or account ID. When you use OpenRouter, zerohead fetches OpenRouter's public model list from `https://openrouter.ai/api/v1/models` without sending your key. With a Composio key saved, your computer reads the list of accounts connected in your Composio project when zerohead starts, once an hour, and when you press **Import from Composio**, so they appear as connectors. You can instead sign in through Composio's CLI on your computer. zerohead runs that program locally, signed in to your Composio account, and does not keep the CLI's key. Nothing from that sign-in goes through zerohead's services. Their IDs and states are kept in your company's database on your computer, and nowhere else. What you send outside services is covered by their own privacy policies, not this one.
+**AI tools.** Your tools use your accounts. Their providers can receive your requests, instructions, memory, files and tool results. Your computer checks what a tool supports when you connect it, choose **Check again**, refresh its models or leave zerohead running for its daily check. These checks send no prompt. zerohead keeps model choices, effort levels and the plan label when available. It fetches OpenRouter’s public model list without sending your key.
+
+**Connected apps.** When you sign in to Linear, ClickUp, Notion or Granola, the app grants your computer access. Your computer encrypts that sign-in, renews it and asks the app to end it when you remove the connection, where supported. For ClickUp, also end access in ClickUp’s own settings. If you set up a project tracker, the sync settings determine which tickets, comments and status changes travel between the tracker and your computer.
+
+**Composio.** With a project key saved, zerohead reads your connected accounts at startup, once an hour and when you select **Import from Composio**. It keeps their IDs and connection status in your company’s database. You can also sign in through Composio’s own program on your computer. zerohead does not keep that program’s key.
+
+**Voice.** With local transcription, your computer converts the recording to text. If you choose an outside transcription service, your computer sends the recording there. Review the text before sending it to an agent.
+
+Each outside service handles what it receives under its own privacy policy.
 
 ## What we don't do
 

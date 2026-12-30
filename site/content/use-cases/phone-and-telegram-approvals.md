@@ -5,9 +5,7 @@ seo:
   title: Approve AI agent actions from your phone or Telegram · zerohead
 ---
 
-Local-first should not mean chained to your desk. When an agent pauses to ask for approval before sending an email, opening a pull request, or choosing between two options, you should be able to review the details and unblock it from your phone without exposing your computer on the public internet.
-
-zerohead gives you two ways to steer your local server from a phone — both require **zero inbound ports** on your computer and let you choose the exact privacy tradeoff you want.
+If Ada needs your approval while you’re away, open the request on Android or use a connected chat app. Leave the computer running your agents on and online.
 
 ## Option 1: the zerohead app on your phone
 
@@ -15,7 +13,7 @@ The [Android app](/docs/get-started/install#on-your-phone) shows the same compan
 
 - **Encrypted from one end to the other:** tasks, approvals, memory and [files](/docs/using-zerohead/media-attachments) go from your phone to your computer, and Connect cannot read them.
 - **No inbound ports:** your computer keeps one connection to Connect. You open nothing on your network.
-- **Set up once:** sign in on the phone with the account of your computer. Both show the same 6 digits, and you press **They match** on both. A password alone lets nobody in.
+- **Set up once:** sign in on your phone. On a device that can approve others, choose **Look at it**. Compare all six digits. Select **They match** on both only if the numbers agree.
 - **Notifications:** turn on **[Notifications](/docs/using-zerohead/notifications)** for approvals, blocked questions, budget warnings, failed runs and routine results, plus one quiet notification that follows the agents while they work. A notification never wakes an agent.
 
 A free account has 3 devices in total. Your computer is one and your phone is one.
@@ -39,7 +37,7 @@ If you prefer answering from a chat app you already check all day, turn on the o
 - **Deleting an agent requires confirmation** in the zerohead app. You can set up, pause or disconnect a channel in Settings, also from another device of yours.
 - **In-place sync:** When you decide an approval in the app or in chat, zerohead edits the original chat message to remove stale buttons and record the outcome.
 - **Quick tasks and commands:** Send `/status`, `/inbox`, `/companies`, `/use <name>`, `/pause <agent>`, `/resume <agent>`, or plain text (`@Agent ...`, `@Team ...`, or routed to your default intake agent, rate-limited to 10 tasks/hour by default).
-- **Optional Telegram voice notes:** Off by default. When enabled, zerohead transcribes Telegram voice notes locally (`whisper-cli`) or through an opt-in OpenAI-compatible transcription API, and asks for **Create task / Cancel** confirmation before starting work.
+- **Telegram voice notes:** turn them on to choose **Save note**, **Create task** or **Cancel** after transcription. You can turn confirmation off.
 
 ## What the two can read
 
@@ -47,7 +45,7 @@ Be explicit about what leaves your computer:
 
 - **The zerohead app** is **end-to-end encrypted** between your phone and your computer. Connect cannot read your content.
 - **Chat bridge (Telegram, Slack, WhatsApp)** sends messages through those third-party chat servers **without end-to-end encryption** with zerohead, so those platforms can read the messages under their own privacy policies.
-- If you want chat alerts without sending task bodies through a chat provider, enable **Titles only (no body snippets)** in **Settings → Chat bridge**. zerohead then sends only the company name, agent name, item kind, and a 120-character headline. Open the zerohead app when you want to read the rest.
+- To leave body snippets out of alerts, turn on **Titles only** in **Settings → Notifications → Chat bridge**. The provider can still read names, headlines and your replies.
 
 ## Next steps
 

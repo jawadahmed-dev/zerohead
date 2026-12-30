@@ -32,6 +32,8 @@ day one, and its main edge is living company memory (see `plan/02` §4).
 
 ## Status
 
+Website account pictures: `SignedInTest.sitePictures` draws both sides of one sign-in. See `site/README.md` to regenerate them. `branch-tests.yml` with `-f site=true` checks the exported pictures at 360 and 1440 px in Chrome.
+
 Account retries: keep `AccountError::definite` in step with `ServiceError.definite`. A plain 401
 leaves the signed change on disk; another device can approve the computer. Test `cargo test -p zerohead-server --test command_device`.
 In the apps, `letInBy` follows recovery codes too and stops at this device. `removeLost` keeps its

@@ -15,7 +15,7 @@ For many tasks, that is the right tool. Adding a control plane only makes sense 
 |---|---|---|
 | **Setup overhead** | Zero beyond the agent CLI itself | Install the app and sign in once; the agents run in the background as your user |
 | **Parallel coding tasks** | Manual `git worktree` commands or risking edits colliding in one checkout | Automatic per-task Git branch and worktree, unified diff viewer, clean merge/PR actions, and safe cleanup |
-| **Runaway & retry risk** | Easy for a cron job or wrapper loop to overlap or retry repeatedly | Finite runs (30-min default timeout), zero automatic retries, hourly run caps, and routines that skip while a previous task is still open |
+| **Retries** | You set the retry and overlap rules in your script | A task can continue once after a timeout and retry twice after failure. Hourly limits apply. A routine skips a time while its previous task is open. |
 | **Spend & usage limits** | Tracked manually across provider dashboards | Company, team, and agent monthly budgets (fail-closed), subscription window tracking, and automatic fallback models for rate limits |
 | **Shared memory & playbooks** | Scattered `README` notes or copy-pasted prompts across repos | Git-backed Markdown company memory and [Company Skills](/docs/using-zerohead/skills) with commit history, undo, low-trust proposals, and run feedback |
 | **Approvals & attention** | Scroll every terminal tab to see which prompt is stuck waiting for you | One calm, decision-only [Inbox](/docs/using-zerohead/inbox) plus an encrypted connection from your phone, or Telegram/Slack/WhatsApp Chat bridge |

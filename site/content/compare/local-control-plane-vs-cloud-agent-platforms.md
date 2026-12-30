@@ -28,9 +28,9 @@ Both architectures solve real problems and carry real tradeoffs. This page lays 
 
 Choose a local control plane like zerohead when:
 
-- **You already pay for CLI subscriptions and local tools.** zerohead drives the command-line agents already installed and signed in on your machine ([Claude Code](/docs/agents/claude-code) and [Antigravity](/docs/agents/antigravity) are the most actively tested; [Codex](/docs/agents/codex), [OpenCode](/docs/agents/opencode), [Cursor](/docs/agents/cursor), and [Pi](/docs/agents/pi) are built in, less tested) instead of asking you to duplicate accounts or pay per-run cloud markup.
-- **You want your repos, memory, and keys to stay on your machine.** Company memory is plain Markdown inside a local git repository where every commit is inspectable and reversible, and connector credentials are sealed with a local key that never leaves your computer.
-- **You want strict spend boundaries.** zerohead never retries failed runs by itself, checks monthly dollar budgets and subscription windows fail-closed before every run, stops a company if spend cannot be recorded, and lets you gate outside tool calls per call.
+- **You already pay for AI tools.** [Connect your tools](/docs/get-started/your-first-task#connect-an-agent-tool) and sign in with your existing accounts.
+- **You want local storage.** Your computer stores company memory as Markdown in Git. You can read and undo changes. A [saved file](/docs/using-zerohead/save-and-restore) includes keys, so keep it private.
+- **You want to limit new runs.** zerohead checks budgets and usage windows before starting work. [Retries are limited](/docs/using-zerohead/tasks-and-runs#when-work-fails). Running work can finish, and unpriced usage does not count towards a dollar budget.
 - **You want zero-infrastructure portability.** One MIT-licensed binary installs for your user without `sudo`, with an app of its own. You can save everything to one locked file and set up another computer from it, or export a company without its secrets as a template.
 
 ## Where a cloud-hosted agent platform fits better

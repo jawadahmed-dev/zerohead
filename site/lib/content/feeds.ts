@@ -57,7 +57,7 @@ export function conciseFeed({ siteUrl: site, repoUrl: repo, version: appVersion,
 
 ${summary}
 
-zerohead is a single Rust server that runs on your own computer, with an app for Windows, macOS, Linux and Android. Agents work as employees in an org tree with roles, managers, teams, and instructions. They pick up tasks in finite runs that never retry by themselves, share git-backed Markdown company memory and Company Skills, surface only decisions and reviews in a calm Inbox, and stay inside the budgets, usage windows, fallback chains, and approval gates you set.
+zerohead runs agents on your computer, with apps for Windows, macOS, Linux and Android. Give an agent a task in its chat and follow the parts it hands to teammates. Results come back to the chat. Agents share company memory and skills. The Inbox collects questions, approvals and reports.
 
 - **Current release:** \`v${appVersion}\` (MIT license).
 - **Supported systems:** Linux (\`x86_64\`), macOS on Apple Silicon (Intel Macs are not supported), and 64-bit Windows 10/11 (\`x64\`).
@@ -103,9 +103,9 @@ ${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one
 
 - [Companies and agents](${site}/docs/using-zerohead/companies-and-agents): Companies, org trees, projects, and per-agent settings.
 - [Company graph](${site}/docs/using-zerohead/company-graph): A read-only map of teams, agents, projects and tasks with their real links.
-- [Interactive cards and saved views](${site}/docs/using-zerohead/agentic-gui) covers decisions, reviewed changes and live views.
+- [Interactive cards and saved views](${site}/docs/using-zerohead/agentic-gui) covers charts, interactive pages, decisions, reviewed changes and live views.
 - [Command bar and Operator](${site}/docs/using-zerohead/operator) explains local search, optional inspection and costs.
-- [Tasks and runs](${site}/docs/using-zerohead/tasks-and-runs): How tasks wake agents, finite run limits, instant dock dispatch, and why nothing retries automatically.
+- [Tasks and runs](${site}/docs/using-zerohead/tasks-and-runs): Start a task in chat, follow its conversation and understand automatic retries and limits.
 - [Company memory](${site}/docs/using-zerohead/company-memory): Shared Markdown pages in a git repository with reversible commits and trust-based approval.
 - [Budgets and approvals](${site}/docs/using-zerohead/budgets-and-approvals): Monthly dollar limits, subscription usage windows, fail-closed budget checks, and human approvals.
 - [Worktrees and sandboxes](${site}/docs/using-zerohead/worktrees): Per-task Git worktrees, diff review, merge/PR actions, and optional Docker or SSH sandboxes.
@@ -170,14 +170,14 @@ export function fullFeed({ siteUrl: site, repoUrl: repo, version: appVersion, in
   const summarySection = [
     '## 1. Product Summary & Verified Constraints',
     '',
-    'zerohead is a single Rust server that runs on your own computer, with an app for Windows, macOS, Linux and Android. Agents work as employees in an org tree with roles, managers, nested teams, and instructions. They pick up tasks in finite runs that never retry by themselves, share git-backed Markdown company memory and Company Skills, surface only decisions and reviews in a calm Inbox, and stay inside the budgets, usage windows, fallback chains, and approval gates you set.',
+    'zerohead runs on your computer, with apps for Windows, macOS, Linux and Android. Give tasks to agents in chat. They can hand parts to teammates, share company memory and skills, and bring the results back to the chat.',
     '',
     `- **Current release:** \`v${appVersion}\` (MIT license).`,
     '- **Supported systems:** Linux (`x86_64`), macOS on Apple Silicon (Intel Macs are not supported), and 64-bit Windows 10/11 (`x64`).',
     '- **Prerequisites:** `git` (Git for Windows on Windows) and at least one supported agent CLI installed and signed in.',
-    '- **Agent adapters:** Claude Code and Antigravity (`agy`) are the most actively tested. Codex, OpenCode, Cursor (`cursor-agent`), and Pi are also built in (less tested). Seven more work through the Agent Client Protocol (Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe), alongside Process scripts and HTTP services.',
+    '- **Agent adapters:** Claude Code, Antigravity, Codex, OpenCode, Cursor and Pi. Seven more work through the Agent Client Protocol (Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe). Scripts and HTTP services can also take tasks.',
     '- **Sandboxing:** zerohead adds no OS sandbox around agent processes by default (Claude Code has no built-in sandbox on Windows). Optional per-project Docker container and SSH sandboxes are supported, plus adapter-level sandbox flags where available (Codex, Antigravity).',
-    '- **Spend-safety invariants:** Nothing retries automatically; failed runs stay failed until you decide. Monthly dollar budgets and subscription windows are checked fail-closed before every run. Usage with an unknown price is never counted as $0, and spend that cannot be recorded stops the company until acknowledged. Outside MCP and Composio connectors support per-tool enable/disable switches and per-call human approvals.',
+    '- **Run limits:** A task can continue once after a timeout. After three consecutive failures an agent needs the owner before another try. Budget and usage checks apply to new runs. Unpriced usage does not count towards a dollar budget.',
     '- **Local storage & account:** Each company lives in its own SQLite file and git repository in your data folder. Your account, which is needed and free, is at zerohead Connect (`https://connect.zerohead.app`) and holds an email address and the list of your devices, never your agents or their work. A phone or another computer reaches yours through it, encrypted end to end, and zerohead keeps working when it is down. Optional Chat bridge (Telegram, Slack, WhatsApp) transmits messages through those third-party chat servers without end-to-end encryption (with a **Titles only** mode to omit body snippets).'
   ].join('\n')
 

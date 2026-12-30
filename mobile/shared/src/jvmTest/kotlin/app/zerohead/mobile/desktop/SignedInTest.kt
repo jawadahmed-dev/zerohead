@@ -2,11 +2,18 @@
 
 package app.zerohead.mobile.desktop
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.account.Computers
@@ -28,9 +35,14 @@ import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
+import app.zerohead.mobile.screens.Themed
+import app.zerohead.mobile.screens.account.RequestScreen
+import app.zerohead.mobile.screens.onPhone
 import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.HostRecord
 import app.zerohead.mobile.trust.toHex
+import java.io.File
+import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -188,6 +200,77 @@ class SignedInTest {
         type("Email", EMAIL)
         type("Password", PASSWORD)
         press("Sign in")
+    }
+
+    /** The two sides of one sign-in, then the same laptop with both computers in its menu. */
+    @Test
+    fun sitePictures() {
+        if (!java.lang.Boolean.getBoolean("zerohead.sitePictures")) return
+        val folder = File(checkNotNull(System.getenv("ZEROHEAD_SCREENSHOTS"))).apply { mkdirs() }
+        world(Drawn(TestLook.LIGHT, width = 960, height = 800)) {
+            val pixel = MemoryPlatform(SERVICE, service = service.engine, deviceName = "Pixel 9")
+            val phone = account(pixel)
+            does {
+                phone.signUp(EMAIL, PASSWORD)
+                phone.entering().confirmEmail("123456")
+                phone.member!!.recoverySaved()
+                phone.putCodeAway()
+            }
+            office(phone)
+            val pc = LocalZerohead(service, "server-b", "Laptop")
+            val laptop = desktop()
+            val desk = Desk(Keys(mac = false), GivenFiles(), laptop.settings)
+            val state = DesktopState(Found(Place("here", "This computer") { pc.open() }), laptop.settings)
+            val gate = SignedIn(laptop, state, null, {}, patience = 10.seconds, make = { with, _ -> account(with, opens = false) })
+            val comparing = mutableStateOf(false)
+            onPhone(drawn.look, drawn.width, drawn.height, computer = pc.table, content = {
+                DesktopBackground(desk, state, gate)
+                Row {
+                    if (comparing.value) Box(Modifier.width(410.dp)) {
+                        Themed(TestLook.LIGHT) { RequestScreen(phone, pixel, phone.member!!, phone.approver!!) }
+                    }
+                    Box(Modifier.weight(1f)) { DesktopApp(laptop, desk, state, gate, Dispatchers.Unconfined) }
+                }
+            }) {
+                window = this
+                fun save(name: String, width: Int = drawn.width, height: Int = drawn.height, left: Int = 0, top: Int = 0) {
+                    ui.waitForIdle()
+                    val image = ui.captureToImage().toAwtImage().getSubimage(left * 2, top * 2, width * 2, height * 2)
+                    check(ImageIO.write(image, "png", folder.resolve("$name.png")))
+                }
+                see("Create your account")
+                waitFor("the local computer") { pc.table.params("connect.status").isNotEmpty() }
+                save("sign-in", width = 520, height = 600, left = 220, top = 100)
+                signIn()
+                press("Go on")
+                see("Approve this computer on Pixel 9")
+                looks(phone)
+                see("Does Pixel 9 show the same number?")
+                main { comparing.value = true }
+                val digits = checkNotNull(phone.approver!!.state.value?.number).chunked(3).joinToString(" ")
+                waitFor("both numbers") { count(digits) == 2 }
+                press("This device may approve others")
+                save("approve-device")
+                main { comparing.value = false }
+                ui.waitForIdle()
+                press("They match")
+                yes(phone, Decision(mayApprove = true))
+                see("Order the parts")
+                press("Switch computer, now This computer")
+                see("Office PC")
+                save("switch-computer", width = 256, height = 356)
+                press("Account and devices")
+                see("Devices, 3 of 3")
+                val owner = gate.owner!!.account
+                does {
+                    owner.makeCode()
+                    owner.member!!.recoverySaved()
+                    owner.putCodeAway()
+                }
+                see("Saved on")
+                save("account-and-devices", width = 760, left = 100)
+            }
+        }
     }
 
     @Test
