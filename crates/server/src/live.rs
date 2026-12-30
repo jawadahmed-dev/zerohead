@@ -756,7 +756,7 @@ fn work_news(
         tracing::warn!(%error, "could not read the work of chats for a notification");
         Vec::new()
     });
-    alerts
+    let mut news: Vec<_> = alerts
         .into_iter()
         .map(|alert| {
             let seen = state
@@ -768,6 +768,10 @@ fn work_news(
             let notice = bot.filter(|_| !seen && !alert.muted).map(|bot| {
                 let name = &bot.name;
                 let (title, body) = match alert.ended {
+                    Some(WorkEnd::Done) if alert.asked => (
+                        "Work finished",
+                        format!("Work that {name} handed on is done."),
+                    ),
                     Some(_) if alert.asked => (
                         "Work failed",
                         format!("A bot that {name} asked could not do it."),
@@ -802,7 +806,32 @@ fn work_news(
             });
             (alert.id, notice)
         })
-        .collect()
+        .collect();
+    let results = db
+        .task_reply_alerts(now - 60 * 60 * 1000)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read task answers for a notification");
+            Vec::new()
+        });
+    for (agent, chat, seq, main) in results {
+        let seen = state
+            .looking
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .sees(company, &[&chat], now);
+        let place = if main {
+            String::new()
+        } else {
+            format!("/{chat}")
+        };
+        let notice = (!seen).then(|| Notice {
+            title: "Task answered".into(),
+            body: "The result is in your chat.".into(),
+            navigate: format!("/chats/{agent}{place}?at={seq}"),
+        });
+        news.push((format!("task:{chat}:{seq}"), notice));
+    }
+    news
 }
 
 /// Whether a bot was asked from a thread, which is the place to open then.
@@ -1353,6 +1382,17 @@ fn action_needed_of(
             continue;
         };
         if !seen_tasks.insert(task_id.clone()) {
+            continue;
+        }
+        if db.asks_about_parts(task_id).unwrap_or(false) {
+            out.push(Alert {
+                id: format!("failed_parts:{}:{}", item.id, item.updated_at),
+                notice: Notice {
+                    title: "Action needed".into(),
+                    body: "A part of your task failed and needs your help.".into(),
+                    navigate: task_link(db, task_id),
+                },
+            });
             continue;
         }
         let Some(task) = system_blocked_task_eligible(

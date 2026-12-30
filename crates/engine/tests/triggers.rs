@@ -873,6 +873,64 @@ async fn an_event_noted_on_the_task_after_its_run_was_made_keeps_it_open() {
 }
 
 #[tokio::test]
+async fn a_trigger_with_a_broken_model_gets_one_reply_per_streak() {
+    use zerohead_core::{Actor, RunStatus};
+    let rig = rig();
+    rig.db.reconcile_bot_chats(true).unwrap();
+    rig.trigger(|_| {});
+    let chat = rig.db.open_main_chat(&rig.agent.id).unwrap();
+    let mut replies = 0;
+    for i in 0..5 {
+        assert_eq!(
+            rig.event(&format!("w{i}"), mail(i), T0 + i64::from(i) * HOUR),
+            Some(TriggerOutcome::CreatedTask)
+        );
+        let wake = rig.db.ready_wakeups().unwrap().remove(0);
+        let run = rig.db.claim_wakeup(&wake).unwrap().unwrap();
+        rig.db.mark_run_running(&run.id).unwrap();
+        let status = if i == 3 {
+            RunStatus::Succeeded
+        } else {
+            RunStatus::Failed
+        };
+        rig.db
+            .finish_and_settle(
+                &run.id,
+                zerohead_store::RunFinish {
+                    status,
+                    error: None,
+                    exit_code: None,
+                    result_text: None,
+                },
+                false,
+            )
+            .unwrap();
+        if i == 0 || i == 4 {
+            assert_eq!(
+                rig.db.ready_wakeups().unwrap()[0].task_id.as_ref(),
+                Some(&chat.task_id)
+            );
+            rig.run_once().await;
+            replies += 1;
+        }
+        assert_eq!(rig.pending(), 0);
+        if i != 3 {
+            rig.db
+                .update_task_with_side_effects(
+                    run.task_id.as_ref().unwrap(),
+                    TaskPatch {
+                        status: Some(TaskStatus::Cancelled),
+                        ..TaskPatch::default()
+                    },
+                    &Actor::User,
+                )
+                .unwrap();
+        }
+    }
+    assert_eq!(rig.runs(), 5 + replies);
+}
+
+#[tokio::test]
 async fn a_task_from_a_trigger_is_done_after_its_run_and_the_next_event_makes_a_new_one() {
     let rig = rig();
     rig.trigger(|_| {});
