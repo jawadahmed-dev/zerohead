@@ -5,7 +5,7 @@ import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.taskJson
 import app.zerohead.mobile.screens.agentJson
 import app.zerohead.mobile.screens.NOW
-import app.zerohead.mobile.screens.PARTS
+import app.zerohead.mobile.screens.PARTS as HANDED_ON
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.chats.BotPanelRoute
@@ -133,7 +133,7 @@ private val PARTS = mapOf(
                 "tasks.worktree_diff" to """{"files":[],"dirty_count":1,"ahead":2}""",
             )),
             // Somebody works on a part of it, with and without the one who handed it on.
-            Opening(Section.TASKS, TaskRoute("t2"), PARTS), Opening(Section.TASKS, TaskRoute("t2"), PARTS + ("runs.list task_id=t2" to """{"runs":[]}""")),
+            Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON), Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON + ("runs.list task_id=t2" to """{"runs":[]}""")),
         ),
     ),
     "memory" to Part(
