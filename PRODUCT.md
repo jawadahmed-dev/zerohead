@@ -1,5 +1,7 @@
 # Product
 
+> [Plan 61](plan/61-three-apps-and-sign-in.md) replaces the earlier browser, desktop and terminal interfaces. The desktop and Android apps share screens. Local commands work without an account.
+
 <!-- impeccable:product-schema 1 -->
 
 ## Platform

@@ -203,7 +203,7 @@ class RunsTest {
 
 ## Rules
 
-- **Approve** stands only where everything it allows is on the screen. A kind this app does not show completely says "Look first" and where to answer (`canApprove` and `ON_THE_WEB` in `screens/approvals/ApprovalBody.kt`).
+- **Approve** stands only where everything it allows is on the screen. Check `canApprove` in `screens/approvals/ApprovalBody.kt`. Unknown fields and incomplete requests must never get a yes.
 - What does nothing yet is not drawn, or says so.
 - A state is always in words. A dot, a colour or a character only repeats it.
 - No Material component and no Compose dialog. `Sheet` and `Menu` are the only things over a page.

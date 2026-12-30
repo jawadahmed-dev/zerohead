@@ -68,7 +68,7 @@ app:
   started:
     heading: How to get started
     steps:
-      - Sign up, or choose Skip sign-up. You need an account only to open zerohead from your phone or another computer.
+      - Choose Skip sign-up to work on this computer. Sign up for other devices, WhatsApp messages or Composio events.
       - Select **Set up zerohead here** to run your agents on this computer.
       - Connect the AI tool you use, such as Claude Code or Codex, with your own account.
       - Name your first bot and say what it should help with. It writes first.

@@ -9,15 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **What to know before you update**
 
-- **Sign up, or choose Skip sign-up.** You need a free account only to open zerohead from your phone or another computer. Your agents keep working through the update.
-- **Your companies, agents and files stay on your computer.** The account only says which devices are yours.
 - **Send what you have written in the old desktop window first.** Unsent words there do not come along.
-- **Install the new app on your phone too.** Devices you paired before keep working until you remove them under **Account and devices → From before**.
-- The web app is still there in this version, at the same address, and goes in the next one.
+- **Close the old desktop window after the update.** The new app takes its place. If you installed a `.deb` or `.rpm`, download and install the new package once.
+- **The web app is gone.** Use the desktop app or the Android app. On iPhone, use Telegram, Slack or WhatsApp.
+- **Device pairing codes are gone.** A paired Android phone keeps working. Sign in on both devices to add a new one.
+- **Choose Skip sign-up to work on one computer.** Your companies stay there. A free account lets you use other devices, receive WhatsApp messages and respond to Composio events.
+- **The terminal app is gone.** Use the desktop app or the new commands for working with your agents.
 
 ### Added
 
-- **A new desktop app for Windows, Mac and Linux.** It opens faster on Windows and Mac, works with the keyboard, and has Today, your chats, tasks and the whole team in one window. It takes the place of the old one by itself.
+- **A new desktop app for Windows, Mac and Linux.** It opens faster on Windows and Mac, works with the keyboard, and has Today, your chats, tasks and the whole team in one window.
 - **One account for all your devices.** Sign in on a new phone or computer, compare six digits with one you already have, and it is in. No more pairing codes. A password alone opens nothing.
 - **A recovery code** gets you back in when all your devices are lost. We never have it.
 - **Several computers in one window.** Use the agents on one computer from another, and switch between them.
