@@ -196,10 +196,14 @@ impl Snapshot<'_> {
             CreateRoutine {
                 name,
                 assignee_agent_id,
+                time_zone,
                 ..
             } => {
                 self.agent(assignee_agent_id)?;
-                format!("Schedules {name} in UTC.")
+                format!(
+                    "Schedules {name} in {}.",
+                    time_zone.as_deref().unwrap_or("UTC")
+                )
             }
             ToggleRoutine { routine_id, paused } => {
                 self.entity(&EntityRef::Routine {
@@ -528,6 +532,7 @@ fn execute(
         CreateRoutine {
             name,
             schedule,
+            time_zone,
             prompt,
             assignee_agent_id,
             notify,
@@ -538,7 +543,7 @@ fn execute(
                 instructions: prompt.clone(),
                 agent_id: assignee_agent_id.clone(),
                 schedule: schedule.clone(),
-                time_zone: "UTC".into(),
+                time_zone: time_zone.as_deref().unwrap_or("UTC").to_owned(),
                 paused: None,
                 notify: *notify,
                 steps: None,

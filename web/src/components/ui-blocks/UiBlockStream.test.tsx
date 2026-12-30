@@ -1173,7 +1173,7 @@ describe("UiBlockStream and 5 card renderers", () => {
     expect(bar).toHaveAttribute("max", "1000000000");
   });
 
-  it("renders existing routines in their persisted time_zone while new create_routine proposals remain UTC", async () => {
+  it("renders both a routine and a proposal in their own saved zones", async () => {
     const klRoutine: Routine = {
       ...ROUTINE,
       id: "routine-kl",
@@ -1191,7 +1191,7 @@ describe("UiBlockStream and 5 card renderers", () => {
       },
     });
     const prop = proposalBlock({
-      id: "blk-prop-routine-utc",
+      id: "blk-prop-routine-zone",
       payload: {
         kind: "action_proposal",
         title: "Add nightly routine",
@@ -1200,6 +1200,7 @@ describe("UiBlockStream and 5 card renderers", () => {
           {
             op: "create_routine",
             name: "Nightly check",
+            time_zone: "Asia/Tokyo",
             schedule: { kind: "daily", at: "22:00" },
             prompt: "Check logs.",
             assignee_agent_id: ADA.id,
@@ -1218,8 +1219,8 @@ describe("UiBlockStream and 5 card renderers", () => {
     expect(within(snapCard).getByText(/daily at 09:00 Asia\/Kuala_Lumpur/)).toBeInTheDocument();
     expect(snapCard.textContent).not.toContain("UTC");
 
-    const propCard = await screen.findByTestId("ui-block-blk-prop-routine-utc");
-    expect(within(propCard).getByText(/daily at 22:00 UTC/)).toBeInTheDocument();
+    const propCard = await screen.findByTestId("ui-block-blk-prop-routine-zone");
+    expect(within(propCard).getByText(/daily at 22:00 Asia\/Tokyo/)).toBeInTheDocument();
   });
 
   it("refreshes active UI block views on inbox.updated, inbox.bulk_read, and closing task.updated (live expiry)", async () => {

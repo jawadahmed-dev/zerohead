@@ -30,7 +30,7 @@ pub(crate) fn contains_data(path: &Path) -> Result<bool> {
             return Ok(true);
         }
     }
-    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key NOT LIKE 'connect_%' AND key NOT LIKE 'vapid_%' AND key <> 'telemetry')",[], |r|r.get(0))?)
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key NOT LIKE 'connect_%' AND key NOT LIKE 'vapid_%' AND key NOT IN ('telemetry','desktop_time_zone'))",[], |r|r.get(0))?)
 }
 
 /// Copy the destination's *latest* signed-in state with the service stopped. Never attach
@@ -85,7 +85,7 @@ pub(crate) fn keep_account(old: &Path, next: &Path) -> Result<()> {
     // Never erase the fact that either installation had a list. The destination's
     // account wins when both did, even if its owner has since signed out.
     tx.execute_batch("INSERT OR REPLACE INTO main.had_list SELECT * FROM here.had_list;
-        INSERT OR REPLACE INTO main.settings SELECT * FROM here.settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%';
+        INSERT OR REPLACE INTO main.settings SELECT * FROM here.settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%' OR key='desktop_time_zone';
         INSERT OR IGNORE INTO main.voice_config(id,mode,provider,whisper_path,whisper_model_path,updated_at)
            SELECT id,'off',provider,whisper_path,whisper_model_path,updated_at FROM here.voice_config;
         UPDATE main.voice_config SET whisper_path=(SELECT whisper_path FROM here.voice_config),
@@ -145,7 +145,7 @@ const PRIVATE: &str = "
     DELETE FROM account_last;
     DELETE FROM trust_entries;
     DELETE FROM agent_holds;
-    DELETE FROM settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%' OR key IN ('restore_checklist','restore_started');
+    DELETE FROM settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%' OR key IN ('restore_checklist','restore_started','desktop_time_zone');
     DELETE FROM harness_details; DELETE FROM harness_paths; DELETE FROM harness_commands; DELETE FROM model_catalogs;
     UPDATE harness_connections SET path='',settings_file=NULL;
     UPDATE browser_config SET binary_path=NULL;

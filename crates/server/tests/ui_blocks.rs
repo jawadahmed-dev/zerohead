@@ -381,6 +381,12 @@ async fn unchecking_a_full_card_returns_a_validation_error_and_preserves_the_car
 #[tokio::test]
 async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     let (server, mut client, c, a, _, token) = setup(false).await;
+    client
+        .ok(
+            "instance.update_settings",
+            json!({"time_zone":"Asia/Tokyo"}),
+        )
+        .await;
     let other =
         client.ok("companies.create", json!({"name":"Other"})).await["company"]["id"].clone();
     let foreign = client
@@ -422,6 +428,13 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     ]);
     emit(&server, &token, proposal(ops), false).await.unwrap();
     let card = event(&mut client, "ui_block.created").await;
+    assert_eq!(card["payload"]["operations"][2]["time_zone"], "Asia/Tokyo");
+    client
+        .ok(
+            "instance.update_settings",
+            json!({"time_zone":"Europe/Paris"}),
+        )
+        .await;
     assert!(
         card["payload"]["impact_notes"][3]
             .as_str()
@@ -475,6 +488,12 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
         )
         .await;
     assert_eq!(result["approval"]["status"], "approved");
+    assert!(
+        result["approval"]["details"]
+            .as_str()
+            .unwrap()
+            .contains("Asia/Tokyo")
+    );
     assert_eq!(steps[6]["status"], "skipped");
     assert_eq!(steps[7]["status"], "failed");
     for (method, field, n) in [

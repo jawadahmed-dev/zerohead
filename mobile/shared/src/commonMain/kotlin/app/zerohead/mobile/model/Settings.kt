@@ -21,6 +21,9 @@ data class InstanceSettings(
     @SerialName("max_run_minutes") val maxRunMinutes: Int = 240,
     @SerialName("run_minutes_source") val runMinutesSource: String = "default",
     @SerialName("continue_after_time_limit") val continueAfterTimeLimit: Boolean = false,
+    @SerialName("time_zone") val timeZone: String = "",
+    @SerialName("time_zone_source") val timeZoneSource: String = "automatic",
+    @SerialName("automatic_time_zone") val automaticTimeZone: String = "",
 )
 
 @Serializable

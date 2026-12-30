@@ -1786,6 +1786,12 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
         .unwrap_err()
         .contains("reserved")
     );
+    org.client
+        .ok(
+            "instance.update_settings",
+            json!({"time_zone":"Asia/Kathmandu"}),
+        )
+        .await;
     let boss_self: Value = serde_json::from_str(
         &org.tool(
             "Boss",
@@ -1794,7 +1800,6 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
                 "title": "Morning brief",
                 "instructions": "Check priorities.",
                 "schedule": {"kind": "daily", "at": "09:00"},
-                "time_zone": "UTC",
                 "notify": "only_when_needed",
             }),
         )
@@ -1802,7 +1807,11 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
         .unwrap(),
     )
     .unwrap();
+    org.client
+        .ok("instance.update_settings", json!({"time_zone":"UTC"}))
+        .await;
     let boss_self = approve(&mut org, boss_self, "Morning brief").await;
+    assert_eq!(boss_self["routine"]["time_zone"], "Asia/Kathmandu");
     let boss_routine_id = boss_self["routine"]["id"].as_str().unwrap().to_owned();
     assert_eq!(boss_self["routine"]["agent_id"], boss_id);
     assert_eq!(boss_self["routine"]["notify"], "only_when_needed");
@@ -1832,7 +1841,7 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
     );
     let approved = org.client.approve_automation(&c, &first).await;
     let words = approved["approval"]["details"].as_str().unwrap();
-    assert!(words.contains("Asia/Tokyo") && words.contains("UTC"));
+    assert!(words.contains("Asia/Tokyo") && words.contains("Asia/Kathmandu"));
     let stale = org
         .client
         .ok(

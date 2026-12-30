@@ -8,8 +8,8 @@ use zerohead_core::{
 use zerohead_store::{ApprovalRequest, CompanyDb, ExternalRequest, HireDecision};
 
 use crate::bot_files::RunThread;
-use crate::budgets::format_utc;
 use crate::memory::{author_for_user, to_core_change};
+use crate::time_zone::time_in_words;
 use crate::{Engine, EngineError, Result, RunContext};
 
 const MAX_TITLE_CHARS: usize = 200;
@@ -316,11 +316,6 @@ impl Engine {
             .claim_external_approval(id, &run.agent_id, &run.run_id)?)
     }
 
-    /// `YYYY-MM-DD HH:MM:SS UTC`.
-    pub fn time_in_words(ms: i64) -> String {
-        format_utc(ms)
-    }
-
     /// The sentence the tool returns to the agent after a request is recorded.
     pub fn approval_wait_message(approval: &Approval) -> String {
         format!("{WAIT}\nApproval ID: {}", approval.id)
@@ -470,7 +465,7 @@ impl Engine {
         match RunThread::of_run(db, &approval.run_id) {
             Ok(None) => {}
             Ok(Some(thread)) => {
-                let record = decision_page(approval, &agent.name);
+                let record = decision_page(approval, &agent.name, &self.time_zone());
                 if let Err(error) = self.append_thread_notes(company_id, &agent, &thread, &record) {
                     tracing::warn!(
                         company = %company_id,
@@ -505,7 +500,7 @@ impl Engine {
         let Some(path) = unused_decision_path(&repo, approval) else {
             return;
         };
-        let content = decision_page(approval, &agent_name);
+        let content = decision_page(approval, &agent_name, &self.time_zone());
         let message = format!(
             "Decide approval {}: {}",
             approval.id,
@@ -561,7 +556,7 @@ fn unused_decision_path(repo: &zerohead_memory::MemoryRepo, approval: &Approval)
     None
 }
 
-fn decision_page(approval: &Approval, agent_name: &str) -> String {
+fn decision_page(approval: &Approval, agent_name: &str, zone: &jiff::tz::TimeZone) -> String {
     let task = approval
         .task_id
         .as_ref()
@@ -574,7 +569,7 @@ fn decision_page(approval: &Approval, agent_name: &str) -> String {
     };
     let when = approval
         .decided_at
-        .map(format_utc)
+        .map(|ms| time_in_words(zone, ms))
         .unwrap_or_else(|| "unknown".into());
     let reason = approval.reason.as_deref().unwrap_or("No reason was given.");
     // The decision comes first: a long request must not push it out of a later excerpt.
@@ -595,7 +590,7 @@ fn decision_page(approval: &Approval, agent_name: &str) -> String {
          {details}\n",
         title = approval.title,
         kind = approval.kind,
-        asked = format_utc(approval.created_at),
+        asked = time_in_words(zone, approval.created_at),
         details = approval.details,
     )
 }
@@ -628,7 +623,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         };
-        let page = decision_page(&approval, "Ada");
+        let page = decision_page(&approval, "Ada", &jiff::tz::TimeZone::UTC);
         let decision = page.find("Rejected by the owner").unwrap();
         let reason = page.find("Reason: Too expensive.").unwrap();
         let request = page.find("## Request").unwrap();

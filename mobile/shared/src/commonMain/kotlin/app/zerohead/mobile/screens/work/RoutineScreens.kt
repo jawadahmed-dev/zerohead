@@ -248,23 +248,26 @@ internal fun NewRoutineSheet(here: Here, agentId: String? = null, onClose: () ->
     var agent by remember { mutableStateOf(agentId ?: agents.firstOrNull()?.id.orEmpty()) }
     var steps by remember { mutableStateOf(emptyList<NextStep>()) }
     var schedule by remember { mutableStateOf(ScheduleDraft()) }
-    var zone by remember { mutableStateOf(TimeZoneContext.System.currentTimeZone().id) }
+    val settings = rememberLive(here.computer, here.key("instance-settings"), InstallChanges::settings, ask = here.levels.hasTimeZone) { here.computer.settings.limits() }
+    var editedZone by remember { mutableStateOf<String?>(null) }
+    val zone = editedZone ?: if (here.levels.hasTimeZone) settings.value?.timeZone else TimeZoneContext.System.currentTimeZone().id
+    val zoneName = zone.orEmpty()
     var notify by remember { mutableStateOf("each_time") }
     var problem by remember { mutableStateOf<String?>(null) }
     Sheet(
         "New routine", onClose, busy = work.busy, error = problem ?: work.error,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = onClose) },
         main = {
-            MainButton("Create", enabled = !work.busy && agents.isNotEmpty()) {
+            MainButton("Create", enabled = !work.busy && agents.isNotEmpty() && zone != null) {
                 problem = when {
                     title.isBlank() -> "Give the routine a title."
                     agent.isBlank() -> "Choose the agent it gives the task to."
-                    else -> stepsProblem(steps, agent, agents) ?: schedule.problem() ?: if (zone.isBlank()) "Choose a time zone." else null
+                    else -> stepsProblem(steps, agent, agents) ?: schedule.problem() ?: if (zoneName.isBlank()) "Choose a time zone." else null
                 }
                 if (problem == null) work.run {
                     val made = here.api.projects.createRoutine(buildJsonObject {
                         put("title", title.trim()); put("instructions", instructions); put("agent_id", agent)
-                        put("schedule", schedule.wire()); put("time_zone", zone.trim()); put("notify", notify)
+                        put("schedule", schedule.wire()); put("time_zone", zoneName.trim()); put("notify", notify)
                         if (steps.isNotEmpty()) put("steps", stepsWire(steps))
                     })
                     onClose()
@@ -287,7 +290,8 @@ internal fun NewRoutineSheet(here: Here, agentId: String? = null, onClose: () ->
         }
         ScheduleField(schedule, { schedule = it }, !work.busy)
         Field("Time zone", hint = "Its times are in this zone, summer time included.") {
-            Input(zone, { zone = it }, "Time zone", enabled = !work.busy)
+            if (zone == null) Loaded(settings, "Reading your time zone…") { }
+            else Input(zoneName, { editedZone = it }, "Time zone", enabled = !work.busy)
         }
         PickRow("Tell me", notifications, notify, { notify = it }, hint = notifications.find { it.value == notify }?.note, enabled = !work.busy)
         Note("It makes one task when it is due, never a second while the last one is open, and never more than one an hour.")
