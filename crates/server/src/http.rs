@@ -39,8 +39,9 @@ pub(crate) fn error(error: RpcError) -> Response {
 /// asking this server. A browser keeps such a worker when its file is gone, so this one takes its
 /// place, drops the cache, removes itself and opens the page again. Drafts are left alone.
 const RETIRE: &str =
-    "self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+    "self.skipWaiting();
 self.addEventListener('activate', event => event.waitUntil((async () => {
+  await self.clients.claim();
   const windows = await self.clients.matchAll({type: 'window'});
   await Promise.allSettled((await caches.keys()).map(name => caches.delete(name)));
   await self.registration.unregister();

@@ -48,7 +48,6 @@ async function stop () {
 async function cached () {
   const context = await browser.newContext()
   context.on('serviceworker', worker => console.log('Worker started', worker.url()))
-  context.on('console', message => console.log('Browser:', message.text().slice(0, 180)))
   context.on('response', response => {
     if (response.request().isNavigationRequest() || response.url().endsWith('/sw.js')) {
       console.log('Response', response.status(), response.url(), 'cached:', response.fromServiceWorker())
@@ -58,12 +57,15 @@ async function cached () {
   await page.goto(origin)
   await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active))
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => localStorage.setItem('draft-test', 'keep')))
-  // Prove this tab really serves the old app from its worker, even without the server.
-  await context.setOffline(true)
+  // Confirm the worker really serves this navigation. Keep the browser online:
+  // changing its network state also affects Chromium's background update checks.
   const cached = await page.reload()
   assert(cached.ok() && cached.fromServiceWorker())
-  assert(await page.evaluate(async () => (await caches.keys()).length > 0))
-  await context.setOffline(false)
+  assert(await page.evaluate(async () => Boolean(await caches.match('/index.html', { ignoreSearch: true }))))
+  await page.waitForFunction(async () => {
+    const r = await navigator.serviceWorker.getRegistration()
+    return navigator.serviceWorker.controller && r?.active && !r.waiting && !r.installing
+  })
   return page
 }
 
