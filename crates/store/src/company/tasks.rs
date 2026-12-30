@@ -794,6 +794,21 @@ impl CompanyDb {
         if before_root.parent_task_id != after_root.parent_task_id {
             super::guard::take_from_parent(&tx, id)?;
         }
+        // Moving or renaming a part can change the question about what was left open.
+        if before_root.parent_task_id != after_root.parent_task_id
+            || before_root.title != after_root.title
+        {
+            for parent in before_root
+                .parent_task_id
+                .iter()
+                .chain(&after_root.parent_task_id)
+            {
+                tx.execute(
+                    "UPDATE task_marks SET due = 1 WHERE task_id = ?1",
+                    [parent.as_str()],
+                )?;
+            }
+        }
         if root_needs_update {
             let start = match (run, actor) {
                 (Some(r), _) => Start::Run(r),
