@@ -135,6 +135,7 @@ tasks.withType<Test>().configureEach {
     // The tests read what the app has to agree with: the vectors, contract/ and the tokens.
     val repo = rootDir.parentFile
     systemProperty("zerohead.repo", repo.path)
+    systemProperty("zerohead.sitePictures", providers.gradleProperty("sitePictures").orElse("false").get())
     // One that goes through a whole screen with the keyboard needs more than the usual minute. With the
     // real programs a window is open for as long as a person needs it.
     systemProperty("kotlinx.coroutines.test.default_timeout", if (providers.environmentVariable("ZEROHEAD_LIVE_STAGE").isPresent) "10m" else "6m")
