@@ -128,7 +128,7 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
         "--deny-permission-prompts", "--no-pings",
         "--disable-client-side-phishing-detection", "--disable-domain-reliability",
         "--disable-features=MediaRouter,OptimizationHints,AutofillServerCommunication,Translate",
-        "--js-flags=--max-old-space-size=64", "--renderer-process-limit=2",
+        "--js-flags=--max-old-space-size=128", "--disable-dev-shm-usage",
     ].into_iter().map(String::from).collect() };
     let mut cmd = Command::new(binary);
     cmd.args(build_chromium_launch_args(
@@ -164,7 +164,12 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
         let drain = async {
             while let Ok(Some(line)) = lines.next_line().await {
                 if line.contains("FATAL") || line.contains("Out of memory") {
-                    eprintln!("Chrome fatal error");
+                    if cfg!(debug_assertions) && std::env::var_os("GITHUB_ACTIONS").is_some() {
+                        eprintln!(
+                            "Chrome fatal error: {}",
+                            line.chars().take(220).collect::<String>()
+                        );
+                    }
                 }
             }
         };
@@ -194,13 +199,29 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
     cdp.send("Browser.grantPermissions", json!({"permissions":[]}))
         .await?;
     let mut output = vec![];
+    let mut previous: Option<serde_json::Value> = None;
+    let initial = cdp.send("Target.getTargets", json!({})).await?;
+    let mut first = initial["targetInfos"]
+        .as_array()
+        .and_then(|ts| {
+            ts.iter()
+                .find(|t| t["type"] == "page" && t["url"] == "about:blank")
+        })
+        .map(|t| t["targetId"].clone());
     for width in [360, 728] {
         for dark in [false, true] {
             eprintln!("Start {width} {dark}");
-            let target = cdp
-                .send("Target.createTarget", json!({"url":"about:blank"}))
-                .await?["targetId"]
-                .clone();
+            let target = if let Some(id) = first.take() {
+                id
+            } else {
+                cdp.send("Target.createTarget", json!({"url":"about:blank"}))
+                    .await?["targetId"]
+                    .clone()
+            };
+            if let Some(old) = previous.replace(target.clone()) {
+                cdp.send("Target.closeTarget", json!({"targetId":old}))
+                    .await?;
+            }
             let attached = cdp
                 .send(
                     "Target.attachToTarget",
@@ -208,6 +229,7 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
                 )
                 .await?;
             let session = attached["sessionId"].as_str().ok_or_else(failed)?;
+            eprintln!("Attached");
             let mut events = cdp.subscribe();
             let guard = async {
                 loop {
@@ -227,8 +249,6 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
             let picture =
                 tokio::select! { p = shot(cdp,session,html,width,dark) => p?, err = guard => err? };
             output.push(picture);
-            cdp.send("Target.closeTarget", json!({"targetId":target}))
-                .await?;
         }
     }
     Ok(output)
@@ -251,6 +271,7 @@ async fn shot(
     )
     .await?;
     send("Fetch.enable", json!({"patterns":[{"urlPattern":"*"}]})).await?;
+    eprintln!("Guarded");
     let resize = |height| {
         send(
             "Emulation.setDeviceMetricsOverride",
