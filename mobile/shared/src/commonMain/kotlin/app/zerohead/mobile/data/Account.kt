@@ -10,6 +10,7 @@ import app.zerohead.mobile.account.Channels
 import app.zerohead.mobile.account.ENTERING
 import app.zerohead.mobile.account.Entered
 import app.zerohead.mobile.account.Entering
+import app.zerohead.mobile.account.FreshCode
 import app.zerohead.mobile.account.JOINING_COMPUTER
 import app.zerohead.mobile.account.Joiner
 import app.zerohead.mobile.account.MEMBERSHIP
