@@ -11,7 +11,7 @@ export type ModelOption = {
  */
 id: string, 
 /**
- * Human-readable name shown in Web and TUI (e.g. "Claude Opus 5.5", "GPT-6 Luna").
+ * Human-readable name shown in the apps (e.g. "Claude Opus 5.5", "GPT-6 Luna").
  */
 label: string, 
 /**
