@@ -152,6 +152,7 @@ data class BotEntry(
     val seq: Long,
     val kind: String,
     val at: Long,
+    val generation: Long? = null,
     val text: String? = null,
     val more: Boolean = false,
     val waiting: Boolean = false,

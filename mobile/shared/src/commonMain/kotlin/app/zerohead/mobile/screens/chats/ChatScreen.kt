@@ -179,14 +179,16 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             }
         }
     }
-    val entries = remember(loaded, live, back.value, around) {
-        val visible = loaded.toMutableMap()
-        if (around != null && back.value?.chat?.generation == chat?.generation) {
-            for (one in back.value?.entries.orEmpty()) if (one.seq in visible) visible[one.seq] = one
+    val entries = remember(loaded, live, back.value) {
+        val old = back.value?.takeIf { it.chat.generation == chat?.generation }?.entries.orEmpty().associateBy { it.seq }
+        val recent = live?.entries.orEmpty().associateBy { it.seq }
+        var foldedFrom = Long.MAX_VALUE
+        loaded.values.sortedByDescending { it.seq }.mapNotNull { original ->
+            val one = recent[original.seq] ?: old[original.seq] ?: original
+            if (one.seq >= foldedFrom || one.kind in UNSEEN) return@mapNotNull null
+            foldedFrom = one.taskCard?.earlierFrom ?: Long.MAX_VALUE
+            one
         }
-        for (one in live?.entries.orEmpty()) if (one.seq in visible) visible[one.seq] = one
-        val folded = visible.values.mapNotNull { one -> one.taskCard?.earlierFrom?.let { it until one.seq } }
-        visible.values.filter { one -> one.kind !in UNSEEN && folded.none { one.seq in it } }.sortedByDescending { it.seq }
     }
 
     val drawn = remember(entries) { drawnEntries(entries) }
@@ -219,7 +221,9 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     LaunchedEffect(list, task, jump) {
         if (jump != null) return@LaunchedEffect
         snapshotFlow {
-            if (atBottom && center == null) null else list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.entrySeq()?.let { it to list.firstVisibleItemScrollOffset }
+            if (atBottom && center == null) null else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { row ->
+                if (row.index < list.firstVisibleItemIndex) null else row.entrySeq()?.let { it to if (row.index == list.firstVisibleItemIndex) list.firstVisibleItemScrollOffset else 0 }
+            }
         }.collect { place ->
             anchor = place?.first
             offset = place?.second ?: 0

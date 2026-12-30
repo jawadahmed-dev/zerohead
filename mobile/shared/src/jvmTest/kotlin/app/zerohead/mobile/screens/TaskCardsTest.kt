@@ -69,6 +69,23 @@ class TaskCardsTest {
     private val needs = "inbox.list" to ANSWERS.getValue("inbox.list").replace("\"t2\"", "\"other\"")
 
     @Test
+    fun aTaskGivenAwayLeadsToItsNewAgent() = openApp(answers(given) + ("bot_chats.entries task_id=ch3" to
+        page("""{"seq":1,"kind":"reply","at":$NOW,"text":"I have the order."}""").replace("ch1", "ch3").replace("a1", "a2"))) {
+        phoneChat()
+        press("Compare the prices · Given to Bo")
+        see("Message Bo")
+        see("I have the order.")
+    }
+
+    @Test
+    fun anOlderComputerShowsOnlyTheOldLine() = openApp(answers(received) + ("connect.status" to ANSWERS.getValue("connect.status"))) {
+        phoneChat()
+        see("Compare the prices")
+        assertFalse(has("From Kit, for Launch page"))
+        assertFalse(presses("Stop"))
+    }
+
+    @Test
     fun aFailedPartCanStillBeWithItsManager() = openApp(answers(withAgent)) {
         phoneChat()
         see("Last run failed")

@@ -148,8 +148,8 @@ internal fun ChatTask(
         Actions {
             OutlineButton("Open", onClick = open)
             if (writable && result && card.ended != null) {
-                if (!failed) PlainButton("Reply", onClick = reply)
-                else if (!tried && card.asks.isEmpty() && task.status !in setOf("done", "cancelled")) PlainButton("Try again", enabled = !work.busy) {
+                if (!failed && (entry.generation == null || entry.generation == chat.generation)) PlainButton("Reply", onClick = reply)
+                if (failed && !tried && card.asks.isEmpty() && task.status !in setOf("done", "cancelled")) PlainButton("Try again", enabled = !work.busy) {
                     work.run {
                         here.api.tasks.runNow(task.id, agent)
                         tried = true
@@ -234,7 +234,7 @@ private fun Answer(here: Here, cards: TaskCards, chat: BotConversation, entry: B
     when {
         card.failed != null -> Note("The task failed: ${failureWords(card.failed)}", color = Zh.colors.textSecondary)
         words.isNotBlank() || entry.more -> {
-            MarkdownText(whole ?: if (start.length < words.trimEnd().length || entry.more) "$start…" else words)
+            MarkdownText(whole ?: if (start.length < words.trimEnd().length || entry.more) start.trimEnd('.', '…') + "…" else words)
             if (whole == null && (words.length > 360 || entry.more)) PlainButton("Show all", enabled = !work.busy) {
                 work.run { whole = if (entry.more) here.api.chats.entryText(chat.taskId, entry.seq) else words }
             } else if (whole != null) PlainButton("Show less") { whole = null }
