@@ -478,7 +478,7 @@ class SignedIn(
         if (now?.standing == Standing.CLOSED && !account.leaving) {
             LaunchedEffect(member, local, status) {
                 if (status != null && status.isIn(now.saved.accountId, now.list.id)) {
-                    go { local?.followEnd(now) }
+                    go { local.followEnd(now) }
                 } else if (here == null && !state.looking || status != null) {
                     account.forgetMember()
                     account.notice = "Your account was deleted. Everything on your computers is still there."
@@ -555,7 +555,7 @@ class SignedIn(
     private fun WaitingHere(server: LocalServer?) {
         val state = server?.rpc?.state?.collectAsState()?.value
         if (state is ConnectionState.Waiting || state is ConnectionState.Blocked || server?.failed?.collectAsState()?.value == true) {
-            LocalUnavailable(this, server?.place?.let { repair(it) }) { server?.rpc?.reconnectNow() }
+            LocalUnavailable(this, repair(server.place)) { server.rpc.reconnectNow() }
         } else Opening()
     }
 
