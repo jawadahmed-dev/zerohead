@@ -4,7 +4,7 @@
 
 - **Keep from this computer only:** all columns of `account`, `account_last`, `trust_entries`, `trust_branch`, `trust_rejected`, `devices`, `connect_devices`, `push_subscriptions`, `pairing_codes`, `harness_connections`, `harness_paths`, `harness_details` (including `args` and `abilities`), `harness_commands`, `model_catalogs` and `browser_config`. The source harness names inform the checklist, not connections. `had_list` stays set if either side had a list; the destination wins when both did. Link, access, command-device and host keys never travel. `server_identity` travels; the epoch advances only on confirmation or verified account attachment. `agent_holds` keeps destination account holds and adds `restored` plus the external mark. `settings` keeps destination `connect_*` and `vapid_*`, resets the telemetry install ID and last send, discards restore bookkeeping and makes a new checklist. `update_state` keeps just `mode`.
 - **Voice and chat:** `voice_config.whisper_path` and `whisper_model_path`, `chat_bridges.config_json.whisper_path` come from here only. API addresses are listed, API keys stay sealed. Bridge credentials travel except WhatsApp, which needs setup again. Pairing IDs, labels, times, codes, hook URLs, callbacks, deliveries, inbound deduplication and rate limits do not travel. `standalone_chats.harness_session_id` is cleared. Both attachment tables accept flat legacy leaves or a validated kind folder and leaf; rename references with their files.
-- **Work:** reset `projects.path`, remove host mounts and SSH identity paths from `environment_config`, list SSH destinations and external folders. Replace `task_worktrees` with separate patches and bundles. Clear `runs.pid`, `process_started_at` and `runtime_handle`; session, lane and folder metadata are history. Remove `personal_skill_sources` and `skill_sources` after listing their paths. `agents.adapter_config` loses AI tool command overrides; keep process commands and HTTP destinations, and list these, check-ins, enabled routines and environment names. Keep environment and header values private. Never start work on the strength of a pending approval, automation claim or saved session.
+- **Work:** reset `projects.path`, remove host mounts and SSH identity paths from `environment_config`, list SSH destinations and external folders. Replace `task_worktrees` with separate patches and bundles. Clear `runs.pid`, `process_started_at` and `runtime_handle`; session, lane and folder metadata are history. Remove `personal_skill_sources` and `skill_sources` after listing their paths. `agents.adapter_config` loses AI tool command overrides; keep process commands and HTTP destinations, and list these, check-ins, enabled routines and environment names. Keep environment and header values private. Never start work on the strength of a pending approval, automation claim or saved session. A task's card in a chat (`task_cards`, `task_ends`, `task_marks`), its tries (`task_tries`) and a failed part that waits for the agent above (`part_failures`) travel as stored, as waiting `wakeups` do: nothing of it starts while the installation is held for restore.
 - **Connections:** `connector.key` travels for sealed keys in `openrouter_config`, `composio_config`, `connectors`, `connector_sign_ins`, `tracker_integrations`, chat and voice. List custom connector addresses. Clear Composio hook settings and local CLI identity, pause `triggers`, disable tracker webhooks, and require a new direct sign-in (`needs_sign_in=1`, `renewing=0`). Historical links, invocation arguments, tool calls and event payloads remain data, not automatic requests.
 
 `chat_kept_hooks` belongs to this computer alone. A WhatsApp delivery waiting here is never part of the file or imported into a restored installation. An older copy without the table migrates to an empty queue.
@@ -80,7 +80,7 @@ company.changed_occasions: occasion_id task_id
 company.changed_roots: id
 company.chat_file_removals: kind name
 company.chat_summaries: id chat_task_id kind source_chat_id generation from_seq through_seq covers_seq root_id run_id state reason text created_at ended_at
-company.chat_tasks: chat_task_id key seq task_id
+company.chat_tasks: chat_task_id key seq task_id payload
 company.company_settings: id agents_edit_own_instructions updated_at agents_hire_without_approval agents_use_all_connectors outside_calls_need_approval agents_delete_without_approval default_fallback_chain company_skills_need_approval default_workspace_mode low_trust_requires_sandbox granular_connector_access agents_full_subagent_control bot_chats_on agent_order
 company.composio_usage: month call_count updated_at
 company.connector_calls: id run_id agent_id exposed_name connector_id tool started_at duration_ms status detail approved approval_id arguments_digest arguments_summary result_summary result_bytes created_at sent
@@ -96,6 +96,7 @@ company.inbox_items: id cause_key kind source title body options_json agent_id t
 company.legacy_decisions: cause_id approval_id
 company.occasion_steps: occasion_id position agent_id instructions task_id
 company.occasions: id routine_id trigger_id title state position cause why created_at updated_at
+company.part_failures: run_id task_id parent_id low_trust state delivery asked_on
 company.projects: id name path environment created_at updated_at workspace_mode base_branch environment_config
 company.root_extensions: root_id request_id from_revision response
 company.roots: id kind source_key used allowed bounded held revision owner_agent_id return_task_id created_at
@@ -109,8 +110,12 @@ company.skill_sources: id slug name path project_id team_id last_synced_at last_
 company.skill_uses: id repo_key skill_path run_id task_id agent_id created_at
 company.spend_fault: id run_id detail raised_at
 company.task_blockers: task_id blocked_by_task_id created_at
+company.task_cards: task_id agent_id state turn after_run_id began_at wish_run wish_why wish_epoch wish_generation
 company.task_causes: task_id root_id source_run_id chain_id revision
 company.task_comments: id task_id author body created_at invocation_json
+company.task_ends: task_id agent_id turn chat_id seq ended run_id routine_id earlier earlier_from counts_in read_at ended_at go_on_why
+company.task_marks: task_id due thread_id
+company.task_tries: run_id note model effort
 company.task_worktrees: task_id project_id path branch base_branch base_commit status pr_url created_at updated_at cleaned_at stale_notified_at
 company.tasks: id number title description status kind priority project_id assignee_agent_id parent_task_id created_by checkout_run_id status_version created_at updated_at routine_id routine_slot_at assignee_team_id asked_agent_id last_message_at promoted_from_task_id workspace_mode model_override effort_override model_override_set_by invoked_skill_path invocation_json origin_chat_id origin_chat_generation origin_chat_epoch
 company.teams: id name parent_agent_id parent_team_id created_at updated_at
