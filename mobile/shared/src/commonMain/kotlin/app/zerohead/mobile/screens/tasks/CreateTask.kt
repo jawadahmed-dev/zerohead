@@ -49,8 +49,8 @@ import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
 /**
- * A task that was sent and whose answer was lost. It belongs to the chat and not to the dialog, so
- * that closing the dialog and opening it again cannot make the same task twice.
+ * A task that was sent and whose answer was lost. It belongs to the computer, so that neither closing the
+ * dialog nor leaving the chat and coming back can make the same task twice.
  */
 @Stable
 internal class TaskAttempt {
@@ -64,6 +64,11 @@ internal class TaskAttempt {
         lost = null
     }
 }
+
+/** The one of this chat, or of an agent without one. */
+@Composable
+internal fun rememberAttempt(here: Here, of: String): TaskAttempt =
+    remember(here.computer, of) { here.computer.kept.getOrPut("new-task/$of") { TaskAttempt() } as TaskAttempt }
 
 private const val LOST = "zerohead did not answer. Try again: that makes no second task."
 private const val LOST_BEFORE = "zerohead did not answer. The task may be there already, so look in Tasks before you create it again."

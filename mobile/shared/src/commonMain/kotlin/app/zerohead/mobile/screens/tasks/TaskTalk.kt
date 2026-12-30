@@ -266,6 +266,8 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     var notice by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var confirming by remember(id) { mutableStateOf<Pair<String, String>?>(null) }
     var stopping by remember(id) { mutableStateOf(false) }
+    // The whole can be stopped at once, also a part that has not started yet.
+    val openParts = here.levels.hasTasksInChat && all.any { it.id in below && it.open && it.kind != "personal" }
     val partRuns = here.all.runs.value.orEmpty().filter { it.taskId in below && it.status == "running" }
     var details by rememberSaveable(id) { mutableStateOf(false) }
     var editing by rememberSaveable(id) { mutableStateOf(false) }
@@ -385,7 +387,7 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                     else -> state.tone to state.text
                 }
                 TaskHead(here, task, tone, listOfNotNull(words, partsWords(handed)).joinToString(" · "), who, partOf(task, all)) {
-                    if (going != null || partRuns.isNotEmpty()) OutlineButton("Stop", icon = Lucide.Square) { stopping = true }
+                    if (going != null || partRuns.isNotEmpty() || task.open && openParts) OutlineButton("Stop", icon = Lucide.Square) { stopping = true }
                     if (task.open) OutlineButton("Mark as done", enabled = !work.busy, icon = Lucide.Check) { complete() }
                     val open = desk?.panel == true
                     OutlineButton(if (open) "Hide details" else "Details", icon = Lucide.PanelRight) { if (desk?.fits == true) desk.turnPanel() else details = true }
@@ -465,26 +467,62 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
         }
     }
     if (details && desk?.fits != true) Sheet("Details", { details = false }, lead = task.title, large = true, out = { PlainButton("Close") { details = false } }) { about() }
-    if (stopping) StopTask(here, going, partRuns, handed.any { it.open }, { stopping = false }) { runs.refresh(); here.all.runs.refresh() }
+    if (stopping) {
+        val stopped = suspend { runs.refresh(); here.all.runs.refresh(); here.all.tasks.refresh(); changed() }
+        if (task.open && openParts) StopWhole(here, task, going, partRuns, { stopping = false }, stopped)
+        else StopTask(here, going, partRuns, handed.any { it.open }, { stopping = false }, stopped)
+    }
 }
 
 private const val OUT_OF_TIME = "The run ran out of time. What it did so far is kept. Continue lets it go on from there."
 
 /**
- * Stop, for what works on the task itself and for its parts. It ends runs and closes nothing: a part that
- * is closed would wake the one who handed it on.
+ * Stop for a task with open parts. Either only the run of the task itself ends, and the parts go on, or the
+ * computer closes the task and all its parts together, which wakes nobody.
  */
 @Composable
-private fun StopTask(here: Here, own: Run?, parts: List<Run>, open: Boolean, close: () -> Unit, stopped: () -> Unit) {
+private fun StopWhole(here: Here, task: Task, own: Run?, parts: List<Run>, close: () -> Unit, stopped: suspend () -> Unit) {
+    val name = own?.let { here.all.nameOf(it.agentId) }
+    val others = nameList(parts.map { here.all.nameOf(it.agentId) }.distinct())
+    val now = if (parts.isEmpty()) "Its open parts have not started yet." else "$others ${if (parts.size == 1) "works on a part" else "work on parts"} of this."
+    val whole = "Stopping all of it cancels this task and its open parts. What was changed so far stays, and you can open it again."
+    suspend fun all() {
+        val _ = here.api.tasks.setStatus(task.id, "cancelled", includeSubtasks = true)
+        stopped()
+        close()
+    }
+    if (own == null) return ConfirmSheet("Stop this and its parts?", "$now $whole", "Stop all of it", close, calm = true) { all() }
+    val work = rememberWork()
+    Sheet("Stop the parts too?", close, now, tone = SheetTone.CALM, busy = work.busy, error = work.error,
+        out = { PlainButton("Go back", enabled = !work.busy, onClick = close) },
+        main = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
+                OutlineButton("Stop $name only", enabled = !work.busy) { work.run { endRuns(here, listOf(own)); stopped(); close() } }
+                OutlineButton("Stop all of it", enabled = !work.busy) { work.run { all() } }
+            }
+        },
+    ) { Note("With $name only, the parts go on, and $name goes on by itself when they are over. $whole") }
+}
+
+private suspend fun endRuns(here: Here, runs: List<Run>) {
+    for (run in runs) try {
+        here.api.runs.cancel(run.id)
+    } catch (over: ApiError) {
+        // It ended by itself meanwhile.
+        if (over.code != "conflict") throw over
+    }
+}
+
+/**
+ * Stop without open parts, and on a computer that cannot stop a task with its parts. It ends runs and closes
+ * nothing: there a part that is closed would wake the one who handed it on.
+ */
+@Composable
+private fun StopTask(here: Here, own: Run?, parts: List<Run>, open: Boolean, close: () -> Unit, stopped: suspend () -> Unit) {
     val name = own?.let { here.all.nameOf(it.agentId) }
     val later = if (open) " A part that has not started yet still starts." else ""
     suspend fun stop(runs: List<Run>) {
-        for (run in runs) try {
-            here.api.runs.cancel(run.id)
-        } catch (over: ApiError) {
-            // It ended by itself meanwhile.
-            if (over.code != "conflict") throw over
-        }
+        endRuns(here, runs)
         stopped()
         close()
     }

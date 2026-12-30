@@ -69,7 +69,7 @@ import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.tasks.CreateTaskSheet
-import app.zerohead.mobile.screens.tasks.TaskAttempt
+import app.zerohead.mobile.screens.tasks.rememberAttempt
 import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.shell.Here
@@ -128,7 +128,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
 
     val giving = here.all.agentList.firstOrNull { it.id == chat?.agentId }
     var taskWords by rememberSaveable(scope) { mutableStateOf("") }
-    val attempt = remember(scope) { TaskAttempt() }
+    val attempt = rememberAttempt(here, task)
 
     // A newest page that has a beginning replaces it completely, including after a remote clear.
     LaunchedEffect(live) {
@@ -148,7 +148,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     val page = center ?: live?.let { if (it.chat.generation == cleared) it.copy(entries = emptyList(), hasBefore = false) else it }
     val entries = remember(kept, page) {
         (kept + page?.entries.orEmpty()).associateBy { it.seq }.values
-            .filter { it.kind != "taken_back" }.sortedByDescending { it.seq }
+            .filter { it.kind !in UNSEEN }.sortedByDescending { it.seq }
     }
 
     val drawn = remember(entries) { drawnEntries(entries) }
@@ -165,7 +165,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 kept = emptyList()
                 center = target
                 older = null
-                val index = drawnEntries(target.entries.asReversed().filter { it.kind != "taken_back" }).indexOfFirst { it.holds(seq) }
+                val index = drawnEntries(target.entries.asReversed().filter { it.kind !in UNSEEN }).indexOfFirst { it.holds(seq) }
                 if (index >= 0) list.requestScrollToItem(index + 1)
             }
             jump = null

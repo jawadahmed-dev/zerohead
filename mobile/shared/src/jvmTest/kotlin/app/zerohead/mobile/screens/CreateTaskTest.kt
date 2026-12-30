@@ -97,6 +97,11 @@ class CreateTaskTest {
         see("that makes no second task")
         picture("create-task-lost")
         computer.answers["tasks.create"] = ANSWERS.getValue("tasks.create")
+        // Not even leaving the chat forgets it.
+        press("Cancel")
+        press("Back")
+        openAda()
+        create()
         press("Try again")
         gone("New task for Ada")
         val both = computer.params("tasks.create")
@@ -171,5 +176,29 @@ class CreateTaskTest {
         press("Open chat")
         see("Message Ada")
         assertTrue(computer.params("tasks.create").isEmpty())
+    }
+
+    /** Its cards come later. Until then an entry about a task says nothing that is not so. */
+    @Test
+    fun whatAnEntryAboutATaskSays() {
+        fun entry(seq: Int, kind: String, title: String, card: String, more: String = "") =
+            """{"task_id":"ch1","seq":$seq,"generation":4,"kind":"$kind","at":$NOW,"starred":false,"task":{"id":"t$seq","number":$seq,"title":"$title","kind":"work","status":"done"},"task_card":{"newest":true,"cost_e7":0,"unpriced":false,$card}$more}"""
+        val entries = listOf(
+            entry(4, "work", "Print the labels", """"state":"working""""),
+            entry(5, "result", "Fold the boxes", """"state":"failed","ended":"failed""""),
+            entry(6, "result", "Order the tape", """"state":"done","ended":"done"""", ""","text":"The tape is ordered.""""),
+            entry(7, "folded", "Water the plants", """"state":"done","ended":"done""""),
+        )
+        val page = now.getValue("bot_chats.entries").let { it.dropLast(it.length - it.lastIndexOf(']')) + "," + entries.joinToString(",") + it.substring(it.lastIndexOf(']')) }
+        openApp(now + ("bot_chats.entries" to page)) {
+            openAda()
+            see("Print the labels")
+            see("The result of Fold the boxes")
+            see("It failed, and there is no result.")
+            see("The tape is ordered.")
+            assertFalse(has("Finished without a message."))
+            assertFalse(has("Water the plants"))
+            picture("chat-task-entries")
+        }
     }
 }

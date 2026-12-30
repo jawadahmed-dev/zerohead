@@ -168,8 +168,37 @@ class TasksTest {
         picture("task-part-result")
     }
 
+    private val newer = "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90")
+    private val free = "agents.hold_status" to """{"held":false}"""
+
     @Test
-    fun stopAsksAboutThePartsAndClosesNothing() = openApp(PARTS) {
+    fun stopWithThePartsIsOneRequestForAllOfIt() = openApp(PARTS + newer + free + ("tasks.update" to PARTS.getValue("tasks.get"))) {
+        open()
+        press("Stop")
+        see("Stop the parts too?")
+        see("Bo works on a part of this.")
+        picture("task-stop-whole")
+        check("stop with parts, all at once")
+        press("Stop all of it")
+        gone("Stop the parts too?")
+        val asked = sent("tasks.update")
+        assertEquals("cancelled", asked.word("status"))
+        assertEquals("true", asked.word("include_subtasks"))
+        assertTrue(computer.params("runs.cancel").isEmpty())
+    }
+
+    @Test
+    fun stopWithoutThePartsEndsOnlyItsRun() = openApp(PARTS + newer + free + ("tasks.update" to PARTS.getValue("tasks.get"))) {
+        open()
+        press("Stop")
+        press("Stop Ada only")
+        gone("Stop the parts too?")
+        assertEquals("r5", sent("runs.cancel").word("run_id"))
+        assertTrue(computer.params("tasks.update").isEmpty())
+    }
+
+    @Test
+    fun onAnOlderComputerStopAsksAboutThePartsAndClosesNothing() = openApp(PARTS) {
         open()
         press("Stop")
         see("Stop the parts too?")

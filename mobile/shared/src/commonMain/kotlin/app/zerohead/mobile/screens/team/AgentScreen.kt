@@ -35,7 +35,7 @@ import app.zerohead.mobile.screens.spending.UsageRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.RunsRoute
 import app.zerohead.mobile.screens.tasks.CreateTaskSheet
-import app.zerohead.mobile.screens.tasks.TaskAttempt
+import app.zerohead.mobile.screens.tasks.rememberAttempt
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.tasks.runActs
 import app.zerohead.mobile.screens.work.NewRoutineSheet
@@ -185,7 +185,7 @@ fun AgentScreen(here: Here, id: String) {
     }) { Settings(agent) }
 
     var creating by rememberSaveable { mutableStateOf(false) }
-    val attempt = remember(id) { TaskAttempt() }
+    val attempt = rememberAttempt(here, id)
     val taskFiles = rememberFiles(here, "new-task/$id")
     if (creating && agent != null) CreateTaskSheet(here, agent, null, "", taskFiles, attempt, { creating = false }) {
         creating = false
