@@ -20,6 +20,7 @@ import app.zerohead.mobile.account.AccountProblem
 import app.zerohead.mobile.account.Installation
 import app.zerohead.mobile.account.Member
 import app.zerohead.mobile.account.accountTrouble
+import app.zerohead.mobile.account.codeFrom
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.letInBy
 import app.zerohead.mobile.account.noun
@@ -58,7 +59,7 @@ internal sealed interface AccountSheet {
     data object Delete : AccountSheet
 
     /** After a removal: whoever has that device may know the password too. */
-    data class Removed(val name: String) : AccountSheet
+    data class Removed(val name: String, val devices: Set<String>) : AccountSheet
     data class Remove(val one: Installation) : AccountSheet
     data class RemoveOld(val device: ServiceDevice) : AccountSheet
 }
@@ -77,11 +78,22 @@ internal fun AccountSheets(account: Account, platform: Platform, member: Member,
         }
         AccountSheet.SignOut -> SignOutSheet(account, platform, member, onClose)
         AccountSheet.Delete -> DeleteSheet(account, platform, member, onClose)
-        is AccountSheet.Remove -> RemoveSheet(account, member, sheet.one, onClose) { onNext(AccountSheet.Removed(shown(sheet.one.name))) }
-        is AccountSheet.Removed -> ConfirmSheet(
-            "${sheet.name} is out", "If it was lost or stolen, set a new password too. Other sign-ins to your account were ended already, and your devices stay as they are.",
-            "Set a new password", onClose, out = "Not now",
-        ) { onNext(AccountSheet.Password) }
+        is AccountSheet.Remove -> RemoveSheet(account, member, sheet.one, onClose) { onNext(AccountSheet.Removed(shown(sheet.one.name), it)) }
+        is AccountSheet.Removed -> {
+            val state by member.state.collectAsStateWithLifecycle()
+            val replace = state.mayApprove && state.list.codeFrom(sheet.devices, state.saved.keyId)
+            Sheet("${sheet.name} is out", onClose,
+                out = { PlainButton("Not now", onClick = onClose) },
+                main = { Button("Set a new password", kind = ButtonKind.PRIMARY) { onNext(AccountSheet.Password) } },
+            ) {
+                if (replace) {
+                    val where = if (state.list.recoveryBy in sheet.devices) "a device you removed" else "a device ${sheet.name} let in"
+                    TicketText("Your current recovery code was made on $where. Make a new one so only you have it.")
+                    OutlineButton("Make a new recovery code") { onNext(AccountSheet.NewCode) }
+                }
+                TicketText("If it was lost or stolen, set a new password too. Other sign-ins to your account were ended already, and your devices stay as they are.")
+            }
+        }
         is AccountSheet.RemoveOld -> RemoveOldSheet(account, platform, member, sheet.device, onClose)
     }
 }
@@ -130,7 +142,7 @@ internal fun ChangePassword(account: Account, member: Member, onDone: () -> Unit
 }
 
 @Composable
-private fun RemoveSheet(account: Account, member: Member, asked: Installation, onClose: () -> Unit, onRemoved: () -> Unit) {
+private fun RemoveSheet(account: Account, member: Member, asked: Installation, onClose: () -> Unit, onRemoved: (Set<String>) -> Unit) {
     val work = rememberWork { it.accountTrouble() }
     val state by member.state.collectAsStateWithLifecycle()
     // As it is now, because it can let more in while this is open.
@@ -153,9 +165,10 @@ private fun RemoveSheet(account: Account, member: Member, asked: Installation, o
         main = {
             OutlineButton("Remove", enabled = !work.busy) {
                 val seen = state.list
+                val devices = going.mapNotNullTo(mutableSetOf()) { it.device?.id }
                 work.run {
-                    account.stay { member.remove(going.mapNotNullTo(mutableSetOf()) { it.device?.id }, removed, stop, seen) }
-                    onRemoved()
+                    account.stay { member.remove(devices, removed, stop, seen) }
+                    onRemoved(devices)
                 }
             }
         },

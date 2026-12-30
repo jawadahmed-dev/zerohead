@@ -107,7 +107,7 @@ data class MemberState(
         return ConnectComputer(id, record?.name ?: known?.name.orEmpty(), known?.lastSeenAt, known?.online == true)
     }
 
-    /** The code of the list was made here, and not replaced since. */
+    /** This device keeps a reminder for the code that still counts. */
     val recovery: SavedRecovery? get() = saved.recovery?.takeIf { it.key == list.recoveryKey }
 
     /** The zerohead with [serverId] is in the list, and only has to hear of it. */
@@ -224,8 +224,10 @@ class Member internal constructor(
         return state.value.list.run { recoveryBy in devices + letInBy(devices, self, seen) }
     }
 
-    /** Whoever made the code that counts now has a lost device. Until there is a new one the person is asked for it. */
-    internal suspend fun distrustCode() = lock.withLock { keep { it.copy(recovery = SavedRecovery(state.value.list.recoveryKey, now(), remindAt = now())) } }
+    /** Until there is a new code the person is asked for it. */
+    private fun SavedMembership.distrustCode(list: TrustList) = copy(recovery = SavedRecovery(list.recoveryKey, now(), remindAt = now()))
+
+    internal suspend fun distrustCode() = lock.withLock { keep { it.distrustCode(state.value.list) } }
 
     suspend fun mayApprove(device: Hex, may: Boolean) = change(if (may) "Let ${nameOf(device)} approve others" else "Take a right away") { list ->
         if (list.device(device)?.mayApprove == !may) listOf(Body.Right(device, may)) else emptyList()
@@ -540,12 +542,22 @@ class Member internal constructor(
     }
 
     private suspend fun add(list: TrustList, entries: List<ByteArray>) {
+        // Record the reminder with the removal, even if its answer was lost and it came back on sync.
+        val removed = entries.mapNotNull { bytes ->
+            val entry = readEntry(bytes).entry
+            if (entry.signer != self) return@mapNotNull null
+            when (val body = entry.body) {
+                is Body.RemoveDevice -> body.device
+                is Body.Device -> body.replaces
+                else -> null
+            }
+        }.toSet()
         val saved = state.value.saved.let { it.copy(entries = it.entries + entries.asText()) }.let { now ->
             // What this device sent has its place now, or somebody else's entry has it.
             val sent = now.sent?.takeIf { list.size > it.number } ?: return@let now
             val mine = list.knows(readEntry(sent.entries.last().fromBase64Url()).hash)
             now.copy(sent = null, recovery = sent.recovery.takeIf { mine } ?: now.recovery)
-        }.settled(list)
+        }.settled(list).let { if (removed.isNotEmpty() && list.codeFrom(removed, self)) it.distrustCode(list) else it }
         // Kept before it is used, so this device never goes back to an older one.
         platform.save(MEMBERSHIP, saved)
         _state.update { judged(it.copy(saved = saved, list = list)) }
@@ -596,6 +608,9 @@ internal fun TrustList.letInBy(devices: Set<Hex>, self: Hex, kept: TrustList? = 
     } while (more)
     return by - devices
 }
+
+internal fun TrustList.codeFrom(devices: Set<Hex>, self: Hex): Boolean =
+    recoveryBy in devices || recoveryBy in letInBy(devices, self)
 
 /** What [devices], and whatever they let in, brought into the list after it was [seen] and is still there. */
 internal fun TrustList.broughtBy(devices: Set<Hex>, seen: TrustList, self: Hex): Pair<List<TrustDevice>, List<TrustHost>> {
