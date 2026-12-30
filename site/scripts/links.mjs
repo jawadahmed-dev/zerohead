@@ -160,6 +160,12 @@ for (const section of search) {
   } catch (error) { problems.push(`search.json: ${section.id}: ${error.message}`) }
 }
 
+// GitHub's Linux runners have Chrome. Check the exported pages with their own styles, offline.
+if (process.env.GITHUB_ACTIONS && process.platform === 'linux') {
+  const { checkPictures } = await import('./pictures.mjs')
+  await checkPictures(root, routes, files)
+}
+
 if (problems.length) {
   console.error(problems.join('\n'))
   process.exitCode = 1
