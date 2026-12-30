@@ -160,6 +160,30 @@ if (Test-Path $app) { $problems += "The login repair brings back an app that was
 Remove-ItemProperty $once 'zerohead-repair' -ErrorAction SilentlyContinue
 Remove-Item $left,$app -Recurse -Force -ErrorAction SilentlyContinue
 
+# The setup has no first page, and it unpacks for a while. Somebody who sees nothing yet starts it once more.
+function Both($first, $second) {
+    foreach ($one in $first, $second) { if ($one -and !$one.WaitForExit(300000)) { taskkill /F /T /PID $one.Id | Out-Null; $script:problems += 'A setup that never ends' } }
+}
+$first = Start-Process $setup '/S' -PassThru
+$null = $first.Handle
+$there = Until 120 { Test-Path "$beside\new\app" }
+$second = Start-Process $setup '/S' -PassThru
+$null = $second.Handle
+Both $first $second
+Write-Host "Two setups at once, the first one unpacks: $there. They ended with $($first.ExitCode) and $($second.ExitCode). The app is there: $(Test-Path $app)"
+if (!(Test-Path "$app\zerohead-desktop.exe")) { $problems += 'The setup was started twice, and neither of the two puts the app there' }
+
+# Somebody opens the app while the setup unpacks beside it. This is what the app does at each start.
+Run-App $setup '/S'
+$first = Start-Process $setup '/S' -PassThru
+$null = $first.Handle
+$there = Until 120 { Test-Path "$beside\new\app" }
+Start-Process "$app\app\resources\zerohead-app-update.exe" "--clean `"$app`"" -WorkingDirectory "$env:LOCALAPPDATA\zerohead-desktop" -Wait -WindowStyle Hidden
+Both $first $null
+Write-Host "The app was opened while the setup unpacked: $there. The setup ended with $($first.ExitCode)"
+if ($first.ExitCode -ne 0) { $problems += 'The app that is opened takes away what the setup unpacks' }
+Window
+
 # The app's own question when somebody uninstalls. Esc is "Keep it", Ctrl+Enter is "Remove" and then "Close".
 Add-Type -AssemblyName System.Windows.Forms
 $asked = $false
