@@ -96,8 +96,8 @@ pub async fn pictures(
                 .and_then(std::result::Result::ok)
                 .ok_or("No Chromium available.")?;
         launch(&binary.path, html).await.map_err(|e| match e {
-                BrowserError::LaunchFailed(_) => "Chromium could not start.",
-                BrowserError::PageMemoryLimit => "Chromium used too much memory.",
+            BrowserError::LaunchFailed(_) => "Chromium could not start.",
+            BrowserError::PageMemoryLimit => "Chromium used too much memory.",
             BrowserError::InvalidArgument(_) => "Chromium did not measure the page.",
             BrowserError::CdpProtocol { .. } => "Chromium refused the offline viewer settings.",
             BrowserError::ConnectionClosed { .. } => "Chromium stopped before it finished drawing.",
@@ -160,13 +160,20 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
                 break format!("ws://127.0.0.1:{url}");
             }
         };
+        // Keep the pipe flowing without collecting diagnostics from an untrusted page.
+        let drain = async { while let Ok(Some(_)) = lines.next_line().await {} };
         let cdp = CdpClient::connect(&url).await?;
-        let result = draw(&cdp, html).await;
+        let result = tokio::select! {
+            result = draw(&cdp,html) => result,
+            () = drain => Err(failed()),
+        };
         cdp.close().await;
         result
     };
-    let result =
-        tokio::select! { result = capture => result, result = watch_memory(pid) => result };
+    let result = tokio::select! {
+        result = timeout(Duration::from_secs(16),capture) => result.unwrap_or_else(|_| Err(BrowserError::CdpTimeout{method:"draw".into()})),
+        result = watch_memory(pid) => result,
+    };
     let _ = child.start_kill();
     let _ = child.wait().await;
     result
