@@ -63,7 +63,7 @@ mod skills;
 mod steps;
 mod task_entries;
 pub use steps::ChangedOccasion;
-pub use task_entries::{AboutTask, GivenResult, RESULT_CHARS, RESULTS_GIVEN, TaskCardView};
+pub use task_entries::{AboutTask, GivenResult, Parts, RESULT_CHARS, RESULTS_GIVEN, TaskCardView};
 mod tasks;
 mod teams;
 mod tool_questions;

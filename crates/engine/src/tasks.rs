@@ -211,7 +211,10 @@ impl Engine {
         patch: TaskPatch,
         tool_run: Option<(&str, &RunId)>,
     ) -> Result<TaskUpdateOutcome> {
-        if patch.include_subtasks && patch.status != Some(TaskStatus::Done) {
+        let stops = patch.status == Some(TaskStatus::Cancelled)
+            && actor == &Actor::User
+            && tool_run.is_none();
+        if patch.include_subtasks && patch.status != Some(TaskStatus::Done) && !stops {
             return Err(EngineError::Invalid(
                 "include_subtasks can only be used when marking a task done".into(),
             ));
@@ -291,7 +294,7 @@ impl Engine {
                 })?;
         }
 
-        let outcome = match tool_run {
+        let mut outcome = match tool_run {
             Some((tool_name, run_id)) => db
                 .update_task_cascade_with_named_tool_activity(
                     task_id, patch, actor, run_id, tool_name,
@@ -301,6 +304,7 @@ impl Engine {
                 .update_task_cascade_with_side_effects(task_id, patch, actor)
                 .map_err(task_error)?,
         };
+        self.announce_ended(company_id, &db, std::mem::take(&mut outcome.ended));
         if outcome.root_changed {
             self.publish(
                 company_id,

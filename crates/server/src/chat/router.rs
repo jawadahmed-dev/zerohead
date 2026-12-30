@@ -3023,7 +3023,7 @@ mod tests {
         assert!(
             unassigned
                 .text
-                .starts_with("Created task #2 using skill Triage."),
+                .starts_with("Created task #3 using skill Triage."),
             "{}",
             unassigned.text
         );

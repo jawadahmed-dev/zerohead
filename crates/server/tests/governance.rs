@@ -674,11 +674,11 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
         .await;
     let failed = wait_push(&rig.recorder, &secret, auth, "Run failed").await;
     assert_eq!(failed["notification"]["body"], "boom");
+    // It leads to where the task is told: in the chat of its agent.
+    let navigate = failed["notification"]["navigate"].as_str().unwrap();
     assert!(
-        failed["notification"]["navigate"]
-            .as_str()
-            .unwrap()
-            .starts_with("/runs/")
+        navigate.starts_with(&format!("/chats/{ada}?at=")),
+        "{navigate}"
     );
 
     // A second failure of the same agent within the hour is counted, not pushed.

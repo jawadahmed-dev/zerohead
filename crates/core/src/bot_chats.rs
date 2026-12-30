@@ -623,6 +623,29 @@ pub struct BotTaskCard {
     /// Why it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<BotRun>,
+    /// The agent that gave the bot this task. Left out: the owner, a routine or a trigger did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_agent_id: Option<AgentId>,
+    /// The task this one is a part of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_of: Option<BotTask>,
+    /// Its parts, only in the newest entry about the task. At most 40 lines at all depths, those
+    /// that need the owner first of all, so it can be fewer than `parts_count`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<BotTaskPart>>")]
+    pub parts: Vec<BotTaskPart>,
+    /// How many parts of its own it has, and how many of them are done.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<i64>")]
+    pub parts_count: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<i64>")]
+    pub parts_done: i64,
+    /// How many parts at any depth wait for the owner: one that asks, one with an answer to look
+    /// at, one that failed, and one nobody has.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<i64>")]
+    pub parts_need: i64,
     /// Somebody else has the task now, and which agent. No agent: a team, or nobody.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>")]
@@ -646,6 +669,35 @@ pub struct BotTaskCard {
     /// So far, estimates included, and whether some of it has no known price.
     pub cost_e7: i64,
     pub unpriced: bool,
+}
+
+/// A part of a task, with the parts of that one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, optional_fields)]
+pub struct BotTaskPart {
+    pub task: BotTask,
+    /// Left out when nobody has it, or a team that has not picked anybody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
+    pub state: ThreadState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<TaskEnd>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<RunId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<WorkStep>,
+    /// The oldest thing it needs from the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Box<InboxItem>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<BotTaskPart>>")]
+    pub parts: Vec<BotTaskPart>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<i64>")]
+    pub parts_count: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<i64>")]
+    pub parts_done: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

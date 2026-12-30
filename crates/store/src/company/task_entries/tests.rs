@@ -3,7 +3,7 @@ use crate::company::bot_chats::tests::{finish, start};
 use crate::company::tasks::tests::new_task;
 use crate::company::tests::{company_db, new_agent};
 use crate::{
-    BotChatEntry, ChatCursor, ChatSend, NewRoutine, NewThread, RoutineFire, RoutineFired,
+    BotChatEntry, ChatCursor, ChatSend, MadeIn, NewRoutine, NewThread, RoutineFire, RoutineFired,
     RoutinePatch, TaskPatch, ThreadStart,
 };
 use zerohead_core::{
@@ -162,11 +162,14 @@ impl World {
     }
 
     fn say(&self, agent: &AgentId, words: &str, reply_to_seq: Option<i64>) -> RunId {
-        let chat = self.main(agent);
+        self.say_in(&self.main(agent), words, reply_to_seq)
+    }
+
+    fn say_in(&self, chat: &TaskId, words: &str, reply_to_seq: Option<i64>) -> RunId {
         self.db
             .send_to_chat(&ChatSend {
-                chat: &chat,
-                generation: self.db.bot_chat(&chat).unwrap().generation,
+                chat,
+                generation: self.db.bot_chat(chat).unwrap().generation,
                 key: CommentId::new().as_str(),
                 body: words,
                 reply_to_seq,
@@ -175,7 +178,7 @@ impl World {
                 uploads: &[],
             })
             .unwrap();
-        start(&self.db, &chat)
+        start(&self.db, chat)
     }
 
     /// The card or result of each entry, as its screen gets it.
@@ -813,6 +816,174 @@ fn work_a_chat_or_another_bot_handed_over_has_only_its_own_card() {
     w.sweep();
     assert_eq!(w.kinds(&w.ada), before);
     assert!(w.cards(&w.ada).is_empty());
+}
+
+// A task the owner makes in a chat (`plan/63` §3a and §3b).
+
+impl World {
+    fn make(&self, chat: &TaskId, title: &str, key: &str) -> crate::Result<(Task, bool)> {
+        let agent = self.db.bot_chat(chat).unwrap().agent_id;
+        let made = MadeIn {
+            chat,
+            key,
+            payload: title,
+        };
+        let new = new_task(title, Some(&agent));
+        let (task, _, is_new) = self.db.create_task_in_chat(new, &[], &made)?;
+        Ok((task, is_new))
+    }
+
+    fn origin(&self, task: &TaskId) -> Option<TaskId> {
+        let sql = "SELECT origin_chat_id FROM tasks WHERE id = ?1";
+        let conn = self.db.conn();
+        conn.query_row(sql, [task.as_str()], |row| {
+            get_opt_id(row, "origin_chat_id")
+        })
+        .unwrap()
+    }
+
+    fn thread_of(&self, agent: &AgentId) -> TaskId {
+        let new = NewThread {
+            agent_id: agent,
+            title: Some("Party"),
+            start: ThreadStart::Without,
+            key: None,
+        };
+        self.db.make_thread(&new).unwrap().task_id
+    }
+
+    fn told(&self, chat: &TaskId) -> Vec<(BotEntryKind, String)> {
+        let page = self.db.chat_page(chat, ChatCursor::Newest, 200).unwrap();
+        page.entries
+            .into_iter()
+            .map(|view| (view.entry.kind, view.entry.text.unwrap_or_default()))
+            .collect()
+    }
+}
+
+/// Everything about one task that decides what it may do and what its runs cost.
+fn rights(w: &World, task: &TaskId) -> Vec<String> {
+    let conn = w.db.conn();
+    [
+        "SELECT coalesce(origin_chat_id, 'no') || ' ' || coalesce(origin_chat_epoch, 'no') || ' ' ||
+             created_by || ' ' || status || ' ' || kind FROM tasks WHERE id = ?1",
+        "SELECT r.kind || ' ' || r.bounded || ' ' || r.allowed || ' ' || r.used || ' ' ||
+             coalesce(c.chain_id, 'no') || ' ' || coalesce(c.source_run_id, 'no')
+             FROM task_causes c JOIN roots r ON r.id = c.root_id WHERE c.task_id = ?1",
+        "SELECT w.reason || ' ' || w.status || ' ' || h.origin || ' ' || h.source_kind || ' ' ||
+             coalesce(h.origin_chat_id, 'no') || ' ' || coalesce(h.rate_class, 'no')
+             FROM wakeups w JOIN wake_causes h ON h.wakeup_id = w.id WHERE w.task_id = ?1",
+    ]
+    .map(|sql| {
+        conn.query_row(sql, [task.as_str()], |row| row.get(0))
+            .unwrap()
+    })
+    .into()
+}
+
+#[test]
+fn a_task_made_in_a_main_chat_is_the_same_as_one_made_in_tasks() {
+    let w = world();
+    let main = w.main(&w.ada);
+    let (here, _) = w.make(&main, "Here", "one").unwrap();
+    let there = w.give("There", &w.ada);
+    assert_eq!(rights(&w, &here.id), rights(&w, &there.id));
+    assert_eq!(w.origin(&here.id), None, "it belongs to no conversation");
+    assert_eq!(w.kinds(&w.ada), [Work, Work]);
+}
+
+#[test]
+fn a_press_that_comes_twice_makes_one_task() {
+    let w = world();
+    let main = w.main(&w.ada);
+    let (task, is_new) = w.make(&main, "Once", "one").unwrap();
+    assert!(is_new);
+    let (again, is_new) = w.make(&main, "Once", "one").unwrap();
+    assert_eq!((again.id, is_new), (task.id.clone(), false));
+    // Also when it was changed or done meanwhile.
+    w.run(&task.id, DONE, "Did it.");
+    assert_eq!(w.make(&main, "Once", "one").unwrap().0.id, task.id);
+    assert!(w.make(&main, "Something else", "one").is_err());
+    assert!(w.make(&main, "No key", " ").is_err());
+    assert_eq!(w.kinds(&w.ada), [Work, Answer]);
+    assert!(w.db.pending_wakeups().unwrap().is_empty());
+}
+
+#[test]
+fn a_task_made_in_a_thread_is_told_there_and_nowhere_else() {
+    let w = world();
+    let thread = w.thread_of(&w.ada);
+    let (task, _) = w.make(&thread, "Cake for Bo", "one").unwrap();
+    assert_eq!(w.origin(&task.id), Some(thread.clone()));
+    assert_eq!(w.told(&thread), [(Work, String::new())]);
+    w.run(&task.id, DONE, "Bo gets a cake.");
+    let told = w.told(&thread);
+    assert_eq!(told.len(), 2);
+    assert_eq!(told[1], (Answer, "Bo gets a cake.".into()));
+    assert_eq!(w.db.chat_view(&thread).unwrap().unread, 1);
+    assert!(w.entries(&w.ada).is_empty(), "nothing in the main chat");
+    let shown = w.db.chats_showing(&task.id).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].task_id, thread);
+    assert_eq!(w.db.place_of_task(&task.id).unwrap().unwrap().1, 2);
+
+    // The bot is told in the thread, and not in its main chat.
+    let talk = w.say(&w.ada, "Anything new?", None);
+    assert!(w.db.chat_for_run(&talk).unwrap().results.is_empty());
+    w.end(&talk, DONE, "No.");
+    let talk = w.say_in(&thread, "And here?", None);
+    let results = w.db.chat_for_run(&talk).unwrap().results;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].text, "Bo gets a cake.");
+    w.end(&talk, DONE, "A cake.");
+
+    // Another bot can do it, but its chat says nothing of the thread.
+    w.set(&task.id, TaskStatus::Todo, &Actor::User);
+    w.assign(&task.id, Some(&w.milo));
+    w.sweep();
+    assert!(w.entries(&w.milo).is_empty());
+    let page = w.db.chat_page(&thread, ChatCursor::Newest, 50).unwrap();
+    let card = page.entries[0].task_card.clone().unwrap();
+    assert_eq!(card.given_to.as_ref(), Some(&w.milo));
+}
+
+#[test]
+fn a_task_is_made_only_in_an_open_chat_of_its_agent() {
+    let w = world();
+    let main = w.main(&w.ada);
+    let made = MadeIn {
+        chat: &main,
+        key: "one",
+        payload: "x",
+    };
+    let make = |new| w.db.create_task_in_chat(new, &[], &made);
+    assert!(make(new_task("For Milo", Some(&w.milo))).is_err());
+    assert!(make(new_task("Nobody's", None)).is_err());
+    let thread = w.thread_of(&w.ada);
+    w.db.archive_thread(&thread).unwrap();
+    assert!(w.make(&thread, "Late", "two").is_err());
+    w.db.archive_agent(&w.ada).unwrap();
+    assert!(w.make(&main, "Later", "three").is_err());
+    let tasks: i64 =
+        w.db.conn()
+            .query_row("SELECT count(*) FROM tasks WHERE kind = 'work'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+    assert_eq!(tasks, 0);
+}
+
+#[test]
+fn a_thread_that_is_gone_takes_its_results_with_it() {
+    let w = world();
+    let thread = w.thread_of(&w.ada);
+    let (task, _) = w.make(&thread, "Cake for Bo", "one").unwrap();
+    w.db.archive_thread(&thread).unwrap();
+    w.db.delete_thread(&thread).unwrap();
+    w.set(&task.id, TaskStatus::Done, &Actor::User);
+    w.sweep();
+    assert!(w.entries(&w.ada).is_empty());
+    assert!(w.db.place_of_task(&task.id).unwrap().is_none());
 }
 
 // What the bot is told.

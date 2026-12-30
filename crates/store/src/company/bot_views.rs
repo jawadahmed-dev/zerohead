@@ -128,7 +128,8 @@ struct Waiting {
 /// Everything open in the company, oldest first.
 struct Open {
     going: Vec<Going>,
-    asks: Vec<(InboxItem, Option<TaskId>)>,
+    /// With the conversation it belongs to, and the agent whose line says it.
+    asks: Vec<(InboxItem, Option<TaskId>, Option<AgentId>)>,
     waiting: Vec<Waiting>,
 }
 
@@ -183,13 +184,19 @@ impl Open {
                  (SELECT origin_chat_id FROM tasks WHERE id = i.task_id)) AS chat
              FROM inbox_items i WHERE i.done_at IS NULL ORDER BY i.created_at, i.id",
         )?;
-        let (mut items, mut chats) = (Vec::new(), Vec::new());
+        let (mut items, mut places) = (Vec::new(), Vec::new());
         let mut rows = asks.query([])?;
         while let Some(row) = rows.next()? {
             let item = super::inbox::inbox_item_from_row(row)?;
             if item.kind.needs_answer() {
+                let chat: Option<TaskId> = get_opt_id(row, "chat")?;
+                // What a part needs is said once, by the agent the owner gave the whole to.
+                let from = match &item.task_id {
+                    Some(task) if chat.is_none() => super::task_entries::heard_from(conn, task)?,
+                    _ => None,
+                };
+                places.push((chat, from.or_else(|| item.agent_id.clone())));
                 items.push(item);
-                chats.push(get_opt_id(row, "chat")?);
             }
         }
         super::inbox::sanitize_inbox_items(conn, &mut items)?;
@@ -211,7 +218,11 @@ impl Open {
             .collect::<rusqlite::Result<_>>()?;
         Ok(Self {
             going,
-            asks: items.into_iter().zip(chats).collect(),
+            asks: items
+                .into_iter()
+                .zip(places)
+                .map(|(item, (chat, from))| (item, chat, from))
+                .collect(),
             waiting,
         })
     }
@@ -235,12 +246,15 @@ fn chat_views(
               WHERE e.chat_task_id = c.task_id AND e.seq > c.last_read_seq AND e.kind IN {NEW_TO_HIM}
                 AND e.ref_type IS NOT 'thread' AND NOT {CARD}
                 AND NOT (e.kind = 'result' AND EXISTS (SELECT 1 FROM task_ends q
-                    WHERE q.chat_id = e.chat_task_id AND q.seq = e.seq AND q.read_at IS NOT NULL))
+                    WHERE q.chat_id = e.chat_task_id AND q.seq = e.seq
+                      AND (q.read_at IS NOT NULL OR q.counts_in IS NOT NULL)))
                 AND NOT (e.kind = 'reply' AND e.ref_type = 'run'
                     AND trim(coalesce(r.result_text, ''), {BLANK}) = '')
                 AND NOT (e.kind = 'failure' AND (r.status NOT IN ('failed', 'timed_out')
                     OR EXISTS (SELECT 1 FROM wake_causes w WHERE w.source_kind = 'fallback'
-                        AND w.source_id = r.id)))) AS unread,
+                        AND w.source_id = r.id))))
+              + (SELECT count(*) FROM task_ends WHERE counts_in = c.task_id AND read_at IS NULL)
+                 AS unread,
              EXISTS (SELECT 1 FROM bot_chat_entries WHERE chat_task_id = c.task_id
                  AND kind NOT IN ('taken_back', 'folded')) AS written,
              (SELECT status FROM runs WHERE (origin_chat_id = c.task_id OR task_id = c.task_id)
@@ -306,8 +320,8 @@ fn chat_views(
         view.asks = open
             .asks
             .iter()
-            .filter(|(item, chat)| its(chat, item.task_id.as_ref()))
-            .map(|(item, _)| item.clone())
+            .filter(|(item, chat, _)| its(chat, item.task_id.as_ref()))
+            .map(|(item, ..)| item.clone())
             .collect();
         view.waits_in = open
             .waiting
@@ -797,12 +811,12 @@ impl CompanyDb {
                 asks: open
                     .asks
                     .iter()
-                    .filter(|(item, chat)| {
+                    .filter(|(_, chat, from)| {
                         !in_thread(&id, chat)
-                            && (item.agent_id.as_ref() == Some(&id)
+                            && (from.as_ref() == Some(&id)
                                 || (chat.is_some() && chat.as_ref() == own_chat))
                     })
-                    .map(|(item, _)| item.clone())
+                    .map(|(item, ..)| item.clone())
                     .collect(),
                 waits_in: open
                     .waiting

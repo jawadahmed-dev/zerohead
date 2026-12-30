@@ -1048,6 +1048,25 @@ macro_rules! below {
     };
 }
 pub(super) const BELOW: &str = below!();
+
+/// A task with its parts, at any depth, and nothing else its runs made.
+macro_rules! parts {
+    () => {
+        "(WITH RECURSIVE parts(id) AS (SELECT ?1 UNION SELECT t.id FROM parts p JOIN tasks t
+              ON t.parent_task_id = p.id WHERE t.kind NOT IN ('chat', 'personal'))
+          SELECT id FROM parts)"
+    };
+}
+const PARTS: Reach = Reach {
+    tasks: parts!(),
+    runs: concat!("(SELECT id FROM runs WHERE task_id IN ", parts!(), ")"),
+    inputs: concat!(
+        "wakeup_id IN (SELECT id FROM wakeups WHERE task_id IN ",
+        parts!(),
+        ")"
+    ),
+    approvals: concat!("task_id IN ", parts!()),
+};
 const ONE_TASK: Reach = Reach {
     tasks: BELOW,
     runs: concat!("(SELECT id FROM runs WHERE task_id IN ", below!(), ")"),
@@ -1282,6 +1301,24 @@ pub(super) fn end_task_in(
         &format!(
             "UPDATE tasks SET origin_chat_epoch = 0 WHERE id IN {}",
             ONE_TASK.tasks
+        ),
+        [task.as_str()],
+    )?;
+    Ok(ended)
+}
+
+/// The owner stops a task with its parts: closes what they wait for and what they asked of other
+/// bots, and wakes nobody. Whatever a run of them still does is only its cost. The caller closes
+/// the tasks in the same transaction, or something could start again.
+pub(super) fn stop_parts(tx: &Transaction<'_>, task: &TaskId, now: i64) -> Result<EndedWork> {
+    let asked = super::asks::end_below(tx, task, PARTS.tasks, now)?;
+    let mut ended = close_waiting(tx, task, &PARTS, "The owner stopped this task.", now)?;
+    ended.keep_tasks(asked);
+    tx.execute(
+        &format!(
+            "UPDATE runs SET origin_chat_epoch = 0
+             WHERE status IN ('queued', 'running') AND id IN {}",
+            PARTS.runs
         ),
         [task.as_str()],
     )?;

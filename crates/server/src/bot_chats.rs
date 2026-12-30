@@ -19,11 +19,11 @@ use zerohead_core::{
     BotChatsSettingsParams, BotChatsStarParams, BotChatsStarResult, BotChatsStartFreshParams,
     BotChatsStartFreshResult, BotChatsStopResult, BotChatsTakeBackParams, BotChatsTakeBackResult,
     BotChatsWorkParams, BotConversation, BotDoing, BotEntriesPage, BotEntry, BotFacts, BotResult,
-    BotRow, BotSearchHit, BotSourceChat, BotStart, BotState, BotTaskCard, BotTaskRoutine,
-    BotThread, BotWait, BotWork, CHAT_ANSWER_BYTES, CHAT_PAGE_ENTRIES, CHAT_PAGE_MAX_ENTRIES,
-    ChatClosed, CompanyId, ContextSource, DeviceId, Event, InboxItem, MAX_VOICE_WORDS, RpcError,
-    RunStatus, SlashSurface, SummaryKind, TaskComment, TaskEnd, TaskId, TaskStatus, ThreadFacts,
-    ThreadFrom, ThreadState, ThreadsReturn, now_ms,
+    BotRow, BotSearchHit, BotSourceChat, BotStart, BotState, BotTaskCard, BotTaskPart,
+    BotTaskRoutine, BotThread, BotWait, BotWork, CHAT_ANSWER_BYTES, CHAT_PAGE_ENTRIES,
+    CHAT_PAGE_MAX_ENTRIES, ChatClosed, CompanyId, ContextSource, DeviceId, Event, InboxItem,
+    MAX_VOICE_WORDS, RpcError, RunStatus, SlashSurface, SummaryKind, TaskComment, TaskEnd, TaskId,
+    TaskStatus, ThreadFacts, ThreadFrom, ThreadState, ThreadsReturn, now_ms,
 };
 use zerohead_engine::agent_config::mask_approval;
 use zerohead_store::{
@@ -162,6 +162,21 @@ fn work_row(
     }
 }
 
+/// What the runs of the parts do, which only the engine knows.
+fn with_steps(state: &AppState, mut parts: Vec<BotTaskPart>) -> Vec<BotTaskPart> {
+    for part in &mut parts {
+        part.step = part
+            .run_id
+            .as_ref()
+            .and_then(|run| state.engine.step_of_run(run));
+        if let Some(ask) = &mut part.ask {
+            clip(&mut ask.body, ASK_CHARS);
+        }
+        part.parts = with_steps(state, std::mem::take(&mut part.parts));
+    }
+    parts
+}
+
 /// The card of a task, or its result, with what only the engine knows.
 fn task_card(
     state: &AppState,
@@ -174,6 +189,7 @@ fn task_card(
     let now = match card.ended {
         _ if card.given_away && card.ended.is_none() => ThreadState::Done,
         _ if !card.asks.is_empty() => ThreadState::Needs,
+        None if card.running.is_none() && card.parts.need > 0 => ThreadState::Needs,
         Some(TaskEnd::Done) => ThreadState::Done,
         Some(TaskEnd::Review) => ThreadState::Needs,
         Some(TaskEnd::Failed) => ThreadState::Failed,
@@ -203,6 +219,12 @@ fn task_card(
         failed: card.failed.and_then(|run| db.chat_run_view(&run).ok()),
         given_away: card.given_away,
         given_to: card.given_to,
+        from_agent_id: card.from,
+        part_of: card.part_of,
+        parts_count: card.parts.count,
+        parts_done: card.parts.done,
+        parts_need: card.parts.need,
+        parts: with_steps(state, card.parts.lines),
         routine: card.routine.map(|(id, title)| BotTaskRoutine { id, title }),
         earlier: card.earlier,
         earlier_count: card.earlier_count,

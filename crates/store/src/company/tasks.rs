@@ -162,8 +162,11 @@ pub struct TaskUpdateOutcome {
     pub task: Task,
     /// Whether the root task itself was mutated in this transaction.
     pub root_changed: bool,
-    /// Open non-chat descendant tasks that transitioned to `Done` in the same transaction.
+    /// Open non-chat descendant tasks that were closed with it in the same transaction.
     pub cascaded: Vec<Task>,
+    /// What was closed with a task the owner stopped with its parts. Its runs are still going: the
+    /// caller cancels them.
+    pub ended: super::EndedWork,
 }
 
 /// Which tasks `list_tasks` returns. Empty means all non-chat tasks.
@@ -540,7 +543,12 @@ impl CompanyDb {
         tool_run: Option<(&str, &RunId)>,
         enforce_agent_scope: bool,
     ) -> Result<TaskUpdateOutcome> {
-        if patch.include_subtasks && patch.status != Some(TaskStatus::Done) {
+        // Only the owner stops a whole tree. An agent closes its parts one by one.
+        let stops = patch.include_subtasks
+            && patch.status == Some(TaskStatus::Cancelled)
+            && actor == &Actor::User
+            && tool_run.is_none();
+        if patch.include_subtasks && patch.status != Some(TaskStatus::Done) && !stops {
             return Err(StoreError::Invalid(
                 "include_subtasks can only be used when marking a task done".into(),
             ));
@@ -578,7 +586,17 @@ impl CompanyDb {
             ));
         }
 
-        let open_descendants = if patch.include_subtasks {
+        let ended = if stops {
+            super::bot_chats::stop_parts(&tx, id, now)?
+        } else {
+            super::EndedWork::default()
+        };
+        let open_descendants = if stops {
+            let mut parts = collect_open_non_chat_descendants(&tx, id)?;
+            // His own todos are his.
+            parts.retain(|part| part.kind != TaskKind::Personal);
+            parts
+        } else if patch.include_subtasks {
             collect_open_non_chat_descendants(&tx, id)?
         } else {
             Vec::new()
@@ -610,7 +628,7 @@ impl CompanyDb {
             check_descendants_in_agent_scope(&tx, caller_id, &open_descendants)?;
         }
 
-        if patch.include_subtasks {
+        if patch.include_subtasks && !stops {
             check_cascade_external_blockers(
                 &tx,
                 &before_root,
@@ -620,8 +638,9 @@ impl CompanyDb {
             )?;
         }
 
+        let closed = patch.status.unwrap_or(TaskStatus::Done);
         let root_needs_update = !patch.include_subtasks
-            || before_root.status != TaskStatus::Done
+            || before_root.status != closed
             || patch_has_non_status_fields(&patch);
 
         let (before_root, after_root) = if root_needs_update {
@@ -633,9 +652,9 @@ impl CompanyDb {
         let mut cascaded_pairs: Vec<(Task, Task)> = Vec::with_capacity(open_descendants.len());
         for desc_before in open_descendants {
             tx.execute(
-                "UPDATE tasks SET status = 'done', status_version = status_version + 1, updated_at = ?2
+                "UPDATE tasks SET status = ?3, status_version = status_version + 1, updated_at = ?2
                  WHERE id = ?1",
-                params![desc_before.id.as_str(), now],
+                params![desc_before.id.as_str(), now, enum_str(&closed)],
             )?;
             let desc_after = get_task(&tx, &desc_before.id)?;
             cascaded_pairs.push((desc_before, desc_after));
@@ -876,6 +895,7 @@ impl CompanyDb {
             task: after_root,
             root_changed: root_needs_update,
             cascaded,
+            ended,
         })
     }
 
@@ -1585,7 +1605,9 @@ fn update_task_inner_at(
     now: i64,
     actor: &Actor,
 ) -> Result<(Task, Task)> {
-    if patch.include_subtasks && patch.status != Some(TaskStatus::Done) {
+    if patch.include_subtasks
+        && !matches!(patch.status, Some(TaskStatus::Done | TaskStatus::Cancelled))
+    {
         return Err(StoreError::Invalid(
             "include_subtasks can only be used when marking a task done".into(),
         ));

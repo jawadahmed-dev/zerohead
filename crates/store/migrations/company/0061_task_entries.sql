@@ -40,6 +40,8 @@ CREATE TABLE task_cards (
 -- chat, and empty when the routine's "Tell me" says that nothing is told.
 -- Results of one routine that follow each other without a message between them are one entry:
 -- `earlier` is how many came before it, from the place `earlier_from` on.
+-- `counts_in`: a part that needs the owner counts as unread there, in the chat of the agent he gave
+-- the whole to, and not in the chat it stands in.
 CREATE TABLE task_ends (
     task_id      TEXT NOT NULL,
     agent_id     TEXT NOT NULL,
@@ -51,6 +53,7 @@ CREATE TABLE task_ends (
     routine_id   TEXT,
     earlier      INTEGER NOT NULL DEFAULT 0,
     earlier_from INTEGER,
+    counts_in    TEXT,
     read_at      INTEGER,
     ended_at     INTEGER NOT NULL,
     PRIMARY KEY (task_id, agent_id, turn),
@@ -58,6 +61,9 @@ CREATE TABLE task_ends (
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX task_ends_place ON task_ends (chat_id, seq) WHERE seq IS NOT NULL;
 CREATE INDEX task_ends_run ON task_ends (run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX task_ends_counts ON task_ends (counts_in) WHERE counts_in IS NOT NULL AND read_at IS NULL;
+-- The parts of a task are looked for by it.
+CREATE INDEX tasks_parent ON tasks (parent_task_id) WHERE parent_task_id IS NOT NULL;
 CREATE INDEX task_ends_routine ON task_ends (chat_id, routine_id, seq)
     WHERE routine_id IS NOT NULL AND seq IS NOT NULL;
 
