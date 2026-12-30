@@ -3,4 +3,4 @@
 /**
  * What an entry is.
  */
-export type BotEntryKind = "owner" | "reply" | "message" | "brought" | "request" | "card" | "work" | "handoff" | "result" | "summary" | "reset" | "notice" | "note" | "failure" | "taken_back";
+export type BotEntryKind = "owner" | "reply" | "message" | "brought" | "request" | "card" | "work" | "handoff" | "result" | "summary" | "reset" | "notice" | "note" | "failure" | "taken_back" | "folded";

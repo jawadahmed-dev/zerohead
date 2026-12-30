@@ -29,6 +29,8 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -79,7 +81,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     var confirmed = false
     var google = false
     var maxDevices = 3
-    var sessions = mutableSetOf<String>()
+    val sessions: MutableSet<String> = CopyOnWriteArraySet()
     var devices = mutableListOf<Device>()
     var computers = mutableListOf<Host>()
     var online = true
@@ -94,10 +96,12 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     var newsEmail = "sent"
     private val resets = mutableListOf<String>()
     var deleted = false
-    val asked = mutableListOf<String>()
+
+    /** A test reads this while an app still asks, and the answers come on another thread. */
+    val asked: MutableList<String> = CopyOnWriteArrayList()
 
     /** Everything a device signs was put to the service before, without its signature. What was not is here. */
-    val unchecked = mutableListOf<Body>()
+    val unchecked: MutableList<Body> = CopyOnWriteArrayList()
     private val checked = mutableSetOf<String>()
 
     /** Changes an answer before it goes out. The path is `GET /v1/trust`. */
@@ -211,7 +215,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
         // One device removed another: only the sessions stay that a device came in with (§18.1). Apps have ended
         // theirs by then, so that is the one of whoever comes in now.
         val removed = given.map { readEntry(it.fromBase64Url()).entry.body }.any { it is Body.RemoveDevice && it.device != signer || it is Body.Device && it.replaces != null && it.replaces != signer }
-        if (removed && signer != null) sessions.retainAll { it == approval?.takeIf { request -> request.state == "confirmed" }?.by }
+        if (removed && signer != null) sessions.retainAll(setOfNotNull(approval?.takeIf { it.state == "confirmed" }?.by))
         return held
     }
 

@@ -62,18 +62,20 @@ internal fun WhereScreen(gate: SignedIn, account: Account, now: MemberState, oth
         Card(pad = 20.dp) {
             if (others.isEmpty()) Head("Set up zerohead on this computer", "Your agents run here, in the background, also while this window is closed. What they make stays on this computer.")
             else Head("Also run zerohead on this computer", "This computer gets its own agents and companies, beside the others. You switch between them at the top left.")
-            if (gate.canSetUp) {
-                Button("Set up zerohead here", Modifier.fillMaxWidth(), if (others.isEmpty()) ButtonKind.PRIMARY else ButtonKind.SECONDARY, onClick = { gate.setUpHere() })
-                val data = LocalDesk.current?.data
-                if (data != null) {
-                    Button("Open a saved file", Modifier.fillMaxWidth()) { gate.setUpHere { data.wantsFile = true } }
-                    Note("With a saved file your companies come back as they were. zerohead is set up here first, and then it asks for the file.")
-                }
-            } else Note("This app came without the program that does it. Start zerohead on this computer, and this goes on by itself.")
+            if (gate.canSetUp) SetUpButtons(gate, if (others.isEmpty()) ButtonKind.PRIMARY else ButtonKind.SECONDARY)
+            else Note("This app came without the program that does it. Start zerohead on this computer, and this goes on by itself.")
             gate.trouble?.let { Alert(it) }
         }
         PlainButton("Account and devices", icon = Lucide.Shield) { account.showing = true }
     }
+
+@Composable
+private fun SetUpButtons(gate: SignedIn, kind: ButtonKind) {
+    Button("Set up zerohead here", Modifier.fillMaxWidth(), kind, onClick = { gate.setUpHere() })
+    val data = LocalDesk.current?.data ?: return
+    Button("Open a saved file", Modifier.fillMaxWidth()) { gate.setUpHere { data.wantsFile = true } }
+    Note("With a saved file your companies come back as they were. zerohead is set up here first, and then it asks for the file.")
+}
 
 @Composable
 private fun OtherCard(gate: SignedIn, place: Place, kind: ButtonKind) = Card(pad = 20.dp) {
@@ -83,10 +85,11 @@ private fun OtherCard(gate: SignedIn, place: Place, kind: ButtonKind) = Card(pad
 
 /**
  * zerohead is on this computer, and this app cannot open it as it is. So nothing here offers to set one up
- * or to take a file: the companies are there.
+ * or to take a file: the companies are there. Only beside one in a Linux on Windows there can be another one in
+ * Windows itself, and [setsUp] says whether that is of use now.
  */
 @Composable
-internal fun AlreadyScreen(gate: SignedIn, there: Already, email: String, others: List<Place> = emptyList(), last: @Composable () -> Unit) = Frame("zerohead", "This computer", email) {
+internal fun AlreadyScreen(gate: SignedIn, there: Already, email: String, others: List<Place> = emptyList(), setsUp: Boolean = false, last: @Composable () -> Unit) = Frame("zerohead", "This computer", email) {
     val kept = "Your companies and everything your agents made stay as they are."
     Card(pad = 20.dp) {
         when (there) {
@@ -119,6 +122,12 @@ internal fun AlreadyScreen(gate: SignedIn, there: Already, email: String, others
         }
     }
     for (place in others) OtherCard(gate, place, ButtonKind.SECONDARY)
+    if (setsUp && there is Already.InLinux) Card(pad = 20.dp) {
+        Head("Or run zerohead in Windows itself", "Then it gets its own agents and companies, and what is in ${there.name} stays there.")
+        // Both answer at the same address.
+        if (there.address == null) SetUpButtons(gate, ButtonKind.SECONDARY)
+        else Note("The one in ${there.name} runs at the moment, and only one of them can. Remove it there, or shut ${there.name} down. This page then offers it.")
+    }
     last()
 }
 
@@ -266,6 +275,9 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
             Button("Update it", enabled = !busy) { gate.setUpHere() }
         }
         there is Already.Stopped -> SettingRow("zerohead on this computer", "It does not run at the moment.") { Button("Start it", enabled = !busy) { gate.setUpHere() } }
+        there is Already.InLinux && there.address == null -> SettingRow("zerohead on this computer", "This app cannot open the one in ${there.name}. You can also run one in Windows itself, with its own agents and companies.") {
+            Button("Set up zerohead here", enabled = !busy) { gate.setUpHere() }
+        }
         // What to do is on the page about it.
         there != null -> SettingRow("zerohead on this computer", "This app cannot open it as it is.")
         said == null -> SettingRow("No agents run here", "You can also run zerohead on this computer. It then gets its own agents and companies.") {

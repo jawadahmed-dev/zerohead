@@ -179,6 +179,9 @@ impl Engine {
         // What was settled in the same transaction can concern other conversations.
         if let Ok(db) = self.inner.store.company(company_id) {
             self.announce_changed_chats(company_id, &db);
+            if let Some(task) = &place.task {
+                self.announce_cards_of(company_id, &db, task);
+            }
         }
     }
 

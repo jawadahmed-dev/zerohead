@@ -156,6 +156,7 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
         /** The zerohead at the place [id] was removed. The app no longer waits for it, and offers to set one up. */
         fun forget(settings: SettingsStore, id: String) {
             for (name in listOf(CHOSEN, ALONE)) if (settings.get(name) == id) settings.set(name, null)
+            UsedServices(settings).forget(id)
         }
     }
 }

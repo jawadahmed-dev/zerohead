@@ -29,6 +29,9 @@ pub(crate) fn tool_input(name: &str, input: &serde_json::Value) -> String {
         .unwrap_or(name)
         .to_ascii_lowercase();
     let fields: &[&str] = match tool.as_str() {
+        name if name.ends_with("present_ui") => {
+            return one_line(input["block"]["title"].as_str().unwrap_or("Card"));
+        }
         "bash" | "shell" | "command_execution" | "exec" | "execute" | "run_command" => {
             &["command", "cmd", "CommandLine"]
         }
@@ -178,6 +181,11 @@ mod tests {
     #[test]
     fn a_known_tool_says_its_key_argument() {
         let cases = [
+            (
+                "mcp__zerohead__present_ui",
+                json!({"block":{"kind":"chart","title":"Weekly sales","labels":["Mon"]}}),
+                "Weekly sales",
+            ),
             (
                 "Read",
                 json!({"file_path": "src/a.rs", "limit": 10}),

@@ -72,6 +72,24 @@ class Desk internal constructor(
     /** The window is drawn without a graphics card, so nothing in it moves by itself. */
     var slow by mutableStateOf(false)
 
+    /** What was written belongs to who was signed in. After a sign-out nothing of it is on this computer. */
+    internal suspend fun forgetUnsent() {
+        outboxes.values.forEach { it.forgetAll() }
+        settings.forgetUnsent()
+        waiting.clear()
+    }
+
+    /**
+     * [account] is signed in. The words of another one go, also when the app was closed before it could do that.
+     * The same person who signs in again finds everything.
+     */
+    internal suspend fun wordsBelongTo(account: String) {
+        val before = settings.get(WORDS_OF)
+        if (before == account) return
+        settings.set(WORDS_OF, account)
+        if (before != null) forgetUnsent()
+    }
+
     /** Whether somebody can see the window. The screens take it for a phone's "in the foreground". */
     val seen = WindowSeen()
 }

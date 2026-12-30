@@ -127,6 +127,7 @@ impl CompanyDb {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let archived = archive_in(&tx, id, &Actor::User, None, now_ms())?;
+        super::task_entries::look(&tx, now_ms())?;
         tx.commit()?;
         Ok(archived)
     }
@@ -159,6 +160,7 @@ impl CompanyDb {
             Some(reason),
             now_ms(),
         )?;
+        super::task_entries::look(&tx, now_ms())?;
         tx.commit()?;
         Ok(archived)
     }

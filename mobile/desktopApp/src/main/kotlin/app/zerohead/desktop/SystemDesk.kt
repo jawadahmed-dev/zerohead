@@ -34,7 +34,7 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
     override val followsUpdates get() = DesktopProduct.shipping
     override val appUpdate get() = updates.notice
     override val repairApp get() = updates.repair
-    override fun service(version: String, automatic: Boolean, oldest: String): Boolean = updates.follow(version, automatic, oldest)
+    override fun service(version: String, automatic: Boolean, oldest: String, oldestName: String): Boolean = updates.follow(version, automatic, oldest, oldestName)
     private val login = LoginEntry.find()
     private val state = MenuItem("Starting").apply { isEnabled = false }
     private val starts = CheckboxMenuItem("Start at login")

@@ -25,6 +25,7 @@ pub enum UiBlockKind {
     ActionProposal,
     EntitySnapshot,
     MetricTable,
+    Chart,
     ChecklistCard,
 }
 
@@ -55,6 +56,7 @@ pub enum UiBlockPayload {
         rows: Vec<Vec<String>>,
         footnote: Option<String>,
     },
+    Chart(Chart),
     ChecklistCard {
         title: String,
         items: Vec<ChecklistItem>,
@@ -70,8 +72,75 @@ impl UiBlockPayload {
             Self::ActionProposal { .. } => UiBlockKind::ActionProposal,
             Self::EntitySnapshot { .. } => UiBlockKind::EntitySnapshot,
             Self::MetricTable { .. } => UiBlockKind::MetricTable,
+            Self::Chart(_) => UiBlockKind::Chart,
             Self::ChecklistCard { .. } => UiBlockKind::ChecklistCard,
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct Chart {
+    pub title: String,
+    pub shape: ChartShape,
+    pub labels: Vec<String>,
+    pub series: Vec<ChartSeries>,
+    pub unit: ChartUnit,
+    pub currency: Option<String>,
+    pub x_axis: Option<String>,
+    pub y_axis: Option<String>,
+    pub footnote: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ChartShape {
+    Line,
+    Area,
+    Bar,
+    StackedBar,
+    Ring,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ChartUnit {
+    Number,
+    Percent,
+    Money,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ChartSeries {
+    pub name: String,
+    // JSON numbers exclude infinities and NaN, and preserve integer values in storage.
+    #[ts(type = "Array<number | null>")]
+    pub values: Vec<Option<serde_json::Number>>,
+}
+
+impl Chart {
+    /// A row for clients without a chart renderer.
+    pub fn row(&self, index: usize) -> String {
+        let mut cells = vec![self.labels[index].clone()];
+        for series in &self.series {
+            let value = match series.values.get(index).and_then(Option::as_ref) {
+                None => "—".to_owned(),
+                Some(n) => match self.unit {
+                    ChartUnit::Number => n.to_string(),
+                    ChartUnit::Percent => format!("{n}%"),
+                    ChartUnit::Money => {
+                        format!("{} {n}", self.currency.as_deref().unwrap_or_default())
+                    }
+                },
+            };
+            cells.push(format!("{}: {value}", series.name));
+        }
+        cells.join(" | ")
     }
 }
 

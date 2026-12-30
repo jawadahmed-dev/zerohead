@@ -59,6 +59,9 @@ class CarriedServerTest {
         assertEquals(Already.InLinux("Ubuntu", "0.41.0", true, null), server(Os.WINDOWS, status("${nothing}null")).look())
         // One that Windows itself runs comes first.
         assertTrue(server(Os.WINDOWS, status(""""service":"installed","running":true,"ours":true,"answers":"0.41.0","runs":$old""")).look() is Already.Older)
+        assertEquals(Already.Stopped(older = true), server(Os.WINDOWS, status(""""service":"installed","running":false,"answers":null,"runs":$old""")).look())
+        // While the one in Linux answers, starting the other one would not help.
+        assertTrue(server(Os.WINDOWS, status(""""service":"installed","running":false,"answers":"0.41.0","runs":$old""")).look() is Already.InLinux)
     }
 
     /** Its own program does it, so no command of ours stops anything. */

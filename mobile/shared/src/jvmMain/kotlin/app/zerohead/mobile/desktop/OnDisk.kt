@@ -24,6 +24,15 @@ internal class OnDisk(private val folder: Path) : WaitingFiles {
         withContext(Dispatchers.IO) { runCatching { Files.deleteIfExists(place(file)) } }
     }
 
+    /** The folder has nothing but these files. */
+    override suspend fun clear() {
+        withContext(Dispatchers.IO) {
+            for (file in folder.toFile().listFiles().orEmpty()) {
+                val _ = runCatching { Files.deleteIfExists(file.toPath()) }
+            }
+        }
+    }
+
     /** The ID comes back from the settings, so it may only name a file in here. */
     private fun place(file: WaitingFile): Path {
         require(file.id.isNotEmpty() && file.id.all { it.isLetterOrDigit() || it == '-' || it == '_' }) { "${file.name} could not be read." }

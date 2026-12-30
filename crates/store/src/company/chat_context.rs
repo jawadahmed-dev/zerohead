@@ -13,6 +13,7 @@ use zerohead_core::{
 use super::attachments::{StoredAttachment, read_stored_attachment};
 use super::bot_chats::{BotChat, BotChatEntry, ContextSource, chat_in, entry_from_row};
 use super::chat_summaries::START_MAX_CHARS;
+use super::task_entries::{self, AboutTask, GivenResult};
 use super::{CompanyDb, reactions, tasks};
 use crate::db::{get_enum, get_id, get_opt_id};
 use crate::{Result, StoreError};
@@ -38,6 +39,8 @@ pub struct ChatLine {
     pub reply: Option<HandoffReply>,
     /// The `/` command the owner sent it with.
     pub invocation: Option<SlashInvocation>,
+    /// The task whose end it tells, when a message replies to one.
+    pub task: Option<AboutTask>,
     /// The emojis on it. Only [`CompanyDb::chat_for_run`] fills them in.
     pub reactions: Vec<BotReaction>,
 }
@@ -74,6 +77,9 @@ pub struct ChatForRun {
     pub quoted: HashMap<i64, ChatLine>,
     /// The bot's replies the owner reacted to since it last answered, oldest reaction first.
     pub reacted: Vec<ChatLine>,
+    /// How tasks of the bot ended since it last answered here, the oldest first. They are never
+    /// among the messages.
+    pub results: Vec<GivenResult>,
 }
 
 /// One task the bot still has to do.
@@ -184,6 +190,7 @@ fn line_from_row(row: &Row<'_>) -> rusqlite::Result<ChatLine> {
             .and_then(zerohead_core::parse_enum),
         invocation: tasks::parse_invocation(row.get("invocation")?, "invocation")?,
         reactions: Vec::new(),
+        task: None,
         agent,
         entry,
     })
@@ -198,7 +205,14 @@ pub(super) struct Stretch<'a> {
     pub through: i64,
     /// Without the bot's own words from a time of low trust. They stay in their conversation.
     pub shared: bool,
+    /// Also how tasks ended (`task_entries.rs`). Only for a message somebody points to: a reply is
+    /// given the new ones apart, and they are no part of what was said.
+    pub ends: bool,
 }
+
+/// Leaves the ends of tasks out of a stretch.
+const NO_ENDS: &str = "NOT (e.kind = 'result' AND EXISTS (SELECT 1 FROM task_ends q
+    WHERE q.chat_id = e.chat_task_id AND q.seq = e.seq))";
 
 /// The messages of a stretch, newest first, for as long as `more` takes them. Not among them is
 /// what `except` was started for.
@@ -210,7 +224,7 @@ pub(super) fn newest_lines(
 ) -> Result<Vec<ChatLine>> {
     let mut statement = conn.prepare_cached(&format!(
         "{} AND e.chat_task_id = ?1 AND e.generation = ?2 AND e.seq > ?3 AND e.seq <= ?4
-           AND (?5 = 0 OR e.low_trust = 0)
+           AND (?5 = 0 OR e.low_trust = 0) AND (?7 = 1 OR {NO_ENDS})
            AND NOT EXISTS (SELECT 1 FROM bot_chat_run_inputs i WHERE i.run_id = ?6
                AND i.chat_task_id = e.chat_task_id AND i.seq = e.seq)
          ORDER BY e.seq DESC",
@@ -223,6 +237,7 @@ pub(super) fn newest_lines(
         stretch.through,
         stretch.shared,
         except.map(RunId::as_str),
+        stretch.ends,
     ])?;
     let mut lines = Vec::new();
     while let Some(row) = rows.next()? {
@@ -239,6 +254,7 @@ pub(super) fn newest_lines(
 pub(super) fn lengths(conn: &Connection, stretch: Stretch<'_>) -> Result<Vec<(i64, usize, bool)>> {
     let mut statement = conn.prepare_cached(&format!(
         "{} AND e.chat_task_id = ?1 AND e.generation = ?2 AND e.seq > ?3 AND e.seq <= ?4
+           AND {NO_ENDS}
          ORDER BY e.seq DESC",
         said_sql(&format!("e.seq, length({WORDS}), e.low_trust"))
     ))?;
@@ -351,6 +367,7 @@ fn start_of(conn: &Connection, chat: &BotChat) -> Result<Option<ChatStart>> {
             after: 0,
             through: place.through_seq,
             shared: true,
+            ends: false,
         },
         START_MAX_CHARS,
     )?;
@@ -376,8 +393,10 @@ impl CompanyDb {
                 after: seq.saturating_sub(1),
                 through: seq,
                 shared: false,
+                ends: true,
             };
-            if let Some(line) = newest_lines(&conn, one, None, |_| true)?.pop() {
+            if let Some(mut line) = newest_lines(&conn, one, None, |_| true)?.pop() {
+                line.task = task_entries::about(&conn, send.chat, seq)?;
                 quoted.insert(seq, line);
             }
         }
@@ -405,6 +424,7 @@ impl CompanyDb {
             reply: None,
             invocation: send.invocation.cloned(),
             reactions: vec![],
+            task: None,
         };
         Ok(ChatForRun {
             start: start_of(&conn, &chat)?,
@@ -415,6 +435,7 @@ impl CompanyDb {
             left_out: false,
             quoted,
             reacted: vec![],
+            results: vec![],
         })
     }
 
@@ -460,6 +481,7 @@ impl CompanyDb {
             after: chat.context_from_seq,
             through,
             shared: false,
+            ends: false,
         };
         let mut window = Window::default();
         let mut oldest_out = None;
@@ -481,9 +503,11 @@ impl CompanyDb {
             let one = Stretch {
                 after: seq.max(chat.context_from_seq + 1) - 1,
                 through: seq,
+                ends: true,
                 ..now
             };
-            if let Some(line) = newest_lines(&conn, one, None, |_| true)?.pop() {
+            if let Some(mut line) = newest_lines(&conn, one, None, |_| true)?.pop() {
+                line.task = task_entries::about(&conn, &id, seq)?;
                 quoted.insert(seq, line);
             }
         }
@@ -499,6 +523,7 @@ impl CompanyDb {
         for line in inputs.iter_mut().chain(&mut older).chain(&mut reacted) {
             line.reactions = reactions::of_entry(&conn, &id, line.entry.seq)?;
         }
+        let results = task_entries::given_to(&conn, &chat, run, through)?;
         Ok(ChatForRun {
             start: start_of(&conn, &chat)?,
             left_out: out
@@ -509,6 +534,7 @@ impl CompanyDb {
             older,
             quoted,
             reacted,
+            results,
         })
     }
 

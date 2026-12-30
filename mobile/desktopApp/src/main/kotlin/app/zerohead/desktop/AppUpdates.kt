@@ -18,6 +18,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -33,6 +34,9 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
 
     /** What the helper hears when the app ends. */
     @Volatile private var answer = QUIT
+
+    /** The helper is done but for that. */
+    private var waits = false
     private val installed = System.getProperty("jpackage.app-path")?.let(Path::of)
     private val helper = DesktopHelpers.find("zerohead-app-update")
     private val target = when (Os.now) {
@@ -47,34 +51,64 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
     val repair: (() -> Unit)? = if (works && DesktopHelpers.missing().isNotEmpty()) ({ download() }) else null
 
     init {
-        clean()
+        if (works) {
+            thread(isDaemon = true, name = "clean desktop updates") { clean() }
+            lastEnd()
+        }
     }
 
     /** Takes away what an earlier update left, and [all] of it when zerohead is removed. */
     private fun clean(all: Boolean = false) {
         if (!works || helper == null) return
-        thread(isDaemon = !all, name = "clean desktop updates") {
-            val _ = runCatching {
-                ProcessBuilder(listOfNotNull(helper.toString(), "--clean", target?.toString(), "all".takeIf { all && target != null })).directory(home.toFile()).start().waitFor()
-            }
+        val _ = runCatching {
+            val words = listOfNotNull(helper.toString(), "--clean", target?.toString(), "all".takeIf { all && target != null })
+            ProcessBuilder(words).directory(home.toFile()).start().waitFor(5, TimeUnit.SECONDS)
         }
     }
 
-    /** zerohead was removed, and the app goes next. */
+    /** After the app has closed there is nobody to tell that the last step failed, so the helper leaves a note. */
+    private fun lastEnd() {
+        val note = home.resolve(NOTE)
+        val version = runCatching { Files.readString(note).trim() }.getOrNull() ?: return
+        val _ = runCatching { Files.deleteIfExists(note) }
+        if (!attempts.notPlaced(version, version(), System.currentTimeMillis())) return
+        if (attempts.gaveUp(version)) byHand(version, AppUpdate.Why.FAILED) else notice = AppUpdate.NotPlaced(version) { notice = null }
+    }
+
+    /** zerohead was removed, and the app goes next. Until then nothing of an update is left. */
     fun cancel() {
         answer = REMOVE
-        if (worker?.isAlive != true) clean(all = true)
+        val child = worker?.takeIf { it.isAlive }
+        // It takes everything away itself when it hears the answer.
+        if (waits && child != null) return
+        // One that still fetches or unpacks would go on with that after the app is gone.
+        if (child != null) {
+            val _ = runCatching {
+                for (one in child.descendants().toList() + child.toHandle()) one.destroyForcibly()
+                child.waitFor(5, TimeUnit.SECONDS)
+            }
+        }
+        clean(all = true)
     }
 
     /** [service] is the zerohead that is open, and [oldest] the oldest one on this computer that this app is used with. */
-    fun follow(service: String, automatic: Boolean, oldest: String): Boolean {
+    fun follow(service: String, automatic: Boolean, oldest: String, oldestName: String): Boolean {
         if (!works || answer == REMOVE || versionNumbers(service) == null || versionNumbers(oldest) == null) return false
-        if (notice is AppUpdate.Service) notice = null
+        if (notice is AppUpdate.Service || notice is AppUpdate.HeldBack) notice = null
         if (compareVersions(service, version()) < 0) {
             if (!automatic) notice = AppUpdate.Service(version())
             return automatic && asked.add(service)
         }
-        if (compareVersions(oldest, version()) <= 0 || worker?.isAlive == true) return false
+        if (worker?.isAlive == true) return false
+        if (compareVersions(oldest, version()) <= 0) {
+            val held = compareVersions(service, version()) > 0 && oldestName.isNotEmpty()
+            val about = "$oldestName $oldest"
+            if (held && notice == null && platform.settings.get(TOLD) != about) notice = AppUpdate.HeldBack(oldestName, oldest) {
+                platform.settings.set(TOLD, about)
+                notice = null
+            }
+            return false
+        }
         val program = helper ?: return false
         if (!attempts.begin(oldest, System.currentTimeMillis())) {
             if (attempts.gaveUp(oldest)) byHand(oldest, AppUpdate.Why.FAILED)
@@ -85,16 +119,17 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
             val copy = home.resolve("${version()}-${program.fileName}")
             Files.copy(program, copy, StandardCopyOption.REPLACE_EXISTING)
             check(copy.toFile().setExecutable(true))
-            ProcessBuilder(listOfNotNull(copy.toString(), oldest, target?.toString(), "last".takeIf { target != null && attempts.isLast(oldest) }))
+            ProcessBuilder(listOfNotNull(copy.toString(), oldest, target?.toString(), target?.let { attempts.before() }))
                 .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         }.getOrNull() ?: return false
         worker = child
+        if (notice is AppUpdate.NoRoom || notice is AppUpdate.NotPlaced) notice = null
         thread(isDaemon = true, name = "desktop update") {
             val lines = child.inputStream.bufferedReader()
             var said = lines.readLine().orEmpty()
-            val tried = said.startsWith("trying ")
-            if (tried) {
-                hear(child) { attempts.count(oldest, System.currentTimeMillis()) }
+            val tried = if (said.startsWith("trying ")) said.removePrefix("trying ") else null
+            if (tried != null) {
+                hear(child) { attempts.count(tried, System.currentTimeMillis()) }
                 said = lines.readLine().orEmpty()
             }
             hear(child) { heard(child, oldest, said.split(' '), tried) }
@@ -104,30 +139,40 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
 
     private fun hear(child: Process, what: () -> Unit) = EventQueue.invokeLater { if (worker === child && answer != REMOVE) what() }
 
-    /** The last line of the helper. None at all is a try that failed. */
-    private fun heard(child: Process, wanted: String, said: List<String>, tried: Boolean) {
+    /** The last line of the helper, which [tried] a version or not. None at all is a try that failed. */
+    private fun heard(child: Process, wanted: String, said: List<String>, tried: String?) {
         val release = said.getOrNull(1)?.takeIf { versionNumbers(it) != null }
+        val why = said.getOrNull(2)
         when {
             // Nothing newer, or it could not be fetched now.
             said[0] == "nothing" -> Unit
             said[0] == "ready" && child.isAlive -> {
-                attempts.takeBack(wanted)
+                attempts.takeBack(tried ?: wanted)
                 ready(child)
             }
+            said[0] == "cannot" && release != null && why == "space" -> {
+                if (tried != null) attempts.takeBack(tried)
+                attempts.noRoom(System.currentTimeMillis())
+                notice = AppUpdate.NoRoom(release) { notice = null }
+            }
+            // Given up before, for this zerohead or for an older one.
+            said[0] == "cannot" && release != null && why == "tried" -> if (attempts.gaveUp(release)) byHand(release, AppUpdate.Why.FAILED)
             said[0] == "package" && release != null -> {
                 if (attempts.offer(wanted, release)) notice = AppUpdate.Package(release, { download() }, { later(release) })
             }
-            said[0] == "cannot" && release != null && said.getOrNull(2) in WHY -> {
+            said[0] == "cannot" && release != null && why in WHY -> {
                 if (attempts.offer(wanted, release)) byHand(release, WHY.getValue(said[2]))
             }
             else -> {
-                if (!tried) attempts.count(wanted, System.currentTimeMillis())
-                if (attempts.gaveUp(wanted)) byHand(release ?: wanted, AppUpdate.Why.FAILED)
+                val version = tried ?: release ?: wanted
+                if (tried == null) attempts.count(version, System.currentTimeMillis())
+                if (attempts.gaveUp(version)) byHand(version, AppUpdate.Why.FAILED)
             }
         }
     }
 
     private fun ready(child: Process) {
+        waits = true
         Runtime.getRuntime().addShutdownHook(Thread {
             if (child.isAlive) {
                 val _ = runCatching {
@@ -142,11 +187,19 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
                 quit()
             }
         }
-        child.onExit().thenRun { EventQueue.invokeLater { if (worker === child) notice = null } }
+        child.onExit().thenRun {
+            EventQueue.invokeLater {
+                if (worker === child) {
+                    waits = false
+                    notice = null
+                }
+            }
+        }
     }
 
     private fun byHand(version: String, why: AppUpdate.Why) {
-        notice = AppUpdate.ByHand(version, why, { download() }, { later(version) })
+        // Once the app is moved it follows by itself, so that version is not put aside for ever.
+        notice = AppUpdate.ByHand(version, why, { download() }, { if (why == AppUpdate.Why.READ_ONLY) notice = null else later(version) })
     }
 
     private fun later(version: String) {
@@ -168,6 +221,10 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
         const val REMOVE = "remove\n"
 
         /** Why it can never work here, in the helper's words. */
-        val WHY = mapOf("folder" to AppUpdate.Why.FOLDER, "disk" to AppUpdate.Why.DISK, "copy" to AppUpdate.Why.COPY)
+        val WHY = mapOf("folder" to AppUpdate.Why.FOLDER, "readonly" to AppUpdate.Why.READ_ONLY, "disk" to AppUpdate.Why.DISK, "copy" to AppUpdate.Why.COPY)
+
+        /** `FAILED` in the helper. */
+        const val NOTE = "app-update.failed"
+        const val TOLD = "zerohead.app_update_waits_told"
     }
 }

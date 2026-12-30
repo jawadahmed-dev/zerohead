@@ -250,6 +250,10 @@ for (const which of Object.keys(theme)) {
       for (const [under, bg] of [["", surface], ["current over ", over(colour("--current"), surface)]]) {
         for (const name of TEXT_TOKENS) need(`${name} on ${under}${surfaceName}`, colour(name), bg, 4.5, name);
         need(`--water on ${under}${surfaceName}`, colour("--water"), bg, 3, "--water");
+        for (let i = 1; i <= 6; i++) {
+          const name = `--chart-${i}`;
+          need(`${name} on ${under}${surfaceName}`, colour(name), bg, 3, name);
+        }
       }
       // The edge of every field and outline button, wherever it sits.
       need(`--field-line on ${surfaceName}`, colour("--field-line"), surface, 3, "--field-line");

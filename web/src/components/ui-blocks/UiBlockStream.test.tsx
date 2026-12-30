@@ -523,6 +523,22 @@ describe("UiBlockStream and 5 card renderers", () => {
     expect(within(tableCard).getByText("$4.20")).toBeInTheDocument();
   });
 
+  it("shows the full chart as a table with gaps distinct from zero", async () => {
+    await mountTask([metricBlock({
+      kind: "chart",
+      payload: {
+        kind: "chart", title: "Growth", shape: "line", unit: "percent", currency: null,
+        x_axis: "Day", y_axis: "Change", footnote: null,
+        labels: ["Mon", "Tue", "Wed"], series: [{ name: "Store", values: [-5, null, 0] }],
+      },
+    })], {});
+    const table = within(await screen.findByRole("table"));
+    expect(table.getByRole("columnheader", { name: "Day" })).toBeInTheDocument();
+    expect(table.getByText("-5%")).toBeInTheDocument();
+    expect(table.getByText("—")).toBeInTheDocument();
+    expect(table.getByText("0%")).toBeInTheDocument();
+  });
+
   it("handles ActionProposal selection, drift warning + confirm-override flow, and resolved receipt links", async () => {
     const active = proposalBlock();
     let callCount = 0;
