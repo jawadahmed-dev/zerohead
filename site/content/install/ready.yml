@@ -5,7 +5,7 @@ start:
   scripts:
     - label: install.sh
       href: /install.sh
-  text: This installs zerohead for your user, and starts it in the background. Then run zerohead sign-in.
+  text: This installs zerohead for your user and starts it in the background. You can use it here without an account.
   note: On Linux x86_64. macOS and Windows are coming.
   link:
     label: Read how to install

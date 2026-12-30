@@ -44,6 +44,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.desktop.DeskNoticesCard
+import app.zerohead.mobile.desktop.LocalPlaces
+import app.zerohead.mobile.desktop.USE_ELSEWHERE
 import app.zerohead.mobile.data.CompanySettingsChanges
 import app.zerohead.mobile.data.SettingsChanges
 import app.zerohead.mobile.data.SpendingChanges
@@ -129,6 +131,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val desk = Zh.desk
     val yourData = hasYourDataCard()
     var rail by remember { mutableStateOf(desk) }
+    val localSignIn = LocalPlaces.current?.takeIf { it.localOnly }?.manage
     val cards = when (section) {
         SettingsSection.GENERAL -> buildList {
             add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance) })
@@ -173,7 +176,16 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         )
         SettingsSection.DEVICES -> here.phone.account.member?.let { member ->
             listOf(SettingsItem("account", OLD_DEVICE_CARDS) { AccountContent(here.phone.account, here.phone.platform, member) })
-        } ?: listOfNotNull(
+        } ?: if (localSignIn != null) listOf(
+            SettingsItem("account", OLD_DEVICE_CARDS) {
+                SettingsCard(USE_ELSEWHERE, Lucide.Laptop) {
+                    Note("A free account lets you open zerohead from your phone or another computer. Your agents and their work stay on this computer.")
+                    PlainButton("Sign in or create an account", onClick = localSignIn)
+                }
+            },
+            SettingsItem("connection") { ConnectionCard(here) },
+            SettingsItem("remote-access") { RemoteAccessCard(here, linkedOnly = true) },
+        ) else listOfNotNull(
             SettingsItem("account") { JoinCard(here) }.takeIf { !desk },
             SettingsItem("connection") { ConnectionCard(here) },
             SettingsItem("this-device") { ThisPhoneCard(here) }.takeIf { !desk },
@@ -189,10 +201,10 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         if (!here.levels.hasTelemetry) add("usage-statistics")
         if (!here.levels.hasTimeZone) add("time-zone")
         if (left.isEmpty()) add("subscriptions")
-        if (here.phone.account.member != null) addAll(OLD_DEVICE_CARDS)
+        if (here.phone.account.member != null || localSignIn != null) addAll(OLD_DEVICE_CARDS)
         if (desk) {
             addAll(listOf("this-device", "pair-device", "other-computers"))
-            if (here.phone.account.member == null) add("account")
+            if (here.phone.account.member == null && localSignIn == null) add("account")
         }
     }, if (yourData) settingsIndex + yourDataIndex else settingsIndex)
     val anchoredIndex = if (found != null) -1 else cards.indexOfFirst { it.id == anchor || anchor in it.also }

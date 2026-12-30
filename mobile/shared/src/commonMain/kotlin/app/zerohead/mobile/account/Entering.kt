@@ -78,6 +78,8 @@ internal class Entered(
     val left: Boolean = false,
     /** What a lost device let in meanwhile. It was taken out as well. */
     val met: Set<String> = emptySet(),
+    /** This app made the first entry, without a computer from before. */
+    val first: Boolean = false,
 )
 
 /**
@@ -592,7 +594,8 @@ class Entering internal constructor(
         } catch (_: Exception) {
             left = true
         }
-        onEntered(Entered(member, codes[member.state.value.list.recoveryKey], left, met))
+        val first = begun?.kind == Begun.Kind.START && begun.proof == null && list.size == 1
+        onEntered(Entered(member, codes[member.state.value.list.recoveryKey], left, met, first))
         // From here on the credential does everything, and a session is only for changing the account.
         val _ = runCatching { service.signOut(session) }
     }

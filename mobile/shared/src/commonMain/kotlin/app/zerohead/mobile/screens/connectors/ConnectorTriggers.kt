@@ -6,6 +6,7 @@ import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Connector
 import app.zerohead.mobile.model.Trigger
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.settings.NeedsAccount
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.OccasionSteps
 import app.zerohead.mobile.shared.StepsField
@@ -26,15 +27,17 @@ internal fun ConnectorTriggers(here: Here, connector: Connector) {
     var events by remember { mutableStateOf<Trigger?>(null) }
     var removing by remember { mutableStateOf<Trigger?>(null) }
     val work = rememberWork()
-    val delivery = rememberLive(here.computer, here.key("composio/trigger-delivery"), { it.name == "composio.changed" }) {
+    val delivery = rememberLive(here.computer, here.key("composio/trigger-delivery"), { it.name == "composio.changed" || DeviceSettingsChanges.connected(it) }) {
         api.triggerDelivery()
     }
     Label("Triggers")
     Loaded(delivery, "Checking trigger delivery…") { state ->
-        if (state.on) {
+        if (!state.linked) {
+            NeedsAccount("To receive events from Composio, add this computer to a free zerohead account.")
+        } else if (state.on) {
             if (writable && connector.composio?.accountStatus == "active") OutlineButton("Add a trigger") { adding = true }
         } else {
-            Note("Triggers start a task or record events when something happens in ${connector.name}. " + if (state.linked) "They are turned off." else "They need this computer linked to zerohead Connect, which receives events while it sleeps.")
+            Note("Triggers start a task or record events when something happens in ${connector.name}. They are turned off.")
         }
         if (writable && state.linked) PlainButton(if (state.on) "Turn off trigger delivery" else "Turn on trigger delivery") {
             toggleDelivery = true

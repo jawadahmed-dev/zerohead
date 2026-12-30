@@ -21,6 +21,7 @@ import app.zerohead.mobile.lib.startingRule
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.settings.SettingsRoute
+import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import kotlin.time.Duration.Companion.seconds
@@ -210,7 +211,8 @@ internal fun DirectSignIn(here: Here, app: SignInApp, connector: String?, unavai
     }
     val current = status?.value ?: initial
     val policy = rememberLive(here.computer, here.key("work/settings"), ProjectChanges::settings) { here.api.projects.settings() }
-    val ready = unavailable == null && current?.onlyOnComputer != true
+    val local = LocalPlaces.current?.now?.here == true
+    val ready = unavailable == null && (local || current?.onlyOnComputer != true)
     LaunchedEffect(current?.state) {
         if (current?.state == "connected") here.all.connectors.refresh()
     }
@@ -247,7 +249,7 @@ internal fun DirectSignIn(here: Here, app: SignInApp, connector: String?, unavai
                     browserError = false
                     work.run {
                         val id = attempt
-                        val response = if (waiting && id != null) api.resumeSignIn(id, launch) else api.startSignIn(app.id, connector, launch)
+                        val response = if (waiting && id != null) api.resumeSignIn(id, local, launch) else api.startSignIn(app.id, connector, local, launch)
                         initial = response
                         attempt = response.id
                         status?.refresh()
@@ -271,7 +273,7 @@ internal fun DirectSignIn(here: Here, app: SignInApp, connector: String?, unavai
             "ended" -> Note("This sign-in has ended.")
             "failed" -> Note("The sign-in could not be completed.")
         }
-        if (current?.onlyOnComputer == true) Note(ON_THE_COMPUTER)
+        if (!local && current?.onlyOnComputer == true) Note(ON_THE_COMPUTER)
         unavailable?.let { Note(it) }
         if (browserError) Alert("The browser could not open the sign-in. Try again.")
         if (status?.error != null && current?.state != "connected") Failed("Could not check the sign-in.", onRetry = status::refresh)

@@ -13,7 +13,7 @@ The [Android app](/docs/get-started/install#on-your-phone) shows the same compan
 
 - **Encrypted from one end to the other:** tasks, approvals, memory and [files](/docs/using-zerohead/media-attachments) go from your phone to your computer, and Connect cannot read them.
 - **No inbound ports:** your computer keeps one connection to Connect. You open nothing on your network.
-- **Set up once:** sign in on your phone. On a device that can approve others, choose **Look at it**. Compare all six digits. Select **They match** on both only if the numbers agree.
+- **Set up once:** if you skipped sign-up on your computer, choose **Use on other devices** under its name. Sign in to the same free account on your phone. On your computer, choose **Look at it**. Compare all six digits. Select **They match** on both only if the numbers agree.
 - **Notifications:** turn on **[Notifications](/docs/using-zerohead/notifications)** for approvals, blocked questions, budget warnings, failed runs and routine results, plus one quiet notification that follows the agents while they work. A notification never wakes an agent.
 
 A free account has 3 devices in total. Your computer is one and your phone is one.
