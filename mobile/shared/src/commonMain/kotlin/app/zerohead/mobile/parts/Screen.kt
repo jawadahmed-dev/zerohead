@@ -70,12 +70,15 @@ private fun DeskScreen(
     onBack: (() -> Unit)?, backTo: String, state: LazyListState, dock: (@Composable ColumnScope.() -> Unit)?, wide: Wide, content: LazyListScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val sides = deskSides(maxWidth, wide)
+    val arriving = rememberArriving(state)
     CompositionLocalProvider(LocalSides provides sides) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(sides, if (onBack != null) 14.dp else 26.dp, sides, if (dock != null) 14.dp else 40.dp)) {
-                    if (onBack != null) item(key = "back") { DeskBack(backTo, onBack) }
-                    content()
+                    arriving.some(this) {
+                        if (onBack != null) item(key = "back") { DeskBack(backTo, onBack) }
+                        content()
+                    }
                 }
                 Bar(state)
             }
