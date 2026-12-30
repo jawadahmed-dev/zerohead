@@ -1,0 +1,39 @@
+name: Unsigned Android build
+on:
+  workflow_call:
+    secrets:
+      GOOGLE_SERVICES_JSON:
+        required: true
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: The Firebase project of the notifications
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          test -n "$GOOGLE_SERVICES_JSON"
+          printf '%s' "$GOOGLE_SERVICES_JSON" > mobile/androidApp/google-services.json
+      - name: Build
+        working-directory: mobile
+        run: ./gradlew :androidApp:assembleRelease
+      - name: Check the package, version and build number
+        run: bash scripts/check-apk.sh mobile/androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-unsigned
+          path: mobile/androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 21
+          compression-level: 0
+          overwrite: true

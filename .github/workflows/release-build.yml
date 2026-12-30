@@ -7,8 +7,8 @@
 # release.yml calls it to make a release, once per platform, so that
 # each app can take its own server build before the server is published. Run by hand (Actions,
 # "Release build", "Run workflow") it is a dry run: it builds and checks the three programs of the
-# branch you pick and keeps them as artifacts for a week, to try one on a computer (the Windows
-# program on the owner's PC, scripts/test-install.ps1). It has no secret, signs nothing, uploads
+# branch you pick. Stage adds the three installers and Android (only its Firebase configuration).
+# It has no release keys, signs nothing, uploads
 # nothing to the bucket, and tags nothing. Each build checks, in a few seconds, that the program runs, has the updater,
 # and answers at the old addresses (scripts/release-*.sh).
 #
@@ -19,6 +19,7 @@
 #
 # The actions are pinned to commits (their tag in a comment), as in release.yml.
 name: Release build
+run-name: ${{ inputs.rehearse && 'Rehearse release' || inputs.stage && 'Stage release' || 'Release build' }}
 
 on:
   workflow_call:
@@ -32,9 +33,19 @@ on:
         type: string
         default: ""
   workflow_dispatch:
+    inputs:
+      stage:
+        description: Stage all seven builds for publication
+        type: boolean
+        default: false
+      rehearse:
+        description: Rehearse publication of this completed staging run ID (instead of building)
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -44,7 +55,7 @@ env:
 jobs:
   linux:
     name: Linux x86_64
-    if: inputs.part == '' || inputs.part == 'linux-x86_64'
+    if: inputs.rehearse == '' && (inputs.part == '' || inputs.part == 'linux-x86_64')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -78,11 +89,12 @@ jobs:
           name: build-linux-x86_64
           path: dist
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 21
+          overwrite: true
 
   macos:
     name: macOS Apple Silicon
-    if: inputs.part == '' || inputs.part == 'macos-aarch64'
+    if: inputs.rehearse == '' && (inputs.part == '' || inputs.part == 'macos-aarch64')
     # An Apple Silicon runner; free, as the repository is public.
     runs-on: macos-latest
     timeout-minutes: 45
@@ -112,11 +124,12 @@ jobs:
           name: build-macos-aarch64
           path: dist
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 21
+          overwrite: true
 
   windows:
     name: Windows x64
-    if: inputs.part == '' || inputs.part == 'windows-x86_64'
+    if: inputs.rehearse == '' && (inputs.part == '' || inputs.part == 'windows-x86_64')
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -160,4 +173,62 @@ jobs:
           name: build-windows-x86_64
           path: dist
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 21
+          overwrite: true
+
+  desktop_linux:
+    if: inputs.stage && inputs.rehearse == ''
+    needs: linux
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      part: linux-x86_64
+      version: ''
+
+  desktop_macos:
+    if: inputs.stage && inputs.rehearse == ''
+    needs: macos
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      part: macos-aarch64
+      version: ''
+
+  desktop_windows:
+    if: inputs.stage && inputs.rehearse == ''
+    needs: windows
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      part: windows-x86_64
+      version: ''
+
+  android:
+    if: inputs.stage && inputs.rehearse == ''
+    uses: ./.github/workflows/android-build.yml
+    secrets:
+      GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+
+  seal:
+    name: All seven builds passed
+    needs: [linux, macos, windows, desktop_linux, desktop_macos, desktop_windows, android]
+    if: inputs.stage && inputs.rehearse == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            mobile/gradle.properties
+            Cargo.toml
+          sparse-checkout-cone-mode: false
+      - id: seal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_stage.py seal
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.seal.outputs.seal }}
+          path: stage.json
+          if-no-files-found: error
+          retention-days: 21
+          overwrite: true
