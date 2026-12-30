@@ -39,11 +39,13 @@ test "$("$helpers/zerohead$ext" --version | tr -d '\r')" = "zerohead $version"
 (cd mobile && ./gradlew --no-daemon -PdesktopShipping=true :desktopApp:createDistributable)
 images=mobile/desktopApp/build/compose/binaries/main/app
 # A release talks to the real Connect only.
-for jar in $(find "$images" -name 'desktopApp*.jar' | tr ' ' '?'); do
-  # grep reads to the end: with -q it can end unzip early, and pipefail then hides what was found.
-  # shellcheck disable=SC2086
-  if unzip -l $jar | grep test-connect >&2; then echo 'made for a test' >&2; exit 1; fi
-done
+python=$(command -v python3 || command -v python)
+"$python" - "$images" <<'PY'
+import pathlib,sys,zipfile
+jars = list(pathlib.Path(sys.argv[1]).rglob('desktopApp*.jar'))
+if len(jars) != 1 or 'test-connect' in zipfile.ZipFile(jars[0]).namelist():
+    raise SystemExit('Cannot verify a release app without a trial address')
+PY
 bash scripts/desktop-archive.sh "$(ls -d "$images"/zerohead*)"
 bundle=mobile/desktopApp/bundle
 # shellcheck source=/dev/null
