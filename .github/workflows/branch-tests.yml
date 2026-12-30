@@ -71,7 +71,7 @@ on:
         type: boolean
         default: false
       trial:
-        description: Run ID of a portable Desktop build to try beside a 0.41.0 home
+        description: 'Run ID of a portable Desktop build to try beside a 0.41.0 home (optional linux: or windows: prefix for one system)'
         type: string
         default: ''
 
@@ -91,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(inputs.system == 'windows-latest' && '["windows-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        system: ${{ fromJSON(startsWith(inputs.trial, 'windows:') && '["windows-latest"]' || startsWith(inputs.trial, 'linux:') && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ${{ matrix.system }}
     timeout-minutes: 30
     steps:
@@ -99,10 +99,17 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - id: build
+        shell: bash
+        env:
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          [[ "$TRIAL" =~ ^((windows|linux):)?[0-9]+$ ]]
+          echo "run=${TRIAL##*:}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.trial }}
+          run-id: ${{ steps.build.outputs.run }}
           name: trial-${{ runner.os == 'Windows' && 'windows' || 'linux' }}-x86_64
           path: packed
       - if: runner.os == 'Windows'
