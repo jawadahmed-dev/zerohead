@@ -206,14 +206,14 @@ def open_chat(app, screen):
     time.sleep(8)
 
 
-def smooth(app, screen, result):
+def smooth_once(app, screen, name, flags):
     """How long the window's thread is held by what people do most, the first and the second time (`Held.kt`)."""
     from pynput.keyboard import Controller as Keys, Key
     from pynput.mouse import Button, Controller
     mouse, keys = Controller(), Keys()
-    held = OUT / "held.txt"
-    app.env["JAVA_TOOL_OPTIONS"] = f"-Dzerohead.held={held.as_posix()}"
-    measure(app, screen, "smooth-start")
+    held = OUT / f"held-{name.replace(' ', '-')}.txt"
+    app.env["JAVA_TOOL_OPTIONS"] = f"-Dzerohead.held={held.as_posix()} {flags}"
+    measure(app, screen, f"{name}-start")
     left, top = screen.all["left"] + app.corner[0], screen.all["top"] + app.corner[1]
     command = Key.cmd if MAC else Key.ctrl
 
@@ -249,22 +249,34 @@ def smooth(app, screen, result):
     time.sleep(8)
     marks = []
     for turn in ("first", "second"):
-        for name, act in (("open a chat", lambda: go(308)), ("scroll the long chat", scroll), ("type", write), ("open a dialog", dialog), ("open Tasks", lambda: go(175)), ("back to Today", lambda: go(135))):
+        for what, act in (("open a chat", lambda: go(308)), ("scroll the long chat", scroll), ("type", write), ("open a dialog", dialog), ("open Tasks", lambda: go(175)), ("back to Today", lambda: go(135))):
             begin = time.time() * 1000
             act()
             time.sleep(2.5)
-            marks.append((name, turn, begin, time.time() * 1000))
-            screen.save(screen.grab(), f"smooth-{turn}-{name}")
+            marks.append((what, turn, begin, time.time() * 1000))
+            if name.endswith("-0"):
+                screen.save(screen.grab(), f"{name}-{turn}-{what}")
     time.sleep(2)
     app.stop()
     del app.env["JAVA_TOOL_OPTIONS"]
     spent = [tuple(map(float, line.split())) for line in held.read_text().splitlines() if line.count(" ") == 1]
-    lines = ["", "| | Times drawn | Longest | Over 16 ms | Over 50 ms |", "|---|---|---|---|---|"]
-    for name, turn, begin, end in marks:
-        mine = [took for at, took in spent if begin <= at <= end and took > 2]
-        if mine:
-            lines.append(f"| {name}, {turn} | {len(mine)} | {max(mine):.0f} ms | {sum(t > 16 for t in mine) / len(mine):.0%} | {sum(t > 50 for t in mine)} |")
-            result.setdefault("smooth", []).append([name, turn, len(mine), max(mine), sum(t > 16 for t in mine), sum(t > 50 for t in mine)])
+    return {(what, turn): [took for at, took in spent if begin <= at <= end and took > 2] for what, turn, begin, end in marks}
+
+
+def smooth(app, screen, result, times=3):
+    """The middle one of [times] for each way to start it."""
+    ways = {"as it is": "", "quick compiler": "-XX:TieredStopAtLevel=1"}
+    lines = ["| | " + " | ".join(f"{way}: longest | over 16 ms | over 50 ms" for way in ways) + " |", "|---" * (3 * len(ways) + 1) + "|"]
+    got = {way: [smooth_once(app, screen, f"{way}-{at}", flags) for at in range(times)] for way, flags in ways.items()}
+    for mark in got["as it is"][0]:
+        row = f"| {', '.join(mark)} "
+        for way in ways:
+            runs = [one[mark] or [0] for one in got[way]]
+            longest = statistics.median(max(one) for one in runs)
+            share = [sum(t > most for one in runs for t in one) / sum(map(len, runs)) for most in (16, 50)]
+            row += f"| {longest:.0f} ms | {share[0]:.0%} | {share[1]:.1%} "
+            result.setdefault("smooth", []).append([way, *mark, [round(max(one)) for one in runs], *share])
+        lines.append(row + "|")
     (OUT / "smooth.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines), flush=True)
 
