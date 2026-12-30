@@ -166,6 +166,7 @@ data class BotEntry(
     val handoff: BotAsk? = null,
     @SerialName("as_work") val asWork: Boolean = false,
     val reactions: List<BotReaction> = emptyList(),
+    @SerialName("from_agent_id") val fromAgentId: String? = null,
 )
 
 /** An emoji on a message, [by] the `owner` or the `bot`. */
@@ -227,6 +228,7 @@ data class OldCard(
 @Serializable
 data class BotWork(
     val id: String? = null,
+    @SerialName("agent_id") val agentId: String? = null,
     val task: BotTask? = null,
     val thread: BotSourceChat? = null,
     val state: String,

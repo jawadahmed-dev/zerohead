@@ -613,6 +613,9 @@ fn entry_view(
                 && let Some(task) = &run.task_id
             {
                 out.task = task_view(conn, task)?;
+                if run.agent_id != *bot {
+                    out.from_agent_id = Some(run.agent_id.clone());
+                }
                 asked = asks::view_of_result(conn, task, id)?;
                 if asked.is_some() {
                     // What the other bot made for it.
@@ -684,6 +687,9 @@ fn entry_view(
     let task_card = super::task_entries::view(conn, &entry, bot)?;
     if let Some(card) = &task_card {
         out.task = Some(card.task.clone());
+        if entry.kind == BotEntryKind::Work {
+            out.from_agent_id = card.from.clone();
+        }
         if entry.kind == BotEntryKind::Result
             && let Some(run) = &entry.run_id
         {

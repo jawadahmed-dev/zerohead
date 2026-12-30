@@ -768,6 +768,10 @@ fn work_news(
             let notice = bot.filter(|_| !seen && !alert.muted).map(|bot| {
                 let name = &bot.name;
                 let (title, body) = match alert.ended {
+                    Some(WorkEnd::Done) if alert.asked => (
+                        "Work finished",
+                        format!("Work that {name} handed on is done."),
+                    ),
                     Some(_) if alert.asked => (
                         "Work failed",
                         format!("A bot that {name} asked could not do it."),

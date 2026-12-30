@@ -540,7 +540,7 @@ fn check_more(
                  JOIN runs b ON b.id = r.parent_run_id AND b.task_id = r.task_id)
              SELECT t.number FROM tries JOIN handoffs h ON h.asking_run_id = tries.id
              JOIN tasks t ON t.id = h.task_id
-              WHERE t.title = ?2 AND t.description = ?3 AND h.state != 'replaced'
+             WHERE t.title = ?2 AND t.description = ?3 AND h.state != 'replaced'
                AND (?4 IS NULL OR t.assignee_agent_id = ?4)
                AND (?5 IS NULL OR t.assignee_team_id = ?5)
                AND (h.asking_run_id = ?1 OR coalesce(h.ended, 'done') = 'done') LIMIT 1",
@@ -1063,6 +1063,15 @@ fn show_result(tx: &Transaction<'_>, work: &Handoff, now: i64) -> Result<i64> {
         }
         Some(WorkEnd::Done) => Some(format!("Task #{number} is done. It left no answer.")),
         Some(WorkEnd::Stopped) => Some(format!("Task #{number} was stopped. It has no result.")),
+        _ if work.delegated()
+            && work.result_run.is_none()
+            && get_task(tx, &work.task)?.assignee_agent_id.is_none() =>
+        {
+            Some(format!(
+                "Task #{number} has no agent now. It has no result."
+            ))
+        }
+        _ if work.delegated() => Some(format!("Task #{number} failed. It has no result.")),
         _ => Some(format!(
             "Task #{number} failed. It has no result, and only the owner can try it again."
         )),
@@ -1520,7 +1529,7 @@ fn view(conn: &Connection, work: Handoff) -> Result<WorkView> {
         .optional()?;
     let (asks, waits): (bool, bool) = conn
         .prepare_cached(
-            "SELECT t.status IN ('in_review', 'blocked')
+            "SELECT t.status IN ('in_review', 'blocked') OR (t.assignee_team_id IS NOT NULL AND t.asked_agent_id IS NULL)
                  OR EXISTS (SELECT 1 FROM approvals WHERE task_id = t.id AND status = 'pending')
                  OR EXISTS (SELECT 1 FROM inbox_items WHERE task_id = t.id AND done_at IS NULL
                      AND kind IN ('question', 'action_needed', 'decision')),
@@ -1541,8 +1550,9 @@ fn view(conn: &Connection, work: Handoff) -> Result<WorkView> {
         _ => None,
     };
     let (cost_e7, unpriced) = cost_of(conn, &work.task)?;
+    let delegated = work.delegated();
     Ok(WorkView {
-        agent_id: if work.delegated() { agent_id } else { None },
+        agent_id: if delegated { agent_id } else { None },
         id: Some(work.name()),
         can_retry: can_retry(conn, &work)?,
         last: last_run(conn, &work.task, work.after.as_ref())?,
@@ -1553,7 +1563,7 @@ fn view(conn: &Connection, work: Handoff) -> Result<WorkView> {
         answer,
         running,
         asks: asks && work.ended.is_none(),
-        waits,
+        waits: waits || (delegated && work.ended.is_none()),
         cost_e7,
         unpriced,
     })
@@ -2158,6 +2168,7 @@ impl CompanyDb {
             let stalled: bool = row.get("stalled")?;
             let asker = get_id(row, "asking_agent_id")?;
             let work = from_row(row)?;
+            let asked = work.ask || work.delegated();
             Ok(WorkAlert {
                 id: format!("{}:{}", work.name(), if stalled { "late" } else { "end" }),
                 ended: work.ended.filter(|_| !stalled),
@@ -2166,7 +2177,7 @@ impl CompanyDb {
                 agent_id: asker,
                 chat: work.source,
                 muted,
-                asked: work.ask,
+                asked,
             })
         })?;
         Ok(alerts.collect::<rusqlite::Result<_>>()?)
