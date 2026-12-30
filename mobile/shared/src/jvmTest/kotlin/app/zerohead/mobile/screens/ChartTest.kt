@@ -74,7 +74,7 @@ class ChartTest {
         assertEquals("Sun. Store: $38.00, Online: $8.00", spoken())
         plot.requestFocus()
         plot.assertIsFocused()
-        val root = plot.fetchSemanticsNode().root
+        val root = checkNotNull(plot.fetchSemanticsNode().root)
         main {
             assertTrue(root.sendKeyEvent(KeyEvent(Key.DirectionLeft, KeyEventType.KeyDown)))
             val _ = root.sendKeyEvent(KeyEvent(Key.DirectionLeft, KeyEventType.KeyUp))
