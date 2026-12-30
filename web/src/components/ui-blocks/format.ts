@@ -15,6 +15,7 @@ import type {
   Team,
 } from "../../api/types";
 import { ADAPTER_LABELS } from "../../lib/format";
+import { clockTimes } from "../../lib/routines";
 
 export interface ProposalEntityLookup {
   agentsById?: ReadonlyMap<string, Agent>;
@@ -67,10 +68,10 @@ export function formatRoutineSchedule(schedule: RoutineSchedule, timeZone = "UTC
   const tz = timeZone.trim() || "UTC";
   switch (schedule.kind) {
     case "daily":
-      return `daily at ${schedule.at} ${tz}`;
+      return `daily at ${clockTimes(schedule).join(", ")} ${tz}`;
     case "weekdays": {
       const days = schedule.days.map((d) => WEEKDAY_LABELS[d] ?? d).join(", ");
-      return `${days || "weekdays"} at ${schedule.at} ${tz}`;
+      return `${days || "weekdays"} at ${clockTimes(schedule).join(", ")} ${tz}`;
     }
     case "every_hours":
       return schedule.hours === 1 ? "every hour" : `every ${schedule.hours}h`;

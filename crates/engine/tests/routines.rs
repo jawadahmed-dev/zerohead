@@ -148,7 +148,11 @@ fn office_hours() -> RoutineSchedule {
 async fn every_two_hours_from_nine_to_six_makes_five_tasks_and_runs_per_day() {
     let monday = at("2026-12-07T01:00:00Z"); // 09:00 Kuala Lumpur
     for days in [7, 5] {
-        let rig = rig_with(|config| config.max_runs = 1);
+        let rig = rig_with(|config| {
+            config.max_runs = 1;
+            // The adapter's starts all land in one real hour, unlike the scheduler clock.
+            config.runs_per_hour = 35;
+        });
         let mut schedule = office_hours();
         if days == 5
             && let RoutineSchedule::Daily { at, also } = schedule
