@@ -138,7 +138,8 @@ fn review3_the_next_start_removes_what_a_cut_drawing_left() {
         return;
     }
     let mut wrong = Vec::new();
-    for name in ["is_dropped", "draws_without_end"] {
+    // Several times, because Chromium is at another place in its start each time.
+    for name in ["is_dropped", "draws_without_end"].repeat(8) {
         let home = tempfile::tempdir().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let temp = std::fs::canonicalize(temp.path()).map(plain).unwrap();
@@ -172,6 +173,7 @@ fn review3_the_next_start_removes_what_a_cut_drawing_left() {
                     .unwrap()
                     .success()
             );
+            println!("{name}: {:?}", left(home.path(), &temp));
         }
         let left = left(home.path(), &temp);
         if !left.is_empty() {
