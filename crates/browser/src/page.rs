@@ -93,9 +93,13 @@ pub async fn pictures(
                 .ok()
                 .and_then(std::result::Result::ok)
                 .ok_or("No Chromium available.")?;
-        launch(&binary.path, html)
-            .await
-            .map_err(|_| "Chromium could not draw this page within its limits.")
+        launch(&binary.path, html).await.map_err(|e| match e {
+            BrowserError::LaunchFailed(_) => "Chromium could not start or exceeded its limits.",
+            BrowserError::InvalidArgument(_) => "Chromium did not measure the page.",
+            BrowserError::CdpProtocol { .. } => "Chromium refused the offline viewer settings.",
+            BrowserError::ConnectionClosed { .. } => "Chromium stopped before it finished drawing.",
+            _ => "Chromium could not make a picture.",
+        })
     })
     .await
     .unwrap_or(Err("Drawing the page took too long."))
@@ -146,7 +150,10 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
     let capture = async {
         let url = loop {
             let line = lines.next_line().await?.ok_or_else(failed)?;
-            if let Some(url) = line.strip_prefix("DevTools listening on ws://127.0.0.1:") {
+            if let Some(url) = line
+                .trim()
+                .strip_prefix("DevTools listening on ws://127.0.0.1:")
+            {
                 break format!("ws://127.0.0.1:{url}");
             }
         };
@@ -251,20 +258,20 @@ async fn shot(
     let value = &ready["result"]["value"];
     let height = value["height"]
         .as_u64()
-        .ok_or_else(failed)?
+        .ok_or_else(|| BrowserError::InvalidArgument("height".into()))?
         .clamp(1, HEIGHT) as u32;
     let errors = serde_json::from_value(value["errors"].clone())?;
     resize(height).await?;
     let result = send(
         "Page.captureScreenshot",
-        json!({"format":"png","fromSurface":true,"captureBeyondViewport":false}),
+        json!({"format":"png","fromSurface":true,"captureBeyondViewport":true,"clip":{"x":0,"y":0,"width":width,"height":height,"scale":1}}),
     )
     .await?;
     let png = STANDARD
         .decode(result["data"].as_str().ok_or_else(failed)?)
         .map_err(|_| failed())?;
     if png.len() > 12 * 1024 * 1024 || crate::image_dimensions(&png) != Some((width, height)) {
-        return Err(failed());
+        return Err(BrowserError::InvalidArgument("picture size".into()));
     }
     Ok(Picture {
         size: PagePicture {

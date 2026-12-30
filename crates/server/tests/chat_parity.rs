@@ -213,6 +213,40 @@ async fn limits_apply_to_the_selected_tool_before_any_message_or_run() {
 }
 
 #[tokio::test]
+async fn a_thread_page_at_the_limit_is_removed_with_its_chat() {
+    let mut w = Chat::open().await;
+    w.main = w.thread("thread", json!({"at":"nothing"})).await;
+    let store = w.server.server.store().clone();
+    let mut config = store.get_browser_config().unwrap();
+    config.binary_path = Some(w.server.dir.path().join("missing").display().to_string());
+    store.set_browser_config(&config).unwrap();
+    w.send("page", "Show a page").await;
+    let spec = next_run(&mut w.specs).await;
+    let text = "x".repeat(zerohead_core::PAGE_BYTES);
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"present_ui","arguments":{"block":{"kind":"page","title":"A","about":"B","html":text}}}});
+    let (_, result) =
+        common::post(&w.server.url("/mcp"), Some(&spec.mcp.unwrap().token), body).await;
+    assert_eq!(result["result"]["isError"], false, "{result}");
+    assert!(result.to_string().contains("No Chromium"));
+    let card = w.c.event_named("ui_block.created").await["data"]["block"].clone();
+    assert_eq!(card["assistant_thread_id"], w.main);
+    assert_eq!(card["payload"]["pictures"], json!([]));
+    let dir = store
+        .company_attachments_dir(&CompanyId::from(w.company.as_str().unwrap()))
+        .join("pages")
+        .join(card["id"].as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(dir.join("source")).unwrap(), text);
+    w.ok("bot_chats.clear", json!({"generation":1,"confirm":true}))
+        .await;
+    assert!(!dir.exists());
+    w.c.fails(
+        "ui_blocks.read_page",
+        json!({"company_id":w.company,"block_id":card["id"],"width":0,"dark":false,"offset":0}),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn star_quote_and_confirmed_deletion_are_scoped_to_one_thread() {
     let mut w = Chat::open().await;
     let main = w.main.clone();
