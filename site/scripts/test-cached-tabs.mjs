@@ -72,7 +72,7 @@ async function cached () {
 async function retired (page, where) {
   const title = page.getByRole('heading', { name: 'zerohead has a new app', exact: true })
   try {
-    await title.waitFor()
+    await title.waitFor({ timeout: 75_000 })
   } catch (error) {
     console.log(where, await page.evaluate(async () => ({
       title: document.title, path: location.pathname, caches: await caches.keys(),

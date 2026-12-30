@@ -38,12 +38,13 @@ pub(crate) fn error(error: RpcError) -> Response {
 /// The old web app has a service worker, which shows that app from the browser's own cache without
 /// asking this server. A browser keeps such a worker when its file is gone, so this one takes its
 /// place, drops the cache, removes itself and opens the page again. Drafts are left alone.
-const RETIRE: &str =
-    "self.skipWaiting();
-self.addEventListener('activate', event => event.waitUntil((async () => {
-  await self.clients.claim();
-  const windows = await self.clients.matchAll({type: 'window'});
+const RETIRE: &str = "async function dropCache() {
   await Promise.allSettled((await caches.keys()).map(name => caches.delete(name)));
+}
+self.addEventListener('install', event => event.waitUntil(Promise.all([self.skipWaiting(), dropCache()])));
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+  await dropCache();
   await self.registration.unregister();
   await Promise.allSettled(windows.map(client => client.navigate(client.url)));
 })()));
