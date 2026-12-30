@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -16,6 +17,8 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.chats
+import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.desktop.InMemory
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.OutPorts
 import app.zerohead.mobile.desktop.OutState
@@ -26,9 +29,11 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Text
+import app.zerohead.mobile.platform.SettingsStore
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -36,8 +41,27 @@ import kotlinx.coroutines.flow.map
 private class OverRpc(private val computer: Computer) : OutPorts {
     override val connected get() = computer.rpc.state.value is ConnectionState.Connected
 
-    override suspend fun send(message: Outgoing, uploads: List<String>) =
-        computer.company(message.company).chats.send(message.task, message.generation, message.key, message.body, message.quote?.seq, uploads)
+    override suspend fun send(message: Outgoing, uploads: List<String>): Long? {
+        val api = computer.company(message.company)
+        if (!message.comment) return api.chats.send(message.task, message.generation, message.key, message.body, message.quote?.seq, uploads)
+        return api.tasks.comment(message.task, message.body, uploads)?.createdAt.also { reopen(message) }
+    }
+
+    override suspend fun arrived(message: Outgoing): Boolean {
+        val there = computer.company(message.company).tasks.comments(message.task).count { it.author == "user" && it.body.trim() == message.body.trim() }
+        return (there > message.same).also { if (it) reopen(message) }
+    }
+
+    /** The message is in the task, whatever becomes of this. The task then says that it is over and offers to open it. */
+    private suspend fun reopen(message: Outgoing) {
+        if (!message.reopen) return
+        try {
+            val _ = computer.company(message.company).tasks.setStatus(message.task, "todo")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        }
+    }
 
     override suspend fun stage(message: Outgoing, file: PhoneFile, progress: (Int) -> Unit) = ChatMediaApi(computer.company(message.company)).stage(file, progress = progress)
 
@@ -47,6 +71,24 @@ private class OverRpc(private val computer: Computer) : OutPorts {
 /** The messages on their way to this computer. Null on a phone, which waits for each one. */
 @Composable
 internal fun rememberOutbox(here: Here): Outbox? = LocalDesk.current?.outbox(here.phone.stage.computer.id)
+
+/** What a phone sends to tasks. It keeps it while the app runs, so nothing of it is written on the phone. */
+private object Nowhere : SettingsStore {
+    override fun get(name: String): String? = null
+    override fun set(name: String, value: String?) = Unit
+}
+
+/** The same for messages to tasks, which are on the screen at once on a phone too. */
+@Composable
+internal fun rememberTaskOutbox(here: Here): Outbox {
+    rememberOutbox(here)?.let { return it }
+    val computer = here.computer
+    val outbox = remember(computer) { computer.kept.getOrPut("task-outbox") { Outbox(Nowhere, "", InMemory()).also { it.use(OverRpc(computer)) } } as Outbox }
+    LaunchedEffect(outbox) {
+        computer.rpc.state.map { it is ConnectionState.Connected }.distinctUntilChanged().collect { if (it) outbox.resume() }
+    }
+    return outbox
+}
 
 /** Keeps the outbox going while any screen of the computer is open, and not only the chat. */
 @Composable

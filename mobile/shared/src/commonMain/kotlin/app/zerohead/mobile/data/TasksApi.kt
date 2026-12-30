@@ -72,12 +72,14 @@ class TasksApi internal constructor(private val company: CompanyApi) {
         if (new.files.isNotEmpty()) put("staged_upload_ids", strings(new.files))
     }.field("task")
 
-    suspend fun comment(task: String, body: String, files: List<String> = emptyList()) {
-        company.change("tasks.comment") {
+    /** Gives the message as the task has it, when the computer says it. */
+    suspend fun comment(task: String, body: String, files: List<String> = emptyList()): TaskComment? {
+        val answer = company.change("tasks.comment") {
             put("task_id", task)
             put("body", body)
             if (files.isNotEmpty()) put("staged_upload_ids", strings(files))
         }
+        return runCatching { answer.field<TaskComment>("comment") }.getOrNull()
     }
 
     suspend fun update(task: String, patch: JsonObjectBuilder.() -> Unit): Task = company.change("tasks.update") {

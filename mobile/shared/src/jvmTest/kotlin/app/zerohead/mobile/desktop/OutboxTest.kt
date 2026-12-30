@@ -4,6 +4,7 @@ package app.zerohead.mobile.desktop
 
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.model.BotEntry
+import app.zerohead.mobile.model.TaskComment
 import app.zerohead.mobile.platform.SettingsStore
 import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.rpc.LostError
@@ -44,7 +45,8 @@ private class Office : OutPorts {
         hold?.await()
         val fate = next.removeFirstOrNull()
         if (fate == "gone") throw LostError("Connection lost.", mayBeSaved = false)
-        val before = written.indexOfFirst { it.first.key == message.key }
+        // A task knows no keys.
+        val before = if (message.comment) -1 else written.indexOfFirst { it.first.key == message.key }
         if (before >= 0) {
             if (written[before].second != uploads || written[before].first.body != message.body) throw ApiError("conflict", "This request key was already used for something else.")
         } else {
@@ -62,6 +64,12 @@ private class Office : OutPorts {
         progress(50)
         return "up${++stagings}".also { staged += it }
     }
+
+    override suspend fun arrived(message: Outgoing): Boolean {
+        looks++
+        return written.count { it.first.body == message.body } > message.same
+    }
+    var looks = 0
 
     override suspend fun unstage(message: Outgoing, upload: String) {
         staged -= upload
@@ -86,6 +94,55 @@ class OutboxTest {
         assertEquals(listOf(listOf("up1"), listOf("up1"), listOf("up1")), office.sends, "the same files each time")
         assertEquals(OutState.SENT, box.messages.single().state)
         assertEquals(10, box.messages.single().seq)
+    }
+
+    private fun toTask(key: String, same: Int = 0) = message(key).copy(chat = "c1/task/t1", task = "t1", comment = true, same = same)
+
+    /** A task writes what comes twice twice, so a lost answer is looked up and never only repeated. */
+    @Test
+    fun aMessageToATaskWhoseAnswerWasLostIsFoundThere() = runTest {
+        val box = box()
+        office.next += "lost"
+        box.add(toTask("k1"))
+        runCurrent()
+        assertEquals(1, office.written.size)
+        assertEquals(1, office.sends.size)
+        assertEquals(OutState.SENT, box.messages.single().state)
+        box.settle("c1/task/t1", listOf(TaskComment("m1", "user", "Order the parts", 5)))
+        assertTrue(box.messages.isEmpty())
+    }
+
+    @Test
+    fun aMessageThatIsNotInTheTaskWaitsForTheOwner() = runTest {
+        val box = box()
+        // Nobody knows whether it was saved, and it was not.
+        office.hold = CompletableDeferred()
+        box.add(toTask("k1"))
+        runCurrent()
+        office.hold?.completeExceptionally(LostError("The computer did not answer in time.", mayBeSaved = true))
+        runCurrent()
+        assertEquals(OutState.FAILED, box.messages.single().state)
+        assertEquals(1, office.sends.size, "not by itself")
+        office.hold = null
+        box.sendAgain("k1")
+        runCurrent()
+        assertEquals(2, office.looks)
+        assertEquals(1, office.written.size)
+        assertEquals(OutState.SENT, box.messages.single().state)
+    }
+
+    @Test
+    fun theSameWordsTwiceAreTwoMessagesInATask() = runTest {
+        val box = box()
+        box.add(toTask("k1"))
+        box.add(toTask("k2", same = 1))
+        runCurrent()
+        assertEquals(2, office.written.size)
+        val one = TaskComment("m1", "user", "Order the parts", 5)
+        box.settle("c1/task/t1", listOf(one))
+        assertEquals(listOf("k2"), box.messages.map { it.key })
+        box.settle("c1/task/t1", listOf(one, one.copy(id = "m2")))
+        assertTrue(box.messages.isEmpty())
     }
 
     @Test
