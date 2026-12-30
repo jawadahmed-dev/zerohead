@@ -36,7 +36,7 @@ The iPhone app is not published, so nothing of it holds up this release, and it 
 ## After
 
 - `https://connect.zerohead.app/health` answers, a sign-in with an address of the owner gets its six digits by email, and the installed zerohead still connects.
-- Each `latest/desktop-<system>.json` names the new app and carries its signature: this is the bridge from the installed Tauri app, and it can fail while the rest is published (`plan/61-removal.md`). GitHub has no Mac for some runs: `release-retry.yml` starts those again.
+- Each `latest/desktop-<system>.json` names the new app and carries its signature. Its publication gates that system's server. Linux also waits for Windows for WSL (`plan/61-removal.md`). When GitHub has no runner and no job ran and failed, `release-retry.yml` tries again.
 - The owner's PC updates by itself, he signs in, and lets his phone in.
 - There is no old web app to go back to. A version that does not start is taken back by the updater. Any other fault is fixed with a new version.
 - PRs #342, #346 and #347 are contained in this one and are closed.
