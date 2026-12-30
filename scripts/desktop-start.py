@@ -121,6 +121,8 @@ class App:
         return round(total / 1_000_000)
 
     def stop(self):
+        if self.process is None:
+            return
         try:
             all = self.processes()
         except psutil.NoSuchProcess:
@@ -204,13 +206,184 @@ def open_chat(app, screen):
     time.sleep(8)
 
 
+def busy(servers, seconds):
+    """What a day brings, for the zerohead of each app: every ten seconds a task changes, and each minute there is a message in the chat."""
+    begin, apis = time.time(), [Api(at, token) for at, token in servers]
+    found = []
+    for api in apis:
+        company = api("companies.list")["companies"][0]["id"]
+        found.append((company, api("tasks.list", company_id=company)["tasks"], api("bot_chats.list", company_id=company)["bots"][0]["task_id"]))
+    for step in range(seconds // 10):
+        for api, (company, tasks, chat) in zip(apis, found):
+            one = [task for task in tasks if task["kind"] == "work"][step % 8]
+            api("tasks.update", company_id=company, task_id=one["id"], priority=("low", "high")[step // 8 % 2])
+            if step % 6 == 0:
+                page = api("bot_chats.entries", company_id=company, task_id=chat)
+                api("bot_chats.send", company_id=company, task_id=chat, generation=page["chat"]["generation"], key=str(uuid.uuid4()), body=f"And **batch {step}**?\n\n- one\n- two")
+        time.sleep(max(0, begin + (step + 1) * 10 - time.time()))
+    for api in apis:
+        api.socket.close()
+
+
+def smooth_once(app, screen, name, flags):
+    """How long the window's thread is held by what people do most, the first and the second time (`Held.kt`)."""
+    from pynput.keyboard import Controller as Keys, Key
+    from pynput.mouse import Button, Controller
+    mouse, keys = Controller(), Keys()
+    held = OUT / f"held-{name.replace(' ', '-')}.txt"
+    # This one counts after the app's own settings, which name a collector already.
+    app.env["_JAVA_OPTIONS"] = f"-Dzerohead.held={held.as_posix()} {flags}"
+    measure(app, screen, f"{name}-start")
+    left, top = screen.all["left"] + app.corner[0], screen.all["top"] + app.corner[1]
+    command = Key.cmd if MAC else Key.ctrl
+
+    def go(down):
+        mouse.position = (left + 130, top + down)
+        time.sleep(0.2)
+        mouse.click(Button.left)
+
+    def scroll():
+        mouse.position = (left + 560, top + 420)
+        for at in range(60):
+            mouse.scroll(0, 2 if at < 40 else -2)
+            time.sleep(0.03)
+
+    def dialog():
+        with keys.pressed(command):
+            keys.press("n")
+            keys.release("n")
+        time.sleep(1.5)
+        keys.press(Key.esc)
+        keys.release(Key.esc)
+
+    def write():
+        mouse.position = (left + 560, top + 745)
+        mouse.click(Button.left)
+        for letter in "is the first batch ready to be sent":
+            keys.press(letter)
+            keys.release(letter)
+            time.sleep(0.05)
+
+    # The window may only have come forward with the first press.
+    go(135)
+    time.sleep(8)
+    marks = []
+    for turn in ("first", "second"):
+        for what, act in (("open a chat", lambda: go(308)), ("scroll the long chat", scroll), ("type", write), ("open a dialog", dialog), ("open Tasks", lambda: go(175)), ("back to Today", lambda: go(135))):
+            begin = time.time() * 1000
+            act()
+            time.sleep(2.5)
+            marks.append((what, turn, begin, time.time() * 1000))
+            if name.endswith("-0"):
+                screen.save(screen.grab(), f"{name}-{turn}-{what}")
+    # Long work: through hundreds of messages with Markdown that were never drawn.
+    go(308)
+    time.sleep(3)
+    begin = time.time() * 1000
+    mouse.position = (left + 560, top + 420)
+    for at in range(1200):
+        mouse.scroll(0, 3)
+        time.sleep(0.025)
+    time.sleep(3)
+    marks.append(("through the long chat", "once", begin, time.time() * 1000))
+    if name.endswith("-0"):
+        screen.save(screen.grab(), f"{name}-through")
+    time.sleep(1)
+    app.stop()
+    del app.env["_JAVA_OPTIONS"]
+    spent = [tuple(map(float, line.split())) for line in held.read_text().splitlines() if line.count(" ") == 1]
+    return {(what, turn): [took for at, took in spent if begin <= at <= end and took > 2] for what, turn, begin, end in marks}
+
+
+def smooth(app, screen, result, times=3):
+    """The middle one of [times] for each way to start it."""
+    ways = {"as it is": "", "full compiler": "-XX:TieredStopAtLevel=4"}
+    lines = ["| | " + " | ".join(f"{way}: longest | over 16 ms | over 50 ms | in all" for way in ways) + " |", "|---" * (4 * len(ways) + 1) + "|"]
+    got = {way: [smooth_once(app, screen, f"{way}-{at}", flags) for at in range(times)] for way, flags in ways.items()}
+    for mark in got["as it is"][0]:
+        row = f"| {', '.join(mark)} "
+        for way in ways:
+            runs = [one[mark] or [0] for one in got[way]]
+            longest = statistics.median(max(one) for one in runs)
+            share = [sum(t > most for one in runs for t in one) / sum(map(len, runs)) for most in (16, 50)]
+            whole = statistics.median(sum(one) for one in runs) / 1000
+            row += f"| {longest:.0f} ms | {share[0]:.0%} | {share[1]:.1%} | {whole:.2f} s "
+            result.setdefault("smooth", []).append([way, *mark, [round(max(one)) for one in runs], *share, round(whole, 2)])
+        lines.append(row + "|")
+    (OUT / "smooth.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines), flush=True)
+
+
 def resting(app, seconds=20):
     """How many processors it keeps busy while nobody does anything."""
     def used():
-        return sum(sum(p.cpu_times()[:2]) for p in app.processes())
+        """What each of them has used. One that comes or ends meanwhile counts from or up to there."""
+        if not MAC:
+            found = {}
+            for p in app.processes():
+                try:
+                    found[p.pid] = sum(p.cpu_times()[:2])
+                except psutil.Error:
+                    pass
+            return found
+        # The web views of a Mac belong to the system, which only `ps` may ask.
+        said = subprocess.run(["ps", "-o", "pid=,time=", "-p", ",".join(str(p.pid) for p in app.processes())], capture_output=True, text=True).stdout
+        return {int(pid): sum(float(part) * 60 ** at for at, part in enumerate(reversed(spent.split(":")))) for pid, spent in map(str.split, said.splitlines())}
+    total, last = 0.0, used()
+    for _ in range(seconds):
+        time.sleep(1)
+        now = used()
+        total += sum(spent - last.get(pid, 0) for pid, spent in now.items())
+        last = now
+    return round(total / seconds, 2)
+
+
+def threads(app, seconds=10):
+    """Which threads are busy, on Linux, where they have names."""
+    def used():
+        found = {}
+        for p in app.processes():
+            for one in pathlib.Path(f"/proc/{p.pid}/task").glob("*"):
+                words = (one / "stat").read_text().rsplit(")", 1)
+                found[one.name] = (words[0].split("(", 1)[1], sum(map(int, words[1].split()[11:13])))
+        return found
     before = used()
     time.sleep(seconds)
-    return round((used() - before) / seconds, 2)
+    busy = [(round((spent - before.get(at, (name, 0))[1]) / os.sysconf("SC_CLK_TCK") / seconds, 3), name) for at, (name, spent) in used().items()]
+    return [one for one in sorted(busy, reverse=True) if one[0] > 0.004][:8]
+
+
+def why(old, new, screen, result):
+    """What keeps the app busy while nobody does anything, on Today."""
+    fps = f"-Dskiko.fps.enabled=true -Dskiko.fps.periodSeconds=5 -Dzerohead.held={(OUT / 'rest.txt').as_posix()}"
+    ways = {"as it is": fps, "characters still": f"{fps} -Dzerohead.still=true"}
+    rows = []
+    measure(old, screen, "why-old")
+    time.sleep(10)
+    rows.append(["0.41.0", resting(old, 60), ""])
+    old.stop()
+    for name, flags in ways.items():
+        new.env["JAVA_TOOL_OPTIONS"] = flags
+        begin = new.log.tell()
+        measure(new, screen, f"why-{name}")
+        time.sleep(10)
+        row = [name, resting(new, 60), threads(new) if sys.platform == "linux" else ""]
+        new.stop()
+        with open(new.log.name, "rb") as log:
+            log.seek(begin)
+            row.append([line for line in log.read().decode(errors="replace").splitlines() if "FPS " in line or "drawn by" in line][-4:])
+        rows.append(row)
+        print("why", row, flush=True)
+    del new.env["JAVA_TOOL_OPTIONS"]
+    new.command.append("--hidden")
+    new.start()
+    time.sleep(20)
+    screen.save(screen.grab(), "why-hidden")
+    rows.append(["hidden", resting(new), ""])
+    new.stop()
+    new.command.pop()
+    result["why"] = rows
+    print("why", rows, flush=True)
 
 
 def main():
@@ -220,6 +393,7 @@ def main():
         want.add_argument(f"--{name}", required=True)
     want.add_argument("--starts", type=int, default=10)
     want.add_argument("--rest", type=int, default=0, help="minutes that both stay open at the end, for their memory")
+    want.add_argument("--why", action="store_true", help="only what keeps the apps busy at rest, and how long people wait for a picture")
     said = want.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit("Only on a clean machine: the old app installs itself.")
@@ -249,8 +423,12 @@ def main():
         program, own = pathlib.Path("/usr/bin/zerohead-desktop"), pathlib.Path.home() / ".local/share/app.zerohead.desktop"
     old = App("old", [str(program)], old_env)
     old.start()
-    for _ in range(240):
+    for second in range(240):
         time.sleep(1)
+        if second in (60, 120, 180):
+            # On Windows its setup now and then finds a file of its own still in use.
+            old.stop()
+            old.start()
         try:
             device = json.loads((own / "device.json").read_text())
             if device["delivered"]:
@@ -263,6 +441,7 @@ def main():
         if carried:
             print(subprocess.run([str(carried), "service", "install", "--from-app", "--json"], env={**os.environ, **old_env}, capture_output=True, text=True))
         sys.exit("The old app did not sign itself in.")
+    old_at = at
     seed(Api(at, device["token"]), old_env["ZEROHEAD_HOME"])
     time.sleep(3)
     old.stop()
@@ -289,6 +468,9 @@ def main():
 
     result = {"system": f"{platform.system()} {platform.release()} {platform.machine()}, {os.cpu_count()} processors", "old": [], "new": []}
     try:
+        if said.why:
+            why(old, new, screen, result)
+            return smooth(new, screen, result)
         for turn in range(said.starts + 1):
             for app in (old, new):
                 one = measure(app, screen, f"{app.name}-{turn:02}")
@@ -307,15 +489,21 @@ def main():
             print(app.name, "chat", result[f"{app.name}_chat"], flush=True)
             app.stop()
         if said.rest:
-            # Both beside each other in the long chat, as somebody leaves them. The old one first, see `processes`.
-            for app in (old, new):
-                measure(app, screen, f"{app.name}-rest-start")
-                open_chat(app, screen)
-            for minute in range(0, said.rest + 1, 10):
-                result.setdefault("rest", []).append({"minute": minute, "old": old.memory(), "new": new.memory()})
-                print("rest", result["rest"][-1], flush=True)
-                if minute < said.rest:
-                    time.sleep(600)
+            servers = [(old_at, device["token"]), (at, access["token"])]
+            for where in ("the long chat", "Today"):
+                # Both beside each other, as somebody leaves them. The old one first, see `processes`, so it is the one that is covered.
+                for app in (old, new):
+                    measure(app, screen, f"{app.name}-rest-start")
+                    if where != "Today":
+                        open_chat(app, screen)
+                rows = result.setdefault("rest", {}).setdefault(where, [])
+                for minute in range(0, said.rest + 1, 10):
+                    rows.append({"minute": minute, "old": old.memory(), "new": new.memory()})
+                    print("rest", where, rows[-1], flush=True)
+                    if minute < said.rest:
+                        busy(servers, 600)
+                for app in (old, new):
+                    app.stop()
     finally:
         (OUT / "result.json").write_text(json.dumps(result, indent=1))
         for app in (old, new):
@@ -333,7 +521,8 @@ def main():
         memory = [one["memory"] for one in rest if "memory" in one]
         lines.append(f"| {title} | {first['done']:.2f} s | {statistics.median(done):.2f} s | {max(done):.2f} s | {statistics.median(o['window'] for o in rest):.2f} s | {max(memory)} MB | {result[name + '_chat']} MB | {max(o['busy'] for o in rest if 'busy' in o)} |")
     if "rest" in result:
-        lines += ["", "Left open in the long chat: " + ", ".join(f"{one['minute']} min {one['old']} MB / {one['new']} MB" for one in result["rest"]) + " (released / new)"]
+        for where, rows in result["rest"].items():
+            lines += ["", f"Left open on {where} with events coming in, released / new: " + ", ".join(f"{one['minute']} min {one['old']} / {one['new']} MB" for one in rows)]
     text = "\n".join(lines) + "\n"
     (OUT / "result.md").write_text(text)
     print(text)

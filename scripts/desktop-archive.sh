@@ -17,7 +17,6 @@ trap 'rm -rf "$work"' EXIT
 native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 for launcher in "$image/zerohead-desktop.exe" "$image/Contents/MacOS/zerohead" "$image/bin/zerohead"; do [ ! -e "$launcher" ] || break; done
 folder=$(dirname "$(find "$image" -name '*.cfg' -not -path '*/runtime/*' | head -n 1)")
-settings=$(find "$folder" -maxdepth 1 -name '*.cfg')
 archive=$folder/start.jsa
 app() {
   local flags=$1; shift
@@ -34,9 +33,6 @@ app "-XX:DumpLoadedClassList=$(native "$work/window.lst")" --check
 cat "$work/window.lst" "$work/start.lst" | tr -d '\r' | grep -v '^#\|source:' | sed 's/ id: [0-9]*//' \
   | grep -E '^(@lambda-(proxy|form-invoker) .+|[^ @]+)$' | awk '!seen[$0]++' > "$work/all.lst"
 
-cp -p "$settings" "$work/settings"
-# Only this collector can put objects into an archive. The app's own one can read them.
-sed 's/UseSerialGC/UseG1GC/' "$work/settings" > "$settings"
 # Several threads write a list, and now and then a line of it is torn. Java names the first line that it
 # cannot read and stops. Without that line it is asked again.
 for try in $(seq 30); do
@@ -47,7 +43,6 @@ for try in $(seq 30); do
   sed "${torn}d" "$work/all.lst" > "$work/less.lst"
   mv "$work/less.lst" "$work/all.lst"
 done
-cp -p "$work/settings" "$settings"
 test -s "$archive" || { cat "$work/log"; exit 1; }
 # With this it does not start at all when the archive does not fit, so it shows that this one is used.
 fits() { app -Xshare:on --check; }

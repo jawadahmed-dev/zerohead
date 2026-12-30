@@ -62,6 +62,7 @@ internal fun linkOf(args: List<String>): String? {
 fun main(args: Array<String>) {
     // What the system calls the window, before the first one is made.
     System.setProperty("apple.awt.application.name", DesktopProduct.NAME)
+    writeHeld()
     val folder = DesktopProduct.folder()
     if ("--check" in args) exitProcess(check(folder, "--offscreen" in args))
     val removes = RemoveCall.ARGUMENT in args
@@ -133,6 +134,7 @@ fun main(args: Array<String>) {
             LaunchedEffect(window) {
                 window.minimumSize = Dimension(LEAST_WIDTH, LEAST_HEIGHT)
                 DesktopWindow.show(window) { window.windowHandle }
+                window.watchDrawing { desk.slow = it }
             }
             LaunchedEffect(place) { snapshotFlow { Triple(place.placement, place.position, place.size) }.collect { keepPlace(platform.settings, place) } }
             LaunchedEffect(called) { if (called > 0) window.toTheFront() }

@@ -67,6 +67,7 @@ import app.zerohead.mobile.parts.Sides
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
+import app.zerohead.mobile.parts.rememberArriving
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.tasks.CreateTaskSheet
 import app.zerohead.mobile.screens.tasks.rememberAttempt
@@ -152,6 +153,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
 
     val drawn = remember(entries) { drawnEntries(entries) }
+    val arriving = rememberArriving(list, task, whole = jump != null)
+    // The first ones stand at the bottom already. A short chat stands at the top, and comes as one.
+    val filling = drawn.size > 12 && !arriving.has(drawn.size + 1)
+    LaunchedEffect(arriving, page != null) { if (page != null && drawn.size <= 12) arriving.finish() }
 
     LaunchedEffect(jump, live?.chat?.taskId) {
         val seq = jump ?: return@LaunchedEffect
@@ -322,7 +327,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     var over by remember { mutableStateOf(false) }
     if (desk != null) {
         ChatKeys(desk, { latest() }) { (writable && giving != null).also { if (it) newTask() } }
-        OlderByItself(list, live != null && jump == null && paging.error == null && (older ?: page?.hasBefore ?: false)) { loadOlder(OLDER_AT_ONCE) }
+        OlderByItself(list, live != null && jump == null && !filling && paging.error == null && (older ?: page?.hasBefore ?: false)) { loadOlder(OLDER_AT_ONCE) }
         // The sidebar is the way to the others, so Esc does not leave a main chat. It drops a quote.
         Back(quote != null || chat?.isMain == true) { quote = null }
     }
@@ -421,7 +426,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             }
         }
         val news = (newest ?: 0) > (through ?: chat?.lastReadSeq ?: newest ?: 0)
-        TalkList(list, sides, reading, news, over, { latest() }) {
+        TalkList(list, sides, reading, news, over, { latest() }, arriving, filling) {
             if (page == null || chat == null) {
                 live(livePage, "Loading the chat…") {}
                 return@TalkList
