@@ -1,7 +1,7 @@
 name: Mobile
 
-# The phone apps and the new desktop app (mobile/): that they compile, that the iPhone app starts, and
-# that the packed desktop app starts on each system. Like ci.yml it runs no
+# The Android app and the desktop app (mobile/): that they compile, and that the packed desktop app
+# starts on each system. The iPhone app is built and started only by hand. Like ci.yml it runs no
 # tests by itself: they take a minute on the developer's machine (mobile/README.md). "Run workflow"
 # runs them here too, on the JVM and in the iPhone simulator. It publishes nothing. Its one
 # secret, GOOGLE_SERVICES_JSON, names the Firebase project. Without it, as in a fork, the app is built
@@ -59,8 +59,10 @@ jobs:
           path: mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk
           retention-days: 7
 
+  # Only by hand for now: there is no iPhone app out (the owner, 2026-12-30). branch-tests.yml still compiles its code.
   ios:
     name: iPhone
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
