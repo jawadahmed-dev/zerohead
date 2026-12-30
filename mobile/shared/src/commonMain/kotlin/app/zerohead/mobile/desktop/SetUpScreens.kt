@@ -97,7 +97,7 @@ internal fun RemovedHere(again: () -> Unit) = Frame("zerohead", "This computer")
 internal fun LocalUnavailable(gate: SignedIn, repair: (suspend () -> Unit)?, stopped: Boolean, retry: () -> Unit) = Frame("zerohead", "This computer") {
     val work = rememberWork { it.accountTrouble() }
     Card(pad = 20.dp) {
-        Head(if (stopped) "zerohead is not running" else "zerohead is not answering", "Try again or start zerohead on this computer.")
+        Head(if (stopped) "zerohead is not running" else "zerohead is not answering", "Start zerohead on this computer. This page opens it as soon as it answers.")
         work.error?.let { Alert(it) }
         Button("Try again", enabled = !work.busy, onClick = retry)
         if (repair != null) Button("Repair zerohead", enabled = !work.busy) { work.run { repair(); retry() } }
