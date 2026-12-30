@@ -92,7 +92,7 @@ pub(crate) trait Hello {
 }
 
 /// What came of decrypting without a question.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Silently {
     /// It needs the person, as it should.
     Refused,
@@ -100,6 +100,8 @@ pub(crate) enum Silently {
     CannotDo,
     /// The key does not ask, so it protects nothing.
     Worked,
+    /// The system is locked or the operation was cancelled.
+    Stopped(Failure),
 }
 
 pub(crate) struct HelloKeys<H> {
@@ -144,6 +146,7 @@ impl<H: Hello> HelloKeys<H> {
             };
             match self.hello.unwrap_silently(name, &wrapped, padding) {
                 Silently::Worked => return Err(Failure::Unavailable),
+                Silently::Stopped(no) => return Err(no),
                 Silently::CannotDo => continue,
                 Silently::Refused => {}
             }
