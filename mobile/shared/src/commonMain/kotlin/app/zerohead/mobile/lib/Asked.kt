@@ -3,7 +3,7 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.model.BotAsk
 import app.zerohead.mobile.model.BotEntry
 
-/* What one bot asked others, as `web/src/lib/botChats/handoffs.ts` puts it in a chat. */
+/* What one bot asked others in a chat. */
 
 /** One entry as it is drawn. With [group] it stands for several, the oldest first. */
 data class DrawnEntry(val entry: BotEntry, val group: List<BotEntry> = emptyList()) {

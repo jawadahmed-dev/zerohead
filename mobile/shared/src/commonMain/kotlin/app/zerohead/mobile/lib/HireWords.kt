@@ -33,7 +33,7 @@ private val SAID = setOf("name", "title", "adapter", "model", "team_id", "team_n
     "can_edit_own_instructions", "use_all_connectors", "fallback_mode", "fallback_chain", "workspace_mode", "paused", "project_ids", "default_project_id", "adapter_config")
 
 /**
- * The new agent an agent asks for, a line for each thing (`web/src/lib/hiring.ts`). Its first
+ * The new agent an agent asks for, a line for each thing. Its first
  * instructions and the reason go apart. What this app has no words for is under its own name, so
  * nothing is left out.
  */

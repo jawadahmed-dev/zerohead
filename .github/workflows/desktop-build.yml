@@ -37,12 +37,6 @@ on:
 permissions:
   contents: read
 jobs:
-  web:
-    if: inputs.part == '' && !inputs.start && !inputs.trial
-    uses: ./.github/workflows/release-build.yml
-    with:
-      part: web
-
   hello:
     if: inputs.part == '' && inputs.system == 'all' && !inputs.start && !inputs.trial
     runs-on: windows-latest
@@ -76,10 +70,9 @@ jobs:
           retention-days: 7
 
   app:
-    needs: web
     # In a dry run the same runner builds the server and app, so one missing Mac
     # cannot hold up Windows or Linux or leave a second Mac with nothing to pack.
-    if: ${{ !cancelled() && !failure() && !inputs.start && !inputs.trial }}
+    if: ${{ !inputs.start && !inputs.trial }}
     strategy:
       fail-fast: false
       matrix:
@@ -118,15 +111,8 @@ jobs:
         if: inputs.part == ''
         with:
           shared-key: release-2-${{ matrix.system }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: inputs.part == ''
-        with:
-          name: web-dist
-          path: web/dist
       - name: Build the server for a dry run
         if: inputs.part == ''
-        env:
-          ZEROHEAD_EMBED_WEB_DIR: ${{ github.workspace }}/web/dist
         run: scripts/release-"${SYSTEM%%-*}".sh server
       - name: Build the desktop app and its helpers
         run: bash scripts/desktop-common.sh "$SYSTEM" server dist

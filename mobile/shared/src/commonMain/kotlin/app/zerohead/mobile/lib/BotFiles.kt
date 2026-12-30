@@ -4,7 +4,7 @@ import app.zerohead.mobile.model.AgentBotFile
 import app.zerohead.mobile.model.AgentBotFiles
 import app.zerohead.mobile.model.InboxItem
 
-/* An agent's own `soul.md` and `memory.md` in words, as `web/src/lib/botFiles.ts`. */
+/* An agent's own `soul.md` and `memory.md` in words. */
 
 const val SOUL_FILE = "soul.md"
 const val NOTES_FILE = "memory.md"

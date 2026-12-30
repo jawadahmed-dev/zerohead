@@ -1,5 +1,5 @@
 //! The zerohead server: the client protocol over a WebSocket at `/ws`, health over
-//! plain HTTP, the agent tool endpoint at `/mcp`, and the web app at everything else.
+//! plain HTTP, the agent tool endpoint at `/mcp`, and downloads at old bookmarks.
 
 mod account;
 mod app_gone;

@@ -1,4 +1,4 @@
-//! Web Push subscriptions for signed-in devices, and the install's VAPID private key.
+//! Notification subscriptions for signed-in devices.
 
 use rusqlite::params;
 use zerohead_core::{DeviceId, PushSubscription, PushSubscriptionId, now_ms};

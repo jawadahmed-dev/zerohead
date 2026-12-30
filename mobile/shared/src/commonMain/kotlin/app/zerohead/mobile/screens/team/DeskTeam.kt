@@ -125,7 +125,7 @@ private class Joining(val agent: Agent, val team: Team?, val order: List<String>
 
 /**
  * The owner puts the agents in another order: with the mouse, with Alt and an arrow key, or from a
- * row's menu (`web/src/components/team/useArrange.tsx`). All places are in the window.
+ * row's menu. All places are in the window.
  */
 @Stable
 private class Moves(private val here: Here, private val work: Work) {

@@ -12,7 +12,7 @@ Only for a clean machine such as GitHub's (.github/workflows/desktop-build.yml, 
 old app installs itself and its background service there. Never where somebody uses zerohead.
 Needs: pip install mss numpy pillow psutil websocket-client, and openssl.
 """
-import argparse, hashlib, io, json, os, pathlib, platform, shutil, signal, socket, sqlite3, ssl, statistics, subprocess, sys, tempfile, threading, time, uuid
+import argparse, hashlib, hmac, io, json, os, pathlib, platform, shutil, signal, socket, sqlite3, ssl, statistics, subprocess, sys, tempfile, threading, time, uuid
 
 import mss, numpy, psutil
 from PIL import Image
@@ -35,9 +35,20 @@ def port():
 
 class Api:
     """One signed-in connection to a zerohead."""
-    def __init__(self, at, token):
+    def __init__(self, at, credential):
         self.socket, self.count = create_connection(f"ws://127.0.0.1:{at}/ws", timeout=30), 0
-        self("auth.login", token=token)
+        # Only the 0.41.0 comparison app has a paired device. Re-read access on each new connection.
+        if isinstance(credential, pathlib.Path):
+            access = json.loads((credential / 'access.json').read_text())
+            url = f'http://127.0.0.1:{at}'
+            nonce = os.urandom(32).hex()
+            proof = self('auth.challenge', nonce=nonce)['proof']
+            message = f'zerohead-access-v1\n{url}\n{nonce}'.encode()
+            if access['url'] != url or not hmac.compare_digest(proof, hmac.digest(access['proof_key'].encode(), message, 'sha256').hex()):
+                self.socket.close()
+                raise RuntimeError('The local server did not prove its address')
+            credential = access['token']
+        self("auth.login", token=credential)
 
     def __call__(self, method, **params):
         self.count += 1
@@ -456,7 +467,7 @@ def main():
         if (home / "access.json").exists():
             break
     access = json.loads((home / "access.json").read_text())
-    seed(Api(at, access["token"]), home)
+    seed(Api(at, home), home)
     folder = work / "app"
     gradle = ["cmd", "/c", "gradlew.bat"] if WINDOWS else ["./gradlew"]
     subprocess.run([*gradle, "--console=plain", "-q", ":shared:jvmTest", "--tests", "*AppFolderForMeasuringTest"], cwd="mobile", check=True, env={
@@ -489,7 +500,7 @@ def main():
             print(app.name, "chat", result[f"{app.name}_chat"], flush=True)
             app.stop()
         if said.rest:
-            servers = [(old_at, device["token"]), (at, access["token"])]
+            servers = [(old_at, device["token"]), (at, home)]
             for where in ("the long chat", "Today"):
                 # Both beside each other, as somebody leaves them. The old one first, see `processes`, so it is the one that is covered.
                 for app in (old, new):

@@ -1,5 +1,7 @@
 # 18: Email about zerohead, only for those who ask
 
+> The old screens are historical. The apps have the email choice and Connect serves the confirmation page. See [plan 61](61-removal.md).
+
 A Connect account can ask for news about zerohead by email. Nobody is emailed who did not ask, and asking needs a confirmation from the address itself.
 
 > **Status: Decided by the owner 2026-12-08 and built the same day** (milestones 1–8; §10 has what was decided while building). API level 15 (`marketing_opt_in` on `connect.account`); Connect migration `0006_marketing.sql`; `connect/PROTOCOL.md` §13 (revision 4). It is dormant until the owner sets the four Resend settings (`connect/README.md`, "Turning it on"). Only a stand-in has answered as Resend.

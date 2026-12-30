@@ -3,7 +3,7 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.model.AgentModel
 import app.zerohead.mobile.model.AgentModelCatalog
 
-/* Names and explanations of models and levels, a port of `web/src/lib/{models,limitNote}.ts`. */
+/* Names and explanations of models and levels. */
 
 private val LEVELS = effortLabels.keys.toList()
 

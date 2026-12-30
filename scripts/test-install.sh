@@ -13,9 +13,7 @@
 # folder, updates to a second release (with wget and shasum) without giving them, checks they
 # were kept and the data is still there, and uninstalls, which keeps the data and names it.
 # With a user service manager (systemd on Linux, launchd on macOS) it also checks the service:
-# running, its own process answering,
-# restarted by the update, and, with a release folder, the web app served from inside the program
-# (a program given with --program need not carry it).
+# its own process answering, authenticated commands and restart on update.
 #
 # It never touches your own install: before anything else HOME, XDG_CONFIG_HOME, XDG_DATA_HOME,
 # XDG_STATE_HOME, XDG_CACHE_HOME, TMPDIR and ZEROHEAD_HOME point into a temporary folder, the
@@ -49,7 +47,7 @@ export HOME="$tmp/home"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
 export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
 export TMPDIR="$tmp/tmpdir"
-unset ZEROHEAD_HOME ZEROHEAD_PORT ZEROHEAD_INSTALL_DIR ZEROHEAD_BIND ZEROHEAD_WEB_DIR ZEROHEAD_SERVICE_RUNTIME
+unset ZEROHEAD_HOME ZEROHEAD_PORT ZEROHEAD_INSTALL_DIR ZEROHEAD_BIND ZEROHEAD_SERVICE_RUNTIME
 unit="zerohead-installtest-$$"
 export ZEROHEAD_SERVICE_NAME="$unit"
 label="app.zerohead.$unit"
@@ -419,30 +417,20 @@ if [ "$manager" != no ]; then
   check "install: the service is active" service_active
   check "install: the service has the data folder and port" unit_has "$data" "$port"
   check "install: prints the address" has "Address: http://localhost:$port" "$out"
-  check "install: prints the pairing link" has "Open http://localhost:$port/pair#code=" "$out"
+  check "install: opens the app" has "Open the zerohead app on this computer" "$out"
+  check "install: gives the headless option" has "zerohead sign-in" "$out"
+  check "install: prints no pairing code" bash -c '! grep -Eiq "pairing code|pair#code=" <<<"$1"' _ "$out"
   if [ "$manager" = systemd ]; then
-    check "install: the unit runs serve --no-pairing-code" grep -q -- "\"serve\" \"--no-pairing-code\"" "$unit_file"
+    check "install: the unit runs serve" grep -q '"serve"' "$unit_file"
     check "install: no pairing code in the journal" bash -c "! journalctl --user -u '$unit.service' --no-pager 2>/dev/null | grep -q 'Pairing code'"
   else
-    check "install: the LaunchAgent runs serve --no-pairing-code" grep -q "<string>--no-pairing-code</string>" "$unit_file"
+    check "install: the LaunchAgent runs serve" grep -q "<string>serve</string>" "$unit_file"
     check "install: the LaunchAgent is loaded" launchctl print "gui/$uid/$label"
   fi
-  if [ -n "$release" ]; then
-    index="$(curl -fs "http://127.0.0.1:$port/")"
-    check "install: serves the web app from inside the program" has '<link rel="manifest"' "$index"
-    check "install: not the placeholder page" bash -c '! grep -q "zerohead is running" <<<"$1"' _ "$index"
-    asset="$(grep -o '/assets/[^"]*\.js' <<<"$index" | head -n 1)"
-    check "install: serves a hashed asset" curl -fs -o /dev/null "http://127.0.0.1:$port$asset"
-  else
-    # Only a release build carries the web app; a program given with --program need not.
-    echo "SKIP install: the web app inside the program (checked with a release folder)"
-  fi
+  check "install: old bookmark shows the download" has 'Download zerohead' "$(curl -fs "http://127.0.0.1:$port/tasks/123")"
   check "install: the data folder is the one given" [ -f "$data/instance.sqlite" ]
 
-  code="$(sed -n 's/^Pairing code: \([^ ]*\).*/\1/p' <<<"$out" | head -n 1)"
-  curl -fs -o /dev/null -H 'content-type: application/json' \
-    -d "{\"code\":\"$code\",\"device_name\":\"install test\"}" "http://127.0.0.1:$port/api/pair"
-  check "install: the pairing code works" [ $? -eq 0 ]
+  check "install: local sign-in works" "$bin" --home "$data" devices
 
   # Before an update without settings, the installed service must read back as this port and
   # folder; otherwise the update is skipped, so a fault can never start a server on 4747.
@@ -469,7 +457,7 @@ if [ "$manager" != no ]; then
     check "update: restarted the service" new_pid "$pid_before"
     check "update: the service is active" service_active
     check "update: the service still has the data folder and port" unit_has "$data" "$port"
-    check "update: the paired browser is still there" has "To pair another browser" "$out"
+    check "update: local sign-in works" "$bin" --home "$data" devices
     check "update: the server answers on its port" curl -fs -o /dev/null "http://127.0.0.1:$port/api/health"
     # 9. `zerohead restart` restarts this test unit (ZEROHEAD_SERVICE_NAME names it).
     pid_before="$(service_pid)"
@@ -483,6 +471,7 @@ if [ "$manager" != no ]; then
       sleep 0.1
     done
     check "restart: the server answers on its port" curl -fs -o /dev/null "http://127.0.0.1:$port/api/health"
+    check "restart: local sign-in works" "$bin" --home "$data" devices
   else
     failed "status: reads back the port and data folder (update skipped)"
     echo "$status" | sed 's/^/  | /'

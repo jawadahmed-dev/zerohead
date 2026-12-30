@@ -8,7 +8,7 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.put
 
-/* Steps that follow each other (`plan/59`), with the words and rules of `web/src/lib/steps.ts`. */
+/* Steps that follow each other (`plan/59`). */
 
 const val MAX_NEXT_STEPS = 5
 const val STEP_CHARS = 4_000

@@ -52,7 +52,7 @@ export HOME="$tmp/home"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
 export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
 export TMPDIR="$tmp/tmpdir"
-unset ZEROHEAD_HOME ZEROHEAD_PORT ZEROHEAD_INSTALL_DIR ZEROHEAD_BIND ZEROHEAD_WEB_DIR RELEASE_SIGNING_KEY
+unset ZEROHEAD_HOME ZEROHEAD_PORT ZEROHEAD_INSTALL_DIR ZEROHEAD_BIND RELEASE_SIGNING_KEY
 unit="zerohead-updatetest-$$"
 helper_unit="$unit-update"
 export ZEROHEAD_SERVICE_NAME="$unit" ZEROHEAD_SERVICE_RUNTIME=1
@@ -143,10 +143,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
 EOF
-# A call of the server's protocol over its socket: rpc.py <port> <token> <method> [<json params>].
+# Read the current access file for every call, including after a rollback.
 cat >"$tmp/rpc.py" <<'EOF'
-import base64, json, os, socket, struct, sys
-port, token, method = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+import base64, hmac, json, os, socket, struct, sys
+port, path, method = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+with open(path) as handle:
+    access = json.load(handle)
+url = 'http://127.0.0.1:%d' % port
+if access['url'] != url:
+    raise SystemExit('unexpected server address')
 params = json.loads(sys.argv[4]) if len(sys.argv) > 4 else {}
 sock = socket.create_connection(("127.0.0.1", port), timeout=20)
 f = sock.makefile("rb")
@@ -184,7 +189,12 @@ def call(id, method, params):
             if not frame.get("ok"):
                 raise SystemExit("%s: %s" % (method, frame.get("error")))
             return frame.get("result")
-call("login", "auth.login", {"token": token})
+nonce = os.urandom(32).hex()
+proof = call('challenge', 'auth.challenge', {'nonce': nonce})['proof']
+message = f'zerohead-access-v1\n{url}\n{nonce}'.encode()
+if not hmac.compare_digest(proof, hmac.digest(access['proof_key'].encode(), message, 'sha256').hex()):
+    raise SystemExit('wrong server proof')
+call("login", "auth.login", {"token": access['token']})
 print(json.dumps(call("call", method, params)))
 EOF
 python3 -I "$tmp/serve.py" "$dport" "$served" >"$tmp/http.log" 2>&1 &
@@ -228,7 +238,7 @@ only_the_last_copy() { [ "$(ls "$data/updates" | wc -l)" = 1 ] && [ -d "$data/up
 # The phase is stored with its version ("done: 0.9.1"); phase_is done tests the word.
 phase_is() { case "$(state phase)" in "$1" | "$1:"*) return 0 ;; *) return 1 ;; esac; }
 main_pid() { systemctl --user show -p MainPID --value "$unit.service"; }
-rpc() { python3 -I "$tmp/rpc.py" "$sport" "$token" "$@"; }
+rpc() { python3 -I "$tmp/rpc.py" "$sport" "$data/access.json" "$@"; }
 
 echo "unit $unit (helper $helper_unit); releases $old, $good, $bad (broken) and $last"
 
@@ -240,10 +250,8 @@ check "install: the old program is installed and answers" [ "$(version_at)" = "$
 check "install: the unit says its own name" grep -q "ZEROHEAD_SERVICE_NAME=$unit" "$runtime_units/$unit.service"
 [ "$(version_at)" = "$old" ] || { echo "$out"; exit 1; }
 
-# A device, a company and an agent run by the fake agent, and a marker in the data.
+# A company, an agent run by the fake agent and a marker in the data.
 "$bin" --home "$data" harness connect claude_code --path "$fake" >/dev/null 2>&1
-code="$("$bin" --home "$data" pair 2>&1 | sed -n 's/^Pairing code: \([^ ]*\).*/\1/p' | head -n 1)"
-token="$(curl -fs -H 'content-type: application/json' -d "{\"code\":\"$code\",\"device_name\":\"update test\"}" "http://127.0.0.1:$sport/api/pair" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 company="$(rpc companies.create '{"name":"Acme"}' | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["company"]["id"])')"
 python3 -I -c '
 import sqlite3, sys
@@ -314,7 +322,10 @@ done
 check "run: the update waits for it" [ "$waiting" = yes ]
 sleep 2
 check "run: it was not cut short, and nothing was swapped" bash -c "[ \"\$(curl -fs http://127.0.0.1:$sport/api/health | sed -n 's/.*\"version\":\"\\([^\"]*\\)\".*/\\1/p')\" = '$good' ] && kill -0 $update_pid"
-check "run: the run is still going" bash -c "python3 -I '$tmp/rpc.py' '$sport' '$token' runs.list '{\"company_id\":\"$company\"}' | python3 -I -c 'import json,sys; r = json.load(sys.stdin)[\"runs\"]; sys.exit(0 if r and r[0][\"status\"] == \"running\" else 1)'"
+still_running() {
+  rpc runs.list "{\"company_id\":\"$company\"}" | python3 -I -c 'import json,sys; r = json.load(sys.stdin)["runs"]; sys.exit(0 if r and r[0]["status"] == "running" else 1)'
+}
+check "run: the run is still going" still_running
 rpc runs.cancel "{\"company_id\":\"$company\",\"run_id\":\"$run\"}" >/dev/null
 wait "$update_pid"
 rc=$?

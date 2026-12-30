@@ -19,7 +19,7 @@ import app.zerohead.mobile.shell.Here
 
 /**
  * What the computer's zerohead runs and how it updates. To read only on a phone, which updates
- * itself and never the computer. The desktop app has the controls of the web app.
+ * itself and never the computer. The desktop app has the controls.
  */
 @Composable
 internal fun UpdatesCard(here: Here) {

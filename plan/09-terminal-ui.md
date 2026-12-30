@@ -1,5 +1,7 @@
 # 09 — Terminal UI
 
+> The terminal app was retired. [Plan 61 §8](61-three-apps-and-sign-in.md) describes the owner's commands.
+
 Design and milestone plan for zerohead's terminal UI (`zerohead tui`): every screen the web app has, usable over SSH without a browser.
 
 ## 1. Library

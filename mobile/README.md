@@ -2,7 +2,7 @@
 
 The Android, iPhone and desktop apps share one Kotlin Multiplatform code base and one set of Compose screens. They reach other computers through zerohead Connect, end-to-end encrypted ([`connect/PROTOCOL.md`](../connect/PROTOCOL.md)). See [`plan/61-three-apps-and-sign-in.md`](../plan/61-three-apps-and-sign-in.md).
 
-The desktop app reaches the zerohead on the same computer without the internet, and is tried beside the one in `desktop/` ([`plan/61`](../plan/61-three-apps-and-sign-in.md)).
+The desktop app reaches zerohead on the same computer without the internet.
 
 | Folder | Contents |
 |---|---|
@@ -35,7 +35,7 @@ It needs iOS 17 or newer.
 
 ## The desktop app
 
-It is called "zerohead trial" while it stands beside today's app, with a folder and settings of its own (`DesktopProduct` in `shared/`).
+Development builds are called "zerohead trial" and use their own settings folder (`DesktopProduct` in `shared/`). The release build uses `-PdesktopShipping=true`. Its icons are in `desktopApp/icons/`.
 
 - **Where it finds zerohead:** `<data folder>/access.json`, which a running server writes and removes (`plan/61-build-plan.md` §2). On Windows it also asks the zerohead inside each running WSL distribution with `zerohead access --json`. It never opens the database. A server that was killed leaves its file, so whoever answers there first has to prove that it wrote it, and is told nothing before (`LocalChannel.kt`).
 - **Run it:** `ZEROHEAD_HOME=<folder> ZEROHEAD_APP_HOME=<folder> ./gradlew :desktopApp:run`. Set both to folders of a test server on a computer where you use zerohead: without them it opens your own.
@@ -80,6 +80,7 @@ packed. The trial lives in `~/zerohead-trial` and its own folder under `%LOCALAP
 |---|---|
 | Tests: encryption vectors, requests, every screen | `./gradlew :shared:jvmTest` (pictures of the screens: set `ZEROHEAD_SCREENSHOTS=<folder>`) |
 | Only the desktop app's | `./gradlew :shared:jvmTest --tests '*mobile.desktop.*'` |
+| Update from 0.41.0 on clean GitHub runners | Run `desktop-build.yml` for all three systems. Give its run ID to `branch-tests.yml` as `bridge`. This also tests open and reopened tabs in Chromium. `bridge=tabs` runs those alone. |
 | The same code against a real service and computer | `pnpm --dir connect interop:mobile`, from the repository's root. For the managed browser stage first run `pnpm --dir site install --frozen-lockfile` and `pnpm --dir site exec playwright install chromium` |
 | Accounts from end to end: the apps' account code, `zerohead serve` with its commands, and the real service | `pnpm --dir connect interop:accounts`, or with the beginning of a step's name, such as `step07` |
 | The whole way of a person, with the desktop app's own screens, a real background service and the last releases (Linux with `systemd --user`) | `pnpm --dir connect interop:accounts journey`, or one of them, such as `journey3` |

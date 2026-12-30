@@ -245,8 +245,7 @@ check "the next platform keeps the notes and leaves the first alone" \
 run "$(build 0.1.10 late macos-aarch64)" 0.1.10 macos-aarch64
 check "a platform that was late joins the same version" [ "$rc" = 0 -a "$(latests)" = "0.1.10 0.1.10 0.1.10" -a "$(wrote)" = 4 ]
 
-# The desktop app: its files first, then what its updater reads, then latest/. A release of the server
-# does not wait for it and is not changed by it.
+# The desktop app: its files first, then what the installed updater reads, then latest/.
 desktop() { # desktop <version> <system> <mark> <name>...: as scripts/desktop-*.sh and release-sign.sh leave it
   local v="$1" system="$2" mark="$3" d="$tmp/desktop-$1-$2-$3" n sum
   shift 3
@@ -267,12 +266,20 @@ linux_app() { desktop "$1" linux-x86_64 "$2" linux-x86_64.deb linux-x86_64.rpm l
 servers="$(latests)"
 app="$(linux_app 0.1.10 first)"
 run "$app" 0.1.10 desktop-linux-x86_64
-check "the desktop app without the updater's key is published" \
-  [ "$rc" = 0 -a "$(wrote)" = 10 -a "$(latest desktop-linux-x86_64)" = 0.1.10 -a "$(tail -n 1 "$tmp/writes")" = "$bucket/latest/desktop-linux-x86_64" ]
+check "a missing transition signature stops publication before any upload" [ "$rc" = 1 -a "$(wrote)" = 0 ]
+echo -n first-signature >"$app/releases/0.1.10/zerohead-desktop-0.1.10-linux-x86_64.AppImage.sig"
+run "$app" 0.1.10 desktop-linux-x86_64
+check "desktop publication requires both signatures" \
+  [ "$rc" = 0 -a "$(wrote)" = 12 -a "$(latest desktop-linux-x86_64)" = 0.1.10 -a "$(tail -n 1 "$tmp/writes")" = "$bucket/latest/desktop-linux-x86_64" ]
 check "its latest/ names all three files" cmp -s "$app/latest/desktop-linux-x86_64" "$bucket/latest/desktop-linux-x86_64"
-check "it has no .json for the updater" [ ! -e "$bucket/latest/desktop-linux-x86_64.json" ]
+check "the updater has its .json" [ -s "$bucket/latest/desktop-linux-x86_64.json" ]
 check "it says each checksum" [ "$(grep -c '^sha256_desktop_linux_x86_64_\(deb\|rpm\|AppImage\)=[0-9a-f]\{64\}$' "$tmp/out")" = 3 ]
 check "and the server's latest/ are as they were" [ "$(latests)" = "$servers" ]
+run "$app" 0.1.10 desktop-linux-x86_64
+check "the same desktop update needs no more writes" [ "$rc" = 0 -a "$(wrote)" = 0 ]
+echo '{}' >"$bucket/latest/desktop-linux-x86_64.json"
+run "$app" 0.1.10 desktop-linux-x86_64
+check "a rerun with broken updater metadata cannot unblock the server" [ "$rc" = 1 -a "$(wrote)" = 0 ]
 
 app="$(linux_app 0.1.11 first)"
 echo -n first-signature >"$app/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage.sig"
@@ -293,6 +300,11 @@ echo -n mac-signature >"$mac/releases/0.1.11/zerohead-desktop-0.1.11-macos-aarch
 run "$mac" 0.1.11 desktop-macos-aarch64
 check "a Mac's updater gets the archive, under Tauri's name for it" \
   [ "$rc" = 0 -a "$(grep -c '"darwin-aarch64":{"url":"[^"]*macos-aarch64.app.tar.gz","signature":"mac-signature"}' "$bucket/latest/desktop-macos-aarch64.json")" = 1 ]
+windows="$(desktop 0.1.11 windows-x86_64 first windows-x86_64-setup.exe)"
+echo -n win-signature >"$windows/releases/0.1.11/zerohead-desktop-0.1.11-windows-x86_64-setup.exe.sig"
+run "$windows" 0.1.11 desktop-windows-x86_64
+check "the Windows updater gets the signed setup program" \
+  [ "$rc" = 0 -a "$(grep -c '"windows-x86_64":{"url":"[^"]*windows-x86_64-setup.exe","signature":"win-signature"}' "$bucket/latest/desktop-windows-x86_64.json")" = 1 ]
 run "$app" 0.1.12 desktop-linux-x86_64
 check "a desktop folder of another version is refused" [ "$rc" = 1 -a "$(wrote)" = 0 ]
 run "$(linux_app 0.1.9 old)" 0.1.9 desktop-linux-x86_64

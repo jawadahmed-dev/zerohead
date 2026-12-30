@@ -1,5 +1,7 @@
 # 08 — Host and Client (One Computer Reaching Another)
 
+> [Plan 61](61-three-apps-and-sign-in.md) replaces the proxy and pairing codes. Each app connects directly through Connect.
+
 A zerohead install can already act as a **host** through zerohead Connect (`connect-link.json`, `crates/link`, `crates/server/src/connect/`). This document specifies how the same install also acts as a **client** to other zerohead computers — including computers linked to different Connect accounts (e.g. a work computer and a home computer) — so the owner switches between this computer and remembered ones in the same window without signing out, and a future terminal UI switches the same way.
 
 Every choice below is grounded in `AGENTS.md`, `PRODUCT.md`, `DESIGN.md`, `plan/05-technical-design.md` §3 & §9, and `connect/PROTOCOL.md` (v1, rev 2).

@@ -177,12 +177,31 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     watched.length = 0;
   }
 
-  await check("a cached window releases its worker and cache and reloads without losing its draft", async () => {
+  await check("a cached window releases its cache and reloads without losing its draft", async () => {
     // Simulate one pre-upgrade visit. After it takes control, serve the real
     // Worker's responses including all headers, without intercepting SW requests in Playwright.
     let old = true;
+    const fixture = process.env["ZEROHEAD_HOSTED_FIXTURE"];
+    const assets = new Map<string, Buffer>();
+    if (fixture) {
+      for (const name of fs.readdirSync(fixture, { recursive: true, encoding: "utf8" })) {
+        const file = path.join(fixture, name);
+        if (fs.statSync(file).isFile()) assets.set(`/${name}`, fs.readFileSync(file));
+      }
+      assert(assets.has("/sw.js") && assets.has("/index.html"), "missing 0.41.0 hosted files");
+    }
     const site = http.createServer(async (req, res) => {
-      if (old && req.url === "/sw.js") {
+      if (old && fixture) {
+        const pathname = new URL(req.url!, "http://localhost").pathname;
+        const name = pathname === "/" || pathname === "/tasks" ? "/index.html" : pathname;
+        const bytes = assets.get(name);
+        if (!bytes) return void res.writeHead(404).end();
+        const types: Record<string, string> = {
+          ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2",
+          ".webp": "image/webp", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json",
+        };
+        res.writeHead(200, {"content-type": types[path.extname(name)] ?? "application/octet-stream", "cache-control":"no-store"}).end(bytes);
+      } else if (old && req.url === "/sw.js") {
         res.writeHead(200, {"content-type":"text/javascript", "cache-control":"no-store"}).end(`
           self.addEventListener('install', e=>e.waitUntil(caches.open('old-app').then(c=>c.put('/tasks',new Response('cached app',{headers:{'content-type':'text/html'}})))));
           self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
@@ -205,11 +224,18 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     await page.goto(local);
     await page.evaluate(`localStorage.setItem('draft','keep'); navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>true)`);
     await page.goto(`${local}/tasks`);
-    await page.getByText("cached app").waitFor();
+    if (fixture) {
+      await page.waitForFunction(`async () => navigator.serviceWorker.controller && (await caches.keys()).length > 0`);
+      assert(await page.evaluate(`caches.match('/index.html', {ignoreSearch:true}).then(hit=>!hit)`), "hosted HTML was precached");
+    } else await page.getByText("cached app").waitFor();
     old = false;
-    await page.evaluate("navigator.serviceWorker.ready.then(r=>{void r.update()})");
+    if (fixture) await page.reload({ waitUntil: "commit" });
+    else await page.evaluate("navigator.serviceWorker.ready.then(r=>{void r.update()})");
     await page.getByText("zerohead has a new app").waitFor();
-    assert(await page.evaluate(`(async()=>!(await navigator.serviceWorker.getRegistration()) && !(await caches.keys()).length && localStorage.getItem('draft')==='keep')()`), "worker or cache survived or draft disappeared");
+    await page.waitForFunction(`async () => !(await caches.keys()).length`);
+    if (!fixture) assert(await page.evaluate(`navigator.serviceWorker.getRegistration().then(r=>!r)`), "worker survived");
+    assert(await page.evaluate(`localStorage.getItem('draft')==='keep'`), "draft disappeared");
+    if (fixture) console.log("  ok  0.41.0 hosted app: download page after one reload, cache cleared, draft kept");
     await page.close();
   });
 

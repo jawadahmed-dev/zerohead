@@ -676,7 +676,7 @@ class Account(
     }
 }
 
-/** What went wrong at the service, in the words of the web app. */
+/** What went wrong at the service. */
 fun Throwable.accountWords(): String = when ((this as? ServiceError)?.code) {
     else -> accountTrouble()
 }

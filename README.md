@@ -11,12 +11,12 @@ Agents work as employees in an org tree. Each one has a role, a manager and inst
 ## What it does
 
 - **Agents as employees.** A company has an org tree of agents. You give an agent a task; an agent can also create tasks for itself and for the agents that report to it.
-- **Runs that always end.** The server starts an agent for one run, shows its log live, and stops it at a time limit. Nothing retries by itself, and a finished run never wakes its own agent.
+- **Runs that always end.** The server starts an agent for one run, shows its log live, and stops it at a time limit. A task that reaches the limit can continue once before it asks you.
 - **Company memory.** Markdown pages in a git repository for each company. Agents read and write them through tools. Every change is a commit you can undo, and the changes of an agent you trust less wait for your approval.
 - **Budgets and approvals.** Monthly dollar budgets and subscription usage windows hold agents when they are reached. Agents ask for approval before risky steps, you decide in the app, and the app can notify your phone.
 - **Connectors.** Agents can use the tools of outside MCP servers and of apps connected through Composio, such as GitHub or Gmail, but only the ones you grant. A tool can need your approval for every call, and every call leaves a record.
 - **Your computer, your data.** Your agents and everything they make stay on your own computer, in SQLite files and git repositories in your data folder.
-- **No account needed on one computer.** To open zerohead from your phone or another computer, use a free account. Approve a new device by comparing six digits on both screens. What passes between your devices goes through zerohead Connect (`https://connect.zerohead.app`), which cannot read it. When Connect is down, zerohead on your computer keeps working.
+- **No account needed on one computer.** Use a free account for other devices, WhatsApp messages or Composio events. Approve a new device by comparing six digits on both screens. What passes between your devices goes through zerohead Connect (`https://connect.zerohead.app`), which cannot read it. When Connect is down, zerohead on your computer keeps working.
 
 ## Agents it can drive
 
@@ -36,7 +36,11 @@ Agents work as employees in an org tree. Each one has a role, a manager and inst
 
 Download the app for Windows, Mac or Linux from [zerohead.app](https://zerohead.app/docs/get-started/install). Sign up, or choose **Skip sign-up**. Select **Set up zerohead here**. You can add your phone later under **Settings → Account and devices**. The Android app is on the same page.
 
-For a server, or if you like a terminal better: on Linux (x86_64) or macOS (Apple Silicon — Intel Macs are not supported):
+**[Moving from 0.41.0](https://zerohead.app/docs/get-started/install#moving-from-0410)?** Send your drafts before updating. Close the old desktop window after the update. If you use a `.deb` or `.rpm`, download the new package once. The desktop app and Android app replace the web app. Paired Android phones keep working. Sign in to add a device instead of using a pairing code. On iPhone, use Telegram, Slack or WhatsApp. The [owner’s commands](https://zerohead.app/docs/reference/owner-commands) replace the terminal app.
+
+### On a server
+
+On Linux (x86_64) or macOS (Apple Silicon):
 
 ```sh
 curl -fsSL https://zerohead.app/install.sh | sh
@@ -64,7 +68,7 @@ You also need git (Git for Windows on Windows), which company memory uses, and a
 
 Every run spends your subscription or your API budget, so these rules hold everywhere in the code:
 
-- A bug must never make agents run in a loop. Nothing retries a failed run by itself.
+- A bug must never make agents run in a loop. A bot can retry a failed task at most twice before asking you.
 - When a budget or usage check cannot be made, the run does not start.
 - Reports, events and notifications never wake an agent. Only your decision on an approval does, once, and an app event you set a Composio trigger to turn into a task: one open task per trigger, later events added to it as notes, at most 6 tasks an hour and 30 a day unless you change it (never more than 60 a day).
 - Usage with an unknown price is never counted as free.

@@ -96,7 +96,7 @@ internal data class NoticePosted(
 /** What the icon in the tray says, and whether it is marked. */
 class BoardWords(val sentence: String, val needs: Boolean, internal val leads: Pressed?)
 
-/** The state of every company of this computer, by the same rules as `desktop/src/notices.rs`. */
+/** The state of every company on this computer. */
 internal class Board {
     private val companies = mutableMapOf<String, NoticePosted>()
 

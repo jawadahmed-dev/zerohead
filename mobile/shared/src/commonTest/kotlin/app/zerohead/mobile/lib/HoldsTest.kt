@@ -11,7 +11,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** The words of the web app (`handoffWords.ts`, `wait.ts`), so that both say the same. */
 class HoldsTest {
     private val minute = 60_000L
     private val now = 1_000 * minute

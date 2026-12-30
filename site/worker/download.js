@@ -6,7 +6,7 @@
 //       latest/<platform>           names the latest release, cached for 5 minutes (linux-x86_64,
 //                                   macos-aarch64, windows-x86_64; the archive is a .zip on Windows).
 //                                   latest/desktop-<system> names the desktop app's files, and
-//                                   latest/desktop-<system>.json is for its updater
+//                                   latest/desktop-<system>.json is revalidated for the 0.41.0 updater
 //   - https://zerohead.app/download/desktop/<windows|macos|linux-deb|linux-rpm|linux-appimage>: a
 //     redirect to the newest file of the desktop app, cached for 5 minutes, or 404 before there is one.
 //   - https://zerohead.app/download/android: the same for the Android app (latest/android).
@@ -79,7 +79,8 @@ export default {
 
     const headers = new Headers({
       'content-type': contentType(key),
-      'cache-control': key.startsWith('latest/') ? SHORT : YEAR,
+      // The installed app checks once when its server changes. It needs that release immediately.
+      'cache-control': key.startsWith('latest/desktop-') && key.endsWith('.json') ? 'no-cache' : key.startsWith('latest/') ? SHORT : YEAR,
       'accept-ranges': 'bytes',
       'x-content-type-options': 'nosniff',
       etag: object.httpEtag,

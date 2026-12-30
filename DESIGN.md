@@ -215,7 +215,7 @@ The app, the website and the phone apps have two looks, each in light and dark:
 - **Ashfall**, the first one, without an attribute: the mountains after the fire. Charcoal and warm ash, corners of 8 to 14 px, Bricolage Grotesque for titles, grain in the sky, and an ember behind smoke for a sun.
 - **Photocopy** (`data-design="photocopy"`): a flyer from a dying copier. Black, bone and one red, no round corner, Anton for titles, and mountains and a sun made of printed dots. The team is black and white, and only who needs the owner is printed in red.
 
-They have the same screens, words and layout, and differ only in tokens, `design/landscape.css` and `design/art/`. Settings → General → Appearance chooses in the app, and two buttons in the website's top bar. Each browser and each phone keeps its own choice. The terminal app and the desktop app's setup window have Ashfall. A look that is gone (`alpine`) counts as Ashfall.
+They have the same screens, words and layout. Choose a look in Settings → General → Appearance or in the website's top bar. Each app and browser keeps its own choice. A look that is gone (`alpine`) counts as Ashfall.
 
 The app opens on **Today**: a sentence that says the state, the team in the landscape, then what needs the owner. The page has the same colour whatever the agents do. The sun says it.
 
@@ -280,7 +280,7 @@ In a dialog and in the New agent steps a field has no box. Its text stands on a 
 
 ### Dialogs
 
-Every dialog is one ticket (`web/src/components/Sheet.tsx`, `ticket.tsx`, `web/src/styles/ticket.css`), 430 px wide, or 560 px for browsing. From the top: the ridge, a title at 27 px, what it is about, a dotted tear line with a round notch at each edge, and the decision on the stub.
+Every dialog is one ticket (`mobile/shared/…/parts/Sheet.kt`), 430 dp wide, or 560 dp for browsing. From the top: the ridge, a title at 27 px, what it is about, a dotted tear line with a round notch at each edge, and the decision on the stub.
 
 - **Paper:** the raised surface of the look, with its mountains under its sky.
 - **The picture follows the stakes:** tall for the first start, normal for most, lower and without the sun for stopping, deleting, removing, archiving, revoking or discarding, under a paler sky. It shrinks on a short screen and goes when a keyboard is open.
@@ -311,7 +311,7 @@ One setting is one line (`SettingLine`): its name, what it does in a sentence, a
 
 ### Agent faces (signature)
 
-Every agent is a small fuzzy character with a shape and a colour of its own (`web/src/components/character/`), drawn on a canvas and the same on every screen. It acts out what the agent does, with something in its paws where that helps: it reads a book, looks through a magnifying glass, writes, types, talks to another bot, waves with a question mark when it needs the owner, jumps when it is done, cries when it failed, pants beside an empty battery when its usage is used up, holds an empty purse when its budget is, and sleeps when it is paused. There are no rings. The words beside it always say the same, so the character is hidden from screen readers. Its fur colours belong to the characters and never mean a state. A look puts its own coat over them (`--fur`): a little faded in Ashfall, black and white in Photocopy, and red there while it needs the owner. Where a colour is chosen it is shown as it is.
+Every agent is a small fuzzy character with a shape and a colour of its own (`mobile/shared/…/character/` and `design/character/`), drawn on a canvas and the same on every screen. It acts out what the agent does, with something in its paws where that helps: it reads a book, looks through a magnifying glass, writes, types, talks to another bot, waves with a question mark when it needs the owner, jumps when it is done, cries when it failed, pants beside an empty battery when its usage is used up, holds an empty purse when its budget is, and sleeps when it is paused. There are no rings. The words beside it always say the same, so the character is hidden from screen readers. Its fur colours belong to the characters and never mean a state. A look puts its own coat over them (`--fur`): a little faded in Ashfall, black and white in Photocopy, and red there while it needs the owner. Where a colour is chosen it is shown as it is.
 
 A character stands in a place of 22 to 48 px, or larger on Today, and is drawn about half as large again, so ears and paws go over the edge. Calm ones move less often, none moves off screen or in a hidden tab, and with reduced motion each stands still in its pose. For a team, or somebody who is not known any more, there is a circle with an initial. Next to the face, in the sidebar, one line says what the agent is doing (the wording is listed in `plan/07` §3). It is cut to one line with an ellipsis; the full line is on the agent's page.
 

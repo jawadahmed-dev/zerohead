@@ -7,7 +7,7 @@ import app.zerohead.mobile.model.RunLogEntry
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.TaskComment
 
-/* What one task's page says, a port of `web/src/lib/{taskLinks,taskRelations,approvals}.ts` and of `roundWords`. */
+/* What one task's page says. */
 
 /** An address an agent wrote on a task. */
 data class TaskLink(val url: String, val label: String, val pullRequest: Boolean, val at: Long)

@@ -1,5 +1,7 @@
 # 31. Personal Assistants (chat-first)
 
+> The separate Assistants screen and calls are historical. See [plan 51](51-bots-interface.md) for chats and [plan 61](61-removal.md) for the changeover.
+
 Status: built (2026-12-11, API level 33, company migration `0026_personal_assistants.sql`). Builds on `plan/07` §10 ("Later: Assistants"), `plan/14` (agents that work on their own), `plan/24` (one task's page), and `plan/29` (the Inbox). Every recommended default from §10 was implemented: inside the active company reusing `Agent.independent = true` and `TaskKind::Chat`, bounded prompt transcript (20 turns / 16,000 chars), phone bottom bar `Home, Inbox, Assistants, Tasks, More` (moving `Team` under `More` at level 33), and opening `"Meet <Name>"` chat thread for new independent agents.
 
 ## 1. Why

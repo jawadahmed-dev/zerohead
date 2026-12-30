@@ -49,7 +49,7 @@ internal fun BrowserSession.asking(here: Here, bot: String?): String =
 
 internal const val PAUSED_UNTIL_BACK = "Agent browser actions are paused until you take over and hand control back."
 
-/** On a task and a run: that the browser is open, and the way to it. The web app folds the picture out here. */
+/** On a task and a run: that the browser is open, and the way to it. */
 @Composable
 internal fun BrowserNow(here: Here, bot: String?) {
     val live = rememberBrowser(here)

@@ -8,7 +8,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** The cases of `web/src/lib/library.test.ts`. */
 class LibraryTest {
     private fun page(path: String, at: Long?, by: String? = null) =
         MemoryPageInfo(path = path, title = path, changedAt = at, changedBy = by?.let { MemoryAuthor(it, it) })

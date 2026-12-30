@@ -11,7 +11,7 @@
 #      running is renamed to .zerohead.previous.exe first, as Windows cannot replace a running
 #      program. Then it adds that folder to your user's PATH (HKCU, no administrator rights).
 #   5. Runs `zerohead service install`, which starts zerohead in the background at log-on as a
-#      scheduled task of your own and prints its address and a link to pair your browser.
+#      scheduled task of your own and prints its address.
 #
 # It needs no administrator rights, and sends nothing anywhere except the download requests. Run
 # it again to update to the latest release; the service restarts with it and keeps its data folder
@@ -250,12 +250,13 @@
     if (-not (@($env:Path -split ';') -contains $installDir)) { $env:Path = "$env:Path;$installDir" }
     Say ''
 
-    # 5. The service. It keeps the data folder and port it had, and prints the address and the
-    # pairing link.
+    # 5. The service keeps the data folder and port it had.
     if ((Invoke-Program $exe @('service', 'install')) -ne 0) {
       Say ''
       throw "zerohead is installed, but its service did not start (see above). You can start it yourself with: & '$exe' serve"
     }
+    Say 'Open the zerohead app on this computer.'
+    Say 'On a computer without a screen, run: zerohead sign-in'
     $global:LASTEXITCODE = 0
   } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red

@@ -2,7 +2,7 @@
 //!
 //! The computer side is the hosted device-code flow, computer registration,
 //! the authenticated relay, offline access-pass checks, and E2EE. The device
-//! side is pairing-code redemption, access passes, and the device relay channel. [`account`] is
+//! side uses access passes and the device relay channel. [`account`] is
 //! what an account with a trust list adds.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
