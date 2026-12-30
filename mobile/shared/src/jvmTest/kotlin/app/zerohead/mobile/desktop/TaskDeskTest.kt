@@ -3,7 +3,11 @@
 package app.zerohead.mobile.desktop
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.onFirst
 import app.zerohead.mobile.screens.AT_WORK
 import app.zerohead.mobile.screens.FINISHED
 import app.zerohead.mobile.screens.NOW
@@ -28,6 +32,15 @@ class TaskDeskTest {
         see("Write to this task")
     }
 
+    /** Writes [text] into the box, which has the focus then, and presses Enter. */
+    private fun TestPhone.enter(at: TestDesk, text: String) {
+        type("Write to this task", text)
+        val box = ui.onAllNodes(hasContentDescription("Write to this task") and SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus)).onFirst().fetchSemanticsNode()
+        main { assertTrue(box.config[SemanticsActions.RequestFocus].action!!()) }
+        ui.waitForIdle()
+        key(at, Key.Enter)
+    }
+
     @Test
     fun inEveryLook() {
         for ((name, answers, words) in listOf(
@@ -50,8 +63,7 @@ class TaskDeskTest {
         openTask()
         computer.stop()
         waitFor("the connection to be gone") { has("onnect") }
-        type("Write to this task", "And in blue?")
-        key(at, Key.Enter)
+        enter(at, "And in blue?")
         see("Waiting for the connection")
         press("Library")
         gone("And in blue?")
@@ -66,8 +78,7 @@ class TaskDeskTest {
         var kept = emptyMap<String, String>()
         openDesk(FINISHED + ("tasks.comment" to "?")) { at ->
             openTask()
-            type("Write to this task", "Only once")
-            key(at, Key.Enter)
+            enter(at, "Only once")
             see("Sending")
             sent("tasks.comment")
             kept = mapOf("zerohead.outbox.here" to checkNotNull(at.platform.settings.get("zerohead.outbox.here")))
@@ -85,8 +96,7 @@ class TaskDeskTest {
     @Test
     fun aRefusedMessageComesBackIntoTheBox() = openDesk(FINISHED + ("tasks.comment" to "!Ada was archived.")) { at ->
         openTask()
-        type("Write to this task", "Hello?")
-        key(at, Key.Enter)
+        enter(at, "Hello?")
         see("Ada was archived.")
         gone("Sending")
         assertEquals(1, count("Hello?"))
@@ -114,7 +124,7 @@ class TaskDeskTest {
             see("New")
             see("Message 201")
             assertFalse(has("Message 300"))
-            press("Back to latest")
+            press("New messages")
             see("Message 300")
             waitFor("it to be read") { at.platform.settings.get("zerohead.task_seen") != before.second }
         }
@@ -124,6 +134,6 @@ class TaskDeskTest {
     fun aQuestionIsWhereItOpensAlsoWithNewThingsAbove() = openDesk(WAITS, chosen = mapOf("zerohead.task_seen" to """{"t2":1}""")) {
         openTask()
         see("Which colour should the housing be?")
-        assertFalse(has("Back to latest"))
+        assertFalse(has("Back to latest") || has("New messages"))
     }
 }

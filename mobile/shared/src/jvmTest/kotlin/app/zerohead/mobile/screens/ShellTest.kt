@@ -29,19 +29,24 @@ class ShellTest {
         }
     }
 
+    private val onePage = ANSWERS + mapOf(
+        "memory.list" to """{"pages":[{"path":"decisions/paper.md","title":"Paper for the notebook","changed_at":$NOW}]}""",
+        "memory.read" to """{"page":{"path":"decisions/paper.md","title":"Paper for the notebook","content":"Use cream stock.","revision":"one"}}""",
+    )
+
     @Test
-    fun aSectionKeepsWhereItWasLeft() = openApp {
-        press("Tasks")
-        press("Add details")
-        see("Assignee")
+    fun aSectionKeepsWhereItWasLeft() = openApp(onePage) {
+        press("Library")
+        press("Paper for the notebook")
+        see("Use cream stock.")
         press("Team, 1 with something new")
         see("Supplier prices")
-        press("Tasks")
-        see("Assignee")
+        press("Library")
+        see("Use cream stock.")
         // Pressed again it goes back to its first screen.
-        press("Tasks")
-        gone("Assignee")
-        see("Order the parts")
+        press("Library")
+        gone("Use cream stock.")
+        see("Paper for the notebook")
     }
 
     @Test
@@ -85,24 +90,24 @@ class ShellTest {
     }
 
     @Test
-    fun aSwipeBackFromAFormMovesItsBarsToo() = openApp {
+    fun aSwipeBackFromAPageMovesItsBarsToo() = openApp(onePage) {
         val swipe = DirectNavigationEventInput()
         main { backs!!.addInput(swipe) }
-        press("Tasks")
-        press("Add details")
+        press("Library")
+        press("Paper for the notebook")
+        see("Use cream stock.")
         see("Back")
-        gone("Order the parts")
         val task = left("Back")
         main { swipe.backStarted(NavigationEvent(NavigationEvent.EDGE_RIGHT, 0f)); swipe.backProgressed(NavigationEvent(NavigationEvent.EDGE_RIGHT, 0.5f)) }
-        see("Order the parts")
-        picture("swipe-task")
+        see("Paper for the notebook")
+        picture("swipe-page")
         // From the right edge it goes to the left. The list has no way back of its own.
         assertEquals(-195f, left("Back") - task, 2f)
         assertEquals(1, count("Back"))
         main { swipe.backCompleted() }
         gone("Back")
-        see("Order the parts")
-        check("after a swipe back from a form")
+        see("Paper for the notebook")
+        check("after a swipe back from a page")
     }
 
     @Test

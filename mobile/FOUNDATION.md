@@ -79,6 +79,12 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 | `here.levels` | What this computer can do |
 | `here.key("run/$id")` | The key of a `rememberLive`. It holds the company, so one never shows the other's data |
 
+## Conversations
+
+A chat and a task (`screens/tasks/TaskTalk.kt`) are drawn from the same parts, in `screens/chats/Talk.kt`: `TalkFrame` with the panel, `TalkList` with its scroll rules, the lines for a day and for new things, `WorkingLine` and `TalkBox`. Change them there and never copy one. What a task's conversation is made of, and why nobody starts on it, is in `lib/TaskTalk.kt`, without a screen.
+
+A message goes through the `Outbox`, in a window for chats and tasks, on a phone for tasks (`rememberTaskOutbox`, kept while the app runs). A chat knows the key of a message, and a task does not: after a lost answer the outbox looks whether the message is in the task, and only the owner's press sends it again. Never send a comment another way.
+
 State that has to come back after the screen was left goes into `rememberSaveable`, as text or a number and never as an enum or an object.
 
 ## Data

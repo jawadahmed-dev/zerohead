@@ -165,7 +165,7 @@ class TasksTest {
     }
 
     @Test
-    fun whatAnAgentDidOpensUnderItsAnswer() = openApp(FINISHED) {
+    fun whatAnAgentDidOpensUnderItsAnswer() = openApp(FINISHED + ("runs.get" to """{"run":${ended("r1", "a1", "t2", 3_200_000, "Nordic.")}}""")) {
         open()
         press("What Ada did · 9 min · $0.32")
         see("Ada started working.")

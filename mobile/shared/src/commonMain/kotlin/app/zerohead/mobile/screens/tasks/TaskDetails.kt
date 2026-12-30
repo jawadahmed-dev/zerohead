@@ -139,109 +139,107 @@ internal fun TaskEditor(here: Here, current: Task, all: List<Task>, edit: TaskEd
         }
         return false
     }
-    Raised {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Field("Title", action = { DictateButton(here, enabled) { edit.write(task, title = appendDictation(if (edit.dirty) edit.title else task.title, it)) } }) {
-                Input(if (edit.dirty) edit.title else task.title, { edit.write(task, title = it) }, "Title", enabled = enabled)
-            }
-            Field("Description", action = { DictateButton(here, enabled) { edit.write(task, description = appendDictation(if (edit.dirty) edit.description else task.description, it)) } }) {
-                Input(if (edit.dirty) edit.description else task.description, { edit.write(task, description = it) },
-                    "Description", placeholder = "Add details, context or acceptance criteria…", enabled = enabled, rows = 5)
-            }
-            if (edit.dirty) Actions {
-                MainButton("Save changes", enabled = enabled && edit.title.isNotBlank()) {
-                    work.run {
-                        task = here.api.tasks.update(task.id) { put("title", edit.title.trim()); put("description", edit.description) }
-                        edit.dirty = false
-                        refresh()
-                    }
-                }
-                PlainButton("Discard", enabled = enabled) { edit.dirty = false }
-            }
-            Select("Status", statusOptions, task.status, { patch { put("status", it) } }, enabled = enabled)
-            Select("Priority", priorityOptions, task.priority, { patch { put("priority", it) } }, enabled = enabled)
-            if (personal) {
-                Note("A personal todo never runs an agent.")
-                val target = delegate
-                if (target == null) PlainButton("Delegate to agent…", enabled = enabled) { delegate = "" }
-                else {
-                    Note("This turns your todo into company work. The assignee can read the details and comments and may start immediately.")
-                    Select("Delegate to", listOf(Option("", "Choose an agent or team")) + choices.filter { it.value.isNotEmpty() },
-                        target, { delegate = it }, enabled = enabled)
-                    Actions {
-                        OutlineButton("Confirm delegation", enabled = enabled && target.isNotBlank()) {
-                            patch { put("kind", "work"); assign(target) }
-                        }
-                        PlainButton("Cancel", enabled = enabled) { delegate = null }
-                    }
-                }
-            } else {
-                val owners = if (owner.isNotEmpty() && choices.none { it.value == owner }) choices + Option(owner, here.all.nameOf(task.assigneeAgentId)) else choices
-                Select("Assignee", owners, owner, { target ->
-                    patch {
-                        assign(target)
-                        val nextAgent = here.all.agentList.firstOrNull { it.id == target }
-                        // The same tool with another provider has other models too.
-                        if (assignee?.adapter != nextAgent?.adapter || nextAgent?.adapter in setOf("http", "process") ||
-                            (assignee?.let { openRouterModel(it) } == null) != (nextAgent?.let { openRouterModel(it) } == null)) {
-                            if (task.modelOverride != null) put("model_override", null as String?)
-                            if (task.effortOverride != null) put("effort_override", null as String?)
-                        }
-                    }
-                }, enabled = enabled)
-            }
-            val projects = here.all.projects.value.orEmpty()
-            Select("Project", listOf(Option("", "No project")) + projects.map { Option(it.id, it.name) },
-                task.projectId.orEmpty(), { patch { put("project_id", it.ifEmpty { null }) } }, enabled = enabled)
-            val parents = all.filter { it.id != task.id && it.id !in descendants && it.kind != "chat" }
-            Select("Parent task", listOf(Option("", "None")) + parents.map { Option(it.id, "#${it.number} ${it.title}") },
-                task.parentTaskId.orEmpty(), { patch { put("parent_task_id", it.ifEmpty { null }) } }, enabled = enabled)
-            if (!personal) {
-                Select("Workspace", listOf(Option("", "Follow the agent or project"), Option("in_place", "In place"), Option("worktree", "Worktree")),
-                    task.workspaceMode.orEmpty(), { patch { put("workspace_mode", it.ifEmpty { null }) } }, enabled = enabled && task.worktree == null)
-                val adapter = assignee?.adapter ?: "claude_code"
-                if (adapter !in setOf("http", "process")) {
-                    ModelRow(here, "Model override", adapter, ModelChoice(task.modelOverride, task.effortOverride), enabled) { next ->
-                        patch { put("model_override", next.model); put("effort_override", next.effort) }
-                    }
-                    if (task.modelOverride != null || task.effortOverride != null) PlainButton("Reset override to default", enabled = enabled) {
-                        patch { put("model_override", null as String?); put("effort_override", null as String?) }
-                    }
-                }
-            }
-            Label("Subtasks")
-            for (child in all.filter { it.parentTaskId == task.id && it.kind != "chat" }) {
-                ListRow(child.title, taskStatus(child.status), { here.go(TaskRoute(child.id)) })
-            }
-            OutlineButton("Add subtask", enabled = enabled) { here.go(NewTaskRoute(parent = task.id)) }
-            Label("Blockers")
-            if (task.blockedBy.isEmpty()) Note("No blockers. Agents cannot mark a task done while it has open blockers.")
-            fun saveBlockers(ids: List<String>) = patch { put("blocked_by", JsonArray(ids.map(::JsonPrimitive))) }
-            for (id in task.blockedBy) {
-                val blocker = all.firstOrNull { it.id == id }
-                if (blocker != null) TextLink("#${blocker.number} ${blocker.title}") { here.go(TaskRoute(id)) }
-                OutlineButton("Remove blocker ${blocker?.title ?: id}", enabled = enabled) { saveBlockers(task.blockedBy - id) }
-            }
-            val options = all.filter { it.id != task.id && it.id !in task.blockedBy && it.kind != "chat" && !dependsOn(it, task.id) }
-            if (options.isNotEmpty()) {
-                Select("Add blocker task", listOf(Option("", "Add a blocker…")) + options.map { Option(it.id, "#${it.number} ${it.title}") }, edit.add, { edit.add = it }, enabled = enabled)
-                OutlineButton("Add", enabled = enabled && edit.add.isNotBlank() && options.any { it.id == edit.add }) {
-                    saveBlockers(task.blockedBy + edit.add)
-                    edit.add = ""
-                }
-            }
-            if (assignee != null && !personal) {
-                OutlineButton(if (assignee.status == "paused") "${assignee.name} is paused" else "Run ${assignee.name} on this task",
-                    enabled = enabled && assignee.status != "paused") {
-                    work.run {
-                        here.api.tasks.runNow(task.id, assignee.id)
-                        statusNotice = "Wakeup queued for ${assignee.name}."
-                    }
-                }
-            }
-            statusNotice?.let { Note(it) }
-            Trouble(work.error)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Field("Title", action = { DictateButton(here, enabled) { edit.write(task, title = appendDictation(if (edit.dirty) edit.title else task.title, it)) } }) {
+            Input(if (edit.dirty) edit.title else task.title, { edit.write(task, title = it) }, "Title", enabled = enabled)
         }
+        Field("Description", action = { DictateButton(here, enabled) { edit.write(task, description = appendDictation(if (edit.dirty) edit.description else task.description, it)) } }) {
+            Input(if (edit.dirty) edit.description else task.description, { edit.write(task, description = it) },
+                "Description", placeholder = "Add details, context or acceptance criteria…", enabled = enabled, rows = 5)
+        }
+        if (edit.dirty) Actions {
+            MainButton("Save changes", enabled = enabled && edit.title.isNotBlank()) {
+                work.run {
+                    task = here.api.tasks.update(task.id) { put("title", edit.title.trim()); put("description", edit.description) }
+                    edit.dirty = false
+                    refresh()
+                }
+            }
+            PlainButton("Discard", enabled = enabled) { edit.dirty = false }
+        }
+        Select("Status", statusOptions, task.status, { patch { put("status", it) } }, enabled = enabled)
+        Select("Priority", priorityOptions, task.priority, { patch { put("priority", it) } }, enabled = enabled)
+        if (personal) {
+            Note("A personal todo never runs an agent.")
+            val target = delegate
+            if (target == null) PlainButton("Delegate to agent…", enabled = enabled) { delegate = "" }
+            else {
+                Note("This turns your todo into company work. The assignee can read the details and comments and may start immediately.")
+                Select("Delegate to", listOf(Option("", "Choose an agent or team")) + choices.filter { it.value.isNotEmpty() },
+                    target, { delegate = it }, enabled = enabled)
+                Actions {
+                    OutlineButton("Confirm delegation", enabled = enabled && target.isNotBlank()) {
+                        patch { put("kind", "work"); assign(target) }
+                    }
+                    PlainButton("Cancel", enabled = enabled) { delegate = null }
+                }
+            }
+        } else {
+            val owners = if (owner.isNotEmpty() && choices.none { it.value == owner }) choices + Option(owner, here.all.nameOf(task.assigneeAgentId)) else choices
+            Select("Assignee", owners, owner, { target ->
+                patch {
+                    assign(target)
+                    val nextAgent = here.all.agentList.firstOrNull { it.id == target }
+                    // The same tool with another provider has other models too.
+                    if (assignee?.adapter != nextAgent?.adapter || nextAgent?.adapter in setOf("http", "process") ||
+                        (assignee?.let { openRouterModel(it) } == null) != (nextAgent?.let { openRouterModel(it) } == null)) {
+                        if (task.modelOverride != null) put("model_override", null as String?)
+                        if (task.effortOverride != null) put("effort_override", null as String?)
+                    }
+                }
+            }, enabled = enabled)
+        }
+        val projects = here.all.projects.value.orEmpty()
+        Select("Project", listOf(Option("", "No project")) + projects.map { Option(it.id, it.name) },
+            task.projectId.orEmpty(), { patch { put("project_id", it.ifEmpty { null }) } }, enabled = enabled)
+        val parents = all.filter { it.id != task.id && it.id !in descendants && it.kind != "chat" }
+        Select("Parent task", listOf(Option("", "None")) + parents.map { Option(it.id, "#${it.number} ${it.title}") },
+            task.parentTaskId.orEmpty(), { patch { put("parent_task_id", it.ifEmpty { null }) } }, enabled = enabled)
+        if (!personal) {
+            Select("Workspace", listOf(Option("", "Follow the agent or project"), Option("in_place", "In place"), Option("worktree", "Worktree")),
+                task.workspaceMode.orEmpty(), { patch { put("workspace_mode", it.ifEmpty { null }) } }, enabled = enabled && task.worktree == null)
+            val adapter = assignee?.adapter ?: "claude_code"
+            if (adapter !in setOf("http", "process")) {
+                ModelRow(here, "Model override", adapter, ModelChoice(task.modelOverride, task.effortOverride), enabled) { next ->
+                    patch { put("model_override", next.model); put("effort_override", next.effort) }
+                }
+                if (task.modelOverride != null || task.effortOverride != null) PlainButton("Reset override to default", enabled = enabled) {
+                    patch { put("model_override", null as String?); put("effort_override", null as String?) }
+                }
+            }
+        }
+        Label("Subtasks")
+        for (child in all.filter { it.parentTaskId == task.id && it.kind != "chat" }) {
+            ListRow(child.title, taskStatus(child.status), { here.go(TaskRoute(child.id)) })
+        }
+        OutlineButton("Add subtask", enabled = enabled) { here.go(NewTaskRoute(parent = task.id)) }
+        Label("Blockers")
+        if (task.blockedBy.isEmpty()) Note("No blockers. Agents cannot mark a task done while it has open blockers.")
+        fun saveBlockers(ids: List<String>) = patch { put("blocked_by", JsonArray(ids.map(::JsonPrimitive))) }
+        for (id in task.blockedBy) {
+            val blocker = all.firstOrNull { it.id == id }
+            if (blocker != null) TextLink("#${blocker.number} ${blocker.title}") { here.go(TaskRoute(id)) }
+            OutlineButton("Remove blocker ${blocker?.title ?: id}", enabled = enabled) { saveBlockers(task.blockedBy - id) }
+        }
+        val options = all.filter { it.id != task.id && it.id !in task.blockedBy && it.kind != "chat" && !dependsOn(it, task.id) }
+        if (options.isNotEmpty()) {
+            Select("Add blocker task", listOf(Option("", "Add a blocker…")) + options.map { Option(it.id, "#${it.number} ${it.title}") }, edit.add, { edit.add = it }, enabled = enabled)
+            OutlineButton("Add", enabled = enabled && edit.add.isNotBlank() && options.any { it.id == edit.add }) {
+                saveBlockers(task.blockedBy + edit.add)
+                edit.add = ""
+            }
+        }
+        if (assignee != null && !personal) {
+            OutlineButton(if (assignee.status == "paused") "${assignee.name} is paused" else "Run ${assignee.name} on this task",
+                enabled = enabled && assignee.status != "paused") {
+                work.run {
+                    here.api.tasks.runNow(task.id, assignee.id)
+                    statusNotice = "Wakeup queued for ${assignee.name}."
+                }
+            }
+        }
+        statusNotice?.let { Note(it) }
+        Trouble(work.error)
     }
 }
 

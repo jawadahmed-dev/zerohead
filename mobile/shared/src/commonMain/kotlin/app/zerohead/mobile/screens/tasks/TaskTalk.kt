@@ -518,23 +518,28 @@ private fun Words(here: Here, task: Task, said: Said, rest: String?) = Near {
     if (text.isBlank() && said.files.isEmpty() && said.blocks.isEmpty()) return@Near
     // Who it is stands at the top already, unless it is somebody else.
     val by = actorWords(said.by, here.all::nameOf).takeIf { !said.owner && said.by != "agent:${task.assigneeAgentId}" }
-    Row(Modifier.fillMaxWidth(), if (said.owner) Arrangement.End else Arrangement.Start, Alignment.CenterVertically) {
-        val more: @Composable () -> Unit = {
-            Box(Modifier.shyly(open)) {
-                IconButton(Lucide.Ellipsis, if (said.owner) "More for your message" else "More for this answer") { open = true }
-                if (open) Menu("Message", { open = false }, end = !said.owner) {
-                    MenuItem("Copy", { open = false; clipboard.setText(AnnotatedString(said.text)) }, Lucide.Copy)
-                }
+    val more: @Composable () -> Unit = {
+        Box(Modifier.shyly(open)) {
+            IconButton(Lucide.Ellipsis, if (said.owner) "More for your message" else "More for this answer") { open = true }
+            if (open) Menu("Message", { open = false }) {
+                MenuItem("Copy", { open = false; clipboard.setText(AnnotatedString(said.text)) }, Lucide.Copy)
             }
         }
+    }
+    Row(Modifier.fillMaxWidth(), if (said.owner) Arrangement.End else Arrangement.Start, Alignment.CenterVertically) {
         if (said.owner) more()
-        ChatBubble(said.owner, Modifier.weight(1f, fill = false).then(if (said.owner) Modifier else Modifier.fillMaxWidth(0.94f))) {
+        // An answer can have a table in it, so on a phone it gets all the room.
+        ChatBubble(said.owner, if (said.owner) Modifier.weight(1f, fill = false) else Modifier.fillMaxWidth(if (Zh.desk) 0.94f else 1f)) {
             if (by != null) Note(if (said.key == "asked") "$by asked for this" else by)
             if (text.isNotBlank()) { if (said.owner && said.key != "asked") Selectable { Text(text) } else MarkdownText(text) }
             if (said.files.isNotEmpty()) Gallery(here, said.files)
-            Text(clockTime(said.at, here.all.now), Modifier.align(if (said.owner) Alignment.End else Alignment.Start), style = Zh.type.small)
+            val at = clockTime(said.at, here.all.now)
+            if (said.owner) Text(at, Modifier.align(Alignment.End), style = Zh.type.small)
+            else Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(at, style = Zh.type.small)
+                more()
+            }
         }
-        if (!said.owner) more()
     }
     if (said.blocks.isNotEmpty()) Box(Modifier.padding(top = 9.dp)) { UiBlocks(here, said.blocks) }
 }

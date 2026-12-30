@@ -127,4 +127,5 @@ val WAITS: Map<String, String> = aTask("blocked", "", BEFORE) + mapOf(
 val FINISHED: Map<String, String> = aTask("done", "", BEFORE)
 
 /** One he and Ada wrote [count] messages in. */
-fun longTask(count: Int): Map<String, String> = aTask("in_review", (1..count).joinToString(",") { wrote("m$it", if (it % 2 == 1) "user" else "agent:a1", (count - it) * MINUTE / 5 + 1_000, "Message $it") }, BEFORE)
+fun longTask(count: Int): Map<String, String> = aTask("in_review", (1..count).joinToString(",") { wrote("m$it", if (it % 2 == 1) "user" else "agent:a1", (count - it) * MINUTE / 5 + 1_000, "Message $it") },
+    "${priced("r9", 12_500, 12_000, 400_000, "Message $count")},$BEFORE")

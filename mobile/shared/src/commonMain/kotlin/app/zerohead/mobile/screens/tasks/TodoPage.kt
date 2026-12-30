@@ -28,6 +28,7 @@ import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.StateLine
@@ -106,7 +107,7 @@ internal fun TodoPage(here: Here, task: Task, changed: () -> Unit) {
         item { TaskRelations(here, task, all) }
         item {
             PlainButton("Details") { editing = !editing }
-            if (editing) TaskEditor(here, task, all, edit, changed)
+            if (editing) Raised { TaskEditor(here, task, all, edit, changed) }
         }
         if (comments.value.orEmpty().isNotEmpty()) item { Label("Comments") }
         live(comments, "Loading comments…") { written ->
