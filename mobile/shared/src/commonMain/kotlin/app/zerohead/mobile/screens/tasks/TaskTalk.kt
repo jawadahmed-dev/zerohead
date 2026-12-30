@@ -250,7 +250,7 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
 
     // Where he was when he left it.
     val seen = remember { TaskSeen(here.phone.platform.settings) }
-    val from = rememberSaveable(id) { seen.of(id) }
+    val from = rememberSaveable(id) { mutableStateOf(seen.of(id)) }.value
     var read by remember(id) { mutableStateOf(from) }
     var placed by rememberSaveable(id) { mutableStateOf(false) }
     val newest = parts.maxOf { it.at }
