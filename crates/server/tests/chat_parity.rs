@@ -223,7 +223,8 @@ async fn a_thread_page_at_the_limit_is_removed_with_its_chat() {
     w.send("page", "Show a page").await;
     let spec = next_run(&mut w.specs).await;
     let text = "x".repeat(zerohead_core::PAGE_BYTES);
-    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"present_ui","arguments":{"block":{"kind":"page","title":"A","about":"B","html":text}}}});
+    std::fs::write(spec.cwd.join("sample.html"), &text).unwrap();
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"present_ui","arguments":{"block":{"kind":"page","title":"A","about":"B","path":"sample.html"}}}});
     let (_, result) =
         common::post(&w.server.url("/mcp"), Some(&spec.mcp.unwrap().token), body).await;
     assert_eq!(result["result"]["isError"], false, "{result}");

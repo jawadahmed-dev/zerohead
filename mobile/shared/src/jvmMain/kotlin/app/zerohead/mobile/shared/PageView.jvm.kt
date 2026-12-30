@@ -3,9 +3,9 @@ package app.zerohead.mobile.shared
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.zerohead.mobile.desktop.DesktopProduct
+import app.zerohead.mobile.desktop.openInBrowser
 import app.zerohead.mobile.desktop.privateFile
 import app.zerohead.mobile.desktop.privateFolder
-import java.awt.Desktop
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -36,7 +36,7 @@ internal fun pageCopy(home: Path, html: String): Path {
 internal actual suspend fun browsePage(html: String) = withContext(Dispatchers.IO) {
     try {
         val copy = pageCopy(DesktopProduct.folder(), html)
-        Desktop.getDesktop().browse(copy.toUri())
+        openInBrowser(copy.toUri().toASCIIString())
     } catch (_: Exception) {
         error("Could not open this page in your browser.")
     }

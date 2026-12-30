@@ -100,6 +100,17 @@ async fn page_source_is_read_apart_and_can_never_answer() {
     let response = client.ok("ui_blocks.read_page", read(0)).await;
     assert_eq!(response["total_bytes"], text.len());
     assert_eq!(response["mime_type"], "application/octet-stream");
+    if cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some() {
+        assert_eq!(card["payload"]["pictures"].as_array().unwrap().len(), 4);
+        let preview = client.ok("ui_blocks.read_page", read(360)).await;
+        assert_eq!(preview["mime_type"], "image/png");
+        assert!(
+            preview["data_base64"]
+                .as_str()
+                .unwrap()
+                .starts_with("iVBORw0KGgo")
+        );
+    }
     client.fails("ui_blocks.read_page", read(999)).await;
     for action in ["dismiss", "apply", "submit"] {
         client
