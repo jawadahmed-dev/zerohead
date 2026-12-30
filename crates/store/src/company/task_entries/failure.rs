@@ -25,7 +25,6 @@ pub(super) fn answers(
     task: &TaskId,
     run: &RunId,
     chat: &BotChat,
-    seq: i64,
 ) -> Result<bool> {
     if !failed(conn, run, chat)? {
         return Ok(false);
@@ -41,11 +40,12 @@ pub(super) fn answers(
     let previous: Option<String> = conn.query_row(
         "SELECT a.status FROM task_ends q JOIN runs a ON a.id=q.run_id
          LEFT JOIN task_causes c ON c.task_id=q.task_id LEFT JOIN roots r ON r.id=c.root_id
-         WHERE q.chat_id=?1 AND q.seq<?2 AND a.status IN ('failed','succeeded')
-           AND q.seq>coalesce((SELECT max(seq) FROM bot_chat_entries WHERE chat_task_id=?1 AND kind='owner'),0)
+         WHERE q.chat_id=?1 AND a.id<?2 AND a.status IN ('failed','succeeded')
+           AND (q.seq>coalesce((SELECT max(seq) FROM bot_chat_entries WHERE chat_task_id=?1 AND kind='owner'),0)
+                OR (q.seq IS NULL AND a.status='succeeded'))
            AND ('routine:' || q.routine_id=?3 OR (r.kind='trigger' AND
              'trigger:' || substr(r.source_key,1,instr(r.source_key,':')-1)=?3))
-         ORDER BY q.seq DESC LIMIT 1",params![chat.task_id.as_str(),seq,source],|r|r.get(0)).optional()?;
+         ORDER BY a.id DESC LIMIT 1",params![chat.task_id.as_str(),run.as_str(),source],|r|r.get(0)).optional()?;
     Ok(previous.as_deref() != Some("failed"))
 }
 
@@ -77,7 +77,9 @@ impl CompanyDb {
             ));
         }
         self.chat_tx(|tx, now| {
-            let missing=|| StoreError::Conflict("Only an open task of yours or an agent below you that failed and is at rest can be tried again.".into());
+            let missing = || StoreError::Conflict(
+                "Only an open task of yours or an agent below you that failed and is at rest can be tried again.".into(),
+            );
             let (caller, source): (AgentId,Option<TaskId>)=tx.query_row(
                 "SELECT agent_id,task_id FROM runs WHERE id=?1 AND status IN ('queued','running')
                  AND purpose IN ('work','chat') AND final_answer=0 AND answer_only=0 AND root_id IS NOT NULL
@@ -113,7 +115,9 @@ impl CompanyDb {
             }
             asks::check_given(tx,run,&caller,&agent.id)?;
             asks::check_program(tx,run,&agent.id,Some(id))?;
-            if !roots::can_go_on(tx, Start::Run(run))? {return Err(StoreError::Conflict("No more tries are left. Tell the owner what you need.".into()));}
+            if !roots::can_go_on(tx, Start::Run(run))? {
+                return Err(StoreError::Conflict("No more tries are left. Tell the owner what you need.".into()));
+            }
             tx.execute("UPDATE task_ends SET try_note=?2,try_model=?3,try_effort=?4 WHERE run_id=?1",
                        params![last.as_str(),note,model,effort])?;
             tasks::insert_wakeup(tx,&agent.id,Some(id),WakeReason::Comment,now,

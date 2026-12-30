@@ -1566,6 +1566,88 @@ async fn another_model_takes_over_in_the_same_lane() {
 }
 
 #[tokio::test]
+async fn a_failed_task_gets_a_reply_on_a_fallback_and_a_different_model_for_one_try() {
+    let f = fixture(|config| config.mcp_url = Some("http://127.0.0.1:9/mcp".into()));
+    let ada =
+        f.db.create_agent(NewAgent {
+            fallback_chain: vec![zerohead_core::FallbackTarget {
+                adapter: AdapterKind::Codex,
+                model: Some("backup".into()),
+                provider: None,
+                effort: None,
+            }],
+            fallback_mode: Some(zerohead_core::FallbackMode::Custom),
+            ..new_agent("Ada")
+        })
+        .unwrap();
+    let chat = f.main(&ada);
+    let task =
+        f.db.create_task_with_side_effects(NewTask {
+            model_override: Some("opus".into()),
+            ..new_task("Mail", &ada, None, Actor::User)
+        })
+        .unwrap();
+    f.tick().await;
+    f.end(&f.run_of(&task.id).unwrap().id, RunOutcome::Failed)
+        .await;
+    f.tick().await;
+    let first = f.run_of(&chat.task_id).unwrap();
+    let sender = f
+        .stage
+        .going
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(s, _)| s.run_id == first.id.as_str())
+        .unwrap()
+        .1
+        .clone();
+    sender
+        .send(RunEvent::Finished {
+            outcome: RunOutcome::Failed,
+            exit_code: Some(1),
+            result_text: None,
+            error: Some("HTTP 429 too many requests".into()),
+        })
+        .await
+        .unwrap();
+    f.ended(&first.id).await;
+    f.tick().await;
+    let reply = f.run_of(&chat.task_id).unwrap();
+    assert_eq!(reply.effective_adapter, Some(AdapterKind::Codex));
+    let context = {
+        let going = f.stage.going.lock().unwrap();
+        let spec = &going
+            .iter()
+            .find(|(s, _)| s.run_id == reply.id.as_str())
+            .unwrap()
+            .0;
+        assert!(spec.prompt.contains("opus") && spec.prompt.contains("backup"));
+        f.engine
+            .run_for_token(&spec.mcp.as_ref().unwrap().token)
+            .unwrap()
+    };
+    f.engine
+        .try_failed_task(
+            &context,
+            &f.db.get_task(&task.id).unwrap(),
+            "Read the attachment",
+            Some("sonnet"),
+            None,
+        )
+        .unwrap();
+    f.end(&reply.id, RunOutcome::Succeeded).await;
+    f.tick().await;
+    let second = f.run_of(&task.id).unwrap();
+    f.end(&second.id, RunOutcome::Succeeded).await;
+    assert_eq!(
+        f.db.get_task(&task.id).unwrap().model_override.as_deref(),
+        Some("opus")
+    );
+    assert_eq!(f.runs().len(), 4);
+}
+
+#[tokio::test]
 async fn a_chats_tool_and_permission_do_not_change_the_bots_work_lane() {
     let f = fixture(|_| {});
     let bot = f.bot("Ada");

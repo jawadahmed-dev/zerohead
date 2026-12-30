@@ -735,7 +735,7 @@ fn finish(
         && let Some((last, status)) = last
         && let Some((run, why)) = (match (end, status) {
             (TaskEnd::Failed, RunStatus::Failed)
-                if !facts.asks && !facts.waits && failure::answers(tx, task, last, &chat, seq)? =>
+                if !facts.asks && !facts.waits && failure::answers(tx, task, last, &chat)? =>
             {
                 Some((last.clone(), String::new()))
             }
