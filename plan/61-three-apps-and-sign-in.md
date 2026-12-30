@@ -28,7 +28,7 @@ The order: 0.41.0, then sign-in, then a **trial** of the new desktop app that ca
 | Decided by the owner on 2026-12-29 |
 |---|
 | Three products. The web app, hosted web app, Tauri app, terminal app and pairing codes go. Connect's relay stays |
-| An account is required, on every computer. There is no "use without an account" |
+| ~~An account is required, on every computer. There is no "use without an account"~~ Replaced on 2026-12-30: an account is needed only to use zerohead from another device ("Without an account" in §3) |
 | Google, or email and password, with password reset |
 | The device that creates the account is trusted at once. Every later sign-in is approved by a trusted device |
 | At most 3 trusted devices, meaning devices that can approve others. The free account has at most 3 devices in total |
@@ -110,6 +110,26 @@ After the approval, PC B asks one question:
 - You can add the second later, in Settings.
 - If the account has no computer yet, there is nothing to choose, and zerohead sets up this one.
 - "Move everything from Office PC to this computer" is built later (§6). Until then it is not shown.
+
+### Without an account
+
+The owner's idea of 2026-12-30: "the account should only become necessary if the user wants to use connect". It replaces "an account is required" everywhere in this plan. The background program never needed one. Only the desktop app's first page did.
+
+**The first start on a computer** offers, in this order:
+
+1. **Set up zerohead here.** No account and no email. Then the person makes a company and starts chatting.
+2. **My agents are on another computer.** This needs an account, so it leads to the sign-in.
+3. **Open a saved file.**
+
+A zerohead that is on this computer already, also one from before accounts, opens at once.
+
+**An account is asked for where it is of use, and never by itself:** to open this computer from a phone or another computer, to open another computer from here, and for what reaches this computer through Connect (WhatsApp, events from Composio). Each place says in one sentence why, with one button to sign in. The way there is also in Settings and in the menu with the name of the computer. After an account was made here, this computer is in it without another question. With an account that had devices before, the question of today stays.
+
+**A phone always needs one**, because it only shows what a computer does.
+
+**Signing out** no longer locks the companies away from the person at the computer. After it the app asks: sign in, or go on without an account. If the agents were stopped, going on asks whether they may work again. The same holds after the account was deleted. **A computer that another device removed stays locked until somebody signs in**, because that is what one does with a lost or sold computer.
+
+Nothing changes for accounts, devices, approvals and the recovery code. Without an account only this computer's user can open zerohead, as before.
 
 ### Without the internet
 
