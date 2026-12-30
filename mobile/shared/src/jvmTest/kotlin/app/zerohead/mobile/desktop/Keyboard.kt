@@ -256,6 +256,9 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         }
     }
 
+    /** Which lists go on below what can be seen. One that was at its end and is not any more got something new there. */
+    private fun goesOn(): List<Boolean> = layers().last().all().filter(::inside).mapNotNull { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) }.map { it.value() < it.maxValue() }.toList()
+
     /** Presses each of [names] with Enter. [back] makes the screen what it was. */
     private fun press(where: String, names: Iterable<String>, deep: Int = 0, direct: Boolean = false, back: () -> Unit) {
         val floor = layers().size
@@ -281,6 +284,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             val stood = place()
             val before = title(layers().last())
             val there = layers().last().used().map(::name)
+            val rest = goesOn()
             trail += name
             if (trail.size > 8) trail.removeFirst()
             send(Key.Enter)
@@ -329,7 +333,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                 }
             } else if (place() != stood || now.size < floor) back()
             // Something was folded out.
-            else if (now.last().used().map(::name) != there) for (more in everything()) if (met.add(more)) {
+            else if (now.last().used().map(::name) != there || goesOn() != rest) for (more in everything()) if (met.add(more)) {
                 todo.addFirst(more to 0)
                 val _ = known.behind.getOrPut("$where $more") { name }
             }

@@ -492,10 +492,10 @@ private fun StopTask(here: Here, own: Run?, parts: List<Run>, open: Boolean, clo
     val others = nameList(parts.map { here.all.nameOf(it.agentId) }.distinct())
     if (own == null) return ConfirmSheet("Stop the parts?", "$others ${if (parts.size == 1) "stops" else "stop"} now. What was changed so far stays.$later", "Stop", close, calm = true) { stop(parts) }
     val work = rememberWork()
-    Sheet("Stop the parts too?", close, "$others ${if (parts.size == 1) "works" else "work"} on parts of this.", tone = SheetTone.CALM, busy = work.busy, error = work.error,
+    Sheet("Stop the parts too?", close, "$others ${if (parts.size == 1) "works on a part" else "work on parts"} of this.", tone = SheetTone.CALM, busy = work.busy, error = work.error,
         out = { PlainButton("Go back", enabled = !work.busy, onClick = close) },
         main = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
                 OutlineButton("Stop $name only", enabled = !work.busy) { work.run { stop(listOf(own)) } }
                 OutlineButton("Stop all of them", enabled = !work.busy) { work.run { stop(listOf(own) + parts) } }
             }
@@ -513,8 +513,11 @@ private fun PartName(here: Here, part: Task?) {
 @Composable
 private fun HandedPart(here: Here, part: Task) = Column(Modifier.fillMaxWidth().background(Zh.colors.raised, CardShape)) {
     val to = part.assigneeAgentId?.let(here.all::nameOf) ?: here.all.teams.value.orEmpty().firstOrNull { it.id == part.assigneeTeamId }?.name
-    val below = here.all.tasks.value.orEmpty().filter { it.parentTaskId == part.id && it.kind != "chat" }
-    val asks = here.all.inbox.value?.items.orEmpty().any { it.taskId == part.id && it.needsYou }
+    val all = here.all.tasks.value.orEmpty()
+    val below = all.filter { it.parentTaskId == part.id && it.kind != "chat" }
+    // Also when a part of it does.
+    val its = taskDescendants(all, part.id) + part.id
+    val asks = here.all.inbox.value?.items.orEmpty().any { it.taskId in its && it.needsYou } || here.all.approvals.value.orEmpty().any { it.taskId in its && it.status == "pending" }
     val state = rememberTaskStates(here)(part).let { if (asks) TaskState("Waiting on you", Tone.YOU) else it }
     var open by rememberSaveable(part.id) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().press { here.go(TaskRoute(part.id)) }.padding(horizontal = 13.dp, vertical = 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {

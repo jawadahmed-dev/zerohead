@@ -27,7 +27,7 @@ class TaskDeskTest {
     private fun TestPhone.openTask() {
         waitFor("the company") { has("Today") }
         press("Tasks")
-        see("Order the parts")
+        see("More filters")
         if (!has("Compare the prices of three suppliers")) press("Finished")
         press("Compare the prices of three suppliers")
         see("Write to this task")

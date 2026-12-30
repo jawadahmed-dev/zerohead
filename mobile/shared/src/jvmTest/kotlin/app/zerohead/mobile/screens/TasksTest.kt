@@ -173,7 +173,7 @@ class TasksTest {
         open()
         press("Stop")
         see("Stop the parts too?")
-        see("Bo works on parts of this.")
+        see("Bo works on a part of this.")
         picture("task-stop-parts")
         check("stop with parts")
         press("Stop all of them")
