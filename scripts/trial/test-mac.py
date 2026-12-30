@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import plistlib
 import select
+import secrets
 import socket
 import sqlite3
 import subprocess
@@ -128,9 +129,11 @@ with tempfile.TemporaryDirectory() as tmp:
         for name in ('zerohead', 'zerohead-app-update', 'zerohead-presence'):
             run('codesign', '--verify', '--strict', resources / name)
         (work / 'test-connect').write_text('http://127.0.0.1:47936')
+        approval = secrets.token_urlsafe(24)
         for step in ('start', 'remove'):
             run('./gradlew', '--no-configuration-cache', ':shared:jvmTest', '--tests', '*MacTrialJourneyTest', '--rerun',
-                cwd=repo / 'mobile', timeout=800, env=dict(os.environ, ZEROHEAD_MAC_JOURNEY=str(work), ZEROHEAD_PACKED_HELPERS=str(resources), ZEROHEAD_TRIAL_STEP=step))
+                cwd=repo / 'mobile', timeout=800, env=dict(os.environ, ZEROHEAD_MAC_JOURNEY=str(work), ZEROHEAD_PACKED_HELPERS=str(resources),
+                ZEROHEAD_TRIAL_APPROVAL=approval, ZEROHEAD_TRIAL_STEP=step))
             if step == 'start':
                 reopen()
                 for file in (trial / 'data/companies').glob('*/company.sqlite'):

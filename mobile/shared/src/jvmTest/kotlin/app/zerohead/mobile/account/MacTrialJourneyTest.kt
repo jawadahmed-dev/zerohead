@@ -34,7 +34,7 @@ class MacTrialJourneyTest {
         check(DesktopProduct.macTrial && CONNECT == "http://127.0.0.1:47936")
         val trial = checkNotNull(MacTrial.here)
         System.setProperty("compose.application.resources.dir", checkNotNull(System.getenv("ZEROHEAD_PACKED_HELPERS")))
-        val password = UUID.randomUUID().toString()
+        val password = checkNotNull(System.getenv("ZEROHEAD_TRIAL_APPROVAL"))
         fun open(first: Boolean) {
             DesktopPlatform(DesktopProduct.folder(), "0.0.0").use { own ->
                 var quit = false
@@ -50,9 +50,18 @@ class MacTrialJourneyTest {
                         CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(own, desk, state, gate, Dispatchers.Unconfined) }
                     }
                     with(phone) {
-                        fun shows(words: String) = ui.waitUntil(words, 90_000) { has(words) }
+                        fun until(words: String, test: () -> Boolean) {
+                            println("Trial: waiting for $words")
+                            try {
+                                ui.waitUntil(words, 60_000, test)
+                            } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                                println("Trial step: ${gate.step?.let { it::class.simpleName }}; trouble: ${gate.trouble}; approval: ${has("Approval password")}; confirm email: ${has("Type the 6 digits")}; Today: ${has("Today")}; last: ${own.settings.get("trial.last")}")
+                                throw failure
+                            }
+                        }
+                        fun shows(words: String) = until(words) { has(words) }
                         fun next(words: String) {
-                            ui.waitUntil(words, 90_000) { presses(words) && enabled(words) }
+                            until(words) { presses(words) && enabled(words) }
                             press(words)
                         }
                         fun confirm() {
@@ -77,10 +86,10 @@ class MacTrialJourneyTest {
                             next("Set up zerohead here")
                             confirm()
                         }
-                        ui.waitUntil("Today: ${gate.trouble}", 100_000) { own.settings.get("trial.last") != null && gate.owner?.account?.member != null }
+                        until("Today") { own.settings.get("trial.last") != null && gate.owner?.account?.member != null }
                         assertEquals(1, gate.owner?.account?.member?.state?.value?.list?.hosts?.size)
                         val ada = SemanticsMatcher("Ada") { node -> SemanticsActions.OnClick in node.config && node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith("Ada, ") } }
-                        ui.waitUntil("the sample agent", 60_000) { ui.onAllNodes(ada).fetchSemanticsNodes().isNotEmpty() }
+                        until("the sample agent") { ui.onAllNodes(ada).fetchSemanticsNodes().isNotEmpty() }
                         ui.onAllNodes(ada).onFirst().performSemanticsAction(SemanticsActions.OnClick)
                         shows("The morning orders")
                         shows("Open in browser")
