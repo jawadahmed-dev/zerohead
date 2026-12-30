@@ -132,7 +132,7 @@ class Entering internal constructor(
             throw error
         } catch (error: SigningRefused) {
             agreed = false
-            _step.value = EnterStep.Protect(mine.sign.asks(), error.message)
+            _step.value = EnterStep.Protect(confirmation() ?: return, error.message)
         } catch (error: Exception) {
             if ((error as? ServiceError)?.status == 401 && !saved.unfinished) onOut() else failed(error)
         }
@@ -140,6 +140,18 @@ class Entering internal constructor(
 
     private fun failed(error: Exception) {
         _step.value = EnterStep.Failed(error.accountTrouble(), signIn = (error as? ServiceError)?.status == 401 && saved.unfinished)
+    }
+
+    // On a desktop even finding out how to ask starts the helper. This can fail inside
+    // the refusal handler above, or during recovery and restart outside begin().
+    private suspend fun confirmation(): Confirmation? = try {
+        mine.sign.asks()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        agreed = false
+        failed(error)
+        null
     }
 
     /** The person read what the key is for, so it is made now. */
@@ -189,7 +201,7 @@ class Entering internal constructor(
     private suspend fun mayMakeKeys(): Boolean {
         // What an earlier try left would say how the old key asks.
         mine.sign.delete()
-        val with = mine.sign.asks()
+        val with = confirmation() ?: return false
         if (with != Confirmation.SCREEN_LOCK && !agreed) {
             _step.value = EnterStep.Protect(with, null)
             return false
@@ -327,7 +339,9 @@ class Entering internal constructor(
                 .map { it to it.takesMore(seen, lost, withComputers, stopAgents) }.sortedBy { (_, more) -> more != null }
             for ((last, more) in again) {
                 if (more != null) throw more
-                val theirs = seen.hosts.filter { withComputers && it.record.app in lost }.map { it.record.computerId }
+                // The signed entries can move a lost app's computer to this app.
+                val kept = last.entries.mapNotNull { (readEntry(it.fromBase64Url()).entry.body as? Body.Host)?.host?.computerId }
+                val theirs = seen.hosts.filter { withComputers && it.record.app in lost }.map { it.record.computerId } - kept.toSet()
                 try {
                     return sent { goOn(last.copy(devices = lost.toList(), computers = theirs, stopAgents = stopAgents)) }
                 } catch (error: ServiceError) {

@@ -50,14 +50,6 @@ class MobileWorkLooksTest {
     }
 
     @Test
-    fun taskForm() = everyLook("new-task-form") {
-        press("Tasks")
-        type("New task", "Print the labels")
-        press("Add details")
-        see("Create task")
-    }
-
-    @Test
     fun runDetail() = everyLook("run-detail", ANSWERS + mapOf(
         "runs.get" to """{"run":{"id":"r1","agent_id":"a1","task_id":"t2","status":"succeeded","started_at":${NOW - 6000},"finished_at":$NOW,"created_at":${NOW - 6000},"result_text":"Nordic is cheapest.", "cost_e7":3500000}}""",
         "runs.log" to """{"entries":[{"seq":1,"at":$NOW,"event":{"type":"text","text":"I will check shipping."}}]}""",

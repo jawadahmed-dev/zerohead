@@ -6,14 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -66,7 +64,7 @@ import app.zerohead.mobile.parts.Badge
 import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.Check
 import app.zerohead.mobile.parts.Chip
-import app.zerohead.mobile.parts.Dot
+import app.zerohead.mobile.parts.Empty
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Filter
 import app.zerohead.mobile.parts.Filters
@@ -261,13 +259,6 @@ private fun TasksPage(here: Here, wide: Boolean) {
         }
     }
 
-    @Composable
-    fun Bottom() = TaskDock(here, preferred = when {
-        filter == "personal" -> Assignee.PERSONAL
-        owner.isNotBlank() && owner != "unassigned" -> owner
-        else -> null
-    }, skills = true)
-
     val columns = when {
         status.isNotEmpty() -> listOf(status) + if (filter in listOf("open", "personal") && status !in listOf("done", "cancelled")) listOf("done") else emptyList()
         filter == "finished" -> listOf("done", "cancelled")
@@ -293,13 +284,15 @@ private fun TasksPage(here: Here, wide: Boolean) {
                     ) { task -> BoardTask(here, task, state(task), links.value?.get(task.id).orEmpty(), !work.busy) { move(task, it) } }
                 }
             }
-            Bottom()
+            TodoDock(here)
         }
-    } else Screen(here.onBack, dock = { Bottom() }, wide = if (desk) Wide.LIST else Wide.WORDS) {
+    } else Screen(here.onBack, dock = { TodoDock(here) }, wide = if (desk) Wide.LIST else Wide.WORDS) {
         live(here.all.tasks, "Loading your tasks.") {
             item {
                 Top()
-                if (tasks.isEmpty()) Note("No tasks yet. Add a personal todo or give a task to an agent.")
+                if (tasks.isEmpty()) Empty("No tasks yet", "A task is started in the chat with an agent: write what you want, or press the plus beside the box there. It is listed here while it goes on.", Lucide.ListChecks) {
+                    OutlineButton("Open the chat") { here.openLead() }
+                }
                 FilterFields()
                 Trouble(work.error)
             }

@@ -15,7 +15,6 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.connectors.ConnectorRoute
 import app.zerohead.mobile.screens.memory.*
 import app.zerohead.mobile.screens.settings.SettingsRoute
-import app.zerohead.mobile.screens.tasks.NewTaskRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
@@ -73,7 +72,6 @@ internal fun SearchScreen(here: Here) {
     val loadMore = rememberWork()
     val local = buildList {
         add(SearchGroup("Commands", listOf(
-            SearchRow("New task", "Action") { here.replace(NewTaskRoute()) },
             SearchRow("Switch theme", "Action") {
                 here.phone.appearance.chooseTheme(if (dark) ThemeChoice.LIGHT else ThemeChoice.DARK)
                 commandStatus = if (dark) "Switched to light theme." else "Switched to dark theme."
@@ -166,7 +164,7 @@ internal fun SearchScreen(here: Here) {
         Trouble(commandWork.error)
         if (words.isBlank()) {
             // Nothing is listed until something is typed.
-            if (commandStatus == null) Note("Type to find a screen, task, chat or note, or a command such as New task.")
+            if (commandStatus == null) Note("Type to find a screen, task, chat or note, or a command such as Switch theme.")
         } else {
             if (total == 0) {
                 if (query != words || !messages.settled && online || !recall.settled && online) Note("Searching workspace…")

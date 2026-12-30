@@ -135,6 +135,8 @@ class Account(
      */
     val newCode: String? get() = madeCode?.takeIf { it.key == member?.state?.value?.list?.recoveryKey }?.words
 
+    val codeReplaced: Boolean get() = madeCode != null && newCode == null
+
     fun putCodeAway() {
         madeCode = null
     }

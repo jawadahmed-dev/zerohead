@@ -107,7 +107,7 @@ data class MemberState(
         return ConnectComputer(id, record?.name ?: known?.name.orEmpty(), known?.lastSeenAt, known?.online == true)
     }
 
-    /** The code of the list was made here, and not replaced since. */
+    /** This device keeps a reminder for the code that still counts. */
     val recovery: SavedRecovery? get() = saved.recovery?.takeIf { it.key == list.recoveryKey }
 
     /** The zerohead with [serverId] is in the list, and only has to hear of it. */
@@ -202,7 +202,7 @@ class Member internal constructor(
      */
     suspend fun remove(devices: Set<Hex>, computers: Set<String> = emptySet(), stopAgents: Boolean = true, seen: TrustList? = null) {
         change(if (devices.size + computers.size == 1) "Remove ${nameOf(devices.firstOrNull() ?: computers.first())}" else "Remove devices") { list ->
-            if (seen != null && list.broughtBy(devices, seen).let { (new, hosts) -> new.isNotEmpty() || hosts.isNotEmpty() }) throw ListChanged(list)
+            if (seen != null && list.broughtBy(devices, seen, self).let { (new, hosts) -> new.isNotEmpty() || hosts.isNotEmpty() }) throw ListChanged(list)
             computers.filter { list.host(it) != null }.map { Body.RemoveHost(it, stopAgents) } +
                 devices.filter { list.device(it) != null }.map { Body.RemoveDevice(it) }
         }
@@ -215,17 +215,19 @@ class Member internal constructor(
      */
     internal suspend fun removeLost(devices: Set<Hex>, computers: Set<String>, stopAgents: Boolean, seen: TrustList, met: MutableSet<String>): Boolean {
         change("Remove devices") { list ->
-            val (new, hosts) = list.broughtBy(devices, seen)
+            val (new, hosts) = list.broughtBy(devices, seen, self)
             met += new.map { shown(it.record.name) } + hosts.map { shown(it.record.name) }
             // The devices first: after that they let nothing more in.
-            (devices.filter { list.device(it) != null } + new.map { it.id }).map { Body.RemoveDevice(it) } +
-                (computers.filter { list.host(it) != null } + hosts.map { it.record.computerId }).distinct().map { Body.RemoveHost(it, stopAgents) }
+            (devices.filter { it != self && list.device(it) != null } + new.map { it.id }).map { Body.RemoveDevice(it) } +
+                (computers + hosts.map { it.record.computerId }).filter { id -> list.host(id)?.let { it.record.app != self } == true }.map { Body.RemoveHost(it, stopAgents) }
         }
-        return state.value.list.run { recoveryBy in devices + letInBy(devices, seen) }
+        return state.value.list.run { recoveryBy in devices + letInBy(devices, self, seen) }
     }
 
-    /** Whoever made the code that counts now has a lost device. Until there is a new one the person is asked for it. */
-    internal suspend fun distrustCode() = lock.withLock { keep { it.copy(recovery = SavedRecovery(state.value.list.recoveryKey, now(), remindAt = now())) } }
+    /** Until there is a new code the person is asked for it. */
+    private fun SavedMembership.distrustCode(list: TrustList) = copy(recovery = SavedRecovery(list.recoveryKey, now(), remindAt = now()))
+
+    internal suspend fun distrustCode() = lock.withLock { keep { it.distrustCode(state.value.list) } }
 
     suspend fun mayApprove(device: Hex, may: Boolean) = change(if (may) "Let ${nameOf(device)} approve others" else "Take a right away") { list ->
         if (list.device(device)?.mayApprove == !may) listOf(Body.Right(device, may)) else emptyList()
@@ -540,12 +542,22 @@ class Member internal constructor(
     }
 
     private suspend fun add(list: TrustList, entries: List<ByteArray>) {
+        // Record the reminder with the removal, even if its answer was lost and it came back on sync.
+        val removed = entries.mapNotNull { bytes ->
+            val entry = readEntry(bytes).entry
+            if (entry.signer != self) return@mapNotNull null
+            when (val body = entry.body) {
+                is Body.RemoveDevice -> body.device
+                is Body.Device -> body.replaces
+                else -> null
+            }
+        }.toSet()
         val saved = state.value.saved.let { it.copy(entries = it.entries + entries.asText()) }.let { now ->
             // What this device sent has its place now, or somebody else's entry has it.
             val sent = now.sent?.takeIf { list.size > it.number } ?: return@let now
             val mine = list.knows(readEntry(sent.entries.last().fromBase64Url()).hash)
             now.copy(sent = null, recovery = sent.recovery.takeIf { mine } ?: now.recovery)
-        }.settled(list)
+        }.settled(list).let { if (removed.isNotEmpty() && list.codeFrom(removed, self)) it.distrustCode(list) else it }
         // Kept before it is used, so this device never goes back to an older one.
         platform.save(MEMBERSHIP, saved)
         _state.update { judged(it.copy(saved = saved, list = list)) }
@@ -586,21 +598,25 @@ internal suspend fun SavedMembership.settled(list: TrustList): SavedMembership {
 
 /**
  * Everything that [devices] let in, and what those let in after them, also through ones that are gone again. What the
- * list [kept] has is not among them, and neither is what that let in.
+ * list [kept] has is not among them, and neither is what that let in. Stop at [self]: the person may
+ * have used the lost device's code to get back in here.
  */
-internal fun TrustList.letInBy(devices: Set<Hex>, kept: TrustList? = null): Set<Hex> {
+internal fun TrustList.letInBy(devices: Set<Hex>, self: Hex, kept: TrustList? = null): Set<Hex> {
     val by = devices.toMutableSet()
     do {
-        val more = by.addAll(letIn.filter { (id, who) -> who in by && kept?.device(id) == null }.keys)
+        val more = by.addAll(letIn.filter { (id, who) -> id != self && who in by && kept?.device(id) == null }.keys)
     } while (more)
     return by - devices
 }
 
+internal fun TrustList.codeFrom(devices: Set<Hex>, self: Hex): Boolean =
+    recoveryBy in devices || recoveryBy in letInBy(devices, self)
+
 /** What [devices], and whatever they let in, brought into the list after it was [seen] and is still there. */
-internal fun TrustList.broughtBy(devices: Set<Hex>, seen: TrustList): Pair<List<TrustDevice>, List<TrustHost>> {
-    val new = letInBy(devices, seen)
+internal fun TrustList.broughtBy(devices: Set<Hex>, seen: TrustList, self: Hex): Pair<List<TrustDevice>, List<TrustHost>> {
+    val new = letInBy(devices, self, seen)
     val by = devices + new
-    return new.mapNotNull(::device) to hosts.filter { seen.host(it.record.computerId) == null && (it.record.app in by || it.addedBy in by) }
+    return new.mapNotNull(::device) to hosts.filter { it.record.app != self && seen.host(it.record.computerId) == null && (it.record.app in by || it.addedBy in by) }
 }
 
 /** The name of the device or the computer that these entries put into the list, if they do. */

@@ -498,6 +498,7 @@ pub(crate) fn build(
         false,
         &[],
         false,
+        false,
     )
 }
 
@@ -522,6 +523,7 @@ pub(crate) fn build_with(
         teams,
         !teams.is_empty(),
         &[],
+        false,
         false,
     )
 }
@@ -588,6 +590,7 @@ pub(crate) fn build_with_managing(
     has_reports: bool,
     attached_projects: &[AttachedProjectBrief],
     full_subagent_control: bool,
+    chats_on: bool,
 ) -> String {
     let is_chat = brief.is_some_and(|b| b.task.kind == TaskKind::Chat);
     // An agent that works on its own works for the owner, not in a team (`plan/14`).
@@ -637,6 +640,7 @@ pub(crate) fn build_with_managing(
             agent.independent,
             company_read,
             agent.adapter != zerohead_core::AdapterKind::Http,
+            chats_on && brief.is_some(),
         );
     }
     if connectors {
@@ -1348,7 +1352,13 @@ memory: memory_search and memory_list cover both and label each page, and memory
 
 /// The tools and how to work. An agent that works on its own is told about its own memory and
 /// nothing about a team.
-fn how_to_work(prompt: &mut String, own: bool, company_read: bool, cli: bool) {
+fn how_to_work(prompt: &mut String, own: bool, company_read: bool, cli: bool, on_task: bool) {
+    let parts = if on_task && !own {
+        " Work you give another agent or team is part of this task unless you name another parent \
+         or pass parent_task_id: null for separate work; finish any part you give yourself in this run."
+    } else {
+        ""
+    };
     let (create, memory, org_tools, hire) = if own {
         ("create a task for yourself.", "your memory", "", "")
     } else {
@@ -1389,7 +1399,7 @@ task with open blockers cannot be set to done. When your run finishes and nothin
 your task, zerohead marks it done; set in_review or blocked to keep it open. Open child tasks \
 already keep a parent task open while delegated work runs — do not mark a parent task blocked just \
 because child tasks are open.
-- task_create: {create}
+- task_create: {create}{parts}
 - task_update: update a task in your scope (title, description, priority, status, assignee, \
 project_id, parent_task_id, blocked_by, workspace_mode, model_override or effort_override, or \
 `include_subtasks: true` with `status: done`; blockers must stay acyclic; pass null to clear an \
@@ -1702,6 +1712,7 @@ mod tests {
             true,
             &[],
             false,
+            false,
         );
         assert!(
             reports_only.contains("## Managing agents below you"),
@@ -1851,6 +1862,7 @@ mod tests {
                 &[],
                 false,
                 &[],
+                false,
                 false,
             )
         };
@@ -2262,6 +2274,7 @@ mod tests {
             false,
             &projects,
             false,
+            false,
         );
         assert!(heartbeat.contains("## Attached projects"), "{heartbeat}");
         assert!(
@@ -2298,6 +2311,7 @@ mod tests {
             &[],
             false,
             &projects,
+            false,
             false,
         );
         assert!(

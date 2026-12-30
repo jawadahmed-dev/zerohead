@@ -104,6 +104,30 @@ class Files internal constructor(private val api: ChatMediaApi, private val hold
         hold?.note(emptyList())
     }
 
+    /** All of them on the computer now, for what is not sent through the outbox. A second call brings none twice. */
+    internal suspend fun bring(): List<String> {
+        for (item in picked.toList()) {
+            val held = item.held
+            if (item.upload != null || held == null) continue
+            val source = hold?.files?.get(held) ?: error("${item.name} is not on this computer any more. Add it again.")
+            item.upload = api.stage(source) { item.progress = it }
+        }
+        return ids
+    }
+
+    /** What [bring] gave the computer was not used, and is gone there after a while. */
+    internal fun unbring() {
+        for (item in picked) if (item.held != null) item.upload = null
+    }
+
+    /** What was brought is used now. */
+    internal fun sent() {
+        val held = picked.mapNotNull { it.held }
+        clear()
+        note()
+        if (held.isNotEmpty()) scope.launch { held.forEach { hold?.files?.drop(it) } }
+    }
+
     /** Files of a message that came back into the box. */
     internal fun takeBack(files: List<WaitingFile>) {
         files.forEach { picked.add(PickedFile(it)) }
@@ -199,11 +223,24 @@ fun rememberFiles(here: Here, key: String, /** They stay in the draft of this na
     return files
 }
 
+/** With [task] it is a plus that also offers to create a task. */
 @Composable
-fun AddFilesButton(files: Files, enabled: Boolean = true) {
-    val picker = rememberPhonePicker(files::select) ?: return
+fun AddFilesButton(files: Files, enabled: Boolean = true, task: (() -> Unit)? = null) {
+    val found = rememberPhonePicker(files::select)
     val documents = rememberLevels(files.computer).hasDocumentAttachments
     var open by remember(files) { mutableStateOf(false) }
+    if (task != null) return Box {
+        IconButton(Lucide.Plus, "Add files or a task", enabled = enabled) { open = true }
+        if (open) Menu("Add", { open = false }, end = false) {
+            if (found != null && Zh.desk) MenuItem("Add files", { open = false; found.documents(documents) }, Lucide.Paperclip)
+            else if (found != null) {
+                MenuItem("Photos and videos", { open = false; found.photos() }, Lucide.Images)
+                MenuItem("Add files", { open = false; found.documents(documents) }, Lucide.Paperclip)
+            }
+            MenuItem("Create task", { open = false; task() }, Lucide.ListChecks)
+        }
+    }
+    val picker = found ?: return
     // A computer has one dialog for all of them.
     if (Zh.desk) return IconButton(Lucide.Paperclip, "Attach files", enabled = enabled) { picker.documents(documents) }
     Box {

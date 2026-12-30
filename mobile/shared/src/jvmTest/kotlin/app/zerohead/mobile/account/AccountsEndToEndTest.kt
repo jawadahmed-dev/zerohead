@@ -658,6 +658,20 @@ class AccountsEndToEndTest {
         assertEquals(1, installations())
         agree(again, pc)
         assertEquals("attached", pc.state())
+        // Reinstall beside the same zerohead. Only the second try with the signed entries goes through.
+        val replacement = device("New app", "linux", pc)
+        val latest = assertNotNull(again.account.newCode)
+        val lostApp = setOf(again.id)
+        signIn(replacement)
+        val back = replacement.account.entering()
+        ask("fault", "at" to "POST /v1/trust/recover", "status" to 400, "code" to "entry_refused")
+        assertEquals("entry_refused", assertFailsWith<ServiceError> { back.recover(latest, lostApp, stopAgents = true) }.code)
+        ask("faults_over")
+        back.recover(latest, lostApp, stopAgents = true)
+        secret(assertNotNull(replacement.account.newCode))
+        assertEquals(replacement.id, replacement.state.list.hosts.single().record.app)
+        agree(replacement, pc)
+        assertEquals(emptyList(), pc.holds())
         works(company, company.give("Ada", "Find the keys"))
     }
 

@@ -93,9 +93,16 @@ private fun DeskBack(text: String, onBack: () -> Unit) {
     val pane = LocalPane.current ?: return BackLink(text, onBack)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { if (pane.whole || !pane.first) BackLink(text, onBack) }
-        pane.turn?.let { turn -> IconButton(if (pane.whole) Lucide.Minimize2 else Lucide.Maximize2, if (pane.whole) "Show the list" else "Hide the list", onClick = turn) }
-        if (!pane.whole) IconButton(Lucide.X, "Close", key = Shortcut.CLOSE, onClick = pane.close)
+        PaneButtons()
     }
+}
+
+/** They close a pane beside its list, or give it all the room. */
+@Composable
+internal fun PaneButtons() {
+    val pane = LocalPane.current ?: return
+    pane.turn?.let { turn -> IconButton(if (pane.whole) Lucide.Minimize2 else Lucide.Maximize2, if (pane.whole) "Show the list" else "Hide the list", onClick = turn) }
+    if (!pane.whole) IconButton(Lucide.X, "Close", key = Shortcut.CLOSE, onClick = pane.close)
 }
 
 @Composable

@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
+use zerohead_core::AcpTool;
 
 use super::given::Given;
 use crate::RunEvent;
@@ -183,9 +184,36 @@ impl Call {
 
     /// The same as every run says it, without the letters that zerohead's server has in this one.
     /// Only in the names the program writes. A command or a value is shown exactly as it is.
-    pub fn as_zeroheads(&self) -> Self {
+    pub fn as_zeroheads(&self, kind: AcpTool) -> Self {
         let mut call = self.clone();
-        let (Some(own), Some(name)) = (&self.own, &self.name) else {
+        let (Some(own), Some((_, tool))) = (&self.own, &self.server) else {
+            return call;
+        };
+        // Gemini names the server and tool separately, without a combined name. Qwen
+        // can put values after the label. Keep those bytes, even a second copy of the label.
+        if self.kind == "other"
+            && is_our_tool(tool)
+            && let Some(rest) = self
+                .title
+                .strip_prefix(&format!("{tool} ({own} MCP Server)"))
+            && match kind {
+                AcpTool::Gemini => self.server_is_said && rest.is_empty(),
+                AcpTool::Qwen => {
+                    self.name
+                        .as_ref()
+                        .is_some_and(|name| *name == format!("mcp__{own}__{tool}"))
+                        && (rest.is_empty() || rest.starts_with(": "))
+                }
+                _ => false,
+            }
+        {
+            call.title = format!("{tool} ({SERVER} MCP Server){rest}");
+        }
+        let Some(name) = self
+            .name
+            .as_ref()
+            .filter(|name| tool_in(name, own).as_ref() == Some(tool))
+        else {
             return call;
         };
         let plain = name.replacen(own, SERVER, 1);
@@ -194,7 +222,9 @@ impl Call {
                 part["content"]["text"] = sentence(&plain).into();
             }
         }
-        if self.title == *name || self.title.starts_with(&format!("{own}: ")) {
+        if !self.does_more()
+            && (self.title == *name || (kind == AcpTool::Goose && self.is_titled_as(self)))
+        {
             call.title = self.title.replacen(own, SERVER, 1);
         }
         call.name = Some(plain);
@@ -1140,7 +1170,7 @@ mod tests {
                 "content": [{"content": {"text": sentence(&name)}}, {"content": {"text": name}}]}),
                 own,
             );
-            call.as_zeroheads()
+            call.as_zeroheads(AcpTool::Kimi)
         };
         let one = in_run("zeroheadabcde");
         assert_eq!(one.title, "mcp__zerohead__task_get");
@@ -1160,7 +1190,75 @@ mod tests {
             &json!({"title": "zeroheadabcde: task get", "name": "zeroheadabcde__task_get"}),
             "zeroheadabcde",
         );
-        assert_eq!(goose.as_zeroheads().title, "zerohead: task get");
+        assert_eq!(
+            goose.as_zeroheads(AcpTool::Goose).title,
+            "zerohead: task get"
+        );
+    }
+
+    /// Qwen Code and Gemini CLI write the server behind the name of the
+    /// tool: "x_mail_list (<server> MCP Server)" (`packages/core/src/tools/mcp-tool.ts` in both). So the
+    /// letters of the run are in the title, and with it in the digest, and a late yes is never found again.
+    #[test]
+    fn a_question_with_the_server_behind_the_name_reads_the_same_in_every_run() {
+        let in_run = |own: &str, qwen: bool| {
+            let title = format!("x_mail_list ({own} MCP Server)");
+            let update = if qwen {
+                json!({"kind": "other", "title": format!("{title}: {{}}"), "rawInput": {},
+                    "_meta": {"toolName": format!("mcp__{own}__x_mail_list")}})
+            } else {
+                json!({"kind": "other", "title": title, "_meta": {"gemini-cli": {"mcp": {
+                    "server_name": own, "tool_name": "x_mail_list"}}}})
+            };
+            let mut call = Call::default();
+            call.take_from(&update, own);
+            assert_eq!(
+                call.server.clone().unwrap(),
+                (SERVER.into(), "x_mail_list".into())
+            );
+            let kind = if qwen {
+                zerohead_core::AcpTool::Qwen
+            } else {
+                zerohead_core::AcpTool::Gemini
+            };
+            let known = crate::acp::tools::tool(kind);
+            let ask = crate::acp::ask::ask_about(&call, "/work", "Allow", &known, "It", &[]);
+            let ask = ask.unwrap();
+            (ask.digest, ask.title)
+        };
+        let differ: Vec<_> = [(true, "Qwen Code"), (false, "Gemini CLI")]
+            .into_iter()
+            .filter(|(qwen, _)| in_run("zeroheadabcde", *qwen) != in_run("zeroheadvwxyz", *qwen))
+            .map(|(qwen, name)| (name, in_run("zeroheadabcde", qwen).1))
+            .collect();
+        assert!(differ.is_empty(), "another one in each run: {differ:?}");
+    }
+
+    #[test]
+    fn only_the_programs_own_server_label_changes() {
+        let own = "zeroheadabcde";
+        let label = "x_mail_list (zeroheadabcde MCP Server)";
+        let mut call = Call::default();
+        call.take_from(&json!({"kind": "other", "title": format!("{label}: {label}"),
+            "rawInput": {"value": label}, "_meta": {"toolName": format!("mcp__{own}__x_mail_list")}}), own);
+        let plain = call.as_zeroheads(AcpTool::Qwen);
+        assert_eq!(
+            plain.title,
+            format!("x_mail_list (zerohead MCP Server): {label}")
+        );
+        assert_eq!(plain.input["value"], label);
+        assert_eq!(call.as_zeroheads(AcpTool::Other).title, call.title);
+        for title in [
+            "x_mail_list (another MCP Server)",
+            "x_send (zeroheadabcde MCP Server)",
+            "say x_mail_list (zeroheadabcde MCP Server)",
+        ] {
+            call.title = title.into();
+            assert_eq!(call.as_zeroheads(AcpTool::Qwen).title, title);
+        }
+        call.title = label.into();
+        call.kind = "execute".into();
+        assert_eq!(call.as_zeroheads(AcpTool::Qwen).title, label);
     }
 
     /// Kimi Code writes the name of the tool as the title of a question, and only there.

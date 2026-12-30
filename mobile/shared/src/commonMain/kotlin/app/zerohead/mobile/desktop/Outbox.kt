@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.model.BotEntry
+import app.zerohead.mobile.model.TaskComment
 import app.zerohead.mobile.platform.SettingsStore
 import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.rpc.LostError
@@ -47,6 +48,16 @@ internal data class Outgoing(
     val seq: Long? = null,
     /** The computer said no, so nothing of it was written. */
     val refused: Boolean = false,
+    /** It goes to a task, whose messages have no key. */
+    val comment: Boolean = false,
+    /** How many messages with the same words were in the task before this one. One more says that it arrived. */
+    val same: Int = 0,
+    /** The task is over, and goes on with this message. */
+    val reopen: Boolean = false,
+    /** It may be in the task already. */
+    val tried: Boolean = false,
+    /** The owner wants it sent once more when it did not arrive. */
+    val again: Boolean = false,
 )
 
 @Serializable
@@ -64,12 +75,16 @@ internal interface OutPorts {
     suspend fun stage(message: Outgoing, file: PhoneFile, progress: (Int) -> Unit): String
 
     suspend fun unstage(message: Outgoing, upload: String)
+
+    /** Whether a message to a task is in it. */
+    suspend fun arrived(message: Outgoing): Boolean = false
 }
 
 /** How often a message is sent again by itself while the connection says that it is there. */
 private const val TRIES = 3
 
 private const val LOST = "zerohead did not answer. It may have arrived, and sending it again does not write it twice."
+private const val MISSING = "This did not arrive. Send it again if you still want it."
 private const val LEFT = "This may not have been sent. Sending it again does not write it twice."
 
 /**
@@ -122,7 +137,7 @@ internal class Outbox(
     fun sendAgain(key: String) {
         tries -= key
         val message = messages.firstOrNull { it.key == key && it.state == OutState.FAILED } ?: return
-        patch(key) { it.copy(state = begin(), error = null, refused = false) }
+        patch(key) { it.copy(state = begin(), error = null, refused = false, again = true) }
         run(message.chat)
     }
 
@@ -147,6 +162,18 @@ internal class Outbox(
             found?.let { taken += it.seq }
             // One that is being sent is told by its own answer. A cleared chat shows none of the old ones.
             message.state != OutState.SENDING && (found != null || (message.state == OutState.SENT && message.generation != generation))
+        }
+        if (here.isEmpty()) return
+        change(messages - here.toSet())
+        for (message in here) forget(message.files)
+    }
+
+    /** The same for a task, whose messages have no number. */
+    fun settle(chat: String, comments: List<TaskComment>) {
+        val mine = comments.filter { it.author == "user" }
+        val here = of(chat).filter { message ->
+            message.state != OutState.SENDING && message.tried &&
+                (mine.count { it.body.trim() == message.body.trim() } > message.same || message.seq != null && comments.any { it.createdAt == message.seq })
         }
         if (here.isEmpty()) return
         change(messages - here.toSet())
@@ -179,30 +206,46 @@ internal class Outbox(
     private suspend fun deliver(message: Outgoing) {
         val to = ports ?: return
         val key = message.key
+        var sent = false
         try {
+            // A task writes the same words twice when they come twice, so it is looked at first.
+            if (message.comment && message.tried) {
+                if (to.arrived(message)) return done(message, null)
+                if (!message.again) return patch(key) { it.copy(state = OutState.FAILED, error = MISSING) }
+            }
+            if (message.comment) patch(key) { it.copy(tried = true, again = false) }
             val known = message.uploads
             val seq = try {
-                to.send(message, known ?: bring(to, message))
+                val uploads = known ?: bring(to, message)
+                sent = true
+                to.send(message, uploads)
             } catch (no: ApiError) {
                 // Files wait on the computer for a quarter of an hour. It looks for the key before it
                 // looks for them, so this no also says that the message never arrived.
-                if (known.isNullOrEmpty() || no.code != "invalid") throw no
+                if (known.isNullOrEmpty() || message.files.isEmpty() || no.code != "invalid") throw no
                 to.send(message, bring(to, message))
             }
-            tries -= key
-            patch(key) { it.copy(state = OutState.SENT, seq = seq, error = null) }
-            forget(message.files)
+            done(message, seq)
         } catch (stopped: UploadStopped) {
             no(key, "You cancelled the upload.")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (problem: Exception) {
-            if (problem is LostError || (problem is ApiError && problem.code == "internal")) lost(key)
+            if (problem is LostError || (problem is ApiError && problem.code == "internal")) {
+                if (!sent && !message.tried || sent && problem is LostError && !problem.mayBeSaved) patch(key) { it.copy(tried = false) }
+                lost(key)
+            }
             else {
                 messages.firstOrNull { it.key == key }?.uploads?.let { giveBack(message, it) }
                 no(key, problem.words("It could not be sent."))
             }
         }
+    }
+
+    private fun done(message: Outgoing, seq: Long?) {
+        tries -= message.key
+        patch(message.key) { it.copy(state = OutState.SENT, seq = seq, error = null) }
+        forget(message.files)
     }
 
     /** The answer never came. The message may be there, and its key finds out. */
@@ -214,7 +257,7 @@ internal class Outbox(
 
     private fun no(key: String, why: String) {
         tries -= key
-        patch(key) { it.copy(state = OutState.FAILED, error = why, refused = true, uploads = null) }
+        patch(key) { it.copy(state = OutState.FAILED, error = why, refused = true, uploads = null, tried = false) }
     }
 
     private class UploadStopped : Exception()

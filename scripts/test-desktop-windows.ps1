@@ -126,10 +126,24 @@ foreach ($repair in 'login','setup') {
 $link = $shell.CreateShortcut($menu); $link.WorkingDirectory = $app; $link.Save()
 Set-ItemProperty $key DisplayVersion '0.0.1'
 if (!(Test-Path $once)) { New-Item $once | Out-Null }
-Set-ItemProperty $once '!zerohead-repair' "`"$env:LOCALAPPDATA\zerohead-desktop\$($index.version)-zerohead-app-update.exe`" --repair `"$beside`""
+Set-ItemProperty $once '!zerohead-repair' "`"$env:LOCALAPPDATA\zerohead-desktop\zerohead-setup.exe`" --repair `"$beside`""
 Login
 if ($shell.CreateShortcut($menu).WorkingDirectory -eq $app -or (Get-ItemProperty $key).DisplayVersion -ne $index.version) { $problems += 'After a login Windows still knows the old app' }
 Window
+
+# An earlier helper is still fetching with the window closed. Neither setup nor removal may
+# wait for an hour, disturb the installed copy or discard the download underneath that helper.
+$helpers = "$env:LOCALAPPDATA\zerohead-desktop"
+$held = [IO.File]::Open("$helpers\app-update.lock", 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+$installed = Files
+try {
+    $held.Lock(0, 1)
+    $busy = Ends $setup '/S' 60
+    if ($busy -ne 6 -or (Test-Path $beside) -or (Files) -cne $installed) { throw "Setup while fetching: $busy" }
+    $busy = Ends "$app\uninstall.exe" "/S _?=$app" 60
+    if ($busy -ne 6 -or (Files) -cne $installed -or !(Test-Path $key)) { throw "Uninstall while fetching: $busy" }
+} finally { $held.Dispose() }
+Write-Host 'Setup and uninstall both left the busy updater alone'
 
 # Links in the app's folder and in the place of the old app's data. What they point to is somebody else's.
 $else = (New-Item -Type Directory "$work\somebody else's").FullName
@@ -159,8 +173,15 @@ Copy-Item "$app\zerohead-desktop.exe" "$left\previous"
 if (!(Test-Path $once)) { New-Item $once | Out-Null }
 # One name is of today, and the other of a version before.
 foreach ($name in '!zerohead-repair','zerohead-repair') { Set-ItemProperty $once $name "`"$helper`" --repair `"$left`"" }
+Set-Content "$helpers\app-update.mine" 'keep me'
+Set-Content "$helpers\my-zerohead-app-update.exe" 'keep me'
 Run-App "$app\uninstall.exe" '/S'
 if (Test-Path $app) { throw 'Removal failed' }
+if (Test-Path $left) { $problems += 'Removal left an update behind' }
+foreach ($name in 'app-update.mine','my-zerohead-app-update.exe') {
+    if ((Get-Content "$helpers\$name" -ErrorAction SilentlyContinue) -ne 'keep me') { $problems += "Removed another file: $name" }
+    Remove-Item "$helpers\$name" -ErrorAction SilentlyContinue
+}
 if (Arranged) { $repaired = Ends $helper "--repair `"$left`"" 60 }
 if (Test-Path $app) { $problems += "The login repair brings back an app that was removed ($repaired)" }
 foreach ($name in '!zerohead-repair','zerohead-repair') { Remove-ItemProperty $once $name -ErrorAction SilentlyContinue }

@@ -37,9 +37,8 @@ private const val MAX_MESSAGES = 8
  * The approval key of a desktop. AI agents run as the same user on this computer, so the key is never
  * just a file: it is behind Touch ID, Windows Hello or an approval password, and only [helper] uses it.
  *
- * Making a key asks for a new approval password, or with Windows Hello. After that every signature asks, also
- * the first one, because an unlocked key is never kept for later. Where the first signature is known when the
- * key is made, [createFirst] does both with one question.
+ * Windows Hello asks to make the key and again to check it opens. [createFirst] includes the first
+ * signature in the same request. Every later request asks again: an unlocked key is never kept.
  *
  * The words that [load] is given are for the question about the approval password, which the app draws.
  * The system's own question says what the entries do, and [helper] makes those words itself.
@@ -73,7 +72,7 @@ class DesktopSigningKeys(
 
     override suspend fun createNew(why: String): SigningKey = createHere(why, null).key
 
-    /** Makes the key and signs in the same step, so that the person is asked once for both. */
+    /** Makes the key and signs in the same request. */
     override suspend fun createFirst(why: String, at: Long, start: Body.Start, recoveryKey: suspend (firstDevice: Hex) -> Hex): FirstEntry {
         val first = First(at, start, recoveryKey)
         val made = createHere(why, first)

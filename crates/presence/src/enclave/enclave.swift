@@ -90,13 +90,30 @@ public func zeroheadEnclaveSign(
 
   // Opening the representation asks nothing. It fails when another Mac made the key.
   let representation = Data(bytes: key, count: keyLength)
+  func openKey() throws -> SecureEnclave.P256.Signing.PrivateKey {
+    try SecureEnclave.P256.Signing.PrivateKey(
+      dataRepresentation: representation, authenticationContext: context)
+  }
   let signer: SecureEnclave.P256.Signing.PrivateKey
   do {
-    signer = try SecureEnclave.P256.Signing.PrivateKey(
-      dataRepresentation: representation, authenticationContext: context)
+    signer = try openKey()
   } catch {
     note(error)
-    return gone
+    // CryptoKit does not distinguish a lost key from a chip that cannot work just now.
+    // Check that it can make and reopen a fresh key without asking, then retry ours.
+    do {
+      let probe = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
+      _ = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: probe.dataRepresentation)
+    } catch {
+      note(error)
+      return unavailable
+    }
+    do {
+      signer = try openKey()
+    } catch {
+      note(error)
+      return gone
+    }
   }
 
   let answer = Answer()
