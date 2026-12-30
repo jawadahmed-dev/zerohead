@@ -36,7 +36,7 @@ pub(crate) enum AgentAction {
     /// Call any tool by name with JSON arguments (`--json`, `--json-file`, or `-` for stdin).
     ///
     /// For `present_ui`, a page block takes title, about and either html or path.
-    /// Keep it offline and under 512 KiB. The reply confirms the card was posted.
+    /// Keep it offline, up to 512 KiB. The reply confirms the card was posted.
     Call {
         tool: String,
         /// The arguments as JSON text.

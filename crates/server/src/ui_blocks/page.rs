@@ -214,12 +214,15 @@ fn hint(text: &str) -> &'static str {
     let lower = text.to_ascii_lowercase();
     if lower.contains("@import")
         || lower.contains("@font-face")
-        || lower.split('<').any(|part| {
+        || lower.split('<').skip(1).any(|part| {
             let tag = part.split('>').next().unwrap_or_default();
             ["script", "img", "link"]
                 .iter()
                 .any(|name| tag.starts_with(name))
-                && tag.contains("//")
+                && tag.split('=').skip(1).any(|attr| {
+                    let url = attr.trim_start().trim_start_matches(['\'', '"']);
+                    url.starts_with("//") || url.starts_with("https:") || url.starts_with("http:")
+                })
         })
         || lower.split("url(").skip(1).any(|url| {
             let url = url.trim_start().trim_start_matches(['\'', '"']);
@@ -228,7 +231,7 @@ fn hint(text: &str) -> &'static str {
                 .any(|prefix| url.starts_with(prefix))
         })
     {
-        " This page works offline. Put scripts and styles inside it, embed pictures as base64 and use the supplied fonts."
+        zerohead_core::PAGE_OFFLINE_HINT
     } else {
         ""
     }

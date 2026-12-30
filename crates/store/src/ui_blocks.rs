@@ -198,6 +198,20 @@ mod tests {
     use crate::{company, db, instance};
 
     #[test]
+    fn trial_pictures_are_ignored_only_when_reading_a_stored_page() {
+        let db = Connection::open_in_memory().unwrap();
+        let trial = r#"{"kind":"page","title":"June","about":"Orders","pictures":[{"width":360,"height":42,"dark":true}]}"#;
+        assert!(serde_json::from_str::<UiBlockPayload>(trial).is_err());
+        let card = db
+            .query_row("SELECT ? AS payload_json", [trial], payload)
+            .unwrap();
+        assert_eq!(
+            serde_json::json!(card),
+            serde_json::json!({"kind":"page","title":"June","about":"Orders"})
+        );
+    }
+
+    #[test]
     fn migration_0039_upgrades_company_and_restart_expires_only_claimed_proposals() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("company.sqlite");

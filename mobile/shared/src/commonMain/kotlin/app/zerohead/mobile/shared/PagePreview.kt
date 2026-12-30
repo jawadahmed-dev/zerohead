@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -72,6 +71,7 @@ private val cache = linkedMapOf<Key, ImageBitmap>()
 private val localOpening = compositionLocalOf<PageOpening?> { null }
 
 internal class PageOpening(val list: LazyListState? = null) {
+    var middle = 0f
     private val heights = mutableMapOf<Pair<String, PageSize>, Int>()
     fun height(id: String, size: PageSize) = heights[id to size]
     fun close() { cache.keys.removeAll { it.opening === this } }
@@ -109,7 +109,10 @@ private fun rememberOpening(list: LazyListState?): PageOpening {
 
 @Composable
 internal fun PageConversation(list: LazyListState, content: @Composable () -> Unit) {
-    CompositionLocalProvider(localOpening provides rememberOpening(list), content)
+    val opening = rememberOpening(list)
+    Box(Modifier.fillMaxSize().onGloballyPositioned { opening.middle = it.boundsInWindow().center.y }) {
+        CompositionLocalProvider(localOpening provides opening, content)
+    }
 }
 
 @Composable
@@ -123,12 +126,12 @@ internal fun PagePreview(id: String, dark: Boolean, printed: Boolean, text: Int,
         if (size.width !in 1..4096 || size.pixels !in 1..4096) return@BoxWithConstraints
         var height by remember(opening, id, size) { mutableStateOf(opening.height(id, size)) }
         var visible by remember { mutableStateOf(false) }
-        var below by remember { mutableStateOf(false) }
+        var top by remember { mutableStateOf(0f) }
         var image by remember(opening, id, size, visible) { mutableStateOf<ImageBitmap?>(null) }
         val space = height?.let { with(density) { it.toDp() } } ?: 1.dp
         Box(Modifier.fillMaxWidth().height(space).onGloballyPositioned {
             visible = !it.boundsInWindow().isEmpty
-            below = it.positionInWindow().y > it.findRootCoordinates().size.height / 2f
+            top = it.positionInWindow().y
         }) {
             image?.let { Image(it, null, Modifier.fillMaxSize().testTag("page-picture")) }
         }
@@ -140,7 +143,7 @@ internal fun PagePreview(id: String, dark: Boolean, printed: Boolean, text: Int,
                 val list = opening.list
                 // A reversed list pins its bottom row. If this preview grows below the
                 // reader, add its growth to the offset in the very same remeasure.
-                if (list != null && delta > 0 && below && (list.canScrollBackward || list.canScrollForward)) {
+                if (list != null && delta > 0 && top > opening.middle && (list.canScrollBackward || list.canScrollForward)) {
                     list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset + delta)
                 }
                 height = next

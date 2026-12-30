@@ -2,7 +2,17 @@
 
 package app.zerohead.mobile.shared
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.desktop.CHAT
 import app.zerohead.mobile.desktop.openAda
 import app.zerohead.mobile.desktop.openDesk
@@ -101,6 +111,56 @@ class PagePreviewTest {
     }
 
     @Test
+    fun theMiddleMessageStaysInPlaceWhenAPictureArrivesOnEitherSide() {
+        for (page in listOf(2, 6)) runDesktopComposeUiTest(400, 600) {
+            val list = LazyListState(1, 0)
+            val wait = CompletableDeferred<Unit>()
+            val painter = PagePainter { _, shape -> wait.await(); png(shape.pixels, 120) }
+            setContent {
+                CompositionLocalProvider(LocalPagePainter provides painter) {
+                    PageConversation(list) {
+                        LazyColumn(state = list, reverseLayout = true) {
+                            items(12) { i ->
+                                Box(Modifier.height(90.dp).testTag("line$i"))
+                                if (i == page) PagePreview("example", false, false, 15) { byteArrayOf(1) }
+                            }
+                        }
+                    }
+                }
+            }
+            fun middle() = onNodeWithTag("line4").fetchSemanticsNode().positionInRoot.y
+            val before = middle()
+            wait.complete(Unit)
+            waitUntil("a picture", 5000) { onAllNodes(hasTestTag("page-picture"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(before, middle(), "picture at $page")
+        }
+    }
+
+    @Test
+    fun scrollingOffTheScreenStopsTheWebView() = runDesktopComposeUiTest(400, 600) {
+        val list = LazyListState()
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val painter = PagePainter { _, _ ->
+            started.complete(Unit)
+            try { awaitCancellation() } finally { stopped.complete(Unit) }
+        }
+        setContent {
+            CompositionLocalProvider(LocalPagePainter provides painter) {
+                PageConversation(list) {
+                    LazyColumn(state = list, reverseLayout = true) {
+                        item { PagePreview("example", false, false, 15) { byteArrayOf(1) } }
+                        items(30) { Box(Modifier.height(100.dp)) }
+                    }
+                }
+            }
+        }
+        waitUntil("started", 5000) { started.isCompleted }
+        runOnUiThread { list.requestScrollToItem(20) }
+        waitUntil("cancelled", 5000) { stopped.isCompleted }
+    }
+
+    @Test
     fun onePictureInTheChatInEachLight() {
         val program = System.getenv("ZEROHEAD_PAGE_TEST") ?: return
         for (look in TestLook.entries) openDesk(answers(1), look, painter = DesktopPainter(listOf(program))) {
@@ -122,7 +182,8 @@ class PagePreviewTest {
         fun sample(label: String) {
             val runtime = Runtime.getRuntime()
             val cpu = ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean
-            println("Page trial $label: heap ${(runtime.totalMemory() - runtime.freeMemory()) / 1048576} MiB, CPU ${cpu.processCpuTime / 1000000} ms, children ${self.children().count()}")
+            val rss = java.io.File("/proc/self/status").takeIf { it.isFile }?.readLines()?.firstOrNull { it.startsWith("VmRSS:") }
+            println("Page trial $label: heap ${(runtime.totalMemory() - runtime.freeMemory()) / 1048576} MiB, $rss, CPU ${cpu.processCpuTime / 1000000} ms, children ${self.children().count()}")
         }
         openDesk(answers(10), height = 4200, painter = painter) {
             sample("before")
@@ -135,6 +196,10 @@ class PagePreviewTest {
             assertEquals(10, computer.params("ui_blocks.read_page").size)
             assertTrue(self.descendants().noneMatch { it.info().command().orElse("").contains("zerohead-page") })
         }
+        System.gc()
         sample("closed")
+        // Measure CPU over an idle interval outside Compose's virtual clock.
+        java.util.concurrent.CompletableFuture.runAsync({ sample("idle after 2s") },
+            java.util.concurrent.CompletableFuture.delayedExecutor(2, java.util.concurrent.TimeUnit.SECONDS)).join()
     }
 }

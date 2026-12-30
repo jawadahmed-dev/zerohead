@@ -2,12 +2,15 @@ package app.zerohead.mobile.shared
 
 import android.annotation.SuppressLint
 import android.app.Service
+import android.app.Presentation
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.SurfaceTexture
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -18,6 +21,11 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import android.view.View
+import android.view.Surface
+import android.view.WindowManager
+import android.webkit.JsResult
+import android.webkit.JsPromptResult
+import android.webkit.PermissionRequest
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -40,6 +48,8 @@ import kotlin.coroutines.resume
 import kotlin.io.encoding.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
@@ -52,6 +62,7 @@ internal actual fun pagePainter(): PagePainter? {
 private suspend fun Context.capture(source: ByteArray, size: PageSize): ByteArray? {
     val suffix = UUID.randomUUID().toString()
     val (client, server) = ParcelFileDescriptor.createSocketPair()
+    val dead = CompletableDeferred<Unit>()
     var bound = false
     lateinit var connection: ServiceConnection
     try {
@@ -61,6 +72,7 @@ private suspend fun Context.capture(source: ByteArray, size: PageSize): ByteArra
                 override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                     if (!answer.isActive) return
                     try {
+                        binder.linkToDeath({ dead.complete(Unit) }, 0)
                         Messenger(binder).send(Message.obtain().apply { obj = server })
                         server.close()
                     } catch (_: Exception) {
@@ -96,6 +108,7 @@ private suspend fun Context.capture(source: ByteArray, size: PageSize): ByteArra
         server.close()
         if (bound) unbindService(connection)
         withContext(NonCancellable + Dispatchers.IO) {
+            if (bound) withTimeoutOrNull(300) { dead.await() }
             File(dataDir, "app_webview_$suffix").deleteRecursively()
             File(cacheDir, "WebView_$suffix").deleteRecursively()
         }
@@ -131,7 +144,18 @@ class PageService : Service() {
     private fun paint(pipe: ParcelFileDescriptor, suffix: String, html: String, size: PageSize) {
         WebView.setDataDirectorySuffix(suffix)
         CookieManager.getInstance().setAcceptCookie(false)
-        val web = WebView(this)
+        // VisualStateCallback only guarantees the next draw for an attached view.
+        // A private virtual display has no surface on the person's screen.
+        val surface = Surface(SurfaceTexture(false).apply { setDefaultBufferSize(size.pixels, 32) })
+        val dpi = resources.displayMetrics.densityDpi
+        val display = checkNotNull(getSystemService(DisplayManager::class.java)).createVirtualDisplay(
+            "Page", size.pixels, 32, dpi, surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION,
+        ) ?: error("No display")
+        val presentation = Presentation(this, display.display)
+        presentation.window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        val web = WebView(presentation.context)
+        presentation.setContentView(web)
+        presentation.show()
         fun layout(height: Int) {
             web.measure(View.MeasureSpec.makeMeasureSpec(size.pixels, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
             web.layout(0, 0, size.pixels, height)
@@ -158,9 +182,14 @@ class PageService : Service() {
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { end(); return true }
         }
         web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+            override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean { result.cancel(); return true }
+            override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean { result.cancel(); return true }
+            override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean { result.cancel(); return true }
             override fun onReceivedTitle(view: WebView, title: String?) {
                 if (title == null || !title.startsWith("ready:")) return
                 val height = runCatching { size.height(title.drop(6).toInt()) }.getOrElse { end(); return }
+                display.resize(size.pixels, height, dpi)
                 layout(height)
                 view.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
                     override fun onComplete(requestId: Long) {
@@ -173,7 +202,13 @@ class PageService : Service() {
                             out.writeInt(result.size())
                             result.writeTo(out)
                             out.flush()
-                        } finally { end() }
+                        } finally {
+                            presentation.dismiss()
+                            web.destroy()
+                            display.release()
+                            surface.release()
+                            end()
+                        }
                     }
                 })
             }

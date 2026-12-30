@@ -3,7 +3,6 @@ import gzip
 import io
 import os
 from pathlib import Path
-import socket
 import socketserver
 import subprocess
 import tempfile
@@ -25,6 +24,7 @@ calculator = '''<input id="n" value="3"><output id="total"></output>
 <script>const n=document.getElementById('n');function sum(){document.getElementById('total').textContent='Total: '+n.value*5}
 n.oninput=sum;sum();document.getElementById('total').style.display='block';document.getElementById('total').style.height='150px'</script>'''
 seen = []
+connections = set()
 
 
 class Denied(socketserver.BaseRequestHandler):
@@ -52,6 +52,10 @@ def draw(name, source, dark=0, printed=0, required=True, scale=1, cancel=False):
                     for proc in processes:
                         times = proc.cpu_times()
                         cpu[proc.pid] = times.user + times.system
+                        if os.name == 'nt':
+                            for conn in proc.net_connections(kind='inet'):
+                                if conn.raddr:
+                                    connections.add((proc.name(), conn.raddr.port))
                 except psutil.Error:
                     pass
                 if p.poll() is None:
@@ -78,7 +82,7 @@ def draw(name, source, dark=0, printed=0, required=True, scale=1, cancel=False):
     if not result:
         assert not required, name
         return
-    assert not cancel
+    assert required and not cancel, name
     image = Image.open(io.BytesIO(result)).convert('RGBA')
     assert image.width == 440 * scale and 1 <= image.height <= 4000 * scale
     if name == 'tall':
@@ -113,3 +117,5 @@ with socketserver.TCPServer(('127.0.0.1', 0), Denied) as http, socketserver.UDPS
     http.shutdown()
     udp.shutdown()
     assert not seen, seen
+if os.name == 'nt':
+    print('Remote sockets sampled during WebView2 startup and capture (process and port):', sorted(connections))
