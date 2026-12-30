@@ -377,7 +377,7 @@ pub struct ApprovalAsker {
     pub name: String,
 }
 
-/// A browser push subscription, as the Push API reports it.
+/// The subscription identifier and encryption keys of a phone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PushSubscription {
@@ -595,13 +595,6 @@ pub struct ApprovalsDecideParams {
     pub decision: ApprovalDecision,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct PushPublicKeyResult {
-    /// Uncompressed VAPID public key, base64url without padding. This is `applicationServerKey`.
-    pub public_key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

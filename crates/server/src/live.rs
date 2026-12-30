@@ -1857,8 +1857,6 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use crate::push::{PushMessage, PushTransport};
-
     fn notice(step: &str, keys: &[&str]) -> LiveNotice {
         LiveNotice {
             phase: Phase::Working,
@@ -1872,21 +1870,9 @@ mod tests {
 
     struct Count(AtomicUsize);
 
-    impl PushTransport for Count {
-        fn send(&self, _: &PushMessage) -> Result<u16, String> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(201)
-        }
-    }
-
     fn push_if_send(transport: &Count, action: LiveAction) {
-        if let LiveAction::Send(notice) = action {
-            let _ = transport.send(&PushMessage {
-                endpoint: "https://push.example/live".into(),
-                ttl: 60,
-                body: notice.fingerprint.into_bytes(),
-                headers: Vec::new(),
-            });
+        if matches!(action, LiveAction::Send(_)) {
+            transport.0.fetch_add(1, Ordering::SeqCst);
         }
     }
 

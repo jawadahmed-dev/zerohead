@@ -1298,9 +1298,11 @@ async fn switched_off_every_tool_answers_as_before() {
     let ada = w.ada.clone();
     let mut chats = Vec::new();
     for _ in 0..2 {
-        let first = json!({"agent_id": ada, "message": "Hello"});
-        let made = w.ok("assistants.create_thread", first).await;
-        chats.push(TaskId::from(made["thread"]["id"].as_str().unwrap()));
+        // Simulate a company whose chat migration did not run.
+        let (thread, _) =
+            w.db.create_chat_thread(&zerohead_core::AgentId::from(ada.as_str()), "Hello", None)
+                .unwrap();
+        chats.push(thread.id);
     }
     for chat in &chats {
         let held = w.run(chat.as_str()).await;

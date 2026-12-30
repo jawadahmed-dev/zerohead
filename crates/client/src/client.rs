@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 use zerohead_core::rpc::{
     AuthChallengeParams, AuthChallengeResult, AuthLoginParams, AuthLoginResult,
 };
-use zerohead_core::{EventFrame, InstallEventFrame, RemoteId, Request, Response};
+use zerohead_core::{EventFrame, InstallEventFrame, Request, Response};
 
 use crate::ClientError;
 use crate::auth::{self, Access};
@@ -40,15 +40,6 @@ type PendingMap = Arc<Mutex<HashMap<String, oneshot::Sender<Result<Value, Client
 pub struct SocketFlags {
     pub overflow: AtomicBool,
     pub closed: AtomicBool,
-    /// The code and reason of the close frame the other side sent, when it sent one.
-    pub close: std::sync::Mutex<Option<(u16, String)>>,
-}
-
-impl SocketFlags {
-    /// What the socket was closed with, once it has been. Taken, so it is read once.
-    pub fn take_close(&self) -> Option<(u16, String)> {
-        self.close.lock().ok().and_then(|mut close| close.take())
-    }
 }
 
 fn deliver(event_tx: &mpsc::Sender<ServerMessage>, flags: &SocketFlags, message: ServerMessage) {
@@ -83,9 +74,6 @@ pub struct RpcClient {
     outbound: mpsc::UnboundedSender<String>,
     pending: PendingMap,
     next_id: Arc<AtomicU64>,
-    /// True when this socket is bound to a remembered Connect computer OR connected to a
-    /// non-loopback address.
-    is_remote: bool,
     api_level: u32,
     /// The reader and writer tasks, so `close` can end the socket.
     tasks: Arc<TaskGuard>,
@@ -106,7 +94,7 @@ impl RpcClient {
         ),
         ClientError,
     > {
-        Self::connect_bound(home, addr, None).await
+        Self::connect_by_file(home, Some(addr)).await
     }
 
     /// The same at the address the access file names.
@@ -121,26 +109,7 @@ impl RpcClient {
         ),
         ClientError,
     > {
-        Self::connect_by_file(home, None, None).await
-    }
-
-    /// Like [`RpcClient::connect_local`], bound to a remembered computer when `remote_id` is given
-    /// (`plan/08` §4.1). The local server dials that computer before it answers, so the answer
-    /// can be slow, and a failed dial is a close frame whose code says why (`ClientError::Closed`).
-    pub async fn connect_bound(
-        home: &Path,
-        addr: SocketAddr,
-        remote_id: Option<RemoteId>,
-    ) -> Result<
-        (
-            Self,
-            AuthLoginResult,
-            mpsc::Receiver<ServerMessage>,
-            Arc<SocketFlags>,
-        ),
-        ClientError,
-    > {
-        Self::connect_by_file(home, Some(addr), remote_id).await
+        Self::connect_by_file(home, None).await
     }
 
     /// The server may have started again after the file was read, so one that has changed since is
@@ -148,7 +117,6 @@ impl RpcClient {
     async fn connect_by_file(
         home: &Path,
         wanted: Option<SocketAddr>,
-        remote_id: Option<RemoteId>,
     ) -> Result<
         (
             Self,
@@ -177,7 +145,7 @@ impl RpcClient {
             {
                 return Err(error);
             }
-            match Self::connect_with(&access, runs, remote_id.clone()).await {
+            match Self::connect_with(&access, runs).await {
                 Err(
                     error @ (ClientError::NotOurs { .. }
                     | ClientError::ServerUnreachable { .. }
@@ -192,7 +160,6 @@ impl RpcClient {
     async fn connect_with(
         access: &Access,
         addr: SocketAddr,
-        remote_id: Option<RemoteId>,
     ) -> Result<
         (
             Self,
@@ -231,14 +198,7 @@ impl RpcClient {
                         dispatch_frame(text.as_str(), &pending_reader, &event_tx, &flags_reader)
                             .await;
                     }
-                    Ok(Message::Close(frame)) => {
-                        if let Some(frame) = frame
-                            && let Ok(mut close) = flags_reader.close.lock()
-                        {
-                            *close = Some((u16::from(frame.code), frame.reason.to_string()));
-                        }
-                        break;
-                    }
+                    Ok(Message::Close(_)) => break,
                     Err(_) => break,
                     Ok(_) => {}
                 }
@@ -252,12 +212,10 @@ impl RpcClient {
             let _ = event_tx.try_send(ServerMessage::Closed);
         });
 
-        let bound = remote_id.is_some();
         let mut client = Self {
             outbound: outbound_tx,
             pending,
             next_id: Arc::new(AtomicU64::new(0)),
-            is_remote: bound || !addr.ip().is_loopback(),
             api_level: 0,
             tasks: Arc::new(TaskGuard([read_task.abort_handle(), write_abort])),
         };
@@ -275,22 +233,10 @@ impl RpcClient {
         }
         let params = AuthLoginParams {
             token: access.token.clone(),
-            remote_id,
         };
-        let limit = if bound {
-            SLOW_CALL_TIMEOUT
-        } else {
-            CALL_TIMEOUT
-        };
+        let limit = CALL_TIMEOUT;
         let login: AuthLoginResult = match client.call_within("auth.login", &params, limit).await {
             Ok(login) => login,
-            // The dial failed: the server closed the socket with the reason as the code.
-            Err(ClientError::ConnectionClosed) if bound => {
-                // The reader records a close frame before it fails the waiting calls.
-                let (code, reason) = flags.take_close().unwrap_or((1006, String::new()));
-                client.close();
-                return Err(ClientError::Closed { code, reason });
-            }
             Err(error) => {
                 client.close();
                 return Err(error);
@@ -299,11 +245,6 @@ impl RpcClient {
 
         client.api_level = login.server.as_ref().map_or(0, |server| server.api_level);
         Ok((client, login, event_rx, flags))
-    }
-
-    /// True when this socket targets a remote Connect computer or a non-loopback server host.
-    pub fn is_remote(&self) -> bool {
-        self.is_remote
     }
 
     /// The computer's `api_level`, as its answer to `auth.login` said it. 0 when it said none.

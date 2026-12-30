@@ -5,7 +5,7 @@
 //! which is a few lines here.
 //!
 //! A request carries the bearer token minted for one run. It only works while that run is
-//! active. A standalone chat grant has a separate read-only dispatch path and no agent identity.
+//! active.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use zerohead_core::{
     Actor, Agent, AgentFlagKind, AgentId, AgentStatus, AgentTrust, ApprovalId, AttachmentId,
-    AttachmentKind, Budget, BudgetId, BudgetScope, BudgetsSetParams, CommentId, CompanyId,
+    AttachmentKind, Budget, BudgetId, BudgetScope, BudgetsSetParams, CommentId,
     ComposioAccountStatus, Connector, ConnectorGrantScope, ConnectorId, ConnectorKind, Event,
     FallbackMode, FallbackTarget, MAX_ATTACHMENTS_PER_RUN, MAX_MEDIA_BYTES_PER_RUN, MemoryPlace,
     NextStep, Occasion, ProjectId, Routine, RoutineId, RoutineNotify, RoutineSchedule,
@@ -35,7 +35,6 @@ use zerohead_engine::memory::{
 };
 use zerohead_engine::{EngineError, RunContext, tree};
 use zerohead_memory::{BotFile, MemoryError, MemoryRepo};
-use zerohead_runner::CHAT_MEMORY_TOOLS;
 use zerohead_store::{
     AgentNoticeParams, CompanyDb, NewCompanyAttachment, NewTask, ReportUpOutcome, TaskFilter,
     TaskPatch,
@@ -55,11 +54,6 @@ const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
-enum McpAuth {
-    Agent(RunContext),
-    ChatMemory(CompanyId),
-}
-
 pub(crate) async fn handle(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -69,16 +63,7 @@ pub(crate) async fn handle(
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .and_then(|token| {
-            if token.starts_with("chat_") {
-                state
-                    .standalone_chat
-                    .memory_company(token)
-                    .map(McpAuth::ChatMemory)
-            } else {
-                state.engine.run_for_token(token).map(McpAuth::Agent)
-            }
-        });
+        .and_then(|token| state.engine.run_for_token(token));
     let Some(context) = context else {
         let message = "this endpoint needs the bearer token of a run that is still active";
         let mut response = crate::http::error(RpcError::unauthenticated(message));
@@ -114,12 +99,6 @@ pub(crate) async fn handle(
         "ping" => return success(id, json!({})).into_response(),
         _ => {}
     }
-    let context = match context {
-        McpAuth::ChatMemory(company) => {
-            return chat_memory_request(state, company, id, &method, params).await;
-        }
-        McpAuth::Agent(context) => context,
-    };
     let offer = Offer::of(&state, &context).await;
     match (method.as_str(), offer.nothing) {
         ("tools/list", Some(_)) => return success(id, json!({"tools":[]})).into_response(),
@@ -271,112 +250,6 @@ pub(crate) async fn handle(
             }
         }
         _ => failure(id, METHOD_NOT_FOUND, &format!("unknown method `{method}`")).into_response(),
-    }
-}
-
-fn chat_memory_schema(tool: &Tool) -> Value {
-    let mut properties: Value = serde_json::from_str(tool.properties).unwrap_or_default();
-    // A chat reads one memory only.
-    if let Some(properties) = properties.as_object_mut() {
-        properties.remove("scope");
-    }
-    if let Some(folder) = properties.get_mut("folder") {
-        folder["enum"] = json!(
-            zerohead_memory::TOP_FOLDERS
-                .into_iter()
-                .filter(|&f| f != "handoffs")
-                .collect::<Vec<_>>()
-        );
-    }
-    let description = match tool.name {
-        "memory_search" => "Search the connected company's memory by keyword.",
-        "memory_list" => "List memory pages, optionally restricted to one folder.",
-        "memory_read" => "Read a memory page by its path.",
-        _ => tool.description,
-    };
-    json!({
-        "name": tool.name, "description": description,
-        "annotations": {"readOnlyHint": true},
-        "inputSchema": {
-            "type": "object", "properties": properties,
-            "required": tool.required, "additionalProperties": false,
-        },
-    })
-}
-
-async fn chat_memory_request(
-    state: AppState,
-    company: CompanyId,
-    id: Value,
-    method: &str,
-    params: Value,
-) -> Response {
-    match method {
-        "tools/list" => {
-            let tools: Vec<_> = TOOLS
-                .iter()
-                .filter(|tool| CHAT_MEMORY_TOOLS.contains(&tool.name))
-                .map(chat_memory_schema)
-                .collect();
-            success(id, json!({"tools":tools})).into_response()
-        }
-        "tools/call" => {
-            let Some(name) = params["name"]
-                .as_str()
-                .filter(|name| CHAT_MEMORY_TOOLS.contains(name))
-            else {
-                return failure(id, INVALID_PARAMS, "unknown read-only memory tool")
-                    .into_response();
-            };
-            let name = name.to_owned();
-            let outcome = tokio::task::spawn_blocking(move || {
-                let repo = state
-                    .engine
-                    .memory(&company)
-                    .map_err(|_| "Company memory is unavailable.")?;
-                chat_memory_call(&repo, &name, params["arguments"].clone())
-            })
-            .await
-            .unwrap_or_else(|_| Err("Company memory is unavailable.".into()));
-            success(id, tool_result(outcome)).into_response()
-        }
-        _ => failure(id, METHOD_NOT_FOUND, "unknown method").into_response(),
-    }
-}
-
-/// The only authority passed to a chat tool is the repository bound to its grant.
-/// Reading a skill here must not record agent usage or open linked folders.
-fn chat_memory_call(repo: &MemoryRepo, name: &str, args: Value) -> ToolOutcome {
-    if args.get("company_id").is_some()
-        || args.get("agent_id").is_some()
-        || args.get("scope").is_some()
-    {
-        return Err("The chat determines the memory scope.".into());
-    }
-    let visible = |path: &str| !path.starts_with("handoffs/");
-    match name {
-        "memory_list" => {
-            let args: MemoryList = parse(args)?;
-            let pages = list_pages(repo, &args, &visible)?;
-            Ok(json!({"pages": pages}).to_string())
-        }
-        "memory_search" => {
-            let args: MemorySearch = parse(args)?;
-            let hits = search_pages(repo, &args, &visible)?;
-            Ok(json!({"hits": hits}).to_string())
-        }
-        "memory_read" => {
-            let args: MemoryRead = parse(args)?;
-            if !visible(&args.path) {
-                return Err("This folder is unavailable in chat.".into());
-            }
-            let page = repo.read(&args.path).map_err(|error| {
-                crate::rpc::map_memory_error(error, Some(repo.repo_path())).message
-            })?;
-            Ok(json!({"page": to_core_page(page)}).to_string())
-        }
-        "people_resolve" => resolve_people(repo, parse(args)?),
-        _ => Err("unknown read-only memory tool".into()),
     }
 }
 

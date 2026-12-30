@@ -10,7 +10,6 @@ mod common;
 mod standin;
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app_standin::{AppStandin, Faults};
@@ -27,15 +26,7 @@ use zerohead_link::{
 };
 use zerohead_runner::RunSpec;
 use zerohead_server::connect_link::{self, StoredLink};
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
+use zerohead_server::{Config, Server};
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
 
@@ -67,7 +58,6 @@ async fn server_in(
         home: dir.path().join("data"),
         bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port: 0,
-        web_dir: Some(dir.path().join("no-web-app")),
         allowed_hosts,
         engine: EngineConfig {
             tick: Duration::from_millis(20),
@@ -77,7 +67,6 @@ async fn server_in(
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),

@@ -1033,14 +1033,6 @@ mod tests {
         assert_eq!(fixture.archive_requests(), 0);
     }
 
-    struct NoPush;
-
-    impl zerohead_server::PushTransport for NoPush {
-        fn send(&self, _: &zerohead_server::PushMessage) -> Result<u16, String> {
-            Err("tests do not contact push services".into())
-        }
-    }
-
     /// The service's unit as the manager says it: this process is its main one. Starting the
     /// helper runs `helper` on a thread of its own, which plays what the helper does.
     struct FakeUnit {
@@ -1075,10 +1067,8 @@ mod tests {
             home: fixture.home.path().to_owned(),
             bind: std::net::Ipv4Addr::LOCALHOST.into(),
             port: 0,
-            web_dir: Some(fixture.home.path().join("no-web-app")),
             allowed_hosts: Vec::new(),
             engine: Default::default(),
-            push: Some(std::sync::Arc::new(NoPush)),
             connect_url: None,
             update: UpdateOptions {
                 updater: Some(std::sync::Arc::new(
