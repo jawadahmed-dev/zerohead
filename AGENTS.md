@@ -77,6 +77,8 @@ computers. Even `SigningKeyStore.asks()` can fail on desktop. Test `:shared:jvmT
 
 ### Work and approvals
 
+**Read `crates/RULES.md` for the area you change in `crates/`, before you change it.** It has who may see what in a chat, when an outside action needs the owner, what a no means, how many runs work may start, and the tests for each.
+
 Plan 51 R1 (company migration `0043_run_roots.sql`, internal only): `wakeups` are markers.
 Pass an explicit `Start` to `wakeups::insert`. `wake_causes` keeps each input and its attempts;
 `CompanyDb::admit` charges each compatible unbounded root once and inherits the most used.
