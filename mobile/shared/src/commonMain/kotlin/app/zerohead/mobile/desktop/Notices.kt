@@ -36,9 +36,9 @@ import kotlin.time.Duration.Companion.seconds
 interface DeskSystem {
     /**
      * A local service connected. True asks its own updater to catch up once. The app itself never gets newer
-     * than the [oldest] of those it is used with.
+     * than the [oldest] of those it is used with, which is called [oldestName].
      */
-    fun service(version: String, automatic: Boolean, oldest: String = version): Boolean = false
+    fun service(version: String, automatic: Boolean, oldest: String = version, oldestName: String = ""): Boolean = false
     val followsUpdates: Boolean get() = false
     val appUpdate: AppUpdate? get() = null
 
@@ -180,7 +180,10 @@ internal fun ListenToNotices(place: Place, desk: Desk, others: () -> List<Place>
                                 while (true) {
                                     used.saw(place.id, version, now())
                                     val automatic = install.updates().mode == "auto"
-                                    if (desk.system.service(version, automatic, used.oldest(now()) ?: version) && automatic) install.update()
+                                    val oldest = used.oldestId(now()).orEmpty()
+                                    // One that was shut down is in no list now, and its ID ends with its name.
+                                    val name = others().firstOrNull { it.id == oldest }?.name ?: oldest.substringAfter('/')
+                                    if (desk.system.service(version, automatic, used.oldest(now()) ?: version, name) && automatic) install.update()
                                     // A download can have been cut off, and the app can come out later than zerohead itself.
                                     delay(2.hours)
                                 }
