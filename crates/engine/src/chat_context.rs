@@ -548,7 +548,7 @@ impl Conversation<'_> {
         if !self.agent.independent {
             prompt::teams_section(prompt, self.teams, self.has_reports);
             if self.has_reports {
-                prompt.push_str("\nGive one of them work with task_create and their ID.\n");
+                prompt.push_str("\nGive one of them work with task_create and their ID. Hand on up to four pieces of work, then end your reply. Their results come back here together and you answer once.\n");
             }
             if self.full_subagent_control {
                 prompt::full_subagent_control_section(prompt);

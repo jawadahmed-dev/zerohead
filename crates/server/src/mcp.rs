@@ -511,6 +511,8 @@ const TOOLS: [Tool; 50] = [
         description: "Create a task for yourself (the default), a direct report, or a team below \
                       you. Work you give another agent or team during a task is part of that task \
                       unless you pass parent_task_id: null for separate work or name another parent. \
+                      In a chat, give a report or team up to four pieces of work and end your reply: \
+                      their results come back here together, even with parent_task_id: null. \
                       A part for yourself starts nothing: do it in this run and close it. \
                       Optionally set project_id (null for no project; left out uses the \
                       assignee's default project), parent_task_id, blocked_by, priority, \
@@ -3946,9 +3948,11 @@ impl Caller<'_> {
                 .map_err(|error| error.to_string())?;
         }
         let own = assignee_agent_id.as_ref() == Some(me);
+        let talking = self.context.cause.purpose == "chat"
+            && self.db.bot_chats_on().map_err(|error| error.to_string())?;
         let parent = match (args.parent_task_id, &self.context.task_id) {
             (Some(Some(id)), _) => Some(self.task_in_scope(&id)?),
-            (None, Some(id)) if !own && self.context.cause.purpose != "summary" => {
+            (None, Some(id)) if !own && !talking && self.context.cause.purpose != "summary" => {
                 let task = self.task_in_scope(id)?;
                 matches!(task.kind, TaskKind::Work | TaskKind::RoutineRun).then_some(task)
             }
@@ -4009,6 +4013,9 @@ impl Caller<'_> {
                 )
             }
             Some(p) => format!("It is a part of #{}.", p.number),
+            None if talking && own => "This is a note for yourself and starts nothing. Use start_work in a thread, or start_thread in your main chat.".into(),
+            None if talking && task.asked_agent_id.as_ref() == Some(me) => "Pick a member with task_assign now, then end your reply. The result comes back here.".into(),
+            None if talking => "The result comes back here with the rest of this work. End your reply now.".into(),
             None if own => return Ok(answer.to_string()),
             None => "It is separate: its result does not come back to you.".into(),
         };

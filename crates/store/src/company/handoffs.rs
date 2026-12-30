@@ -1,8 +1,8 @@
 //! Work a chat hands off, and what comes back (`plan/51` §4.2 and §5, appendices C and D, company
 //! migration `0049`).
 //!
-//! A bot starts threads from its main chat and work from a thread. Each is a normal task of the
-//! same bot. Its end is settled in the transaction of whatever ended it: a run, the owner, an
+//! A bot starts threads from its main chat and work from a thread. It can also hand a task to a
+//! report or team from either chat. Its end is settled in the transaction of a run, the owner, an
 //! archive. The state only moves by compare and swap, so a result comes back once, however many
 //! presses, devices and restarts there are.
 //!
@@ -121,6 +121,7 @@ pub(super) struct Handoff {
 /// One thread or piece of work, for its line on a card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkView {
+    pub agent_id: Option<AgentId>,
     /// Names this try of it. Empty for a thread the owner started.
     pub id: Option<String>,
     /// The work itself. A thread the owner started has none.
@@ -205,6 +206,12 @@ fn of_task(conn: &Connection, task: &TaskId) -> Result<Option<Handoff>> {
 }
 
 impl Handoff {
+    /// `task_create` uses the task's own ID, just as Continue as work uses the reply's ID.
+    /// Unlike a thread or a bot's own work, this request follows a change of assignee.
+    fn delegated(&self) -> bool {
+        !self.ask && self.id == self.task.as_str()
+    }
+
     /// Its ID with the try, so an old screen cannot settle a newer one.
     pub(super) fn name(&self) -> String {
         format!("{}:{}", self.id, self.generation)
@@ -518,9 +525,14 @@ fn check_more(
     run: &RunId,
     title: &str,
     brief: &str,
-    most: usize,
-    what: &str,
+    thread: bool,
+    to: Option<&NewTask>,
 ) -> Result<()> {
+    let (most, what) = if thread {
+        (MAX_THREADS_PER_RUN, "threads")
+    } else {
+        (MAX_WORK_PER_RUN, "pieces of work")
+    };
     let same: Option<i64> = conn
         .query_row(
             "WITH RECURSIVE tries(id) AS (SELECT ?1 UNION
@@ -528,9 +540,19 @@ fn check_more(
                  JOIN runs b ON b.id = r.parent_run_id AND b.task_id = r.task_id)
              SELECT t.number FROM tries JOIN handoffs h ON h.asking_run_id = tries.id
              JOIN tasks t ON t.id = h.task_id
-             WHERE t.title = ?2 AND t.description = ?3 AND h.state != 'replaced'
+              WHERE t.title = ?2 AND t.description = ?3 AND h.state != 'replaced'
+               AND (?4 IS NULL OR t.assignee_agent_id = ?4)
+               AND (?5 IS NULL OR t.assignee_team_id = ?5)
                AND (h.asking_run_id = ?1 OR coalesce(h.ended, 'done') = 'done') LIMIT 1",
-            params![run.as_str(), title, brief],
+            params![
+                run.as_str(),
+                title,
+                brief,
+                to.and_then(|t| t.assignee_agent_id.as_ref())
+                    .map(AgentId::as_str),
+                to.and_then(|t| t.assignee_team_id.as_ref())
+                    .map(|id| id.as_str())
+            ],
             |row| row.get(0),
         )
         .optional()?;
@@ -541,14 +563,98 @@ fn check_more(
     }
     let started: i64 = conn.query_row(
         "SELECT count(*) FROM handoffs WHERE asking_run_id = ?1 AND generation = 1
-             AND kind = 'self_work'",
-        [run.as_str()],
+             AND kind = 'self_work' AND (thread_id IS NOT NULL) = ?2",
+        params![run.as_str(), thread],
         |row| row.get(0),
     )?;
     if usize::try_from(started).unwrap_or(most) >= most {
         return Err(StoreError::Conflict(format!(
             "One reply starts at most {most} {what}. Tell the owner what is left."
         )));
+    }
+    Ok(())
+}
+
+/// A manager's `task_create` from a conversation uses the normal task transaction, including
+/// its one assignment wake-up. A named parent already has its own return path (ChildrenDone).
+pub(super) fn delegation(
+    tx: &Transaction<'_>,
+    run: &RunId,
+    new: &NewTask,
+) -> Result<Within<Option<Asking>>> {
+    let Some(by) = new.created_by.agent_id() else {
+        return Ok(Ok(None));
+    };
+    if new.kind != TaskKind::Work
+        || new.parent_task_id.is_some()
+        || (new.assignee_team_id.is_none()
+            && new.assignee_agent_id.as_ref().is_none_or(|to| to == by))
+        || !tx
+            .prepare_cached("SELECT 1 FROM runs WHERE id=?1 AND purpose='chat'")?
+            .exists([run.as_str()])?
+        || !super::run_lanes::chats_on(tx)?
+    {
+        return Ok(Ok(None));
+    }
+    let from = asking(tx, run)?;
+    if &from.agent != by {
+        return Err(StoreError::Conflict(
+            "Only the bot of this chat can give work here.".into(),
+        ));
+    }
+    check_more(tx, run, &new.title, &new.description, false, Some(new))?;
+    Ok(roots::bound_in(tx, &from.root)?.map(|_| Some(from)))
+}
+
+pub(super) fn delegated(
+    tx: &Transaction<'_>,
+    run: &RunId,
+    from: &Asking,
+    task: &Task,
+    now: i64,
+) -> Result<()> {
+    // The team's picker holds the place until a member is chosen. With no picker the
+    // owner chooses, and no agent is shown as the worker until there is one.
+    let target = task
+        .assignee_agent_id
+        .as_ref()
+        .or(task.asked_agent_id.as_ref())
+        .unwrap_or(&from.agent);
+    insert_row(
+        tx,
+        task.id.as_str(),
+        run,
+        &from.chat,
+        None,
+        &task.id,
+        &from.root,
+        target,
+        now,
+    )?;
+    card(
+        tx,
+        &from.chat.task_id,
+        (OF_RUN, run.as_str()),
+        Some(run),
+        None,
+        now,
+    )
+}
+
+/// A team picked its member, or the work was handed on. Only runs of the new assignee
+/// can now supply the answer. The source, group and budget still belong to the first request.
+pub(super) fn retarget(tx: &Transaction<'_>, task: &Task) -> Result<()> {
+    if let Some(agent) = task
+        .assignee_agent_id
+        .as_ref()
+        .or(task.asked_agent_id.as_ref())
+    {
+        tx.execute(
+            "UPDATE handoffs SET target_agent_id=?2,
+            after_run_id=(SELECT max(id) FROM runs WHERE task_id=?1)
+            WHERE task_id=?1 AND id=task_id AND kind='self_work' AND state='open'",
+            params![task.id.as_str(), agent.as_str()],
+        )?;
     }
     Ok(())
 }
@@ -609,7 +715,17 @@ fn hand_off(
         now,
         Input::new(Start::Run(run), "handoff", &id),
     )?;
-    insert_row(tx, &id, run, &from.chat, thread, &task.id, &from.root, now)?;
+    insert_row(
+        tx,
+        &id,
+        run,
+        &from.chat,
+        thread,
+        &task.id,
+        &from.root,
+        &from.agent,
+        now,
+    )?;
     Ok((id, get_task(tx, &task.id)?))
 }
 
@@ -622,12 +738,13 @@ fn insert_row(
     thread: Option<&TaskId>,
     task: &TaskId,
     root: &str,
+    target: &AgentId,
     now: i64,
 ) -> Result<()> {
     tx.execute(
         "INSERT INTO handoffs (id, kind, asking_run_id, asking_agent_id, source_chat_id,
              source_generation, target_agent_id, thread_id, task_id, root_id, created_at)
-         VALUES (?1, 'self_work', ?2, ?3, ?4, ?5, ?3, ?6, ?7, ?8, ?9)",
+         VALUES (?1, 'self_work', ?2, ?3, ?4, ?5, ?10, ?6, ?7, ?8, ?9)",
         params![
             id,
             run.as_str(),
@@ -637,7 +754,8 @@ fn insert_row(
             thread.map(TaskId::as_str),
             task.as_str(),
             root,
-            now
+            now,
+            target.as_str()
         ],
     )?;
     Ok(())
@@ -650,6 +768,7 @@ fn end_of(conn: &Connection, work: &Handoff) -> Result<Option<(WorkEnd, Option<R
     struct Facts {
         status: TaskStatus,
         theirs: bool,
+        team: bool,
         going: bool,
         waits: bool,
         asks: bool,
@@ -657,7 +776,7 @@ fn end_of(conn: &Connection, work: &Handoff) -> Result<Option<(WorkEnd, Option<R
     }
     let facts = conn
         .prepare_cached(
-            "SELECT t.status, t.assignee_agent_id IS ?2 AS theirs,
+            "SELECT t.status, t.assignee_agent_id IS ?2 AS theirs, t.assignee_team_id IS NOT NULL AS team,
                  EXISTS (SELECT 1 FROM runs WHERE task_id = t.id
                      AND status IN ('queued', 'running')) AS going,
                  EXISTS (SELECT 1 FROM wakeups WHERE task_id = t.id AND status = 'pending') AS waits,
@@ -684,6 +803,7 @@ fn end_of(conn: &Connection, work: &Handoff) -> Result<Option<(WorkEnd, Option<R
                 Ok(Facts {
                     status: get_enum(row, "status")?,
                     theirs: row.get("theirs")?,
+                    team: row.get("team")?,
                     going: row.get("going")?,
                     waits: row.get("waits")?,
                     asks: row.get("asks")?,
@@ -700,6 +820,10 @@ fn end_of(conn: &Connection, work: &Handoff) -> Result<Option<(WorkEnd, Option<R
         // The words of an earlier run are no result when the last one failed.
         let good = last.filter(|(_, status)| *status == RunStatus::Succeeded);
         return Ok(Some((WorkEnd::Done, good.map(|(run, _)| run))));
+    }
+    if work.delegated() && !facts.status.is_closed() && !facts.theirs {
+        // A team is still choosing. Losing the agent altogether is news for the manager.
+        return Ok((!facts.team).then_some((WorkEnd::Failed, None)));
     }
     if facts.status == TaskStatus::Cancelled || !facts.theirs {
         return Ok(Some((WorkEnd::Stopped, run)));
@@ -810,7 +934,9 @@ pub(super) fn after_run(tx: &Transaction<'_>, run: &Run, now: i64) -> Result<()>
 const DUE: &str = "SELECT h.task_id FROM handoffs h JOIN tasks t ON t.id = h.task_id
     WHERE h.state = 'open'
       AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id = t.id AND status IN ('queued', 'running'))
-      AND (t.status IN ('done', 'cancelled') OR t.assignee_agent_id IS NOT h.target_agent_id
+      AND (t.status IN ('done', 'cancelled') OR (
+        NOT (h.kind='self_work' AND h.id=t.id AND t.assignee_team_id IS NOT NULL)
+        AND (t.assignee_agent_id IS NOT h.target_agent_id
         OR (t.status != 'in_review'
           AND NOT EXISTS (SELECT 1 FROM wakeups WHERE task_id = t.id AND status = 'pending')
           AND NOT EXISTS (SELECT 1 FROM approvals WHERE task_id = t.id AND status = 'pending')
@@ -824,7 +950,7 @@ const DUE: &str = "SELECT h.task_id FROM handoffs h JOIN tasks t ON t.id = h.tas
                    WHERE task_id = t.id AND id > coalesce(h.after_run_id, '')
                    ORDER BY id DESC LIMIT 1),
               EXISTS (SELECT 1 FROM wakeups w WHERE w.task_id = t.id
-                  AND w.created_at >= h.created_at))))
+                  AND w.created_at >= h.created_at))))))
     ORDER BY h.created_at LIMIT ?1";
 
 /// The runs of chats whose work is all over and was not given back. The same conditions as in
@@ -1260,7 +1386,7 @@ pub(super) fn end_of_chat(
             continue;
         }
         // Another bot does it only for this conversation, so nobody takes it over.
-        if from == State::Open && (end_tasks || work.ask) {
+        if from == State::Open && (end_tasks || work.ask || work.delegated()) {
             tasks.extend(cancel(tx, &work.task, now)?);
         }
         if work.thread.is_some() && tell && !told {
@@ -1369,16 +1495,21 @@ pub(super) fn cost_of(conn: &Connection, task: &TaskId) -> Result<(i64, bool)> {
 
 fn view(conn: &Connection, work: Handoff) -> Result<WorkView> {
     let id = work.task.as_str();
-    let task = conn
-        .prepare_cached("SELECT id, number, title, kind, status FROM tasks WHERE id = ?1")?
+    let (task, agent_id) = conn
+        .prepare_cached(
+            "SELECT id, number, title, kind, status, assignee_agent_id FROM tasks WHERE id = ?1",
+        )?
         .query_row([id], |row| {
-            Ok(BotTask {
-                id: get_id(row, "id")?,
-                number: row.get("number")?,
-                title: row.get("title")?,
-                kind: get_enum(row, "kind")?,
-                status: get_enum(row, "status")?,
-            })
+            Ok((
+                BotTask {
+                    id: get_id(row, "id")?,
+                    number: row.get("number")?,
+                    title: row.get("title")?,
+                    kind: get_enum(row, "kind")?,
+                    status: get_enum(row, "status")?,
+                },
+                get_opt_id(row, "assignee_agent_id")?,
+            ))
         })?;
     let running = conn
         .prepare_cached(
@@ -1411,6 +1542,7 @@ fn view(conn: &Connection, work: Handoff) -> Result<WorkView> {
     };
     let (cost_e7, unpriced) = cost_of(conn, &work.task)?;
     Ok(WorkView {
+        agent_id: if work.delegated() { agent_id } else { None },
         id: Some(work.name()),
         can_retry: can_retry(conn, &work)?,
         last: last_run(conn, &work.task, work.after.as_ref())?,
@@ -1461,6 +1593,7 @@ pub(super) fn views(conn: &Connection, about: &BotEntryRef) -> Result<Vec<WorkVi
         ONE => read(conn, "id = ?1 AND state != 'replaced'", &[id])?,
         THREAD => {
             return Ok(vec![WorkView {
+                agent_id: None,
                 id: None,
                 task: None,
                 thread: Some(id.as_str().into()),
@@ -1604,7 +1737,7 @@ impl CompanyDb {
                 ));
             }
             let words = checked(work, THREAD_TITLE_CHARS)?;
-            check_more(tx, run, words.0, words.1, MAX_THREADS_PER_RUN, "threads")?;
+            check_more(tx, run, words.0, words.1, true, None)?;
             if let Err(held) = roots::bound_in(tx, &from.root)? {
                 return Ok(Err(held));
             }
@@ -1644,14 +1777,7 @@ impl CompanyDb {
                 ));
             }
             let words = checked(work, WORK_TITLE_CHARS)?;
-            check_more(
-                tx,
-                run,
-                words.0,
-                words.1,
-                MAX_WORK_PER_RUN,
-                "pieces of work",
-            )?;
+            check_more(tx, run, words.0, words.1, false, None)?;
             if let Err(held) = roots::bound_in(tx, &from.root)? {
                 return Ok(Err(held));
             }
@@ -1912,7 +2038,17 @@ impl CompanyDb {
             if roots::bound_in(tx, &root)?.is_err() {
                 return Err(StoreError::Conflict("This work has no runs left.".into()));
             }
-            insert_row(tx, id, run, &chat, None, &task.id, &root, now)?;
+            insert_row(
+                tx,
+                id,
+                run,
+                &chat,
+                None,
+                &task.id,
+                &root,
+                &chat.agent_id,
+                now,
+            )?;
             card(tx, &chat.task_id, (ONE, id), None, None, now)?;
             Ok(Some(StartedWork {
                 id: id.to_owned(),

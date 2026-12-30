@@ -325,11 +325,11 @@ goals and deadlines in memory.
     prompt.push_str(match (reports, can_ask) {
         (true, true) => {
             "- Give each step to whoever fits best: task_create for those below you, ask_bot for the \
-             other bots. Do the rest yourself. Then follow up on what you gave out.\n"
+             other bots. Do the rest yourself. Follow up when the results come back.\n"
         }
         (true, false) => {
-            "- Give each step to whoever fits best with task_create, and do the rest yourself. Then \
-             follow up on what you gave out.\n"
+            "- Give each step to whoever fits best with task_create, and do the rest yourself. \
+             Follow up when the results come back.\n"
         }
         (false, true) => {
             "- Give a step to another bot with ask_bot when it fits that bot better, and do the rest \
