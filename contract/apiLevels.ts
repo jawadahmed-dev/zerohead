@@ -458,5 +458,8 @@ export const ACCOUNT_API_LEVEL = 90;
 /** Local save and restore, plan 61 §11. */
 export const BACKUP_API_LEVEL = 90;
 
+/** A page in a conversation and its previews, read by card. */
+export const PAGE_CARD_API_LEVEL = 90;
+
 /** The owner's time zone, and the local desktop's report. */
 export const TIME_ZONE_API_LEVEL = 90;

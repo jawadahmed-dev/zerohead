@@ -139,6 +139,80 @@ fn decision() -> Value {
     ]})
 }
 
+#[tokio::test]
+async fn page_source_is_read_apart_and_can_never_answer() {
+    let (server, mut client, c, _, t, token) = setup(false).await;
+    let page =
+        |html: &str| json!({"kind":"page","title":"Calendar","about":"Three days","html":html});
+    let text = "<p>private page source</p><script>console.error('one report')</script>";
+    for bad in [
+        page(" "),
+        page(&"é".repeat(zerohead_core::PAGE_BYTES / 2 + 1)),
+        json!({"kind":"page","title":"A","about":"B","path":"../outside"}),
+        json!({"kind":"page","title":"A","about":"B","html":text,"pictures":[]}),
+        json!({"kind":"page","title":"A","about":"B","html":text,"path":"test"}),
+    ] {
+        assert!(emit(&server, &token, bad, false).await.is_err());
+    }
+    assert!(emit(&server, &token, page(text), true).await.is_err());
+    let (_, response) = post(&server.url("/mcp"),Some(&token),json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"present_ui","arguments":{"block":page(text)}}
+    })).await;
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let report = response["result"]["content"][0]["text"].as_str().unwrap();
+    let card = event(&mut client, "ui_block.created").await;
+    assert_eq!(card["task_id"], t);
+    assert!(!card.to_string().contains("private page source"));
+    assert_eq!(
+        client
+            .ok("ui_blocks.list", json!({"company_id":c,"task_id":t}))
+            .await,
+        json!([card])
+    );
+    let read =
+        |width| json!({"company_id":c,"block_id":card["id"],"width":width,"dark":false,"offset":0});
+    let response = client.ok("ui_blocks.read_page", read(0)).await;
+    assert_eq!(response["total_bytes"], text.len());
+    assert_eq!(response["mime_type"], "application/octet-stream");
+    if cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some() {
+        assert_eq!(
+            card["payload"]["pictures"].as_array().unwrap().len(),
+            8,
+            "{report}"
+        );
+        assert_eq!(report.matches(".png").count(), 4);
+        assert!(!report.contains("photocopy-"));
+        assert_eq!(report.matches("one report").count(), 1);
+        let preview = client.ok("ui_blocks.read_page", read(360)).await;
+        let mut other = read(360);
+        other["photocopy"] = json!(true);
+        let printed = client.ok("ui_blocks.read_page", other).await;
+        assert_ne!(preview["data_base64"], printed["data_base64"]);
+        assert_eq!(preview["mime_type"], "image/png");
+        assert!(
+            preview["data_base64"]
+                .as_str()
+                .unwrap()
+                .starts_with("iVBORw0KGgo")
+        );
+    }
+    client.fails("ui_blocks.read_page", read(999)).await;
+    for action in ["dismiss", "apply", "submit"] {
+        client
+            .fails(
+                "ui_blocks.resolve",
+                json!({"company_id":c,"block_id":card["id"],"action":action}),
+            )
+            .await;
+    }
+    assert!(
+        client.ok("inbox.list", json!({"company_id":c})).await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
 fn checklist() -> Value {
     json!({"kind":"checklist_card","title":"Steps","interactive":true,
            "items":[{"label":"Read","checked":false}]})
@@ -1001,6 +1075,87 @@ async fn save_lens_requires_review_tracks_teams_and_rechecks_capacity() {
                 .unwrap()
                 .len(),
             if full { 10 } else { 1 }
+        );
+    }
+}
+
+// PAGE2-4: at most four cards in one run. The fifth is refused only after Chromium has drawn it, so
+// one run can keep the one place for drawing busy for all companies, for as long as it goes on.
+#[cfg(unix)]
+#[tokio::test]
+async fn review2_a_page_over_the_limit_of_cards_starts_no_browser() {
+    use std::os::unix::fs::PermissionsExt;
+    let (server, _client, _, _, _, token) = setup(false).await;
+    let started = server.dir.path().join("started");
+    let browser = server.dir.path().join("browser");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *remote-debugging-port*) echo x >> '{}';; esac\n",
+        started.display()
+    );
+    std::fs::write(&browser, script).unwrap();
+    std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let store = server.server.store().clone();
+    let mut config = store.get_browser_config().unwrap();
+    config.binary_path = Some(browser.display().to_string());
+    store.set_browser_config(&config).unwrap();
+    let page = json!({"kind":"page","title":"Calendar","about":"Three days","html":"<p>Mon</p>"});
+    emit(&server, &token, page.clone(), false).await.unwrap();
+    assert!(started.exists(), "the stand-in for Chromium was not used");
+    std::fs::remove_file(&started).unwrap();
+    for _ in 0..3 {
+        emit(&server, &token, checklist(), false).await.unwrap();
+    }
+    let refused = emit(&server, &token, page, false).await.unwrap_err();
+    assert!(refused.contains("four cards"), "{refused}");
+    assert!(!started.exists(), "Chromium was started for a refused card");
+}
+
+// PAGE2-5: zerohead writes the words of a page before Chromium draws it, and its card after that.
+// When it ends in between (an update, a restart), the words stay. No card names them, so they do
+// not go away with the chat or the task, and they travel with every export.
+#[tokio::test]
+async fn review2_a_page_that_was_cut_off_is_gone_after_the_next_start() {
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path().join("data");
+    let at = data.clone();
+    let server = TestServer::start_with(|config| config.home = at).await;
+    let mut client = server.client().await;
+    let company =
+        client.ok("companies.create", json!({"name":"Cards"})).await["company"]["id"].clone();
+    let company = zerohead_core::CompanyId::from(company.as_str().unwrap());
+    let cut = server
+        .server
+        .store()
+        .company_attachments_dir(&company)
+        .join("pages")
+        .join(zerohead_core::UiBlockId::new().as_str());
+    // As `ui_blocks::page::present` leaves it until the pictures are there.
+    std::fs::create_dir_all(&cut).unwrap();
+    std::fs::write(cut.join("source"), "<p>private page source</p>").unwrap();
+    client.close().await;
+    server.stop().await;
+    let server = TestServer::start_with(|config| config.home = data).await;
+    assert!(!cut.exists(), "the words of a page without a card stayed");
+    server.stop().await;
+}
+
+// PAGE2-10: Windows reads `/\` and `\/` at the beginning of a path as it reads `\\`: as another
+// computer's folder. Looking for it signs in there with this person's name and password hash.
+#[cfg(windows)]
+#[tokio::test]
+async fn review2_a_network_path_is_refused_before_anything_looks_for_it() {
+    let (server, _client, _, _, _, token) = setup(false).await;
+    for path in [
+        r"\\127.0.0.1\sample\a.html",
+        r"//127.0.0.1/sample/a.html",
+        r"/\127.0.0.1\sample\a.html",
+        r"\/127.0.0.1/sample/a.html",
+    ] {
+        let page = json!({"kind":"page","title":"A","about":"B","path":path});
+        let refused = emit(&server, &token, page, false).await.unwrap_err();
+        assert!(
+            refused.contains("local file in the run folder"),
+            "{path}: {refused}"
         );
     }
 }

@@ -523,6 +523,17 @@ describe("UiBlockStream and 5 card renderers", () => {
     expect(within(tableCard).getByText("$4.20")).toBeInTheDocument();
   });
 
+  it("shows a page as plain text and never requests the document", async () => {
+    let reads = 0;
+    await mountTask([metricBlock({
+      kind: "page",
+      payload: { kind: "page", title: "Order timeline", about: "<b>Three days</b>", pictures: [] },
+    })], { "ui_blocks.read_page": () => { reads++; return {}; } });
+    expect(await screen.findByText("Order timeline")).toBeInTheDocument();
+    expect(screen.getByText("<b>Three days</b>")).toBeInTheDocument();
+    expect(reads).toBe(0);
+  });
+
   it("shows the full chart as a table with gaps distinct from zero", async () => {
     await mountTask([metricBlock({
       kind: "chart",

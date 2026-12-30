@@ -213,6 +213,49 @@ async fn limits_apply_to_the_selected_tool_before_any_message_or_run() {
 }
 
 #[tokio::test]
+async fn a_thread_page_at_the_limit_is_removed_with_its_chat() {
+    let mut w = Chat::open().await;
+    w.main = w.thread("thread", json!({"at":"nothing"})).await;
+    let store = w.server.server.store().clone();
+    let mut config = store.get_browser_config().unwrap();
+    config.binary_path = Some(w.server.dir.path().join("missing").display().to_string());
+    store.set_browser_config(&config).unwrap();
+    w.send("page", "Show a page").await;
+    let spec = next_run(&mut w.specs).await;
+    let text = "x".repeat(zerohead_core::PAGE_BYTES);
+    std::fs::write(spec.cwd.join("sample.html"), &text).unwrap();
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"present_ui","arguments":{"block":{"kind":"page","title":"A","about":"B","path":"sample.html"}}}});
+    let (_, result) =
+        common::post(&w.server.url("/mcp"), Some(&spec.mcp.unwrap().token), body).await;
+    assert_eq!(result["result"]["isError"], false, "{result}");
+    assert!(result.to_string().contains("No Chromium"));
+    let card = w.c.event_named("ui_block.created").await["data"]["block"].clone();
+    assert_eq!(card["assistant_thread_id"], w.main);
+    assert_eq!(card["payload"]["pictures"], json!([]));
+    let dir = store
+        .company_attachments_dir(&CompanyId::from(w.company.as_str().unwrap()))
+        .join("pages")
+        .join(card["id"].as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(dir.join("source")).unwrap(), text);
+    // A later cleanup must remove both sets of pictures even when the metadata is gone.
+    for look in ["", "photocopy-"] {
+        for width in [360, 728] {
+            for theme in ["light", "dark"] {
+                std::fs::write(dir.join(format!("{look}{width}-{theme}.png")), b"preview").unwrap();
+            }
+        }
+    }
+    w.ok("bot_chats.clear", json!({"generation":1,"confirm":true}))
+        .await;
+    assert!(!dir.exists());
+    w.c.fails(
+        "ui_blocks.read_page",
+        json!({"company_id":w.company,"block_id":card["id"],"width":0,"dark":false,"offset":0}),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn star_quote_and_confirmed_deletion_are_scoped_to_one_thread() {
     let mut w = Chat::open().await;
     let main = w.main.clone();
@@ -445,4 +488,58 @@ printf '{"type":"agent_settled","aborted":false}\n'
     assert!(!page.to_string().contains(key));
     assert!(page.to_string().contains("[redacted]"));
     server.stop().await;
+}
+
+// Promise 7: a run is stopped while Chromium draws its page, and the owner deletes the messages of
+// the chat. The page may not come into the empty chat afterwards.
+#[cfg(unix)]
+#[tokio::test]
+async fn review2_a_page_of_a_stopped_run_does_not_come_into_a_cleared_chat() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = Chat::open().await;
+    let store = w.server.server.store().clone();
+    let at = |name: &str| w.server.dir.path().join(name);
+    let (browser, started, go) = (at("browser"), at("started"), at("go"));
+    for pipe in [&started, &go] {
+        let made = std::process::Command::new("mkfifo").arg(pipe).status();
+        assert!(made.unwrap().success());
+    }
+    // A stand-in for Chromium that says when it was started and ends when it is told to.
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *remote-debugging-port*) echo x > '{}'; read x < '{}';; esac\n",
+        started.display(),
+        go.display()
+    );
+    std::fs::write(&browser, script).unwrap();
+    std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = store.get_browser_config().unwrap();
+    config.binary_path = Some(browser.display().to_string());
+    store.set_browser_config(&config).unwrap();
+
+    w.send("page", "Show a page").await;
+    let spec = next_run(&mut w.specs).await;
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"present_ui","arguments":{"block":{"kind":"page","title":"Private title","about":"B","html":"<p>private</p>"}}}});
+    let (url, token) = (w.server.url("/mcp"), spec.mcp.unwrap().token);
+    let drawing = tokio::spawn(async move { common::post(&url, Some(&token), body).await });
+    tokio::task::spawn_blocking(move || std::fs::read_to_string(started))
+        .await
+        .unwrap()
+        .unwrap();
+    w.c.ok(
+        "runs.cancel",
+        json!({"company_id":w.company,"run_id":spec.run_id}),
+    )
+    .await;
+    w.c.event_named("run.finished").await;
+    w.ok("bot_chats.clear", json!({"generation":1,"confirm":true}))
+        .await;
+    tokio::task::spawn_blocking(move || std::fs::write(go, "x\n"))
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, result) = drawing.await.unwrap();
+    let cards =
+        w.c.ok("ui_blocks.list", json!({"company_id":w.company}))
+            .await;
+    assert_eq!(cards, json!([]), "after {result}");
 }

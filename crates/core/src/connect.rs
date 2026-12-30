@@ -221,6 +221,7 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// bot's own files alone, with all of its text. Also every task of a bot in its chat
 /// (`BotEntry.task_card`, `chat_task_id` and `key` of `tasks.create`; `plan/63`), and `cancelled`
 /// with `include_subtasks` on `tasks.update`, which stops a task with its parts.
+/// Charts, page cards and `ui_blocks.read_page` (`plan/64`).
 /// Also the owner's time zone in `instance.settings`, `also` on daily and weekday routines,
 /// and `routine_times` on approvals of changes to several times a day (`plan/65`).
 pub const API_LEVEL: u32 = 90;

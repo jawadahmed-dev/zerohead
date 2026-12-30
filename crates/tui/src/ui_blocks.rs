@@ -111,7 +111,8 @@ impl UiBlockTarget {
             UiBlockPayload::DecisionCard { .. } => true,
             UiBlockPayload::ActionProposal { .. } => matches!(self, Self::Company { .. }),
             UiBlockPayload::ChecklistCard { interactive, .. } => *interactive,
-            UiBlockPayload::EntitySnapshot { .. }
+            UiBlockPayload::Page { .. }
+            | UiBlockPayload::EntitySnapshot { .. }
             | UiBlockPayload::MetricTable { .. }
             | UiBlockPayload::Chart(_) => false,
         }
@@ -122,6 +123,7 @@ impl UiBlockTarget {
             UiBlockPayload::DecisionCard { title, .. }
             | UiBlockPayload::ActionProposal { title, .. }
             | UiBlockPayload::MetricTable { title, .. }
+            | UiBlockPayload::Page { title, .. }
             | UiBlockPayload::ChecklistCard { title, .. } => sanitize_terminal_text(title),
             UiBlockPayload::Chart(c) => sanitize_terminal_text(&c.title),
             UiBlockPayload::EntitySnapshot { title, .. } => title
@@ -1068,7 +1070,8 @@ fn build_editor(target: &UiBlockTarget) -> UiBlockEditor {
             cursor: 0,
             item_count: items.len(),
         },
-        UiBlockPayload::EntitySnapshot { .. }
+        UiBlockPayload::Page { .. }
+        | UiBlockPayload::EntitySnapshot { .. }
         | UiBlockPayload::MetricTable { .. }
         | UiBlockPayload::Chart(_) => UiBlockEditor::Checklist {
             cursor: 0,
@@ -2245,6 +2248,13 @@ fn payload_lines(
             for r in refs {
                 lines.push(render_entity_ref_line(r, data, palette));
             }
+        }
+        UiBlockPayload::Page { title, about, .. } => {
+            lines.push(Line::from(Span::styled(
+                sanitize_terminal_text(title),
+                bold_text,
+            )));
+            lines.push(Line::from(sanitize_terminal_text(about)));
         }
         UiBlockPayload::Chart(c) => {
             lines.push(Line::from(Span::styled(

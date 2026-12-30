@@ -1234,6 +1234,7 @@ pub(crate) fn restore(state: &AppState, p: BotChatParams) -> Outcome<BotChatResu
 pub(crate) fn delete(state: &AppState, p: BotChatParams) -> Outcome<Empty> {
     ready(state, &p.company_id)?;
     state.engine.delete_thread(&p.company_id, &p.task_id)?;
+    remove_chat_files(&state.store, &p.company_id)?;
     Ok(Empty {})
 }
 
@@ -1470,6 +1471,14 @@ pub(crate) fn remove_chat_files(
     let dir = store.company_attachments_dir(company);
     let mut done = true;
     for (kind, name) in db.pending_chat_files()? {
+        if kind == "page" {
+            if crate::ui_blocks::page::remove(&dir, &name) {
+                db.removed_chat_file(&kind, &name)?;
+            } else {
+                done = false;
+            }
+            continue;
+        }
         let path = if kind == "log" {
             (!name.is_empty()
                 && name

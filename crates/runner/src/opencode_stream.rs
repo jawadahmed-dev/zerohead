@@ -127,11 +127,11 @@ impl Parser {
             return false;
         };
         let name = name.to_owned();
-        if let Some(id) = part["callID"]
+        let id = part["callID"]
             .as_str()
             .or_else(|| part["id"].as_str())
-            .or_else(|| message["id"].as_str())
-        {
+            .or_else(|| message["id"].as_str());
+        if let Some(id) = id {
             self.tools.insert(id.to_owned(), name.clone());
         }
         let state = &part["state"];
@@ -155,6 +155,9 @@ impl Parser {
         let has_output =
             !state["output"].is_null() || !state["error"].is_null() || !message["output"].is_null();
         if matches!(status, Some("completed" | "error")) || has_output {
+            if let Some(id) = id {
+                self.tools.remove(id);
+            }
             let ok =
                 status != Some("error") && state["error"].is_null() && message["is_error"] != true;
             let raw_out = if !state["output"].is_null() {
@@ -184,12 +187,14 @@ impl Parser {
             .or_else(|| part["tool_use_id"].as_str())
             .or_else(|| message["tool_use_id"].as_str())
             .or_else(|| part["id"].as_str());
+        let called = id.and_then(|id| self.tools.remove(id));
         let name = part["tool"]
             .as_str()
             .or_else(|| part["name"].as_str())
             .or_else(|| message["name"].as_str())
+            .filter(|name| !name.is_empty())
             .map(str::to_owned)
-            .or_else(|| id.and_then(|id| self.tools.get(id)).cloned());
+            .or(called);
         let raw_out = if !part["output"].is_null() {
             &part["output"]
         } else if !part["content"].is_null() {
@@ -205,10 +210,11 @@ impl Parser {
         let ok = part["is_error"] != true
             && message["is_error"] != true
             && part["status"].as_str() != Some("error");
+        let unidentified = id.is_none() && name.is_none();
         events.push(RunEvent::ToolResult {
             name: name.unwrap_or_default(),
             ok,
-            summary: one_line(&content_text(raw_out)),
+            summary: crate::summary::result_line(&content_text(raw_out), unidentified),
         });
         true
     }

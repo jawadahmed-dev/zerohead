@@ -222,6 +222,7 @@ impl CompanyDb {
                 WHERE task_id=?1 AND file_name IS NOT NULL AND NOT EXISTS(
                     SELECT 1 FROM attachments b WHERE b.task_id<>?1 AND b.file_name=a.file_name)", [id])?;
             tx.execute("INSERT OR IGNORE INTO chat_file_removals SELECT 'log',id FROM runs WHERE task_id=?",[id])?;
+            tx.execute("INSERT OR IGNORE INTO chat_file_removals SELECT 'page',id FROM ui_blocks WHERE kind='page' AND (coalesce(assistant_thread_id,task_id)=?1 OR run_id IN (SELECT id FROM runs WHERE task_id=?1))", [id])?;
             // A waiting start shares its marker with the owner's first message. Leave
             // that message runnable. A finished thread keeps its own context_text.
             let waiting = tx.prepare("SELECT chat_task_id FROM chat_summaries WHERE

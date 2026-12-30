@@ -33,6 +33,7 @@ pub(crate) struct Catalog {
     pub temp: tempfile::TempDir,
     count: usize,
     name_bytes: usize,
+    page_ids: HashSet<String>,
 }
 
 pub fn plan(store: &Store, progress: &Progress<'_>) -> Result<BackupPlan> {
@@ -55,6 +56,7 @@ pub(crate) fn collect(home: &Path, phase: BackupPhase, progress: &Progress<'_>) 
         files: vec![],
         count: 0,
         name_bytes: 0,
+        page_ids: HashSet::new(),
     };
     let db = rusqlite::Connection::open(job.temp.path().join("instance.sqlite"))?;
     let mut key_needed: bool = db.query_row(
@@ -99,6 +101,11 @@ pub(crate) fn collect(home: &Path, phase: BackupPhase, progress: &Progress<'_>) 
         let base = format!("companies/{id}");
         let path = format!("{base}/company.sqlite");
         job.copied(&path, "Databases")?;
+        // Use the snapshot that goes into this archive, never a later live card list.
+        let db = rusqlite::Connection::open(job.temp.path().join(&path))?;
+        job.page_ids = database::strings(&db, "SELECT id FROM ui_blocks WHERE kind='page'")?
+            .into_iter()
+            .collect();
         for name in crate::names::saved(true) {
             let path = format!("{base}/{name}");
             job.walk(Path::new(&path), &path, false, progress)?;
@@ -109,7 +116,6 @@ pub(crate) fn collect(home: &Path, phase: BackupPhase, progress: &Progress<'_>) 
                 job.plan.excluded.push(format!("{base}/{name}"));
             }
         }
-        let db = rusqlite::Connection::open(job.temp.path().join(&path))?;
         key_needed |= db.query_row(
             "SELECT EXISTS(SELECT 1 FROM connectors WHERE credential_sealed IS NOT NULL)
              OR EXISTS(SELECT 1 FROM connector_sign_ins) OR EXISTS(SELECT 1 FROM tracker_integrations)",
@@ -291,6 +297,17 @@ impl Catalog {
         progress: &Progress<'_>,
     ) -> Result<()> {
         progress.poll()?;
+        let mut parts = name.split('/');
+        if let (Some("companies"), Some(_), Some("attachments"), Some("pages"), Some(id)) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) && !self.page_ids.contains(id)
+        {
+            return Ok(());
+        }
         // Reserve room for the remaining databases and managed repositories. A large
         // generated folder must not consume their budget and stop the save later.
         let spare = if optional(name) { 50_000 } else { 0 };
