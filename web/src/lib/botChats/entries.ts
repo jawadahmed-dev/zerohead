@@ -254,6 +254,8 @@ export function chatEntry(entry: BotEntry, facts: EntryFacts): ChatEntry | null 
       };
     case "taken_back":
       return { ...base, kind: "note", body: "You took a message back." };
+    case "folded":
+      return null;
   }
 }
 

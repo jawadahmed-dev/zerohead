@@ -456,6 +456,7 @@ impl CompanyDb {
             |row| row.get(0),
         )?;
         if seen {
+            super::task_entries::look(&tx, now)?;
             tx.commit()?;
             return Ok(TriggerRecord::Duplicate);
         }
@@ -490,6 +491,7 @@ impl CompanyDb {
                 detail,
                 now,
             )?;
+            super::task_entries::look(&tx, now)?;
             tx.commit()?;
             return Ok(TriggerRecord::Recorded {
                 event: Box::new(event),
@@ -501,6 +503,7 @@ impl CompanyDb {
 
         let row = stored(&tx, &trigger_id)?;
         if row.paused || !super::automation::authorized(&tx, trigger_id.as_str(), true)? {
+            super::task_entries::look(&tx, now)?;
             tx.commit()?;
             return Ok(TriggerRecord::Paused);
         }
@@ -618,6 +621,7 @@ impl CompanyDb {
             )?;
         }
         let trigger = view(&tx, &trigger_id, now)?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(TriggerRecord::Recorded {
             event: Box::new(event),

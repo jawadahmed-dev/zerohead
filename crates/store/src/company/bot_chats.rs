@@ -521,7 +521,7 @@ fn insert_chat(conn: &Connection, agent: &AgentId, title: &str, now: i64) -> Res
     Ok(id)
 }
 
-fn open_main_in(tx: &Transaction<'_>, agent: &AgentId, now: i64) -> Result<BotChat> {
+pub(super) fn open_main_in(tx: &Transaction<'_>, agent: &AgentId, now: i64) -> Result<BotChat> {
     if let Some(main) = main_in(tx, agent)? {
         return Ok(main);
     }
@@ -892,8 +892,10 @@ pub(super) fn turned_off_start(conn: &Connection, chat: &BotChat) -> Result<Opti
 pub(super) fn retry_seq(conn: &Connection, chat: &BotChat) -> Result<Option<i64>> {
     let last: Option<(i64, String)> = conn
         .query_row(
-            "SELECT seq, kind FROM bot_chat_entries WHERE chat_task_id = ?1 AND generation = ?2
-                 AND ref_type = 'run' ORDER BY seq DESC LIMIT 1",
+            "SELECT seq, kind FROM bot_chat_entries e WHERE chat_task_id = ?1 AND generation = ?2
+                 AND ref_type = 'run' AND NOT EXISTS (SELECT 1 FROM task_ends q
+                     WHERE q.chat_id = e.chat_task_id AND q.seq = e.seq)
+             ORDER BY seq DESC LIMIT 1",
             params![chat.task_id.as_str(), chat.generation],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -1625,7 +1627,8 @@ pub(super) fn entries_in(
         let mut statement = conn.prepare_cached(&format!(
             "SELECT e.*, s.seq IS NOT NULL AS starred FROM bot_chat_entries e
              LEFT JOIN bot_chat_stars s ON s.chat_task_id = e.chat_task_id AND s.seq = e.seq
-             WHERE e.chat_task_id = ?1 AND e.seq {compare} ?2 ORDER BY e.seq {order} LIMIT ?3"
+             WHERE e.chat_task_id = ?1 AND e.seq {compare} ?2 AND e.kind != 'folded'
+             ORDER BY e.seq {order} LIMIT ?3"
         ))?;
         let rows = statement.query_map(params![chat.as_str(), from, many], entry_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1668,7 +1671,9 @@ impl CompanyDb {
     ) -> Result<T> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let done = work(&tx, now_ms())?;
+        let now = now_ms();
+        let done = work(&tx, now)?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(done)
     }

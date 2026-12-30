@@ -505,7 +505,10 @@ fn preview_words(preview: Option<&BotPreview>) -> Option<String> {
             BotEntryKind::Summary => Some("Older messages summarised"),
             BotEntryKind::Reset => Some("Fresh start"),
             BotEntryKind::Failure => Some("Could not answer"),
-            BotEntryKind::Notice | BotEntryKind::Note | BotEntryKind::TakenBack => None,
+            BotEntryKind::Notice
+            | BotEntryKind::Note
+            | BotEntryKind::TakenBack
+            | BotEntryKind::Folded => None,
         }
         .map(str::to_owned);
     }

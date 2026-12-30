@@ -224,6 +224,7 @@ impl CompanyDb {
             now_ms(),
             uploads,
         )?;
+        super::task_entries::look(&tx, now_ms())?;
         tx.commit()?;
         Ok((task, attachments))
     }
@@ -299,6 +300,7 @@ impl CompanyDb {
         }
         let created = get_task(&tx, &id)?;
         super::assistants::validate_chat_invariant(&tx, &created)?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(created)
     }
@@ -775,6 +777,7 @@ impl CompanyDb {
             super::handoffs::settle(&tx, &subtask.id, now)?;
         }
 
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         let cascaded = cascaded_pairs.into_iter().map(|(_, after)| after).collect();
         Ok(TaskUpdateOutcome {
@@ -823,6 +826,7 @@ impl CompanyDb {
         if let Some((task, _)) = &result {
             super::handoffs::settle(&tx, &task.id, now_ms())?;
         }
+        super::task_entries::look(&tx, now_ms())?;
         tx.commit()?;
         Ok(result)
     }
@@ -1056,6 +1060,7 @@ impl CompanyDb {
                 now_ms(),
             )?;
             let attachments = insert_owner_uploads(&tx, uploads, task_id, Some(&comment.id))?;
+            super::task_entries::look(&tx, now)?;
             tx.commit()?;
             return Ok((comment, None, attachments));
         }
@@ -1147,6 +1152,7 @@ impl CompanyDb {
         if let (Some(run), Some(reply)) = (tool_run, &propagated) {
             super::guard::hold_tracker_edits(&tx, run, &reply.source_task.id)?;
         }
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok((comment, propagated, attachments))
     }

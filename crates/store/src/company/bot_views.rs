@@ -18,6 +18,7 @@ use super::bot_chats::{
     self, Bot, BotChat, BotChatEntry, BotEntryKind, BotEntryRef, ChatCursor, chat_from_row, chat_in,
 };
 use super::handoffs::{self, WorkView};
+use super::task_entries::TaskCardView;
 use super::{CompanyDb, agent_from_row};
 use crate::db::{get_enum, get_id, get_opt_id};
 use crate::{Result, StoredAttachment};
@@ -32,6 +33,9 @@ const BLANK: &str = "' ' || char(9, 10, 13)";
 /// started himself (`ref_type` 'thread') is not new to him either.
 const NEW_TO_HIM: &str = "('reply', 'message', 'brought', 'request', 'card', 'work', 'handoff',
     'result', 'failure')";
+
+/// The card of a task (`task_entries.rs`). Its start is no news.
+const CARD: &str = "(e.kind = 'work' AND e.ref_type = 'task')";
 
 /// One conversation with what its line and its screen need.
 #[derive(Debug, Clone)]
@@ -91,6 +95,8 @@ pub struct EntryView {
     pub work: Vec<(WorkView, Option<ChatView>)>,
     /// `entry.handoff` waits for something the engine knows.
     pub asked_waits: bool,
+    /// The task somebody gave the bot.
+    pub task_card: Option<TaskCardView>,
 }
 
 /// A page of a chat, oldest first.
@@ -227,14 +233,16 @@ fn chat_views(
              (SELECT count(*) FROM bot_chat_entries e
               LEFT JOIN runs r ON e.ref_type = 'run' AND r.id = e.ref_id
               WHERE e.chat_task_id = c.task_id AND e.seq > c.last_read_seq AND e.kind IN {NEW_TO_HIM}
-                AND e.ref_type IS NOT 'thread'
+                AND e.ref_type IS NOT 'thread' AND NOT {CARD}
+                AND NOT (e.kind = 'result' AND EXISTS (SELECT 1 FROM task_ends q
+                    WHERE q.chat_id = e.chat_task_id AND q.seq = e.seq AND q.read_at IS NOT NULL))
                 AND NOT (e.kind = 'reply' AND e.ref_type = 'run'
                     AND trim(coalesce(r.result_text, ''), {BLANK}) = '')
                 AND NOT (e.kind = 'failure' AND (r.status NOT IN ('failed', 'timed_out')
                     OR EXISTS (SELECT 1 FROM wake_causes w WHERE w.source_kind = 'fallback'
                         AND w.source_id = r.id)))) AS unread,
              EXISTS (SELECT 1 FROM bot_chat_entries WHERE chat_task_id = c.task_id
-                 AND kind != 'taken_back') AS written,
+                 AND kind NOT IN ('taken_back', 'folded')) AS written,
              (SELECT status FROM runs WHERE (origin_chat_id = c.task_id OR task_id = c.task_id)
                   AND coalesce(origin_chat_generation, c.generation) = c.generation
                   AND purpose IS NOT 'summary' AND status NOT IN ('queued', 'running')
@@ -320,7 +328,7 @@ fn preview(conn: &Connection, chat: &TaskId) -> Result<Option<BotPreview>> {
              LEFT JOIN task_comments m ON e.ref_type = 'comment' AND m.id = e.ref_id
              LEFT JOIN runs r ON e.ref_type = 'run' AND r.id = e.ref_id
              WHERE e.chat_task_id = ?1 AND (e.kind = 'owner' OR e.kind IN {NEW_TO_HIM})
-               AND e.ref_type IS NOT 'thread'
+               AND e.ref_type IS NOT 'thread' AND NOT {CARD}
                AND NOT (e.kind = 'reply' AND trim(coalesce(e.text, m.body, r.result_text, ''),
                    {BLANK}) = '')
              ORDER BY e.seq DESC LIMIT 1"
@@ -467,6 +475,19 @@ fn files_made_for(conn: &Connection, task: &TaskId) -> Result<Vec<StoredAttachme
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The files one run attached to its task.
+fn files_of_run(conn: &Connection, task: &TaskId, run: &RunId) -> Result<Vec<StoredAttachment>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT * FROM attachments WHERE task_id = ?1 AND run_id = ?2
+         ORDER BY created_at, id LIMIT 20",
+    )?;
+    let rows = statement.query_map(
+        [task.as_str(), run.as_str()],
+        super::attachments::read_stored_attachment,
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Entries with everything their screen draws, in the order given.
 fn views_in(
     conn: &Connection,
@@ -533,6 +554,7 @@ fn entry_view(
         task: None,
         work: Vec::new(),
         handoff: None,
+        task_card: None,
         by_itself: entry.kind == BotEntryKind::Brought && entry.run_id.is_some(),
         as_work: false,
         attachments: Vec::new(),
@@ -645,6 +667,15 @@ fn entry_view(
         }
         _ => {}
     }
+    let task_card = super::task_entries::view(conn, &entry, bot)?;
+    if let Some(card) = &task_card {
+        out.task = Some(card.task.clone());
+        if entry.kind == BotEntryKind::Result
+            && let Some(run) = &entry.run_id
+        {
+            files = files_of_run(conn, &card.task.id, run)?;
+        }
+    }
     let mut asked_waits = false;
     if let Some(AskView { ask, waits }) = asked {
         out.from_agent_id = Some(ask.bot.clone());
@@ -675,6 +706,7 @@ fn entry_view(
         files,
         work,
         asked_waits,
+        task_card,
     })
 }
 

@@ -61,7 +61,9 @@ mod runs;
 mod sign_ins;
 mod skills;
 mod steps;
+mod task_entries;
 pub use steps::ChangedOccasion;
+pub use task_entries::{AboutTask, GivenResult, RESULT_CHARS, RESULTS_GIVEN, TaskCardView};
 mod tasks;
 mod teams;
 mod tool_questions;
@@ -174,6 +176,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/company/0058_document_attachments.sql"),
     include_str!("../../migrations/company/0059_steps.sql"),
     include_str!("../../migrations/company/0060_tool_questions.sql"),
+    include_str!("../../migrations/company/0061_task_entries.sql"),
 ];
 
 pub struct CompanyDb {

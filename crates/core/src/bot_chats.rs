@@ -64,6 +64,8 @@ pub enum BotEntryKind {
     Failure,
     /// The place of a message the owner took back before a run had it. Nothing is drawn.
     TakenBack,
+    /// The place of an earlier result of a routine. A newer one stands for it, and no page has it.
+    Folded,
 }
 
 /// Where the text a conversation starts from comes from.
@@ -577,6 +579,90 @@ pub struct BotWork {
     pub unpriced: bool,
 }
 
+/// How a task of a bot ended, or came to rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TaskEnd {
+    Done,
+    /// It has an answer and is still open: the owner looks at it.
+    Review,
+    Failed,
+    Stopped,
+}
+
+/// A task somebody gave the bot, in its main chat (`plan/63`, API level 90): in an entry of kind
+/// `work`, which is its card, and in one of kind `result`, which says how it ended. `BotEntry.task`
+/// is the task. Nothing of this starts a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, optional_fields)]
+pub struct BotTaskCard {
+    /// What the task does now. In a result that is not the newest one: how it ended then.
+    pub state: ThreadState,
+    /// How it ended. Left out while it goes on, also when it was opened again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<TaskEnd>,
+    /// No later entry of this chat is about the task. Of the others only one line is drawn.
+    pub newest: bool,
+    /// The run that is going, and what it does. `runs.cancel` stops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<RunId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<WorkStep>,
+    /// Why it does not run yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<BotWait>,
+    /// It waits for its parts, for another task, or for a bot it asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>")]
+    pub waits_for_others: bool,
+    /// What it needs from the owner, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<InboxItem>>")]
+    pub asks: Vec<InboxItem>,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<BotRun>,
+    /// Somebody else has the task now, and which agent. No agent: a team, or nobody.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>")]
+    pub given_away: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_to: Option<AgentId>,
+    /// The routine that made the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine: Option<BotTaskRoutine>,
+    /// The results of the same routine this one stands for, the newest first and at most 20, and
+    /// how many there are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<BotEarlierResult>>")]
+    pub earlier: Vec<BotEarlierResult>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(as = "Option<i64>")]
+    pub earlier_count: i64,
+    /// The place of the oldest of them. What an app has from there up to this entry is in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier_from: Option<i64>,
+    /// So far, estimates included, and whether some of it has no known price.
+    pub cost_e7: i64,
+    pub unpriced: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BotTaskRoutine {
+    pub id: RoutineId,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BotEarlierResult {
+    pub task: BotTask,
+    pub ended: TaskEnd,
+    pub at: i64,
+}
+
 /// A thread in the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
@@ -920,6 +1006,9 @@ pub struct BotEntry {
     /// what came back from it (API level 78).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<Box<crate::handoffs::BotAsk>>,
+    /// A task somebody gave the bot (API level 90).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_card: Option<Box<BotTaskCard>>,
     /// A final answer that came over without a press (API level 75).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>")]

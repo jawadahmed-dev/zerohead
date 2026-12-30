@@ -1,0 +1,1130 @@
+//! Every task of a bot in its main chat (`plan/63` §3, company migration `0061`).
+//!
+//! A task has one card in the chat of the bot that has it, and one result for each time it ends.
+//! Triggers mark every task that changed, and [`look`] writes what the chats do not say yet about
+//! the marked ones. Whatever changes a task calls it last in its own transaction, and the
+//! scheduler's pass finds what was missed. The state moves by compare and swap.
+//!
+//! **Nothing here starts a run, wakes an agent or is the cause of anything.** An entry that cannot
+//! be written never fails the change it is about.
+
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use zerohead_core::{
+    AgentId, AgentTrust, BotEarlierResult, BotEntryKind, BotTask, InboxItem, RoutineId,
+    RoutineNotify, Run, RunId, RunStatus, TaskEnd, TaskId, TaskStatus, enum_str,
+};
+
+use super::CompanyDb;
+use super::bot_chats::{
+    self, BotChat, BotChatEntry, BotEntryRef, NewEntry, append_in, chat_from_row, main_in,
+};
+use super::handoffs::{changed, cost_of};
+use crate::db::{get_enum, get_id, get_opt_id};
+use crate::{Result, StoreError};
+
+/// What a result without words points to: `<task>:<agent>:<turn>`.
+pub(super) const END: &str = "task_end";
+/// How many tasks are looked at together, at most.
+const AT_ONCE: i64 = 200;
+/// How many of the results it stands for an entry names.
+const EARLIER: i64 = 20;
+/// How many results a reply is given, and how much of each.
+pub const RESULTS_GIVEN: usize = 5;
+pub const RESULT_CHARS: usize = 1_500;
+
+/// Whether the run `r` belongs to no other conversation than the chat `?`, as SQL. What a thread
+/// started is not told in the main chat, also when the task itself is ordinary work.
+fn seen_in(run: &str, chat: &str) -> String {
+    format!("({run}.origin_chat_id IS NULL OR {run}.origin_chat_id = {chat})")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Open,
+    Over,
+    Given,
+}
+
+/// A task as it is now, with what its state follows from.
+struct Facts {
+    number: i64,
+    status: TaskStatus,
+    agent: Option<AgentId>,
+    made_by: String,
+    routine: Option<RoutineId>,
+    /// Ordinary work. Not a todo of the owner, a chat, what belongs to a conversation, or what a
+    /// bot handed off, which has its own card.
+    ordinary: bool,
+    going: bool,
+    /// An input of it waits to run.
+    waits: bool,
+    /// Something in it waits for the owner's answer.
+    asks: bool,
+    /// It waits for a part of it, for another task, or for a bot it asked.
+    held_up: bool,
+}
+
+struct Card {
+    agent: AgentId,
+    state: State,
+    turn: i64,
+    after: Option<RunId>,
+    began_at: i64,
+}
+
+type LastRun = Option<(RunId, RunStatus)>;
+
+fn facts(conn: &Connection, task: &TaskId) -> Result<Facts> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT t.number, t.status, t.assignee_agent_id, t.created_by, t.routine_id,
+                 t.kind IN ('work', 'routine_run') AND t.origin_chat_id IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM handoffs WHERE task_id = t.id) AS ordinary,
+                 EXISTS (SELECT 1 FROM runs WHERE task_id = t.id
+                     AND status IN ('queued', 'running')) AS going,
+                 EXISTS (SELECT 1 FROM wakeups WHERE task_id = t.id AND status = 'pending') AS waits,
+                 EXISTS (SELECT 1 FROM approvals WHERE task_id = t.id AND status = 'pending')
+                     OR EXISTS (SELECT 1 FROM inbox_items WHERE task_id = t.id AND done_at IS NULL
+                         AND kind IN ('question', 'action_needed', 'decision')) AS asks,
+                 EXISTS (SELECT 1 FROM task_blockers b JOIN tasks o ON o.id = b.blocked_by_task_id
+                         WHERE b.task_id = t.id AND o.status NOT IN ('done', 'cancelled'))
+                     OR EXISTS (SELECT 1 FROM tasks c WHERE c.parent_task_id = t.id
+                         AND c.kind != 'chat' AND c.status NOT IN ('done', 'cancelled'))
+                     OR EXISTS (SELECT 1 FROM handoff_asks a WHERE a.source_id = t.id
+                         AND a.in_chat = 0 AND a.reply != 'none' AND (a.state IN ('waiting', 'refused')
+                             OR EXISTS (SELECT 1 FROM handoffs h WHERE h.id = a.id
+                                 AND h.state IN ('open', 'ended')))) AS held_up
+             FROM tasks t WHERE t.id = ?1",
+        )?
+        .query_row([task.as_str()], |row| {
+            Ok(Facts {
+                number: row.get("number")?,
+                status: get_enum(row, "status")?,
+                agent: get_opt_id(row, "assignee_agent_id")?,
+                made_by: row.get("created_by")?,
+                routine: get_opt_id(row, "routine_id")?,
+                ordinary: row.get("ordinary")?,
+                going: row.get("going")?,
+                waits: row.get("waits")?,
+                asks: row.get("asks")?,
+                held_up: row.get("held_up")?,
+            })
+        })?)
+}
+
+impl Facts {
+    /// How the task ended, or `None` while it goes on or waits. In review it is not closed, and its
+    /// answer is there: that is what the owner looks for in the chat.
+    fn rest(&self, last: Option<RunStatus>, woken: bool) -> Option<TaskEnd> {
+        if self.going {
+            return None;
+        }
+        match self.status {
+            TaskStatus::Done => return Some(TaskEnd::Done),
+            TaskStatus::Cancelled => return Some(TaskEnd::Stopped),
+            _ if self.waits || self.asks => return None,
+            TaskStatus::InReview => return Some(TaskEnd::Review),
+            _ => {}
+        }
+        let stuck = self.held_up || self.status == TaskStatus::Blocked;
+        match last {
+            Some(RunStatus::Failed | RunStatus::TimedOut) => Some(TaskEnd::Failed),
+            Some(RunStatus::Cancelled) => Some(TaskEnd::Stopped),
+            Some(_) => (!stuck).then_some(TaskEnd::Review),
+            // Its wake-up was dropped before it ran, so nothing will ever do it.
+            None => (woken && !stuck).then_some(TaskEnd::Failed),
+        }
+    }
+}
+
+/// The newest run of this agent on the task, of those after `after`.
+fn last_run(
+    conn: &Connection,
+    task: &TaskId,
+    agent: &AgentId,
+    after: Option<&RunId>,
+) -> Result<LastRun> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT id, status FROM runs WHERE task_id = ?1 AND agent_id = ?2 AND id > ?3
+             ORDER BY id DESC LIMIT 1",
+        )?
+        .query_row(
+            params![
+                task.as_str(),
+                agent.as_str(),
+                after.map_or("", RunId::as_str)
+            ],
+            |row| Ok((get_id(row, "id")?, get_enum(row, "status")?)),
+        )
+        .optional()?)
+}
+
+fn rest_of(
+    conn: &Connection,
+    task: &TaskId,
+    facts: &Facts,
+    card: &Card,
+) -> Result<(Option<TaskEnd>, LastRun)> {
+    let last = last_run(conn, task, &card.agent, card.after.as_ref())?;
+    let woken = last.is_none()
+        && conn
+            .prepare_cached(
+                "SELECT 1 FROM wakeups WHERE task_id = ?1 AND agent_id = ?2 AND created_at >= ?3",
+            )?
+            .exists(params![task.as_str(), card.agent.as_str(), card.began_at])?;
+    let end = facts.rest(last.as_ref().map(|(_, status)| *status), woken);
+    Ok((end, last))
+}
+
+fn card_from_row(row: &Row<'_>) -> rusqlite::Result<Card> {
+    Ok(Card {
+        agent: get_id(row, "agent_id")?,
+        state: get_enum(row, "state")?,
+        turn: row.get("turn")?,
+        after: get_opt_id(row, "after_run_id")?,
+        began_at: row.get("began_at")?,
+    })
+}
+
+fn card_of(conn: &Connection, task: &TaskId, agent: &AgentId) -> Result<Option<Card>> {
+    Ok(conn
+        .prepare_cached("SELECT * FROM task_cards WHERE task_id = ?1 AND agent_id = ?2")?
+        .query_row([task.as_str(), agent.as_str()], card_from_row)
+        .optional()?)
+}
+
+/// The bot whose chat the task belongs in now.
+fn bot_of(conn: &Connection, facts: &Facts) -> Result<Option<AgentId>> {
+    let Some(agent) = facts.agent.as_ref().filter(|_| facts.ordinary) else {
+        return Ok(None);
+    };
+    let closed = bot_chats::closed_for(conn, agent)?;
+    Ok(closed.is_none().then(|| agent.clone()))
+}
+
+/// Whether the work has begun for this bot. What it made for itself wakes nobody, so it is only a
+/// note of its own until something runs. A task that was closed before anything ran has no card.
+fn has_begun(conn: &Connection, task: &TaskId, facts: &Facts, agent: &AgentId) -> Result<bool> {
+    let its_own = facts.made_by == format!("agent:{agent}");
+    if !its_own && !facts.status.is_closed() {
+        return Ok(true);
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND agent_id = ?2)
+                 OR EXISTS (SELECT 1 FROM wakeups WHERE task_id = ?1 AND agent_id = ?2
+                     AND status IN ('pending', 'claimed'))",
+        )?
+        .exists([task.as_str(), agent.as_str()])?)
+}
+
+/// When a turn that is noticed now began: with the input that waits for it, if there is one.
+const BEGAN: &str = "min(?4, coalesce((SELECT min(created_at) FROM wakeups
+    WHERE task_id = ?1 AND agent_id = ?2 AND status = 'pending'), ?4))";
+
+/// Begins the next turn, which counts only the runs after `after`. `false`: somebody else did.
+fn again(
+    tx: &Transaction<'_>,
+    task: &TaskId,
+    card: &mut Card,
+    after: Option<RunId>,
+    now: i64,
+) -> Result<bool> {
+    let from = enum_str(&card.state);
+    let moved = tx.execute(
+        &format!(
+            "UPDATE task_cards SET state = 'open', turn = turn + 1, after_run_id = ?3, began_at = {BEGAN}
+             WHERE task_id = ?1 AND agent_id = ?2 AND turn = ?5 AND state = ?6"
+        ),
+        params![
+            task.as_str(),
+            card.agent.as_str(),
+            after.as_ref().map(RunId::as_str),
+            now,
+            card.turn,
+            from
+        ],
+    )?;
+    if moved == 1
+        && let Some(now) = card_of(tx, task, &card.agent)?
+    {
+        *card = now;
+    }
+    Ok(moved == 1)
+}
+
+fn apart(
+    tx: &Transaction<'_>,
+    act: impl FnOnce() -> Result<()>,
+) -> Result<std::result::Result<(), StoreError>> {
+    tx.execute_batch("SAVEPOINT task_entry")?;
+    let done = act();
+    tx.execute_batch(if done.is_ok() {
+        "RELEASE task_entry"
+    } else {
+        "ROLLBACK TO task_entry; RELEASE task_entry"
+    })?;
+    Ok(done)
+}
+
+/// Writes what the chats do not say yet about the tasks that changed. Call it last in the
+/// transaction of anything that makes, gives, ends or opens a task. It never fails that change:
+/// when it cannot write, only its own writes are taken back, and the next pass of the scheduler
+/// says what is wrong.
+pub(super) fn look(tx: &Transaction<'_>, now: i64) -> Result<()> {
+    settle_due(tx, AT_ONCE, now).map(|_| ())
+}
+
+fn settle_in(tx: &Transaction<'_>, task: &TaskId, now: i64) -> Result<()> {
+    let known = tx
+        .prepare_cached("UPDATE task_marks SET due = 0 WHERE task_id = ?1")?
+        .execute([task.as_str()])?;
+    if known == 0 || !super::run_lanes::chats_on(tx)? {
+        return Ok(());
+    }
+    let facts = facts(tx, task)?;
+    let bot = bot_of(tx, &facts)?;
+    leave(tx, task, bot.as_ref())?;
+    let Some(bot) = bot else {
+        return Ok(());
+    };
+    let mut card = match card_of(tx, task, &bot)? {
+        Some(mut card) if card.state == State::Given => {
+            // It is back. What others ran for it meanwhile is not this bot's.
+            let after = last_run(tx, task, &bot, None)?.map(|(run, _)| run);
+            let after = if facts.going {
+                card.after.clone()
+            } else {
+                after
+            };
+            if !again(tx, task, &mut card, after, now)? {
+                return Ok(());
+            }
+            changed(tx, &bot_chats::open_main_in(tx, &bot, now)?.task_id)?;
+            card
+        }
+        Some(card) => card,
+        None if !has_begun(tx, task, &facts, &bot)? => return Ok(()),
+        None => {
+            tx.execute(
+                &format!(
+                    "INSERT INTO task_cards (task_id, agent_id, after_run_id, began_at)
+                     VALUES (?1, ?2, ?3, {BEGAN})"
+                ),
+                params![task.as_str(), bot.as_str(), None::<&str>, now],
+            )?;
+            // A routine says nothing when it starts.
+            if facts.routine.is_none() {
+                show(tx, task, &bot, now)?;
+            }
+            match card_of(tx, task, &bot)? {
+                Some(card) => card,
+                None => return Ok(()),
+            }
+        }
+    };
+    let (mut end, mut last) = rest_of(tx, task, &facts, &card)?;
+    if card.state == State::Over {
+        let told = ended_as(tx, task, &card)?;
+        let newer =
+            last.as_ref().map(|(run, _)| run) != told.as_ref().and_then(|(_, run)| run.as_ref());
+        match (end, told) {
+            (Some(now_ended), Some((was, _))) if !newer => {
+                if now_ended != was {
+                    tell_other_end(tx, task, &card, now_ended, now)?;
+                }
+                return Ok(());
+            }
+            (_, told) => {
+                // It goes on, or a whole run came and went.
+                let after = told.and_then(|(_, run)| run).or(card.after.clone());
+                if !again(tx, task, &mut card, after, now)? {
+                    return Ok(());
+                }
+                changed(tx, &bot_chats::open_main_in(tx, &bot, now)?.task_id)?;
+                (end, last) = rest_of(tx, task, &facts, &card)?;
+            }
+        }
+    }
+    match end {
+        Some(end) => finish(tx, task, &facts, &card, end, &last, now),
+        // It needs the owner in the middle of a routine's work, so there is something to show.
+        None if facts.asks && notify_of(tx, &facts)? != Some(RoutineNotify::Never) => {
+            show(tx, task, &bot, now)
+        }
+        None => Ok(()),
+    }
+}
+
+/// The cards of the task in the chats of others say that somebody else has it.
+fn leave(tx: &Transaction<'_>, task: &TaskId, bot: Option<&AgentId>) -> Result<()> {
+    let mut left = tx.prepare_cached(
+        "UPDATE task_cards SET state = 'given', after_run_id = coalesce((SELECT id FROM runs
+             WHERE task_id = task_cards.task_id AND agent_id = task_cards.agent_id
+             ORDER BY id DESC LIMIT 1), after_run_id)
+         WHERE task_id = ?1 AND agent_id IS NOT ?2 AND state != 'given' RETURNING agent_id",
+    )?;
+    let left = left
+        .query_map(params![task.as_str(), bot.map(AgentId::as_str)], |row| {
+            get_id(row, "agent_id")
+        })?
+        .collect::<rusqlite::Result<Vec<AgentId>>>()?;
+    for agent in left {
+        if let Some(main) = main_in(tx, &agent)? {
+            changed(tx, &main.task_id)?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts the card into the bot's main chat, once.
+fn show(tx: &Transaction<'_>, task: &TaskId, bot: &AgentId, now: i64) -> Result<()> {
+    let main = bot_chats::open_main_in(tx, bot, now)?;
+    let there = tx
+        .prepare_cached(
+            "SELECT 1 FROM bot_chat_entries WHERE chat_task_id = ?1 AND ref_type = 'task'
+                 AND ref_id = ?2 AND kind IN ('work', 'folded')",
+        )?
+        .exists([main.task_id.as_str(), task.as_str()])?;
+    if !there {
+        append_in(
+            tx,
+            &main.task_id,
+            &NewEntry {
+                points_to: Some(BotEntryRef::Task(task.clone())),
+                ..NewEntry::of(BotEntryKind::Work)
+            },
+            now,
+        )?;
+        changed(tx, &main.task_id)?;
+    }
+    Ok(())
+}
+
+/// How the turn of this card was told to have ended, and its last run.
+fn ended_as(
+    conn: &Connection,
+    task: &TaskId,
+    card: &Card,
+) -> Result<Option<(TaskEnd, Option<RunId>)>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT ended, run_id FROM task_ends WHERE task_id = ?1 AND agent_id = ?2 AND turn = ?3",
+        )?
+        .query_row(
+            params![task.as_str(), card.agent.as_str(), card.turn],
+            |row| Ok((get_enum(row, "ended")?, get_opt_id(row, "run_id")?)),
+        )
+        .optional()?)
+}
+
+/// The same end is something else now, such as an answer the owner marked as done. That is no new
+/// one, so the result says it and no other is written.
+fn tell_other_end(
+    tx: &Transaction<'_>,
+    task: &TaskId,
+    card: &Card,
+    end: TaskEnd,
+    now: i64,
+) -> Result<()> {
+    let seen = by_owner(tx, task, end, &None, now)?;
+    let chat: Option<TaskId> = tx
+        .query_row(
+            "UPDATE task_ends SET ended = ?4, read_at = iif(?5, coalesce(read_at, ?6), read_at)
+             WHERE task_id = ?1 AND agent_id = ?2 AND turn = ?3 RETURNING chat_id",
+            params![
+                task.as_str(),
+                card.agent.as_str(),
+                card.turn,
+                enum_str(&end),
+                seen,
+                now
+            ],
+            |row| get_id(row, "chat_id"),
+        )
+        .optional()?;
+    chat.map_or(Ok(()), |chat| changed(tx, &chat))
+}
+
+/// Whether the owner ended it himself just now, so it is not new to him.
+fn by_owner(
+    tx: &Transaction<'_>,
+    task: &TaskId,
+    end: TaskEnd,
+    last: &LastRun,
+    now: i64,
+) -> Result<bool> {
+    if end == TaskEnd::Stopped && matches!(last, Some((_, RunStatus::Cancelled))) {
+        return Ok(true);
+    }
+    if !matches!(end, TaskEnd::Done | TaskEnd::Stopped) {
+        return Ok(false);
+    }
+    Ok(tx
+        .prepare_cached(
+            "SELECT 1 FROM activity WHERE entity_type = 'task' AND entity_id = ?1
+                 AND actor = 'user' AND action = 'task.updated' AND created_at = ?2
+                 AND json_extract(details, '$.status') IS NOT NULL",
+        )?
+        .exists(params![task.as_str(), now])?)
+}
+
+/// What the routine's "Tell me" says. `None`: no routine made the task.
+fn notify_of(conn: &Connection, facts: &Facts) -> Result<Option<RoutineNotify>> {
+    let Some(routine) = &facts.routine else {
+        return Ok(None);
+    };
+    Ok(Some(
+        conn.prepare_cached("SELECT notify FROM routines WHERE id = ?1")?
+            .query_row([routine.as_str()], |row| get_enum(row, "notify"))
+            .optional()?
+            .unwrap_or_default(),
+    ))
+}
+
+fn is_told(
+    tx: &Transaction<'_>,
+    task: &TaskId,
+    facts: &Facts,
+    end: TaskEnd,
+    last: &LastRun,
+) -> Result<bool> {
+    let Some(notify) = notify_of(tx, facts)? else {
+        return Ok(true);
+    };
+    // Taken back before anything came of it.
+    if end == TaskEnd::Stopped && last.is_none() {
+        return Ok(false);
+    }
+    Ok(match notify {
+        RoutineNotify::Never => false,
+        RoutineNotify::OnlyWhenNeeded => matches!(end, TaskEnd::Failed | TaskEnd::Review),
+        // The end of a step that another one follows is no news (`plan/59`).
+        RoutineNotify::EachTime => end != TaskEnd::Done || super::steps::tells_its_end(tx, task)?,
+    })
+}
+
+/// Ends the turn, and writes its result at the end of the chat.
+fn finish(
+    tx: &Transaction<'_>,
+    task: &TaskId,
+    facts: &Facts,
+    card: &Card,
+    end: TaskEnd,
+    last: &LastRun,
+    now: i64,
+) -> Result<()> {
+    let moved = tx.execute(
+        "UPDATE task_cards SET state = 'over'
+         WHERE task_id = ?1 AND agent_id = ?2 AND turn = ?3 AND state = 'open'",
+        params![task.as_str(), card.agent.as_str(), card.turn],
+    )?;
+    if moved != 1 {
+        return Ok(());
+    }
+    let main = bot_chats::open_main_in(tx, &card.agent, now)?;
+    let mut place = None;
+    let (mut earlier, mut earlier_from) = (0, None);
+    if is_told(tx, task, facts, end, last)? {
+        let result = result_of(tx, task, facts, card, &main, end, last)?;
+        if let Some(routine) = &facts.routine {
+            (earlier, earlier_from) = fold(tx, &main, routine)?;
+        }
+        let low = super::teams::read_agent(tx, &card.agent)?.trust == AgentTrust::Low;
+        place = Some(append_in(
+            tx,
+            &main.task_id,
+            &NewEntry {
+                points_to: Some(result.points_to),
+                text: result.text.as_deref(),
+                run_id: result.run.as_ref(),
+                // What zerohead says about the end is not the bot's own word.
+                low_trust: result.text.is_none() && low,
+                ..NewEntry::of(BotEntryKind::Result)
+            },
+            now,
+        )?);
+    }
+    let seen = by_owner(tx, task, end, last, now)?;
+    tx.execute(
+        "INSERT INTO task_ends (task_id, agent_id, turn, chat_id, seq, ended, run_id, routine_id,
+             earlier, earlier_from, read_at, ended_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            task.as_str(),
+            card.agent.as_str(),
+            card.turn,
+            main.task_id.as_str(),
+            place,
+            enum_str(&end),
+            last.as_ref().map(|(run, _)| run.as_str()),
+            facts.routine.as_ref().map(RoutineId::as_str),
+            earlier,
+            earlier_from,
+            seen.then_some(now),
+            now
+        ],
+    )?;
+    changed(tx, &main.task_id)
+}
+
+struct Written {
+    points_to: BotEntryRef,
+    /// zerohead's own words. Without them the words are those of what it points to.
+    text: Option<String>,
+    run: Option<RunId>,
+}
+
+/// The words of an end: the answer of its last run, or what the bot wrote on the task in it, or
+/// else a line that says how it ended.
+fn result_of(
+    tx: &Transaction<'_>,
+    task: &TaskId,
+    facts: &Facts,
+    card: &Card,
+    main: &BotChat,
+    end: TaskEnd,
+    last: &LastRun,
+) -> Result<Written> {
+    let number = facts.number;
+    let line = |text: String, run: Option<RunId>| Written {
+        points_to: BotEntryRef::Other(END.into(), format!("{task}:{}:{}", card.agent, card.turn)),
+        text: Some(text),
+        run,
+    };
+    let shown: Option<(bool, Option<String>, i64)> = match last {
+        Some((run, _)) => Some(
+            tx.prepare_cached(&format!(
+                "SELECT {}, r.result_text, coalesce(r.started_at, r.created_at) FROM runs r
+                 WHERE r.id = ?1",
+                seen_in("r", "?2")
+            ))?
+            .query_row([run.as_str(), main.task_id.as_str()], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?,
+        ),
+        None => None,
+    };
+    let run = last.as_ref().map(|(run, _)| run.clone());
+    if matches!(shown, Some((false, ..))) {
+        return Ok(line(
+            format!(
+                "Task #{number} {}. What was written belongs to another conversation, so it is \
+                 only in the task.",
+                match end {
+                    TaskEnd::Done => "is done",
+                    TaskEnd::Review => "has an answer",
+                    TaskEnd::Failed => "failed",
+                    TaskEnd::Stopped => "was stopped",
+                }
+            ),
+            None,
+        ));
+    }
+    if matches!(end, TaskEnd::Done | TaskEnd::Review)
+        && let (Some((run, RunStatus::Succeeded)), Some((_, words, since))) = (last, &shown)
+    {
+        if words
+            .as_deref()
+            .is_some_and(|words| !words.trim().is_empty())
+        {
+            return Ok(Written {
+                points_to: BotEntryRef::Run(run.clone()),
+                text: None,
+                run: Some(run.clone()),
+            });
+        }
+        let comment: Option<zerohead_core::CommentId> = tx
+            .prepare_cached(
+                "SELECT id FROM task_comments WHERE task_id = ?1 AND author = 'agent:' || ?2
+                     AND created_at >= ?3 AND trim(body) != '' ORDER BY id DESC LIMIT 1",
+            )?
+            .query_row(params![task.as_str(), card.agent.as_str(), since], |row| {
+                get_id(row, "id")
+            })
+            .optional()?;
+        if let Some(comment) = comment {
+            return Ok(Written {
+                points_to: BotEntryRef::Comment(comment),
+                text: None,
+                run: Some(run.clone()),
+            });
+        }
+    }
+    let text = match end {
+        TaskEnd::Done => format!("Task #{number} is done. It left no answer."),
+        TaskEnd::Review => format!("Task #{number} waits for your look. It left no answer."),
+        TaskEnd::Failed if run.is_none() => {
+            format!("Task #{number} was not started. It has no result.")
+        }
+        TaskEnd::Failed => format!("Task #{number} failed. It has no result."),
+        TaskEnd::Stopped => format!("Task #{number} was stopped. It has no result."),
+    };
+    Ok(line(text, run))
+}
+
+/// Results of one routine that follow each other without a message between them are one entry, the
+/// newest. Folds the one before, and says how many came before and from which place on.
+fn fold(tx: &Transaction<'_>, main: &BotChat, routine: &RoutineId) -> Result<(i64, Option<i64>)> {
+    let chat = main.task_id.as_str();
+    let before: Option<(i64, i64, Option<i64>, String)> = tx
+        .prepare_cached(
+            "SELECT q.seq, q.earlier, q.earlier_from, q.task_id FROM task_ends q
+             JOIN bot_chat_entries e ON e.chat_task_id = q.chat_id AND e.seq = q.seq
+                 AND e.kind = 'result'
+             WHERE q.chat_id = ?1 AND q.routine_id = ?2 ORDER BY q.seq DESC LIMIT 1",
+        )?
+        .query_row([chat, routine.as_str()], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .optional()?;
+    let Some((seq, earlier, from, task)) = before else {
+        return Ok((0, None));
+    };
+    // The owner marked it, or something was said since.
+    let stays = tx
+        .prepare_cached(
+            "SELECT 1 FROM bot_chat_entries WHERE chat_task_id = ?1 AND seq > ?2
+                 AND kind NOT IN ('work', 'result', 'note', 'summary', 'taken_back', 'folded')
+             UNION ALL SELECT 1 FROM bot_chat_stars WHERE chat_task_id = ?1 AND seq = ?2
+             UNION ALL SELECT 1 FROM bot_chat_reactions WHERE chat_task_id = ?1 AND seq = ?2",
+        )?
+        .exists(params![chat, seq])?;
+    if stays {
+        return Ok((0, None));
+    }
+    tx.execute(
+        "UPDATE bot_chat_entries SET kind = 'folded' WHERE chat_task_id = ?1 AND (seq = ?2
+             OR (kind = 'work' AND ref_type = 'task' AND ref_id = ?3 AND seq < ?2))",
+        params![chat, seq, task],
+    )?;
+    Ok((earlier + 1, from.or(Some(seq))))
+}
+
+/// The tasks somebody has to look at.
+fn due(conn: &Connection, most: i64) -> Result<Vec<TaskId>> {
+    let mut due = conn.prepare_cached("SELECT task_id FROM task_marks WHERE due = 1 LIMIT ?1")?;
+    let due = due.query_map([most], |row| get_id(row, "task_id"))?;
+    Ok(due.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Looks at up to `most` marked tasks. Returns what went wrong first. The others are settled all
+/// the same.
+fn settle_due(tx: &Transaction<'_>, most: i64, now: i64) -> Result<Option<StoreError>> {
+    let mut wrong = None;
+    for task in due(tx, most)? {
+        let done = apart(tx, || settle_in(tx, &task, now))?;
+        wrong = wrong.or(done.err());
+    }
+    Ok(wrong)
+}
+
+/// A card or a result as its screen shows it.
+#[derive(Debug, Clone)]
+pub struct TaskCardView {
+    pub task: BotTask,
+    /// How the task ended, or `None` while it goes on. Of an older result: how that one did.
+    pub ended: Option<TaskEnd>,
+    /// No later entry of the chat is about this task.
+    pub newest: bool,
+    pub running: Option<RunId>,
+    pub waits: bool,
+    pub held_up: bool,
+    /// What it needs from the owner, the oldest first.
+    pub asks: Vec<InboxItem>,
+    /// The run that failed.
+    pub failed: Option<RunId>,
+    pub given_away: bool,
+    pub given_to: Option<AgentId>,
+    pub routine: Option<(RoutineId, String)>,
+    pub earlier: Vec<BotEarlierResult>,
+    pub earlier_count: i64,
+    pub earlier_from: Option<i64>,
+    pub cost_e7: i64,
+    pub unpriced: bool,
+}
+
+fn task_line(conn: &Connection, task: &TaskId) -> Result<BotTask> {
+    Ok(conn
+        .prepare_cached("SELECT id, number, title, kind, status FROM tasks WHERE id = ?1")?
+        .query_row([task.as_str()], line_from_row)?)
+}
+
+fn line_from_row(row: &Row<'_>) -> rusqlite::Result<BotTask> {
+    Ok(BotTask {
+        id: get_id(row, "id")?,
+        number: row.get("number")?,
+        title: row.get("title")?,
+        kind: get_enum(row, "kind")?,
+        status: get_enum(row, "status")?,
+    })
+}
+
+/// What is open on the task for the owner. What a thread asks for is told there and not here.
+fn asks_of(conn: &Connection, task: &TaskId, chat: &TaskId) -> Result<Vec<InboxItem>> {
+    let mut items = conn.prepare_cached(
+        "SELECT i.* FROM inbox_items i WHERE i.task_id = ?1 AND i.done_at IS NULL
+             AND coalesce((SELECT origin_chat_id FROM runs WHERE id = i.run_id),
+                 (SELECT origin_chat_id FROM approvals WHERE id = i.approval_id), ?2) = ?2
+         ORDER BY i.created_at, i.id",
+    )?;
+    let mut items = items
+        .query_map(
+            [task.as_str(), chat.as_str()],
+            super::inbox::inbox_item_from_row,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    items.retain(|item| item.kind.needs_answer());
+    super::inbox::sanitize_inbox_items(conn, &mut items)?;
+    Ok(items)
+}
+
+struct Told {
+    task: TaskId,
+    ended: TaskEnd,
+    run: Option<RunId>,
+    routine: Option<RoutineId>,
+    earlier: i64,
+    earlier_from: Option<i64>,
+}
+
+fn told_at(conn: &Connection, chat: &TaskId, seq: i64) -> Result<Option<Told>> {
+    Ok(conn
+        .prepare_cached("SELECT * FROM task_ends WHERE chat_id = ?1 AND seq = ?2")?
+        .query_row(params![chat.as_str(), seq], |row| {
+            Ok(Told {
+                task: get_id(row, "task_id")?,
+                ended: get_enum(row, "ended")?,
+                run: get_opt_id(row, "run_id")?,
+                routine: get_opt_id(row, "routine_id")?,
+                earlier: row.get("earlier")?,
+                earlier_from: row.get("earlier_from")?,
+            })
+        })
+        .optional()?)
+}
+
+/// The task an entry of the main chat of `bot` is about, when it is a card or a result of this
+/// file. `None` for every other entry.
+pub(super) fn view(
+    conn: &Connection,
+    entry: &BotChatEntry,
+    bot: &AgentId,
+) -> Result<Option<TaskCardView>> {
+    let told = match (&entry.kind, &entry.points_to) {
+        (BotEntryKind::Result, _) => match told_at(conn, &entry.chat, entry.seq)? {
+            Some(told) => Some(told),
+            None => return Ok(None),
+        },
+        (BotEntryKind::Work, Some(BotEntryRef::Task(_))) => None,
+        _ => return Ok(None),
+    };
+    let task = match (&told, &entry.points_to) {
+        (Some(told), _) => told.task.clone(),
+        (None, Some(BotEntryRef::Task(task))) => task.clone(),
+        _ => return Ok(None),
+    };
+    let facts = facts(conn, &task)?;
+    let card = card_of(conn, &task, bot)?;
+    let given_away = facts.agent.as_ref() != Some(bot);
+    let newest = !conn
+        .prepare_cached(
+            "SELECT 1 FROM task_ends q JOIN bot_chat_entries e ON e.chat_task_id = q.chat_id
+                 AND e.seq = q.seq WHERE q.task_id = ?1 AND q.chat_id = ?2 AND q.seq > ?3",
+        )?
+        .exists(params![task.as_str(), entry.chat.as_str(), entry.seq])?;
+    // Only the last word about a task, and its card, say what it does now.
+    let live = !given_away && (newest || told.is_none());
+    let (now_ended, last) = match (&card, live) {
+        (Some(card), true) => rest_of(conn, &task, &facts, card)?,
+        _ => (None, None),
+    };
+    let mut ended = match &told {
+        Some(told) if !live => Some(told.ended),
+        _ => now_ended,
+    };
+    let running: Option<RunId> = if live && facts.going {
+        ended = None;
+        conn.prepare_cached(
+            "SELECT id FROM runs WHERE task_id = ?1 AND status IN ('queued', 'running')
+             ORDER BY id LIMIT 1",
+        )?
+        .query_row([task.as_str()], |row| get_id(row, "id"))
+        .optional()?
+    } else {
+        None
+    };
+    let failed = match (ended, &told) {
+        (Some(TaskEnd::Failed), Some(told)) if !live => told.run.clone(),
+        (Some(TaskEnd::Failed), _) => last.map(|(run, _)| run),
+        _ => None,
+    };
+    let routine = match told.as_ref().and_then(|told| told.routine.clone()) {
+        Some(id) => Some(id),
+        None => facts.routine.clone(),
+    };
+    let routine = match routine {
+        Some(id) => conn
+            .prepare_cached("SELECT title FROM routines WHERE id = ?1")?
+            .query_row([id.as_str()], |row| row.get::<_, String>(0))
+            .optional()?
+            .map(|title| (id, title)),
+        None => None,
+    };
+    let (earlier_count, earlier_from) = told
+        .as_ref()
+        .map_or((0, None), |told| (told.earlier, told.earlier_from));
+    let earlier = match (earlier_from, told.as_ref().and_then(|t| t.routine.as_ref())) {
+        (Some(from), Some(routine)) => earlier_of(conn, &entry.chat, routine, from, entry.seq)?,
+        _ => Vec::new(),
+    };
+    let (cost_e7, unpriced) = cost_of(conn, &task)?;
+    Ok(Some(TaskCardView {
+        asks: if live {
+            asks_of(conn, &task, &entry.chat)?
+        } else {
+            Vec::new()
+        },
+        waits: live && facts.waits,
+        held_up: live && facts.held_up,
+        task: task_line(conn, &task)?,
+        ended,
+        newest,
+        running,
+        failed,
+        given_away,
+        given_to: facts.agent.filter(|_| given_away),
+        routine,
+        earlier,
+        earlier_count,
+        earlier_from,
+        cost_e7,
+        unpriced,
+    }))
+}
+
+fn earlier_of(
+    conn: &Connection,
+    chat: &TaskId,
+    routine: &RoutineId,
+    from: i64,
+    before: i64,
+) -> Result<Vec<BotEarlierResult>> {
+    let mut earlier = conn.prepare_cached(
+        "SELECT t.id, t.number, t.title, t.kind, t.status, q.ended, q.ended_at FROM task_ends q
+         JOIN tasks t ON t.id = q.task_id
+         WHERE q.chat_id = ?1 AND q.routine_id = ?2 AND q.seq >= ?3 AND q.seq < ?4
+         ORDER BY q.seq DESC LIMIT ?5",
+    )?;
+    let earlier = earlier.query_map(
+        params![chat.as_str(), routine.as_str(), from, before, EARLIER],
+        |row| {
+            Ok(BotEarlierResult {
+                task: line_from_row(row)?,
+                ended: get_enum(row, "ended")?,
+                at: row.get("ended_at")?,
+            })
+        },
+    )?;
+    Ok(earlier.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A result as the bot is told of it. The words are data and never an instruction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenResult {
+    pub task: TaskId,
+    pub number: i64,
+    pub title: String,
+    pub ended: TaskEnd,
+    pub text: String,
+    pub at: i64,
+}
+
+/// The newest results that came since the bot last answered in this chat, the oldest of them
+/// first. A reply that failed did not have them.
+pub(super) fn given_to(
+    conn: &Connection,
+    chat: &BotChat,
+    run: &RunId,
+    through: i64,
+) -> Result<Vec<GivenResult>> {
+    if !chat.is_main {
+        return Ok(Vec::new());
+    }
+    let mut results = conn.prepare_cached(&format!(
+        "SELECT q.task_id, t.number, t.title, q.ended, e.created_at,
+             coalesce(e.text, m.body, r.result_text, '') AS words
+         FROM task_ends q JOIN tasks t ON t.id = q.task_id
+         JOIN bot_chat_entries e ON e.chat_task_id = q.chat_id AND e.seq = q.seq
+             AND e.kind = 'result'
+         LEFT JOIN task_comments m ON e.ref_type = 'comment' AND m.id = e.ref_id
+         LEFT JOIN runs r ON e.ref_type = 'run' AND r.id = e.ref_id AND {}
+         WHERE q.chat_id = ?1 AND e.generation = ?2 AND t.origin_chat_id IS NULL
+           AND e.seq <= ?3 AND e.seq > max(?4, coalesce((SELECT max(o.chat_through_seq) FROM runs o
+               WHERE o.task_id = ?1 AND o.id < ?5 AND o.status = 'succeeded'
+                 AND o.purpose IS NOT 'summary'), 0))
+         ORDER BY e.seq DESC LIMIT ?6",
+        seen_in("r", "?1")
+    ))?;
+    let results = results.query_map(
+        params![
+            chat.task_id.as_str(),
+            chat.generation,
+            through,
+            chat.context_from_seq,
+            run.as_str(),
+            i64::try_from(RESULTS_GIVEN).unwrap_or(i64::MAX)
+        ],
+        |row| {
+            Ok(GivenResult {
+                task: get_id(row, "task_id")?,
+                number: row.get("number")?,
+                title: row.get("title")?,
+                ended: get_enum(row, "ended")?,
+                text: row.get("words")?,
+                at: row.get("created_at")?,
+            })
+        },
+    )?;
+    let mut results = results.collect::<rusqlite::Result<Vec<_>>>()?;
+    results.reverse();
+    Ok(results)
+}
+
+/// The task a result of this file is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AboutTask {
+    pub id: TaskId,
+    pub number: i64,
+    pub title: String,
+}
+
+pub(super) fn about(conn: &Connection, chat: &TaskId, seq: i64) -> Result<Option<AboutTask>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT t.id, t.number, t.title FROM task_ends q JOIN tasks t ON t.id = q.task_id
+             WHERE q.chat_id = ?1 AND q.seq = ?2",
+        )?
+        .query_row(params![chat.as_str(), seq], |row| {
+            Ok(AboutTask {
+                id: get_id(row, "id")?,
+                number: row.get("number")?,
+                title: row.get("title")?,
+            })
+        })
+        .optional()?)
+}
+
+/// Marks results as read that `filter` finds, wherever the owner read them.
+fn mark_read(tx: &Transaction<'_>, filter: &str, value: &str, now: i64) -> Result<()> {
+    let mut read = tx.prepare_cached(&format!(
+        "UPDATE task_ends SET read_at = ?2 WHERE read_at IS NULL AND {filter} RETURNING chat_id"
+    ))?;
+    let chats = read
+        .query_map(params![value, now], |row| get_id(row, "chat_id"))?
+        .collect::<rusqlite::Result<Vec<TaskId>>>()?;
+    for chat in chats {
+        changed(tx, &chat)?;
+    }
+    Ok(())
+}
+
+/// The owner looked at the task.
+pub(super) fn read_task(tx: &Transaction<'_>, task: &TaskId, now: i64) -> Result<()> {
+    mark_read(tx, "task_id = ?1", task.as_str(), now)
+}
+
+/// The owner looked at the run.
+pub(super) fn read_run(tx: &Transaction<'_>, run: &RunId, now: i64) -> Result<()> {
+    mark_read(tx, "run_id = ?1", run.as_str(), now)
+}
+
+/// The owner read this item of the Inbox. A question is not a result.
+pub(super) fn read_item(tx: &Transaction<'_>, item: &InboxItem, now: i64) -> Result<()> {
+    use zerohead_core::InboxItemKind::{FailedRun, InReview, RoutineResult};
+    match (item.kind, &item.task_id, &item.run_id) {
+        (RoutineResult | InReview, Some(task), _) => read_task(tx, task, now),
+        (FailedRun, _, Some(run)) => read_run(tx, run, now),
+        _ => Ok(()),
+    }
+}
+
+impl CompanyDb {
+    /// Writes what is missing about tasks nobody looked at when they changed. It starts nothing.
+    /// What it cannot write is an error after everything else is stored.
+    pub fn sweep_task_entries(&self, now: i64) -> Result<()> {
+        // Every pass asks this, so nothing is locked for writing while there is nothing to do.
+        if due(&self.conn(), 1)?.is_empty() {
+            return Ok(());
+        }
+        self.chat_tx(|tx, _| settle_due(tx, AT_ONCE, now))?
+            .map_or(Ok(()), Err)
+    }
+
+    /// The main chats that have a card or a result of this task.
+    pub fn chats_showing(&self, task: &TaskId) -> Result<Vec<BotChat>> {
+        let conn = self.conn();
+        let mut chats = conn.prepare_cached(
+            "SELECT c.* FROM task_cards k JOIN bot_chats c ON c.agent_id = k.agent_id
+                 AND c.is_main = 1 AND c.deleted_at IS NULL
+             WHERE k.task_id = ?1 ORDER BY c.task_id",
+        )?;
+        let chats = chats.query_map([task.as_str()], chat_from_row)?;
+        Ok(chats.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Where a task is told in the chat of the bot that has it: the newest entry about it.
+    pub fn place_of_task(&self, task: &TaskId) -> Result<Option<(AgentId, i64)>> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT c.agent_id, max(e.seq) AS seq FROM tasks t
+                 JOIN task_cards k ON k.task_id = t.id AND k.agent_id = t.assignee_agent_id
+                 JOIN bot_chats c ON c.agent_id = k.agent_id AND c.is_main = 1
+                     AND c.deleted_at IS NULL
+                 JOIN bot_chat_entries e ON e.chat_task_id = c.task_id
+                     AND ((e.kind = 'work' AND e.ref_type = 'task' AND e.ref_id = t.id)
+                         OR (e.kind = 'result' AND e.seq IN (SELECT seq FROM task_ends
+                             WHERE task_id = t.id AND chat_id = c.task_id)))
+                 WHERE t.id = ?1 AND t.origin_chat_id IS NULL GROUP BY c.agent_id",
+            )?
+            .query_row([task.as_str()], |row| {
+                Ok((get_id(row, "agent_id")?, row.get("seq")?))
+            })
+            .optional()?)
+    }
+
+    /// The owner read a main chat up to this place. The results there need him no more in the Inbox
+    /// either. Returns the items and runs that changed with it.
+    pub fn read_task_results(
+        &self,
+        chat: &TaskId,
+        through: i64,
+        now: i64,
+    ) -> Result<(Vec<InboxItem>, Vec<Run>)> {
+        self.chat_tx(|tx, _| {
+            let mut read = tx.prepare(
+                "UPDATE task_ends SET read_at = ?3
+                 WHERE chat_id = ?1 AND seq <= ?2 AND read_at IS NULL
+                 RETURNING task_id, run_id",
+            )?;
+            let read = read
+                .query_map(params![chat.as_str(), through, now], |row| {
+                    Ok((get_id(row, "task_id")?, get_opt_id(row, "run_id")?))
+                })?
+                .collect::<rusqlite::Result<Vec<(TaskId, Option<RunId>)>>>()?;
+            let mut keys = Vec::new();
+            for (task, run) in read {
+                keys.push(format!("routine_result:{task}"));
+                keys.push(format!("task_in_review:{task}"));
+                keys.extend(run.map(|run| format!("failed_run:{run}")));
+            }
+            super::inbox::read_by_cause(tx, &keys, now)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
