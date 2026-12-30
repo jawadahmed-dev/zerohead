@@ -509,12 +509,15 @@ const TOOLS: [Tool; 50] = [
     Tool {
         name: "task_create",
         description: "Create a task for yourself (the default), a direct report, or a team below \
-                      you. Optionally set project_id (null for no project; left out uses the \
+                      you. Work you give another agent or team during a task is part of that task \
+                      unless you pass parent_task_id: null for separate work or name another parent. \
+                      A part for yourself starts nothing: do it in this run and close it. \
+                      Optionally set project_id (null for no project; left out uses the \
                       assignee's default project), parent_task_id, blocked_by, priority, \
                       workspace_mode, model_override (a model for the task instead of the agent's \
                       default) or effort_override (an effort level for the task). A subordinate \
                       may only use the projects attached to it.",
-        properties: r#"{"title": {"type": "string"}, "description": {"type": "string"}, "assignee_agent_id": {"type": "string"}, "assignee_team_id": {"type": "string"}, "project_id": {"type": ["string", "null"]}, "parent_task_id": {"type": "string"}, "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]}, "blocked_by": {"type": "array", "items": {"type": "string"}}, "workspace_mode": {"type": "string", "enum": ["in_place", "worktree"]}, "model_override": {"type": "string", "description": "Model for this task instead of the agent's default, e.g. anthropic/claude-sonnet-4-5 for OpenRouter."}, "effort_override": {"type": "string", "description": "Effort level for this task: off, minimal, low, medium, high, xhigh, max or ultra."}}"#,
+        properties: r#"{"title": {"type": "string"}, "description": {"type": "string"}, "assignee_agent_id": {"type": "string"}, "assignee_team_id": {"type": "string"}, "project_id": {"type": ["string", "null"]}, "parent_task_id": {"type": ["string", "null"], "description": "Omit to give another agent or team a part of your current task. Pass null for separate work or an ID for a specific parent."}, "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]}, "blocked_by": {"type": "array", "items": {"type": "string"}}, "workspace_mode": {"type": "string", "enum": ["in_place", "worktree"]}, "model_override": {"type": "string", "description": "Model for this task instead of the agent's default, e.g. anthropic/claude-sonnet-4-5 for OpenRouter."}, "effort_override": {"type": "string", "description": "Effort level for this task: off, minimal, low, medium, high, xhigh, max or ultra."}}"#,
         required: &["title"],
     },
     Tool {
@@ -1419,7 +1422,8 @@ struct TaskCreate {
     /// default project (API level 50).
     #[serde(default, deserialize_with = "patch")]
     project_id: Option<Option<ProjectId>>,
-    parent_task_id: Option<TaskId>,
+    #[serde(default, deserialize_with = "patch")]
+    parent_task_id: Option<Option<TaskId>>,
     priority: Option<String>,
     blocked_by: Option<Vec<TaskId>>,
     workspace_mode: Option<String>,
@@ -3961,9 +3965,15 @@ impl Caller<'_> {
                 .get_project(project_id)
                 .map_err(|error| error.to_string())?;
         }
-        if let Some(parent) = &args.parent_task_id {
-            self.task_in_scope(parent)?;
-        }
+        let own = assignee_agent_id.as_ref() == Some(me);
+        let parent = match (args.parent_task_id, &self.context.task_id) {
+            (Some(Some(id)), _) => Some(self.task_in_scope(&id)?),
+            (None, Some(id)) if !own && self.context.cause.purpose != "summary" => {
+                let task = self.task_in_scope(id)?;
+                matches!(task.kind, TaskKind::Work | TaskKind::RoutineRun).then_some(task)
+            }
+            _ => None,
+        };
         let blocked_by = dedup_task_ids(args.blocked_by.unwrap_or_default());
         for blocker in &blocked_by {
             self.task_in_scope(blocker)?;
@@ -3987,7 +3997,7 @@ impl Caller<'_> {
             inherit_default_project: args.project_id.is_none(),
             assignee_agent_id,
             assignee_team_id,
-            parent_task_id: args.parent_task_id,
+            parent_task_id: parent.as_ref().map(|task| task.id.clone()),
             created_by: self.actor(),
             blocked_by,
             workspace_mode,
@@ -4001,7 +4011,29 @@ impl Caller<'_> {
         let task = engine
             .create_task_for_tool(&self.context.company_id, new, &self.context.run_id)
             .map_err(|error| error.to_string())?;
-        Ok(summary(&task).to_string())
+        let mut answer = summary(&task);
+        let note = match parent {
+            Some(p) if own => format!(
+                "It is a part of #{}, but nothing starts for you: do it in this run and close it, \
+                 or give it to somebody else.",
+                p.number
+            ),
+            Some(p)
+                if p.assignee_agent_id.as_ref() == Some(me)
+                    && !p.status.is_closed()
+                    && p.kind != TaskKind::Chat =>
+            {
+                format!(
+                    "It is a part of #{}, and you go on when all its parts are closed.",
+                    p.number
+                )
+            }
+            Some(p) => format!("It is a part of #{}.", p.number),
+            None if own => return Ok(answer.to_string()),
+            None => "It is separate: its result does not come back to you.".into(),
+        };
+        answer["note"] = json!(note);
+        Ok(answer.to_string())
     }
 
     fn task_update(&self, args: TaskUpdateArgs) -> ToolOutcome {

@@ -1266,6 +1266,7 @@ impl Engine {
             has_reports,
             &attached_projects,
             full_subagent_control,
+            chats_on,
         );
         // Work a thread made. There is none while chats are off.
         prompt::thread_notes_section(&mut prompt, &notes);
