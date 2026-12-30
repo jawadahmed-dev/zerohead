@@ -1769,15 +1769,14 @@ fn runs_cancel(state: &AppState, p: RunsCancelParams) -> Outcome<Empty> {
 
 /// The owner opened a finished run. Only records that; it starts and wakes nothing.
 fn runs_mark_seen(state: &AppState, p: RunsMarkSeenParams) -> Outcome<RunResult> {
-    let (run, changed) = state
-        .store
-        .company(&p.company_id)?
-        .mark_run_seen(&p.run_id)?;
+    let db = state.store.company(&p.company_id)?;
+    let (run, changed) = db.mark_run_seen(&p.run_id)?;
     if changed {
         state
             .engine
             .publish(&p.company_id, Event::RunUpdated { run: run.clone() });
     }
+    state.engine.announce_changed_chats(&p.company_id, &db);
     Ok(RunResult { run })
 }
 
@@ -2279,6 +2278,7 @@ fn inbox_mark_read(state: &AppState, p: InboxMarkReadParams) -> Outcome<InboxMar
             .engine
             .publish(&p.company_id, Event::RunUpdated { run });
     }
+    state.engine.announce_changed_chats(&p.company_id, &db);
     Ok(InboxMarkReadResult { items })
 }
 
@@ -2299,6 +2299,7 @@ fn inbox_mark_all_read(
             .engine
             .publish(&p.company_id, Event::RunUpdated { run });
     }
+    state.engine.announce_changed_chats(&p.company_id, &db);
     Ok(InboxMarkAllReadResult { marked })
 }
 

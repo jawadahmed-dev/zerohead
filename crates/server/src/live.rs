@@ -835,6 +835,22 @@ pub(crate) fn asked_in_chat(
     ))
 }
 
+/// The place of a task in the chat of the bot that has it, when it is told there.
+pub(crate) fn card_link(db: &zerohead_store::CompanyDb, task: &TaskId) -> Option<String> {
+    match db.place_of_task(task) {
+        Ok(place) => place.map(|(agent, seq)| format!("/chats/{agent}?at={seq}")),
+        Err(error) => {
+            tracing::warn!(%error, "could not tell where a task is told");
+            None
+        }
+    }
+}
+
+/// Where a notification about a task leads: its card in the chat, or else its page.
+fn task_link(db: &zerohead_store::CompanyDb, task: &TaskId) -> String {
+    card_link(db, task).unwrap_or_else(|| format!("/tasks/{task}"))
+}
+
 struct InboxSummary {
     alerts: Vec<Alert>,
     flagged_tasks: HashSet<TaskId>,
@@ -887,7 +903,7 @@ fn inbox_summary(
                 let nav = item
                     .task_id
                     .as_ref()
-                    .map(|tid| format!("/tasks/{tid}"))
+                    .map(|tid| task_link(db, tid))
                     .unwrap_or_else(|| "/inbox".into());
                 alerts.push(Alert {
                     id: format!("inbox:{}", item.id),
@@ -906,7 +922,7 @@ fn inbox_summary(
                 let nav = item
                     .task_id
                     .as_ref()
-                    .map(|tid| format!("/tasks/{tid}"))
+                    .map(|tid| task_link(db, tid))
                     .unwrap_or_else(|| "/inbox".into());
                 alerts.push(Alert {
                     id: format!("inbox:{}", item.id),
@@ -958,7 +974,7 @@ fn inbox_summary(
                 let nav = item
                     .task_id
                     .as_ref()
-                    .map(|tid| format!("/tasks/{tid}"))
+                    .map(|tid| task_link(db, tid))
                     .unwrap_or_else(|| "/inbox".into());
                 alerts.push(Alert {
                     id: format!("inbox:{}", item.id),
@@ -1003,7 +1019,7 @@ fn inbox_summary(
                     let nav = item
                         .task_id
                         .as_ref()
-                        .map(|tid| format!("/tasks/{tid}"))
+                        .map(|tid| task_link(db, tid))
                         .unwrap_or_else(|| "/inbox".into());
                     alerts.push(Alert {
                         id: format!("routine_result:{}", item.id),
@@ -1107,7 +1123,8 @@ fn inbox_summary(
                         "{agent_name}: {}. Continue is in the Inbox.",
                         one_line(&item.title).trim_end_matches('.')
                     );
-                    (clip(&words, 200), "/inbox".into())
+                    let place = item.task_id.as_ref().and_then(|task| card_link(db, task));
+                    (clip(&words, 200), place.unwrap_or_else(|| "/inbox".into()))
                 });
                 let run = item.run_id.as_ref().map_or("", RunId::as_str);
                 alerts.push(Alert {
@@ -1290,7 +1307,7 @@ fn questions_of(
         };
         let (body, navigate) = asked_in_chat(db, name, Some(&task.id), None, None).unwrap_or((
             clip(&format!("{name} asks: {snippet}"), 200),
-            format!("/tasks/{}", task.id),
+            task_link(db, &task.id),
         ));
         out.push(Alert {
             id: task.id.to_string(),
@@ -1356,7 +1373,7 @@ fn action_needed_of(
         };
         let (body, navigate) = asked_in_chat(db, name, Some(&task.id), None, None).unwrap_or((
             clip(&format!("{name}: {snippet}"), 200),
-            format!("/tasks/{}", task.id),
+            task_link(db, &task.id),
         ));
         out.push(Alert {
             id: task.id.to_string(),

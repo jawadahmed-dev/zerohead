@@ -511,8 +511,12 @@ fn a_task_given_on_says_so_and_comes_back_to_the_same_card() {
     assert_eq!(w.ends(&w.ada).len(), 1);
 
     // Back to her: his run is not hers.
-    w.set(&task.id, TaskStatus::Todo, &Actor::User);
-    w.assign(&task.id, Some(&w.ada));
+    let back = TaskPatch {
+        status: Some(TaskStatus::Todo),
+        assignee_agent_id: Some(Some(w.ada.clone())),
+        ..TaskPatch::default()
+    };
+    w.patch(&task.id, back, &Actor::User);
     w.run(&task.id, DONE, "Ada's words.");
     assert_eq!(w.kinds(&w.ada), [Work, Answer, Answer]);
     assert_eq!(w.ends(&w.ada)[1].1, "Ada's words.");
@@ -772,7 +776,7 @@ fn nothing_from_a_thread_gets_into_the_main_chat() {
             .unwrap();
     w.run(&from_thread.id, DONE, "Booked for Bo.");
     w.sweep();
-    assert!(w.entries(&w.ada).is_empty() && w.entries(&w.milo).is_empty());
+    assert!(w.cards(&w.ada).is_empty() && w.entries(&w.milo).is_empty());
 
     // Ordinary work that a thread made go on: that it is over is known, its words are not.
     let plain = w.give("Shopping", &w.milo);

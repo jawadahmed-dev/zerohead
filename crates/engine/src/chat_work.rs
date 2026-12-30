@@ -324,7 +324,7 @@ impl Engine {
     }
 
     /// Tells the apps which conversations changed with something else, such as the end of a run.
-    pub(crate) fn announce_changed_chats(&self, company_id: &CompanyId, db: &CompanyDb) {
+    pub fn announce_changed_chats(&self, company_id: &CompanyId, db: &CompanyDb) {
         match db.take_changed_chats() {
             Ok(chats) => {
                 for chat in chats {

@@ -169,7 +169,7 @@ fn task_card(
     company: &CompanyId,
     card: TaskCardView,
 ) -> BotTaskCard {
-    let place = Some(&card.task.id).filter(|_| card.waits && card.running.is_none());
+    let place = (card.waits && card.running.is_none()).then_some(&card.task.id);
     let wait = wait_of(state, company, place);
     let now = match card.ended {
         _ if card.given_away && card.ended.is_none() => ThreadState::Done,
@@ -976,6 +976,20 @@ pub(crate) fn read(state: &AppState, p: BotChatsReadParams) -> Outcome<BotChatsR
             .engine
             .announce_chat(&p.company_id, &db.bot_chat(&p.task_id)?);
     }
+    // How a task ended is read with it, in the Inbox and on the task too.
+    let (items, runs) = db.read_task_results(&p.task_id, last_read_seq, now_ms())?;
+    for item in items {
+        let item = Box::new(item);
+        state
+            .engine
+            .publish(&p.company_id, Event::InboxUpdated { item });
+    }
+    for run in runs {
+        state
+            .engine
+            .publish(&p.company_id, Event::RunUpdated { run });
+    }
+    state.engine.announce_changed_chats(&p.company_id, &db);
     Ok(BotChatsReadResult {
         last_read_seq,
         unread: db.chat_view(&p.task_id)?.unread,
