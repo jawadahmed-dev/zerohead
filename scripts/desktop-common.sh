@@ -40,7 +40,9 @@ test "$("$helpers/zerohead$ext" --version | tr -d '\r')" = "zerohead $version"
 images=mobile/desktopApp/build/compose/binaries/main/app
 # A release talks to the real Connect only.
 for jar in $(find "$images" -name 'desktopApp*.jar' | tr ' ' '?'); do
-  if unzip -l $jar | grep -q test-connect; then echo 'made for a test' >&2; exit 1; fi
+  # grep reads to the end: with -q it can end unzip early, and pipefail then hides what was found.
+  # shellcheck disable=SC2086
+  if unzip -l $jar | grep test-connect >&2; then echo 'made for a test' >&2; exit 1; fi
 done
 bash scripts/desktop-archive.sh "$(ls -d "$images"/zerohead*)"
 bundle=mobile/desktopApp/bundle
