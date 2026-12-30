@@ -108,9 +108,31 @@ tasks.withType<Test>().configureEach {
     // One class after the other took an hour on GitHub, whose machines have four processors. A stage with the real
     // programs is one test in several steps.
     if (System.getenv("CI") != null && System.getenv("ZEROHEAD_LIVE_STAGE") == null) maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3)
-    // `-Pwithout=*KeyboardTest` leaves tests out. The keyboard walk takes as long as all the others together, so a
-    // run of everything gives it a machine of its own.
+    // `-Pwithout=*KeyboardTest` leaves tests out. The keyboard walk takes half an hour.
     providers.gradleProperty("without").orNull?.let { filter { excludeTestsMatching(it) } }
+    // `-Ppart=2/5` is the share of one of five machines (`gradle=all` of branch-tests.yml). test-times.txt says how
+    // long each class took, or each test of a long one. The longest goes first to whoever has least. What is not
+    // in the list is never left out: a class goes to one machine by its name, a test of a listed class to all.
+    providers.gradleProperty("part").orNull?.let { wanted ->
+        val (part, parts) = wanted.split('/').map(String::toInt)
+        val load = IntArray(parts)
+        val place = HashMap<String, Int>()
+        providers.fileContents(layout.projectDirectory.file("test-times.txt")).asText.get().lines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { line -> line.split(' ').let { it[0] to it[1].toInt() } }
+            .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+            .forEach { (name, seconds) ->
+                val least = load.indices.minBy { load[it] }
+                load[least] += seconds
+                place[name] = least + 1
+            }
+        val divided = place.keys.filter { '.' in it }.mapTo(HashSet()) { it.substringBefore('.') }
+        exclude { file ->
+            val name = file.name.substringBefore('$').removeSuffix(".class")
+            !file.isDirectory && name !in divided && (place[name] ?: (Math.floorMod(name.hashCode(), parts) + 1)) != part
+        }
+        filter { place.filter { '.' in it.key && it.value != part }.keys.forEach { excludeTestsMatching("*.$it") } }
+    }
     // scripts/desktop-archive.sh wants to know which classes were used.
     System.getenv("ZEROHEAD_CLASS_LIST")?.let { jvmArgs("-XX:DumpLoadedClassList=$it") }
     inputs.dir(repo.resolve("connect/protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)
