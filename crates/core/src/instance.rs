@@ -48,6 +48,15 @@ pub enum MaxRunsSource {
     Env,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TimeZoneSource {
+    #[default]
+    Automatic,
+    Chosen,
+}
+
 /// Install-wide settings returned by `instance.settings` and `instance.settings_changed`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -98,6 +107,13 @@ pub struct InstanceSettings {
     /// (API level 87).
     #[serde(default)]
     pub continue_after_time_limit: bool,
+    /// The owner's clock, and what Automatic would give (API level 90).
+    #[serde(default)]
+    pub time_zone: String,
+    #[serde(default)]
+    pub time_zone_source: TimeZoneSource,
+    #[serde(default)]
+    pub automatic_time_zone: String,
 }
 
 fn default_runs_per_hour() -> u32 {
@@ -154,6 +170,18 @@ pub struct InstanceSettingsUpdateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub continue_after_time_limit: Option<bool>,
+    /// An IANA name, or null to use Automatic again.
+    #[serde(
+        default,
+        deserialize_with = "crate::rpc::patch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[ts(optional, type = "string | null")]
+    pub time_zone: Option<Option<String>>,
+    /// Only the desktop on this computer may report its zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub desktop_time_zone: Option<String>,
 }
 
 /// How much of its hourly run limit one agent has used (API level 70).

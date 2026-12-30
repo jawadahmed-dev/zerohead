@@ -26,6 +26,9 @@ const SETTINGS: InstanceSettings = {
   max_run_minutes: 240,
   run_minutes_source: "default",
   continue_after_time_limit: true,
+  time_zone: "UTC",
+  automatic_time_zone: "UTC",
+  time_zone_source: "automatic",
 };
 
 const card = (handlers: RpcHandlers = {}, serverApiLevel = RUNS_PER_HOUR_API_LEVEL) =>

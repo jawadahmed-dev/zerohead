@@ -66,6 +66,10 @@ async fn instance_settings_defaults_updates_broadcasts_and_persists_across_resta
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("data");
 
+    Store::open(&home)
+        .unwrap()
+        .set_setting("desktop_time_zone", "UTC")
+        .unwrap();
     let server = Server::start(config_for(&home, None)).await.unwrap();
     let test = TestServer { server, dir };
 
@@ -92,6 +96,7 @@ async fn instance_settings_defaults_updates_broadcasts_and_persists_across_resta
             "max_run_minutes": MAX_RUN_MINUTES,
             "run_minutes_source": "default",
             "continue_after_time_limit": true,
+            "time_zone": "UTC", "automatic_time_zone": "UTC", "time_zone_source": "automatic",
         })
     );
     assert_eq!(test.server.engine().max_runs(), DEFAULT_MAX_RUNS as usize);
@@ -116,6 +121,7 @@ async fn instance_settings_defaults_updates_broadcasts_and_persists_across_resta
             "max_run_minutes": MAX_RUN_MINUTES,
             "run_minutes_source": "default",
             "continue_after_time_limit": true,
+            "time_zone": "UTC", "automatic_time_zone": "UTC", "time_zone_source": "automatic",
     });
     assert_eq!(updated["settings"], expected);
     assert_eq!(test.server.engine().max_runs(), 5);
@@ -148,6 +154,65 @@ async fn instance_settings_defaults_updates_broadcasts_and_persists_across_resta
     assert_eq!(restarted.server.engine().max_runs(), 5);
 
     restarted.stop().await;
+}
+
+#[tokio::test]
+async fn the_desktop_reports_while_a_phone_can_choose_and_go_back_to_automatic() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("data");
+    let server = Server::start(config_for(&home, None)).await.unwrap();
+    let test = TestServer { server, dir };
+    let mut desktop = test.client().await;
+    let mut watcher = test.client().await;
+    let update = "instance.update_settings";
+    for bad in ["Factory", "factory", "Etc/Unknown", "Nowhere/Home", ""] {
+        desktop.fails(update, json!({"time_zone": bad})).await;
+        desktop
+            .fails(update, json!({"desktop_time_zone": bad}))
+            .await;
+    }
+    let report = json!({"desktop_time_zone":"Asia/Kuala_Lumpur"});
+    desktop.ok(update, report.clone()).await;
+    desktop.ok(update, report).await;
+    let changed = "instance.settings_changed";
+    assert_eq!(
+        watcher.event_named(changed).await["data"]["settings"]["time_zone"],
+        "Asia/Kuala_Lumpur"
+    );
+    let mut phone = common::relay::Relayed::open(&test).await;
+    assert_eq!(
+        phone
+            .call(update, json!({"desktop_time_zone":"UTC"}))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+    let chosen = phone.ok(update, json!({"time_zone":"Europe/Paris"})).await;
+    assert_eq!(
+        chosen["settings"]["automatic_time_zone"],
+        "Asia/Kuala_Lumpur"
+    );
+    assert_eq!(
+        watcher.event_named(changed).await["data"]["settings"]["time_zone_source"],
+        "chosen"
+    );
+    desktop
+        .ok(update, json!({"desktop_time_zone":"Asia/Tokyo"}))
+        .await;
+    let kept = desktop.ok(update, json!({"run_minutes": 15})).await;
+    assert_eq!(kept["settings"]["time_zone"], "Europe/Paris");
+    drop((desktop, watcher, phone));
+    let TestServer { server, dir } = test;
+    server.shutdown().await;
+    let server = Server::start(config_for(&home, None)).await.unwrap();
+    let test = TestServer { server, dir };
+    let mut client = test.client().await;
+    assert_eq!(client.ok("instance.settings", json!({})).await, kept);
+    let auto = client.ok(update, json!({"time_zone":null})).await;
+    assert_eq!(auto["settings"]["time_zone_source"], "automatic");
+    assert_eq!(auto["settings"]["time_zone"], "Asia/Tokyo");
+    test.stop().await;
 }
 
 #[tokio::test]

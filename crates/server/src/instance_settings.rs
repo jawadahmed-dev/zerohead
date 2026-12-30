@@ -7,12 +7,13 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use tokio::sync::broadcast;
+use zerohead_core::TimeZoneSource;
 use zerohead_core::{
     DEFAULT_MAX_RUNS, DEFAULT_RUN_MINUTES, DEFAULT_RUNS_PER_HOUR, InstanceSettings,
     InstanceSettingsUpdateParams, MAX_MAX_RUNS, MAX_RUN_MINUTES, MAX_RUNS_PER_HOUR, MIN_MAX_RUNS,
     MIN_RUN_MINUTES, MIN_RUNS_PER_HOUR, MaxRunsSource, RpcError,
 };
-use zerohead_engine::Engine;
+use zerohead_engine::{Engine, time_zone};
 use zerohead_store::{Store, StoreError};
 
 /// Setting keys in `instance.sqlite`'s `settings` table.
@@ -183,11 +184,36 @@ impl InstanceSettingsRuntime {
         params: &InstanceSettingsUpdateParams,
     ) -> Result<InstanceSettings, RpcError> {
         if *params == InstanceSettingsUpdateParams::default() {
-            return Err(RpcError::invalid(
-                "give max_runs, runs_per_hour, run_minutes or continue_after_time_limit",
-            ));
+            return Err(RpcError::invalid("give a setting to change"));
         }
         let mut sources = self.lock();
+        let named =
+            |name: &str| time_zone::named(name).map_err(|e| RpcError::invalid(e.to_string()));
+        let choice = params
+            .time_zone
+            .as_ref()
+            .map(|choice| choice.as_deref().map(named).transpose())
+            .transpose()?;
+        if let Some(report) = &params.desktop_time_zone {
+            let zone = named(report)?;
+            if *params
+                != (InstanceSettingsUpdateParams {
+                    desktop_time_zone: Some(report.clone()),
+                    ..Default::default()
+                })
+            {
+                return Err(RpcError::invalid(
+                    "Report the desktop time zone on its own.",
+                ));
+            }
+            let mut zones = engine.time_zones();
+            if zones.desktop.as_ref() == Some(&zone) {
+                return Ok(snapshot(engine, *sources));
+            }
+            save(store, time_zone::DESKTOP, time_zone::name(&zone))?;
+            zones.desktop = Some(zone);
+            engine.set_time_zones(zones);
+        }
         if let Some(value) = params.max_runs {
             check(
                 value,
@@ -242,6 +268,17 @@ impl InstanceSettingsRuntime {
             save(store, CONTINUE_AFTER_TIME_LIMIT_SETTING, on)?;
             engine.set_continue_after_time_limit(on);
         }
+        if let Some(choice) = choice {
+            save(
+                store,
+                time_zone::CHOSEN,
+                choice.as_ref().map(time_zone::name).unwrap_or_default(),
+            )?;
+            engine.set_time_zones(time_zone::TimeZones {
+                chosen: choice,
+                ..engine.time_zones()
+            });
+        }
         let settings = snapshot(engine, *sources);
         let _ = self.events.send(settings.clone());
         Ok(settings)
@@ -255,7 +292,16 @@ impl InstanceSettingsRuntime {
 }
 
 fn snapshot(engine: &Engine, sources: Sources) -> InstanceSettings {
+    let zones = engine.time_zones();
+    let automatic = zones.automatic();
     InstanceSettings {
+        time_zone: time_zone::name(zones.chosen.as_ref().unwrap_or(&automatic)).to_owned(),
+        time_zone_source: if zones.chosen.is_some() {
+            TimeZoneSource::Chosen
+        } else {
+            TimeZoneSource::Automatic
+        },
+        automatic_time_zone: time_zone::name(&automatic).to_owned(),
         max_runs: u32::try_from(engine.max_runs()).unwrap_or(u32::MAX),
         default_max_runs: DEFAULT_MAX_RUNS,
         min_max_runs: MIN_MAX_RUNS,
@@ -305,7 +351,7 @@ fn check(
 
 fn save(store: &Store, key: &str, value: impl ToString) -> Result<(), RpcError> {
     store.set_setting(key, &value.to_string()).map_err(|error| {
-        tracing::error!(%error, key, "could not save a run limit");
+        tracing::error!(%error, key, "could not save a setting");
         RpcError::internal("internal error")
     })
 }

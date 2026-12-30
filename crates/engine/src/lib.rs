@@ -34,6 +34,7 @@ mod scheduler;
 pub mod skills;
 mod tasks;
 pub mod templates;
+pub mod time_zone;
 mod tool_desk;
 pub mod trackers;
 pub mod tree;
@@ -252,6 +253,7 @@ struct Inner {
     /// The time limit the next run gets, in milliseconds, updated live via
     /// [`Engine::set_run_timeout`]. Each run keeps the one it was admitted with.
     run_timeout_ms: AtomicU64,
+    time_zones: Mutex<time_zone::TimeZones>,
     /// Updated live via [`Engine::set_continue_after_time_limit`].
     continue_after_time_limit: AtomicBool,
     /// Wakes the scheduler loop early when a run limit is raised so waiting work starts right away.
@@ -335,6 +337,7 @@ impl Engine {
                 max_runs,
                 runs_per_hour,
                 run_timeout_ms,
+                time_zones: Mutex::default(),
                 continue_after_time_limit,
                 wake_scheduler: Notify::new(),
                 tool_answers: Notify::new(),

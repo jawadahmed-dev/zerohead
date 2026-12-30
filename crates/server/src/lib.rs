@@ -561,6 +561,7 @@ impl Server {
         ));
         let chat_mcp_url = engine_config.mcp_url.clone();
         let engine = Engine::new(store.clone(), engine_config);
+        engine.set_time_zones(zerohead_engine::time_zone::TimeZones::load(&store)?);
         store.recover_orphaned_operators()?;
         engine.recover()?;
         // Orphaned runs are failed by now, and nothing runs yet.
