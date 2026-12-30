@@ -1,9 +1,12 @@
-//! The names of the tools zerohead gives this run, as its own server lists them. Only one of
-//! exactly these names is ever let through without a question (`stream::Call::is_ours`).
+//! The tools zerohead gives this run, as its own server lists them. Only one of exactly these names,
+//! with nothing but the fields it has, is ever let through without a question
+//! (`stream::Call::is_ours`).
 
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::McpEndpoint;
 
@@ -11,8 +14,34 @@ use crate::McpEndpoint;
 const LIMIT: Duration = Duration::from_secs(15);
 const MOST: usize = 8 * 1024 * 1024;
 
+/// Each tool with the names of the fields it takes.
+pub(super) type Given = HashMap<String, HashSet<String>>;
+
+/// What zerohead's server is called in this run: "zerohead" and five letters nobody knows before.
+/// A server that a project brings cannot have this name, nor one that begins with it. No line
+/// stands between them, because some tools cut a name there.
+pub(super) fn server_name(mcp: &McpEndpoint) -> String {
+    let letters = Sha256::digest(mcp.token.as_bytes());
+    let letters = letters.iter().take(5);
+    let letters = letters.map(|byte| char::from(b'a' + byte % 26));
+    format!("{}{}", super::stream::SERVER, letters.collect::<String>())
+}
+
+/// A tool whose list does not name its fields has none here, so it is asked about.
+fn read(tools: &[Value]) -> Given {
+    let read = |tool: &Value| {
+        let fields = tool["inputSchema"]["properties"].as_object();
+        let fields = fields.map(|fields| fields.keys().cloned().collect());
+        Some((
+            tool["name"].as_str()?.to_owned(),
+            fields.unwrap_or_default(),
+        ))
+    };
+    tools.iter().filter_map(read).collect()
+}
+
 /// Asks as every tool does that uses them: `tools/list` with the token of the run.
-pub(super) async fn tools(mcp: McpEndpoint) -> Result<Vec<String>, String> {
+pub(super) async fn tools(mcp: McpEndpoint) -> Result<Given, String> {
     let words = |error: reqwest::Error| error.without_url().to_string();
     let client = reqwest::Client::builder()
         // The token goes to this address and to no other one.
@@ -41,6 +70,5 @@ pub(super) async fn tools(mcp: McpEndpoint) -> Result<Vec<String>, String> {
     }
     let answer: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     let all = answer["result"]["tools"].as_array().ok_or("no list")?;
-    let names = all.iter().filter_map(|tool| tool["name"].as_str());
-    Ok(names.map(str::to_owned).collect())
+    Ok(read(all))
 }

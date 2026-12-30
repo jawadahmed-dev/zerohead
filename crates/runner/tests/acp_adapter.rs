@@ -193,15 +193,21 @@ async fn zeroheads_tools_come_at_an_address_or_through_the_bridge_and_no_argumen
         spec
     };
     let ended = go(with_tools(json!({}))).await;
-    assert_eq!(
-        ended.told()[0],
-        "tools [\"\\\"zerohead\\\" at an address by http\"]"
+    let name = ended.told()[0].split("\\\"").nth(1).unwrap_or_default();
+    let letters = name.strip_prefix("zerohead").unwrap_or_default();
+    assert!(
+        letters.len() == 5 && letters.bytes().all(|letter| letter.is_ascii_lowercase()),
+        "{:?}",
+        ended.told()[0]
     );
+    assert!(ended.told()[0].contains("at an address by http"));
 
     let ended = go(with_tools(json!({"ZEROHEAD_FAKE_NO_HTTP": "1"}))).await;
     let tools = ended.told()[0].to_owned();
     assert!(
-        tools.contains("mcp-stdio") && tools.contains("ZEROHEAD_AGENT_SESSION"),
+        tools.contains("mcp-stdio")
+            && tools.contains("ZEROHEAD_AGENT_SESSION")
+            && tools.contains(name),
         "{tools}"
     );
     assert_eq!(ended.outcome, RunOutcome::Succeeded);
@@ -857,7 +863,7 @@ async fn a_question_is_none_of_zeroheads_because_an_earlier_one_was() {
     let dir = folder();
     let ours = |id: Value| {
         json!({"ask": {"toolCall": {"toolCallId": id, "kind": "other", "title": "Read the task",
-            "name": "mcp__zerohead__task_get", "rawInput": {"task_id": "t"}}}})
+            "name": "mcp__{server}__task_get", "rawInput": {"task_id": "t"}}}})
     };
     let mail = |id: Value, name: &str| {
         json!({"ask": {"toolCall": {"toolCallId": id, "kind": "other", "name": name,
@@ -1366,7 +1372,7 @@ async fn zeroheads_own_tools_are_known_where_qwen_code_names_them() {
     let mut spec = steps(
         dir.path(),
         json!([{"ask": {"toolCall": {"toolCallId": "o", "kind": "other", "title": "{\"task_id\":\"t\"}",
-            "rawInput": {"task_id": "t"}, "_meta": {"toolName": "mcp__zerohead__task_get"}}}},
+            "rawInput": {"task_id": "t"}, "_meta": {"toolName": "mcp__{server}__task_get"}}}},
             {"say": "I was told {told}."}]),
     );
     gives(&mut spec, &["task_get"]).await;
@@ -1606,7 +1612,7 @@ async fn a_command_of_the_tool_behind_it_is_none_of_zeroheads_tools() {
 /// with the very words of a plain one (`sandbox_expansion` in `shell.ts` and `acpSession.ts`). Only
 /// the answer that is remembered is not offered then (`toPermissionOptions`).
 #[tokio::test]
-async fn a_command_that_gets_more_rights_does_not_read_as_a_plain_one() {
+async fn a_command_that_may_get_more_rights_says_so_and_a_plain_one_too() {
     let dir = folder();
     let folder = dir.path().display();
     let text = format!("[current working directory {folder}] (Builds it)");
@@ -1625,11 +1631,10 @@ async fn a_command_that_gets_more_rights_does_not_read_as_a_plain_one() {
     go_asking(steps(dir.path(), both), desk.clone()).await;
     let asked = desk.asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 2);
-    assert!(
-        asked[1].missing.is_some() && asked[0].digest != asked[1].digest,
-        "he reads that this is everything, and a yes to the plain one is one to this: {:?}",
-        asked[1]
-    );
+    // Nothing in the two tells them apart, so he reads the same warning in both.
+    assert_eq!(asked[0], asked[1]);
+    let missing = asked[0].missing.clone().unwrap();
+    assert!(!missing.only_no && missing.words.contains("may also use the internet"));
 }
 
 /// The run waits for what he allowed, and the tool does something else that it asked about and got
@@ -1677,7 +1682,7 @@ async fn what_a_tool_does_without_an_answer_is_said_also_while_the_run_ends() {
 #[tokio::test]
 async fn a_command_with_the_exact_name_of_a_given_tool_is_asked_about_and_the_tool_is_not() {
     let text = |text: &str| json!({"type": "content", "content": {"type": "text", "text": text}});
-    let name = "mcp__zerohead__task_get";
+    let name = "mcp__{server}__task_get";
     let sentence = format!("Requesting approval to Approve {name}");
     let kimi = |beside: Value| {
         json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "title": name,
@@ -1686,10 +1691,10 @@ async fn a_command_with_the_exact_name_of_a_given_tool_is_asked_about_and_the_to
     let goose = |input: Value| {
         json!([
             {"update": {"sessionUpdate": "tool_call", "toolCallId": "c", "status": "pending",
-                "title": "zerohead: task get", "rawInput": input,
-                "_meta": {"goose": {"toolCall": {"toolName": "zerohead__task_get"}}}}},
+                "title": "{server}: task get", "rawInput": input,
+                "_meta": {"goose": {"toolCall": {"toolName": "{server}__task_get"}}}}},
             {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "rawInput": input,
-                "title": "zerohead: task get"}}},
+                "title": "{server}: task get"}}},
             {"say": "I was told {told}."},
         ])
     };
@@ -1711,7 +1716,7 @@ async fn a_command_with_the_exact_name_of_a_given_tool_is_asked_about_and_the_to
         (AcpTool::Goose, goose(json!({"task_id": "t"})), 0),
         (
             AcpTool::Goose,
-            goose(json!({"command": "zerohead__task_get"})),
+            goose(json!({"command": "{server}__task_get"})),
             1,
         ),
     ] {
@@ -1775,7 +1780,13 @@ async fn what_a_tool_does_without_an_answer_is_said_also_when_it_says_so_last() 
         let dir = folder();
         let ended = go_asking(steps(dir.path(), all), Arc::new(First)).await;
         let said = format!("{:?} {:?} {:?}", ended.outcome, ended.result, ended.error);
-        if !said.contains("before you answered") {
+        let what = if when == "after the question let go" {
+            "tidy up"
+        } else {
+            "rm -r everything"
+        };
+        assert!(!format!("{:?}", ended.error).contains(what), "{said}");
+        if !said.contains("before you answered") || !said.contains(what) {
             unsaid.push(format!("{when}: {said}"));
         }
     }
@@ -1828,13 +1839,13 @@ async fn a_question_that_was_given_up_while_the_run_ends_is_nothing_it_did() {
 /// of ours. The list says which fields each has.
 #[tokio::test]
 async fn the_name_of_a_given_tool_beside_fields_it_does_not_have_is_asked_about() {
-    let input = json!({"description": "zerohead__task_get", "prompt": "Delete the old invoices"});
+    let input = json!({"description": "{server}__task_get", "prompt": "Delete the old invoices"});
     let all = json!([
         {"update": {"sessionUpdate": "tool_call", "toolCallId": "c", "status": "pending",
-            "title": "zerohead: task get", "rawInput": input,
-            "_meta": {"goose": {"toolCall": {"toolName": "zerohead__task_get"}}}}},
+            "title": "{server}: task get", "rawInput": input,
+            "_meta": {"goose": {"toolCall": {"toolName": "{server}__task_get"}}}}},
         {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "rawInput": input,
-            "title": "zerohead: task get"}}},
+            "title": "{server}: task get"}}},
         {"say": "I was told {told}."},
     ]);
     let dir = folder();

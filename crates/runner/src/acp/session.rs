@@ -12,6 +12,7 @@ use tokio::time::Instant;
 use zerohead_core::{AcpTool, EffortLevel, ModelOption, ToolAbilities};
 
 use super::ask::{self, DeskAnswer, OwnerDesk, Replies, ToolAsk};
+use super::given::{self, Given};
 use super::stream::Stream;
 use super::tools::{Tool, tool};
 use super::wire::{Fault, Incoming, Link, NOT_SIGNED_IN};
@@ -50,6 +51,11 @@ pub(super) enum Trouble {
 
 fn plain(words: impl Into<String>) -> Trouble {
     Trouble::Plain(words.into())
+}
+
+/// The tool did something it had asked about and got no answer to.
+pub(super) fn before_you_answered() -> Trouble {
+    plain("It did something before you answered. Look at what it did before you start it again")
 }
 
 /// How a prompt ended.
@@ -286,8 +292,12 @@ pub(super) struct Session {
     allowed: Vec<(CallId, String)>,
     /// A question waited too long, so the run ends once nothing he allowed goes on, or at this time.
     leaves: Option<Instant>,
-    /// Questions that came after that. They get no answer.
-    too_late: Vec<(Value, Option<CallId>)>,
+    /// Questions that came after that, each with its line. They get no answer.
+    too_late: Vec<(Value, Option<CallId>, String)>,
+    /// What had no answer when the run was stopped. The tool may still say that it did it.
+    unanswered: Vec<(CallId, String)>,
+    /// What it did without an answer, each in one line.
+    pub did: Vec<String>,
     /// The time at which it leaves at the latest.
     pub leaves_by: Option<Instant>,
     /// The agent asks first, so the tool has to stay in a mode in which it does.
@@ -338,6 +348,8 @@ impl Session {
             allowed: Vec::new(),
             leaves: None,
             too_late: Vec::new(),
+            unanswered: Vec::new(),
+            did: Vec::new(),
             leaves_by: None,
             must_ask: false,
             early: None,
@@ -353,8 +365,8 @@ impl Session {
     }
 
     /// The tools zerohead gives this run (`given`). Only these are used without a question.
-    pub fn is_given(&mut self, tools: &[String]) {
-        self.stream.is_given(tools);
+    pub fn is_given(&mut self, tools: Given) {
+        self.stream.is_given(tools.clone());
         self.helpers.is_given(tools);
     }
 
@@ -497,13 +509,13 @@ impl Session {
         let Some(of) = of else { return Ok(()) };
         match update["status"].as_str() {
             Some("completed") => {
-                let open = self.open.iter().map(|open| &open.call);
-                let mut unanswered = open.chain(self.too_late.iter().map(|(_, call)| call));
-                if unanswered.any(|call| call.as_ref() == Some(&of)) {
-                    return Err(plain(
-                        "It did something before you answered. Look at what it did before you \
-                         start it again",
-                    ));
+                if let Some(line) = self.without_answer(&of) {
+                    if self.did.len() < QUESTIONS && !self.did.contains(&line) {
+                        self.did.push(line);
+                    }
+                    if !self.stopping {
+                        return Err(before_you_answered());
+                    }
                 }
                 self.is_over(&of)
             }
@@ -514,10 +526,32 @@ impl Session {
                     self.reply(&open.id, None);
                     self.took_one_back()?;
                 }
+                // What it does under the same ID after this is something else.
+                let given_up =
+                    |(_, call, _): &mut (_, Option<CallId>, _)| *call == Some(of.clone());
+                let given_up: Vec<_> = self.too_late.extract_if(.., given_up).collect();
+                for (id, _, _) in given_up {
+                    self.reply(&id, None);
+                }
+                self.unanswered.retain(|(call, _)| *call != of);
                 self.is_over(&of)
             }
             _ => self.ask_again(&of).await,
         }
+    }
+
+    /// The line of the question about this call, when it got no answer.
+    fn without_answer(&mut self, of: &CallId) -> Option<String> {
+        let open = self.open.iter().map(|open| (&open.call, &open.ask.title));
+        let too_late = self.too_late.iter().map(|(_, call, line)| (call, line));
+        let found = open
+            .chain(too_late)
+            .find(|(call, _)| call.as_ref() == Some(of))
+            .map(|(_, line)| line.clone());
+        found.or_else(|| {
+            let at = self.unanswered.iter().position(|(call, _)| call == of)?;
+            Some(self.unanswered.remove(at).1)
+        })
     }
 
     /// Something that he may have allowed is over.
@@ -601,19 +635,20 @@ impl Session {
             call,
             &self.folder,
             yes,
-            replies.remembers,
             &self.known,
             &self.label,
             &self.secrets,
         )
     }
 
+    /// What it wants to do, in one line.
+    fn line_of(&self, call: &super::stream::Call, replies: &Replies) -> String {
+        self.words(call, replies)
+            .map_or_else(|_| "something it did not name".to_owned(), |ask| ask.title)
+    }
+
     async fn question(&mut self, id: Value, params: &Value) -> Result<(), Trouble> {
         let replies = ask::replies(&params["options"], &self.secrets);
-        if self.stopping {
-            self.reply(&id, None);
-            return Ok(());
-        }
         if matches!(self.answers, Answers::No) {
             self.reply(&id, replies.no);
             return Ok(());
@@ -621,7 +656,11 @@ impl Session {
         let mut told = params["toolCall"].clone();
         if !told.is_object() {
             let why = "It did not say what it wants to do.";
-            self.say_no(&id, &replies, why).await;
+            if self.stopping {
+                self.reply(&id, None);
+            } else {
+                self.say_no(&id, &replies, why).await;
+            }
             return Ok(());
         }
         let helper = self.helper_of(params);
@@ -634,6 +673,16 @@ impl Session {
         };
         let about = stream.question(&told);
         self.tell(about.events).await;
+        if self.stopping {
+            self.reply(&id, None);
+            if let (Answers::Ask(_), false, Some(of)) = (&self.answers, about.ours, of)
+                && self.unanswered.len() < QUESTIONS
+            {
+                let line = self.line_of(&about.call, &replies);
+                self.unanswered.push((of, line));
+            }
+            return Ok(());
+        }
         // It may have said something new about what an earlier question is about.
         if let Some(of) = &of {
             self.ask_again(of).await?;
@@ -648,7 +697,8 @@ impl Session {
         }
         if self.leaves.is_some() {
             // The run is about to end. A no now could stop what he allowed.
-            self.too_late.push((id, of));
+            let line = self.line_of(&about.call, &replies);
+            self.too_late.push((id, of, line));
             if self.too_late.len() >= QUESTIONS {
                 self.leaves = Some(Instant::now());
             }
@@ -910,10 +960,13 @@ impl Session {
         self.sign_in_again(is_set).await?;
         let mut params = json!({"cwd": self.folder, "mcpServers": []});
         if let Some(mcp) = mcp {
+            let name = given::server_name(mcp);
+            self.stream.is_served_as(&name);
+            self.helpers.is_served_as(&name);
             let server = if self.abilities.tools_by_address {
                 Some(json!({
                     "type": "http",
-                    "name": super::stream::SERVER,
+                    "name": name,
                     "url": mcp.url,
                     "headers": [{
                         "name": "Authorization",
@@ -1130,7 +1183,7 @@ impl Session {
     }
 
     /// Asks the tool to stop, takes every open question back, and gives it this long to end by
-    /// itself. What it still reports counts.
+    /// itself. What it still reports counts, also that it did something without an answer.
     pub async fn stop(&mut self, grace: Duration) {
         self.stopping = true;
         self.leaves = None;
@@ -1147,11 +1200,11 @@ impl Session {
             self.link
                 .notify("session/cancel", json!({"sessionId": session}));
         }
-        let open = std::mem::take(&mut self.open);
-        let unanswered = open.into_iter().map(|open| open.id);
-        let too_late = std::mem::take(&mut self.too_late);
-        for id in unanswered.chain(too_late.into_iter().map(|(id, _)| id)) {
+        let open = std::mem::take(&mut self.open).into_iter();
+        let open = open.map(|open| (open.id, open.call, open.ask.title));
+        for (id, call, line) in open.chain(std::mem::take(&mut self.too_late)) {
             self.reply(&id, None);
+            self.unanswered.extend(call.map(|call| (call, line)));
         }
         self.must_ask = false;
         if let Some(prompt) = self.prompt.take() {

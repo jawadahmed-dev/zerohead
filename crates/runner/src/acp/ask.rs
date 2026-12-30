@@ -222,7 +222,7 @@ fn plain_command(call: &Call, folder: &str, known: &Tool) -> Option<Call> {
 
 /// What makes this action this one and no other: everything the owner reads, but for what is known
 /// to be only a description. The next time a model describes the same command in other words.
-fn digest(call: &Call, folder: &str, yes: &str, remembers: bool, known: &Tool) -> String {
+fn digest(call: &Call, folder: &str, yes: &str, known: &Tool) -> String {
     let plain = plain_command(call, folder, known);
     let mut hash = Sha256::new();
     let mut add = |text: &str| {
@@ -236,9 +236,6 @@ fn digest(call: &Call, folder: &str, yes: &str, remembers: bool, known: &Tool) -
     }
     add(yes);
     add(&resolved(folder));
-    if gets_more(call, remembers, known) {
-        add("with more rights");
-    }
     hash.finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -246,7 +243,9 @@ fn digest(call: &Call, folder: &str, yes: &str, remembers: bool, known: &Tool) -
 }
 
 /// A command of Gemini CLI's own shell, by its form: the whole command as the title, and beside it
-/// one text that begins with the folder it runs in.
+/// one text that begins with the folder it runs in. It asks in the very same words when the command is
+/// to get more than its sandbox gives (`sandbox_expansion` in its `shell.ts`), and without a sandbox,
+/// which is the default, a command may do everything anyway. So each of them says so.
 fn is_gemini_shell(call: &Call, known: &Tool) -> bool {
     let [part] = call.content.as_slice() else {
         return false;
@@ -259,13 +258,6 @@ fn is_gemini_shell(call: &Call, known: &Tool) -> bool {
         && call.server.is_none()
         && !call.title.is_empty()
         && (text.starts_with("[current working directory ") || text.starts_with("[in "))
-}
-
-/// Gemini CLI asks in the very same words when a command is to get access to the internet or to more
-/// folders than its sandbox gives (`sandbox_expansion` in its `shell.ts`). Only the answer that it
-/// would remember is not offered then (`toPermissionOptions` in its `acpUtils.ts`).
-fn gets_more(call: &Call, remembers: bool, known: &Tool) -> bool {
-    !remembers && is_gemini_shell(call, known)
 }
 
 fn is_change(call: &Call) -> bool {
@@ -310,13 +302,7 @@ fn says_more_than_a_preview(call: &Call) -> bool {
 }
 
 /// What the owner cannot read, because the tool did not say it.
-fn missing(
-    call: &Call,
-    folder: &str,
-    remembers: bool,
-    known: &Tool,
-    label: &str,
-) -> Option<Missing> {
+fn missing(call: &Call, folder: &str, known: &Tool, label: &str) -> Option<Missing> {
     let only_no = |words: String| {
         Some(Missing {
             words,
@@ -342,18 +328,14 @@ fn missing(
              whole, such as one for a single page."
         ));
     }
-    if gets_more(call, remembers, known) {
+    if is_gemini_shell(call, known) {
         return but(format!(
-            "This command may also get access to the internet or to more folders. {label} does not \
-             say which."
+            "This command may also use the internet and other folders. {label} does not show that."
         ));
     }
     if call.input.is_null() && !is_change(call) {
         match known.without_input {
             WithoutInput::Titles(whole) => {
-                if is_gemini_shell(call, known) {
-                    return None;
-                }
                 return match &call.server {
                     // Its own browser is written like a tool from outside, without any value.
                     Some((server, _)) if server == "browser_agent" => never(),
@@ -387,19 +369,19 @@ fn missing(
 }
 
 /// The question in words, or why it cannot be asked. `yes` is what the tool calls the answer it
-/// gets when the owner allows it, `remembers` whether it offered one for later too, and `label` is
-/// what the owner calls the tool.
+/// gets when the owner allows it, and `label` is what the owner calls the tool.
 pub(super) fn ask_about(
     call: &Call,
     folder: &str,
     yes: &str,
-    remembers: bool,
     known: &Tool,
     label: &str,
     secrets: &[String],
 ) -> Result<ToolAsk, String> {
-    let digest = digest(call, folder, yes, remembers, known);
-    let missing = missing(call, folder, remembers, known, label);
+    // Its server has another name in each run, and the same question is the same in all of them.
+    let call = &call.as_zeroheads();
+    let digest = digest(call, folder, yes, known);
+    let missing = missing(call, folder, known, label);
     // Before anything is joined, escaped or put on one line, where a secret would read in another
     // way. And once more after it, for one that was in pieces.
     let call = call.without(secrets);
@@ -448,9 +430,6 @@ pub(super) struct Replies {
     /// The one that is a no for this one time. Without one the question is taken back, which is a
     /// no too.
     pub no: Option<String>,
-    /// It offers an answer that it would remember. Never picked, and Gemini CLI says something with
-    /// it (`gets_more`).
-    pub remembers: bool,
 }
 
 pub(super) fn replies(options: &Value, secrets: &[String]) -> Replies {
@@ -490,10 +469,7 @@ pub(super) fn replies(options: &Value, secrets: &[String]) -> Replies {
             ))
         }
     };
-    let remembers = options
-        .iter()
-        .any(|option| option["kind"] == "allow_always");
-    Replies { yes, no, remembers }
+    Replies { yes, no }
 }
 
 #[cfg(test)]
@@ -508,14 +484,14 @@ mod tests {
     fn of(kind: AcpTool, update: Value, folder: &str, yes: &str) -> ToolAsk {
         let mut call = Call::default();
         call.take(&update);
-        ask_about(&call, folder, yes, true, &tool(kind), kind.label(), &[]).unwrap()
+        ask_about(&call, folder, yes, &tool(kind), kind.label(), &[]).unwrap()
     }
 
     fn about(update: Value, secrets: &[String]) -> Result<ToolAsk, String> {
         let mut call = Call::default();
         call.take(&update);
         let known = tool(AcpTool::Qwen);
-        ask_about(&call, "/work", "Once", true, &known, "Qwen Code", secrets)
+        ask_about(&call, "/work", "Once", &known, "Qwen Code", secrets)
     }
 
     #[test]
@@ -739,7 +715,7 @@ mod tests {
         let here = "[current working directory /work]";
         let one = of("make", &format!("{here} (Builds it)"));
         assert_eq!(one.title, "Run a command: make");
-        assert_eq!(one.missing, None);
+        assert!(one.missing.as_ref().is_some_and(|missing| !missing.only_no));
         let same = |text: &str| of("make", text).digest == one.digest;
         assert!(same(&format!("{here} (Builds (all) of it)")));
         assert!(same(here));
@@ -798,17 +774,19 @@ mod tests {
             of(AcpTool::Gemini, update, "/work", "Allow").missing
         };
         for (kind, title) in [
-            ("fetch", "Fetching content from: https://a.example/x"),
             (
                 "fetch",
                 "Processing URLs and instructions from prompt: \"Read https://a.example\"",
             ),
             ("search", "Searching the web for: \"posters\""),
-            ("read", "Allow access to absolute path: /etc/hosts"),
         ] {
             assert_eq!(ask(kind, title), None, "{title}");
         }
         for (kind, title) in [
+            // It gets the addresses of another field when both are sent.
+            ("fetch", "Fetching content from: https://a.example/x"),
+            // Only for a file beside a prompt, and zerohead sends none.
+            ("read", "Allow access to absolute path: /etc/hosts"),
             ("think", "Delegating to agent 'helper'"),
             ("other", "\"deploy\": Puts the website online"),
             ("other", "Requesting plan approval for: /plans/a.md"),
@@ -832,13 +810,13 @@ mod tests {
             "_meta": {"gemini-cli": {"mcp": {"server_name": "browser_agent", "tool_name": "click"}}}});
         let click = of(AcpTool::Gemini, click, "/work", "Allow").missing;
         assert!(click.unwrap().only_no);
-        // A command in another folder is whole, and every word of it counts.
+        // A command in another folder reads whole, and every word of it counts.
         let elsewhere = |words: &str| {
             let update = json!({"kind": "execute", "title": "make", "content": [
                 {"type": "content", "content": {"type": "text", "text": format!("[in sub] ({words})")}}]});
             of(AcpTool::Gemini, update, "/work", "Allow")
         };
-        assert_eq!(elsewhere("Builds it").missing, None);
+        assert!(!elsewhere("Builds it").missing.unwrap().only_no);
         assert_ne!(
             elsewhere("Builds it").digest,
             elsewhere("Builds all").digest
@@ -872,7 +850,7 @@ mod tests {
         let mut call = Call::default();
         call.take(&update);
         let known = tool(AcpTool::Gemini);
-        let ask = ask_about(&call, "/work", "Allow", true, &known, "Gemini CLI", &[]).unwrap();
+        let ask = ask_about(&call, "/work", "Allow", &known, "Gemini CLI", &[]).unwrap();
         assert!(
             ask.missing.is_some(),
             "he reads that this is everything, and it can get access to the internet"
@@ -891,7 +869,7 @@ mod tests {
             let mut call = Call::default();
             call.take(&json!({"kind": kind, "title": title, "name": title, "content": texts}));
             let known = tool(AcpTool::Kimi);
-            ask_about(&call, "/work", "Once", true, &known, "Kimi Code", &[])
+            ask_about(&call, "/work", "Once", &known, "Kimi Code", &[])
                 .unwrap()
                 .missing
         };

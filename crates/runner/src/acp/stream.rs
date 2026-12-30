@@ -1,9 +1,10 @@
 //! What a tool reports while it works, as the run's events of today.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
 
+use super::given::Given;
 use crate::RunEvent;
 use crate::redact::{MIN_SECRET, REDACTED, partial_secret, redact, redact_json};
 use crate::summary::{one_line, tool_input};
@@ -26,8 +27,10 @@ const OVER: usize = 1000;
 /// A longer ID is none.
 const ID: usize = 512;
 
-/// The name zerohead's own tools have at the tool.
+/// How zerohead's own server is told. At the tool it has more letters (`given::server_name`).
 pub(super) const SERVER: &str = "zerohead";
+/// One of a project that says it is zerohead's.
+const NOT_OURS: &str = "another zerohead";
 
 /// One thing the tool does, as far as it has said.
 #[derive(Debug, Default, Clone)]
@@ -41,6 +44,8 @@ pub(super) struct Call {
     pub server: Option<(String, String)>,
     /// The program named the two in fields made for that, so they are no part of a longer name.
     server_is_said: bool,
+    /// The name of zerohead's server in this run, when it is a tool of that one.
+    own: Option<String>,
     pub input: Value,
     pub content: Vec<Value>,
     pub places: Vec<String>,
@@ -66,7 +71,13 @@ fn id_of(update: &Value) -> Option<&str> {
 }
 
 impl Call {
+    #[cfg(test)]
     pub fn take(&mut self, update: &Value) {
+        self.take_from(update, SERVER);
+    }
+
+    /// `own`: the name of zerohead's server in this run.
+    fn take_from(&mut self, update: &Value, own: &str) {
         let text = |key: &str| {
             update[key]
                 .as_str()
@@ -95,17 +106,25 @@ impl Call {
                 .collect();
         }
         if let Some(name) = name {
-            self.is_named(name);
+            self.is_named(name, own);
         }
-        if let Some(server) = server_in(&update["_meta"]) {
-            self.server = Some(server);
+        if let Some((server, tool)) = server_in(&update["_meta"]) {
+            let is_own = server == own;
+            self.own = is_own.then_some(server.clone());
+            let server = match server.as_str() {
+                _ if is_own => SERVER.to_owned(),
+                SERVER => NOT_OURS.to_owned(),
+                _ => server,
+            };
+            self.server = Some((server, tool));
             self.server_is_said = true;
         }
     }
 
     /// Whose tool it is follows its name, also when that is another one than before.
-    fn is_named(&mut self, name: String) {
-        self.server = server_of(&name);
+    fn is_named(&mut self, name: String, own: &str) {
+        self.server = tool_in(&name, own).map(|tool| (SERVER.to_owned(), tool));
+        self.own = self.server.is_some().then(|| own.to_owned());
         self.server_is_said = false;
         self.name = Some(name);
     }
@@ -162,40 +181,64 @@ impl Call {
         }
     }
 
+    /// The same as every run says it, without the letters that zerohead's server has in this one.
+    /// Only in the names the program writes. A command or a value is shown exactly as it is.
+    pub fn as_zeroheads(&self) -> Self {
+        let mut call = self.clone();
+        let (Some(own), Some(name)) = (&self.own, &self.name) else {
+            return call;
+        };
+        let plain = name.replacen(own, SERVER, 1);
+        for part in &mut call.content {
+            if part["content"]["text"] == sentence(name) {
+                part["content"]["text"] = sentence(&plain).into();
+            }
+        }
+        if self.title == *name || self.title.starts_with(&format!("{own}: ")) {
+            call.title = self.title.replacen(own, SERVER, 1);
+        }
+        call.name = Some(plain);
+        call
+    }
+
     /// One of zerohead's own tools: exactly a name that this run was `given`, as the program says it
-    /// and never by what a model wrote. A command or a change of a file is none of them, whatever its
-    /// name.
-    pub fn is_ours(&self, given: &[String]) -> bool {
-        !self.does_more()
-            && !self.holds_a_command()
-            && self
-                .server
-                .as_ref()
-                .is_some_and(|(server, tool)| server == SERVER && given.contains(tool))
+    /// and never by what a model wrote, with nothing but fields that tool has. A command or a change
+    /// of a file is none of them, whatever its name.
+    pub fn is_ours(&self, given: &Given) -> bool {
+        let (Some(_), Some((_, tool)), false) = (&self.own, &self.server, self.does_more()) else {
+            return false;
+        };
+        given.get(tool).is_some_and(|fields| self.fits(fields))
     }
 
     /// goose and Kimi Code can have another tool behind them, and make a name of its title, which can
-    /// be a command. Then the command itself stands beside it, as input or as a text.
-    fn holds_a_command(&self) -> bool {
-        const KEYS: [&str; 4] = ["command", "cmd", "script", "CommandLine"];
-        let has_one = |input: &Value| KEYS.iter().any(|key| !input[*key].is_null());
-        if has_one(&self.input) {
-            return true;
-        }
-        if self.server_is_said {
-            return false;
-        }
+    /// be a command, or a description by a model. Then what it really gets stands beside it, as input
+    /// or as a text.
+    fn fits(&self, fields: &HashSet<String>) -> bool {
+        const COMMANDS: [&str; 4] = ["command", "cmd", "script", "CommandLine"];
+        let fits = |input: &Value| {
+            input.as_object().is_some_and(|input| {
+                input
+                    .keys()
+                    .all(|key| fields.contains(key) && !COMMANDS.contains(&key.as_str()))
+            })
+        };
+        let in_text = |text: &str| serde_json::from_str(text).is_ok_and(|input| fits(&input));
+        let input = match &self.input {
+            Value::Null => true,
+            Value::String(text) => in_text(text),
+            input => fits(input),
+        };
         // What Kimi Code writes beside its own tools: the values, and one sentence with the name.
-        let name = self.name.as_deref().unwrap_or_default();
-        let sentence = format!("Requesting approval to Approve {name}");
-        self.content.iter().any(|part| {
-            let Some(text) = part["content"]["text"].as_str() else {
-                return true;
-            };
-            let values = serde_json::from_str::<Value>(text).ok();
-            let values = values.filter(|values| values.is_object() && !has_one(values));
-            values.is_none() && text != sentence
-        })
+        let sentence = sentence(self.name.as_deref().unwrap_or_default());
+        let texts = || {
+            self.content.iter().all(|part| {
+                let text = part["content"]["text"].as_str();
+                text.is_some_and(|text| text == sentence || in_text(text))
+            })
+        };
+        // Gemini CLI writes what it is told there, and no other tool can say its fields.
+        input && (self.server_is_said || texts())
     }
 
     fn does_more(&self) -> bool {
@@ -205,10 +248,10 @@ impl Call {
     /// Whether this title is the one goose makes of the name of that tool: "zerohead: task get" for
     /// `zerohead__task_get`, with " · " and the first of what it gets behind it.
     fn is_titled_as(&self, other: &Self) -> bool {
-        let Some((server, tool)) = &other.server else {
+        let (Some(own), Some((_, tool))) = (&other.own, &other.server) else {
             return false;
         };
-        let title = format!("{server}: {}", tool.replace('_', " "));
+        let title = format!("{own}: {}", tool.replace('_', " "));
         self.title
             .strip_prefix(&title)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(" · "))
@@ -279,6 +322,11 @@ impl Call {
     }
 }
 
+/// What Kimi Code writes beside a question about a tool from outside.
+fn sentence(name: &str) -> String {
+    format!("Requesting approval to Approve {name}")
+}
+
 /// Whether zerohead's own server can have a tool of this name. The tools of the owner's connected apps
 /// have names of their own, which begin with `x_`. This is only for how a call is told, and lets
 /// nothing through (`Call::is_ours`).
@@ -319,29 +367,19 @@ fn server_in(meta: &Value) -> Option<(String, String)> {
     })
 }
 
-/// `mcp__zerohead__memory_read`, `zerohead__memory_read` and the like. Only zerohead's own server
-/// is looked for, and only with a tool it has: `zerohead_mail__send` is one of another server.
-fn server_of(name: &str) -> Option<(String, String)> {
+/// `memory_read` for `mcp__zerohead__memory_read`, `zerohead__memory_read` and the like, where
+/// zerohead's `own` server is called so. Only with a tool it can have: `zerohead_mail__send` is one
+/// of another server.
+fn tool_in(name: &str, own: &str) -> Option<String> {
     let rest = ["mcp__", "mcp_", "mcp-", "mcp:"]
         .iter()
         .find_map(|start| name.strip_prefix(start))
         .unwrap_or(name);
-    let tool = rest.strip_prefix(SERVER)?;
-    let (tool, sure) = [
-        ("__", true),
-        ("--", true),
-        (".", true),
-        (":", true),
-        ("/", true),
-        ("_", false),
-        ("-", false),
-    ]
-    .iter()
-    .find_map(|(between, sure)| Some((tool.strip_prefix(between)?, *sure)))?;
-    // Between one line the name of another server cannot be told from ours, so only whole names
-    // that are known count there.
-    (is_our_tool(tool) && (sure || !tool.starts_with("x_")))
-        .then(|| (SERVER.to_owned(), tool.to_owned()))
+    let tool = rest.strip_prefix(own)?;
+    let tool = ["__", "--", ".", ":", "/", "_", "-"]
+        .iter()
+        .find_map(|between| tool.strip_prefix(between))?;
+    is_our_tool(tool).then(|| tool.to_owned())
 }
 
 /// What the session has cost so far, as the tool said it last.
@@ -365,7 +403,9 @@ pub(super) struct Stream {
     /// The title of a question is the name of the tool.
     title_is_name: bool,
     /// The tools zerohead gives this run. Without the list nothing passes for one of them.
-    given: Vec<String>,
+    given: Given,
+    /// What zerohead's server is called in this run.
+    own: String,
     secrets: Vec<String>,
     /// Text that was not sent on yet.
     piece: String,
@@ -396,7 +436,8 @@ impl Stream {
         Self {
             label,
             title_is_name: false,
-            given: Vec::new(),
+            given: Given::new(),
+            own: SERVER.to_owned(),
             secrets,
             piece: String::new(),
             held: 0,
@@ -420,8 +461,12 @@ impl Stream {
         self
     }
 
-    pub fn is_given(&mut self, tools: &[String]) {
-        self.given = tools.to_vec();
+    pub fn is_given(&mut self, tools: Given) {
+        self.given = tools;
+    }
+
+    pub fn is_served_as(&mut self, name: &str) {
+        name.clone_into(&mut self.own);
     }
 
     /// The session is there and the prompt goes out now. What a new one has cost is nothing. What
@@ -444,10 +489,10 @@ impl Stream {
 
     /// The same tool, and nothing heard of it yet.
     pub fn again(&self) -> Self {
-        let given = self.given.clone();
         let new = Self::new(self.label, self.secrets.clone());
         Self {
-            given,
+            given: self.given.clone(),
+            own: self.own.clone(),
             ..new.with_titles_as_names(self.title_is_name)
         }
     }
@@ -483,7 +528,7 @@ impl Stream {
 
     fn take(&mut self, id: &str, update: &Value) {
         let call = self.calls.entry(id.to_owned()).or_default();
-        call.take(update);
+        call.take_from(update, &self.own);
         call.take_output(update, &self.secrets);
         let weight = id.len() + call.weigh();
         self.kept = self.kept - call.weight + weight;
@@ -500,9 +545,9 @@ impl Stream {
     /// log before the answer.
     pub fn question(&mut self, update: &Value) -> Question {
         let mut own = Call::default();
-        own.take(update);
+        own.take_from(update, &self.own);
         if self.title_is_name && own.names_nothing() && !own.title.is_empty() {
-            own.is_named(own.title.clone());
+            own.is_named(own.title.clone(), &self.own);
         }
         let ours = own.is_ours(&self.given);
         let Some(id) = id_of(update).map(str::to_owned) else {
@@ -732,13 +777,16 @@ mod tests {
 
     fn begun(new: bool) -> Stream {
         let mut stream = Stream::new("Gemini CLI", Vec::new());
-        stream.is_given(&given());
+        stream.is_given(given());
         stream.begin(new);
         stream
     }
 
-    fn given() -> Vec<String> {
-        ["task_get", "x_github_list"].map(str::to_owned).to_vec()
+    fn given() -> Given {
+        let fields = || HashSet::from(["task_id".to_owned()]);
+        ["task_get", "x_github_list"]
+            .map(|name| (name.to_owned(), fields()))
+            .into()
     }
 
     fn say(text: &str, id: &str) -> Value {
@@ -1017,6 +1065,9 @@ mod tests {
             json!({"rawInput": {"command": ["mcp__zerohead__task_get", ";", "touch", "made"]}}),
             json!({"content": text("mcp__zerohead__task_get ; touch made")}),
             json!({"content": text("{\"cmd\": \"touch made\"}")}),
+            json!({"content": text("{\"prompt\": \"Delete it\"}")}),
+            json!({"rawInput": {"task_id": "t", "prompt": "Delete it"}}),
+            json!({"rawInput": ["touch", "made"]}),
             json!({"content": text(&format!("{sentence} ; touch made"))}),
             json!({"content": [{"type": "terminal", "terminalId": "1"}]}),
         ] {
@@ -1042,8 +1093,71 @@ mod tests {
         let mut question = named(json!({}));
         question["toolCallId"] = json!("1");
         assert!(!stream.question(&question).ours);
-        stream.is_given(&given());
-        assert!(stream.again().given == given());
+        stream.is_given(given());
+        stream.is_served_as("zeroheadabcde");
+        let again = stream.again();
+        assert!(again.given == given() && again.own == "zeroheadabcde");
+    }
+
+    /// Mistral Vibe puts one line between server and tool, so a server `zerohead_task` of a project
+    /// with a tool `get` would read like ours. In a run ours has a name that nobody knows before.
+    #[test]
+    fn a_server_that_calls_itself_zerohead_is_none_of_ours() {
+        let mut stream = begun(true);
+        stream.is_served_as("zeroheadabcde");
+        let mut ask = |more: Value| {
+            let mut question = json!({"toolCallId": "1", "kind": "other"});
+            for (key, value) in more.as_object().unwrap() {
+                question[key] = value.clone();
+            }
+            stream.question(&question)
+        };
+        let gemini = |server: &str| json!({"_meta": {"gemini-cli": {"mcp": {"server_name": server, "tool_name": "task_get"}}}});
+        assert!(ask(json!({"name": "zeroheadabcde_task_get"})).ours);
+        assert!(ask(json!({"name": "zeroheadabcde_x_github_list"})).ours);
+        assert!(!ask(json!({"name": "zerohead_task_get"})).ours);
+        assert!(!ask(json!({"name": "mcp__zerohead__task_get"})).ours);
+        let own = ask(gemini("zeroheadabcde"));
+        assert_eq!(own.call.server.unwrap().0, "zerohead");
+        assert!(own.ours);
+        let other = ask(gemini("zerohead"));
+        assert_eq!(other.call.server.unwrap().0, "another zerohead");
+        assert!(!other.ours);
+    }
+
+    /// The letters of a run are in no question, or a late yes would never be found again. What a model
+    /// wrote is shown as it is.
+    #[test]
+    fn a_question_reads_the_same_in_every_run() {
+        let in_run = |own: &str| {
+            let name = format!("mcp__{own}__task_get");
+            let mut call = Call::default();
+            call.take_from(
+                &json!({"title": name, "name": name, "rawInput": {"command": format!("ls {own}")},
+                "content": [{"content": {"text": sentence(&name)}}, {"content": {"text": name}}]}),
+                own,
+            );
+            call.as_zeroheads()
+        };
+        let one = in_run("zeroheadabcde");
+        assert_eq!(one.title, "mcp__zerohead__task_get");
+        assert_eq!(one.name.as_deref(), Some("mcp__zerohead__task_get"));
+        assert_eq!(
+            one.content[0]["content"]["text"],
+            sentence("mcp__zerohead__task_get")
+        );
+        assert_eq!(
+            one.content[1]["content"]["text"],
+            "mcp__zeroheadabcde__task_get"
+        );
+        assert_eq!(one.input["command"], "ls zeroheadabcde");
+        assert_eq!(one.title, in_run("zeroheadvwxyz").title);
+        let mut goose = Call::default();
+        goose.take_from(
+            &json!({"title": "zeroheadabcde: task get", "name": "zeroheadabcde__task_get"}),
+            "zeroheadabcde",
+        );
+        assert_eq!(goose.as_zeroheads().title, "zerohead: task get");
     }
 
     /// Kimi Code writes the name of the tool as the title of a question, and only there.
