@@ -43,7 +43,7 @@ val Run.isOver: Boolean get() = status != "queued" && status != "running"
 private val Run.end: Long get() = finishedAt ?: updatedAt.takeIf { it > 0 } ?: createdAt
 
 /** zerohead writes these beside a run, which says it itself. */
-private val RUN_ENDED = Regex("^Run (failed|timed out): ")
+private val RUN_COMMENT = Regex("^Run (failed|timed out): ")
 
 /** Files that were given with the task are saved in the moment it is made. */
 private const val WITH_THE_TASK = 5_000L
@@ -86,7 +86,7 @@ fun taskTalk(
         val shown = blocks.filter { it.commentId == comment.id }
         if (comment.body.isBlank() && own.isEmpty() && shown.isEmpty()) continue
         if (comment.author != "system") parts += Said("comment/${comment.id}", comment.createdAt, comment.author, comment.body.trim(), files = own, blocks = shown)
-        else if (!RUN_ENDED.containsMatchIn(comment.body)) parts += Noted("comment/${comment.id}", comment.createdAt, comment.body.trim())
+        else if (!RUN_COMMENT.containsMatchIn(comment.body)) parts += Noted("comment/${comment.id}", comment.createdAt, comment.body.trim())
     }
     parts += approvals.mapNotNull(::decided)
     for (run in over) {
@@ -158,7 +158,7 @@ fun taskWait(
     if (unconnected) return TaskWait(Hold("${adapterLabel(agent.adapter)} is not connected, so $name can’t start. What you wrote is kept.", true, Way.TOOLS))
     if (keyMissing) return TaskWait(Hold("OpenRouter is not set up on this computer, so $name can’t start. What you wrote is kept.", true, Way.OPENROUTER))
     agentHolds(agent, now).firstOrNull()?.let { return TaskWait(Hold("${it.title} ${it.ends}", it.needsYou), note = it) }
-    if (task.status == "backlog" && spoken == task.createdAt) return says("This is in the backlog. $name starts when you move it to Todo or write here.")
+    if (task.status == "backlog" && spoken == task.createdAt) return says("This is in the backlog. $name starts when its status is To do, or when you write here.")
     if (elsewhere) return says("$name works on something else. It starts on this after that.")
     return says(if (now - spoken < SOON) "$name starts in a moment." else "$name has not started yet. It is tried again by itself.")
 }

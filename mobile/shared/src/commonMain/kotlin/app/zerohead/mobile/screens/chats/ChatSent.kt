@@ -129,3 +129,16 @@ internal fun SentMessage(message: Outgoing, percent: Int?, onCancel: () -> Unit,
             }
         }
     }
+
+/**
+ * Nothing of a refused message is on the computer, so it is his again. It comes [back] once, and only
+ * into an [empty] box. Else it stays among the messages with its reason.
+ */
+@Composable
+internal fun RefusedComesBack(sent: List<Outgoing>, scope: String, empty: () -> Boolean, back: (Outgoing) -> Unit) {
+    val refused = sent.firstOrNull { it.refused }
+    val seen = remember(scope) { mutableSetOf<String>() }
+    LaunchedEffect(refused?.key, refused?.error) {
+        if (refused != null && seen.add(refused.key) && empty()) back(refused)
+    }
+}

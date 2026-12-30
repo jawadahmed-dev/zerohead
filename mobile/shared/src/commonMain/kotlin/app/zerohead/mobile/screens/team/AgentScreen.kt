@@ -268,14 +268,7 @@ fun AgentScreen(here: Here, id: String) {
                     )
                     files.value?.let { FileQuestions(here, agent.name, it) { said -> notice = said; files.refresh() } }
                     for (hold in agentHolds(agent, here.all.now)) {
-                        val way = {
-                            here.go(when (hold.place) {
-                                HoldPlace.SPENDING -> SpendingRoute
-                                HoldPlace.USAGE -> UsageRoute
-                                HoldPlace.RUNS -> RunsRoute
-                                HoldPlace.PROJECTS -> ProjectsRoute()
-                            })
-                        }
+                        val way = { here.go(hold.place.route()) }
                         // One that ends by itself is only said.
                         if (hold.needsYou) Raised(Modifier.padding(top = 12.dp)) {
                             Text(hold.title)
@@ -362,3 +355,11 @@ fun AgentScreen(here: Here, id: String) {
 }
 
 private fun memoryOf(agent: Agent) = if (agent.independent) "its own memory" else "company memory"
+
+/** Where what holds an agent is ended. */
+internal fun HoldPlace.route(): Any = when (this) {
+    HoldPlace.SPENDING -> SpendingRoute
+    HoldPlace.USAGE -> UsageRoute
+    HoldPlace.RUNS -> RunsRoute
+    HoldPlace.PROJECTS -> ProjectsRoute()
+}

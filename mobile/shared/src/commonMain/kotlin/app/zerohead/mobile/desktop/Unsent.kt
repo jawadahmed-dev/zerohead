@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.platform.SettingsStore
+import app.zerohead.mobile.screens.tasks.TaskSeen
 import app.zerohead.mobile.shell.Here
 
 /**
@@ -99,6 +100,7 @@ private const val DRAFTS = "zerohead.draft"
 internal fun SettingsStore.forgetUnsent() {
     forget(DRAFTS)
     forget("zerohead.outbox")
+    set(TaskSeen.NAME, null)
 }
 
 /** Quitting now loses nothing. */

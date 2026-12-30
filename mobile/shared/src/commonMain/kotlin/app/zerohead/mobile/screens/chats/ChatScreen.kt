@@ -298,14 +298,9 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         LaunchedEffect(live, sent) { if (live != null) outbox.settle(scope, live.chat.generation, live.entries) }
         val gone = sent.count { it.state == OutState.SENT }
         LaunchedEffect(gone) { if (gone > 0) livePage.refresh() }
-        // Nothing of a refused message is on the computer, so it is his again. It comes back once, and
-        // only into an empty box. Else it stays in the chat with its reason.
-        val refused = sent.firstOrNull { it.refused }
-        val seen = remember(scope) { mutableSetOf<String>() }
-        LaunchedEffect(refused?.key, refused?.error) {
-            if (refused == null || !seen.add(refused.key) || draft.text.isNotBlank() || quote != null || !files.empty) return@LaunchedEffect
-            edit(refused)
-            notice = refused.error
+        RefusedComesBack(sent, scope, { draft.text.isBlank() && quote == null && files.empty }) {
+            edit(it)
+            notice = it.error
         }
     }
 

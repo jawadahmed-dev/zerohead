@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.SkillChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.skills
+import app.zerohead.mobile.desktop.Offer
 import app.zerohead.mobile.lib.insertSlash
 import app.zerohead.mobile.lib.slashToken
 import app.zerohead.mobile.model.SkillSummary
@@ -79,18 +80,25 @@ internal fun rememberTaskSkills(here: Here, text: String, agent: String?, on: Bo
 /** [run] is for a skill that needs nothing more: it is given away at once. */
 @Composable
 internal fun TaskSkillMenu(skills: TaskSkills, enabled: Boolean, write: (String) -> Unit, run: (String) -> Unit) {
-    if (skills.unreachable) Trouble("This assignee cannot reach the selected skill. Choose another assignee or skill.", Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
+    if (skills.unreachable) Trouble(SKILL_OUT_OF_REACH, Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
     if (!enabled || skills.offered.isEmpty()) return
     Column(Modifier.heightIn(max = 156.dp).verticalScroll(rememberScrollState())) {
-        for (entry in skills.offered) ListRow("/${entry.command}", entry.description.ifBlank { entry.label }, {
-            val token = skills.pick.caret?.let { slashToken(skills.text, it) }?.takeIf { it.inline }
-            if (token == null && entry.runsWithoutArgs) run("/${entry.command}")
-            else {
-                val next = if (token == null) "/${entry.command} " else insertSlash(skills.text, token, entry.command).first
-                skills.pick.chosen = entry
-                skills.pick.settled = next
-                write(next)
-            }
-        }, noteLines = 2, line = false)
+        for (offer in skills.offers({ words, _ -> write(words) }, run)) ListRow(offer.title, offer.note, offer.take, noteLines = 2, line = false)
+    }
+}
+
+internal const val SKILL_OUT_OF_REACH = "This assignee cannot reach the selected skill. Choose another assignee or skill."
+
+/** The same for a box that offers them itself. [write] also gets where to go on writing. */
+internal fun TaskSkills.offers(write: (String, Int) -> Unit, run: (String) -> Unit): List<Offer> = if (unreachable) emptyList() else offered.map { entry ->
+    Offer("/${entry.command}", entry.description.ifBlank { entry.label }) {
+        val token = pick.caret?.let { slashToken(text, it) }?.takeIf { it.inline }
+        if (token == null && entry.runsWithoutArgs) run("/${entry.command}")
+        else {
+            val (next, caret) = if (token == null) "/${entry.command} ".let { it to it.length } else insertSlash(text, token, entry.command)
+            pick.chosen = entry
+            pick.settled = next
+            write(next, caret)
+        }
     }
 }

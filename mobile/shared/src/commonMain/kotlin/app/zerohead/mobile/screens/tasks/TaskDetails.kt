@@ -3,6 +3,8 @@ package app.zerohead.mobile.screens.tasks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,14 +81,35 @@ internal fun TaskRelations(here: Here, task: Task, all: List<Task>) {
     }
 }
 
+/** A title and a description that are not saved. They outlive the panel they were changed in. */
+@Stable
+internal class TaskEdit(title: MutableState<String>, description: MutableState<String>, dirty: MutableState<Boolean>, add: MutableState<String>) {
+    var title by title
+    var description by description
+    var dirty by dirty
+    /** The blocker that is chosen and not added. */
+    var add by add
+
+    fun write(task: Task, title: String = if (dirty) this.title else task.title, description: String = if (dirty) this.description else task.description) {
+        this.title = title
+        this.description = description
+        dirty = true
+    }
+}
+
 @Composable
-internal fun TaskEditor(here: Here, current: Task, all: List<Task>, refresh: () -> Unit) {
+internal fun rememberTaskEdit(task: String): TaskEdit {
+    val title = rememberSaveable(task) { mutableStateOf("") }
+    val description = rememberSaveable(task) { mutableStateOf("") }
+    val dirty = rememberSaveable(task) { mutableStateOf(false) }
+    val add = rememberSaveable(task) { mutableStateOf("") }
+    app.zerohead.mobile.desktop.HoldRestart { dirty.value || add.value.isNotBlank() }
+    return remember(title, description, dirty, add) { TaskEdit(title, description, dirty, add) }
+}
+
+@Composable
+internal fun TaskEditor(here: Here, current: Task, all: List<Task>, edit: TaskEdit, refresh: () -> Unit) {
     var task by remember(current) { mutableStateOf(current) }
-    var title by rememberSaveable { mutableStateOf(current.title) }
-    var description by rememberSaveable { mutableStateOf(current.description) }
-    var dirty by rememberSaveable { mutableStateOf(false) }
-    var add by rememberSaveable { mutableStateOf("") }
-    app.zerohead.mobile.desktop.HoldRestart { dirty || add.isNotBlank() }
     var delegate by rememberSaveable { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     val work = rememberWork()
@@ -118,22 +141,22 @@ internal fun TaskEditor(here: Here, current: Task, all: List<Task>, refresh: () 
     }
     Raised {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Field("Title", action = { DictateButton(here, enabled) { title = appendDictation(title, it); dirty = true } }) {
-                Input(if (dirty) title else task.title, { title = it; if (!dirty) description = task.description; dirty = true }, "Title", enabled = enabled)
+            Field("Title", action = { DictateButton(here, enabled) { edit.write(task, title = appendDictation(if (edit.dirty) edit.title else task.title, it)) } }) {
+                Input(if (edit.dirty) edit.title else task.title, { edit.write(task, title = it) }, "Title", enabled = enabled)
             }
-            Field("Description", action = { DictateButton(here, enabled) { description = appendDictation(description, it); dirty = true } }) {
-                Input(if (dirty) description else task.description, { description = it; if (!dirty) title = task.title; dirty = true },
+            Field("Description", action = { DictateButton(here, enabled) { edit.write(task, description = appendDictation(if (edit.dirty) edit.description else task.description, it)) } }) {
+                Input(if (edit.dirty) edit.description else task.description, { edit.write(task, description = it) },
                     "Description", placeholder = "Add details, context or acceptance criteria…", enabled = enabled, rows = 5)
             }
-            if (dirty) Actions {
-                MainButton("Save changes", enabled = enabled && title.isNotBlank()) {
+            if (edit.dirty) Actions {
+                MainButton("Save changes", enabled = enabled && edit.title.isNotBlank()) {
                     work.run {
-                        task = here.api.tasks.update(task.id) { put("title", title.trim()); put("description", description) }
-                        dirty = false
+                        task = here.api.tasks.update(task.id) { put("title", edit.title.trim()); put("description", edit.description) }
+                        edit.dirty = false
                         refresh()
                     }
                 }
-                PlainButton("Discard", enabled = enabled) { title = task.title; description = task.description; dirty = false }
+                PlainButton("Discard", enabled = enabled) { edit.dirty = false }
             }
             Select("Status", statusOptions, task.status, { patch { put("status", it) } }, enabled = enabled)
             Select("Priority", priorityOptions, task.priority, { patch { put("priority", it) } }, enabled = enabled)
@@ -201,10 +224,10 @@ internal fun TaskEditor(here: Here, current: Task, all: List<Task>, refresh: () 
             }
             val options = all.filter { it.id != task.id && it.id !in task.blockedBy && it.kind != "chat" && !dependsOn(it, task.id) }
             if (options.isNotEmpty()) {
-                Select("Add blocker task", listOf(Option("", "Add a blocker…")) + options.map { Option(it.id, "#${it.number} ${it.title}") }, add, { add = it }, enabled = enabled)
-                OutlineButton("Add", enabled = enabled && add.isNotBlank() && options.any { it.id == add }) {
-                    saveBlockers(task.blockedBy + add)
-                    add = ""
+                Select("Add blocker task", listOf(Option("", "Add a blocker…")) + options.map { Option(it.id, "#${it.number} ${it.title}") }, edit.add, { edit.add = it }, enabled = enabled)
+                OutlineButton("Add", enabled = enabled && edit.add.isNotBlank() && options.any { it.id == edit.add }) {
+                    saveBlockers(task.blockedBy + edit.add)
+                    edit.add = ""
                 }
             }
             if (assignee != null && !personal) {

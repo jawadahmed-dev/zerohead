@@ -146,15 +146,3 @@ fun commentHint(task: Task, assignee: Agent?): String? {
         else -> "Sending wakes $name, which starts a run."
     }
 }
-
-/** What became of a comment that was sent. */
-fun commentSent(task: Task, assignee: Agent?): String {
-    val live = assignee?.takeIf { it.archivedAt == null && it.deletedAt == null && task.kind != "personal" } ?: return "Comment added."
-    val paused = live.status == "paused"
-    return when {
-        task.status == "done" -> if (paused) "Reopened for ${live.name} (paused)." else "Reopened and sent to ${live.name}."
-        task.status == "cancelled" -> "Comment added."
-        paused -> "Saved for ${live.name} (paused)."
-        else -> "Sent to ${live.name}."
-    }
-}

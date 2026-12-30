@@ -70,7 +70,7 @@ class TasksTest {
         see("Nordic is cheapest")
         picture("task")
         check("task")
-        scrollTo("Comments")
+        see("Which colour should the housing be?")
         type("Write to this task", "Yes, with shipping")
         press("Send")
         assertEquals("Yes, with shipping", sent("tasks.comment").word("body"))
