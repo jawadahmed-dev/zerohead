@@ -48,7 +48,6 @@ zerohead-link.workspace = true
 zerohead-runner.workspace = true
 zerohead-server.workspace = true
 zerohead-store.workspace = true
-zerohead-tui.workspace = true
 zerohead-trust.workspace = true
 zerohead-update.workspace = true
 anyhow.workspace = true
@@ -73,7 +72,7 @@ rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 zerohead-store = { workspace = true, features = ["test-support"] }
-zerohead-server = { workspace = true, features = ["test-trackers", "test-chat"] }
+zerohead-server = { workspace = true, features = ["test-trackers", "test-chat", "test-devices"] }
 axum.workspace = true
 # The server's test helpers (`crates/server/tests/common`), used by `tests/agent.rs`.
 async-trait.workspace = true

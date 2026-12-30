@@ -1,9 +1,8 @@
 //! What the desktop app asks of this program (`plan/55` §3 and §13): `service status --json`,
-//! `service install --from-app --json`, `service uninstall --from-app --json` and `pair --json`.
+//! `service install --from-app --json` and `service uninstall --from-app --json`.
 //! The app runs the copy it carries. With `--from-app` that copy puts itself where
 //! `site/public/install.sh` and `install.ps1` put the program, so the app and the commands are two
-//! doors to one install. Nothing here opens a database but `pair`, and that one is asked of the
-//! installed program.
+//! doors to one install.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -67,19 +66,6 @@ fn sentence(error: &str) -> String {
         text.push('.');
     }
     text
-}
-
-/// `pair --json`.
-pub fn pair(home: &Path, port: u16) -> Result<Value> {
-    let lifetime = zerohead_server::PAIRING_CODE_LIFETIME;
-    let code = Store::open(home)?.create_pairing_code(lifetime)?;
-    Ok(json!({
-        "ok": true,
-        "url": super::pairing_url(port, &code),
-        "code": code,
-        "port": port,
-        "expires_in_s": lifetime.as_secs(),
-    }))
 }
 
 /// Where `install.sh` and `install.ps1` put the program.
@@ -288,10 +274,7 @@ pub fn install(service: &Service, wanted: &Wanted, out: &mut dyn Write) -> Resul
         && installed
             .as_ref()
             .is_none_or(|installed| installed.from_app);
-    let how = How {
-        from_app,
-        no_pairing_link: true,
-    };
+    let how = How { from_app };
     service::install_program(service, wanted, program.path, Some(paths.all), how, out)
 }
 

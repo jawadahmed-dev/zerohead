@@ -8,7 +8,7 @@ use crate::account::*;
 use crate::attachments::*;
 use crate::chat::*;
 use crate::composio::*;
-use crate::connect::{ConnectStatus, RemoteBinding, RemoteComputer};
+use crate::connect::ConnectStatus;
 use crate::connectors::*;
 use crate::fs::*;
 use crate::governance::*;
@@ -144,7 +144,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 317] = [
+pub const METHODS: [&str; 310] = [
     "backup.suggest_password",
     "backup.plan",
     "backup.start",
@@ -254,9 +254,6 @@ pub const METHODS: [&str; 317] = [
     "connect.status",
     "connect.refuse",
     "connect.allow",
-    "connect.account",
-    "connect.pair_start",
-    "connect.pair_cancel",
     "connect.remove_device",
     "account.status",
     "account.host_offer",
@@ -269,10 +266,6 @@ pub const METHODS: [&str; 317] = [
     "account.sync",
     "trust.entries",
     "trust.follow",
-    "remotes.list",
-    "remotes.add_by_code",
-    "remotes.rename",
-    "remotes.remove",
     "harness.list",
     "harness.check",
     "harness.connect",
@@ -475,24 +468,6 @@ pub struct Health {
     pub version: String,
 }
 
-/// Body of `POST /api/pair`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct PairRequest {
-    /// The one-time code printed by `zerohead pair`.
-    pub code: String,
-    /// What to call this device in the device list.
-    pub device_name: String,
-}
-
-/// Answer of `POST /api/pair`. The token is shown once and is what `auth.login` takes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct PairResponse {
-    pub token: String,
-    pub device_id: DeviceId,
-}
-
 /// Body of a failed HTTP request: `{"error":{"code":"…","message":"…"}}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -537,13 +512,10 @@ pub struct AuthChallengeResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct AuthLoginParams {
-    /// The device token returned by `POST /api/pair`.
+    /// The current token from this computer's access file. Never accept a proxy target.
     pub token: String,
-    /// Binds this connection to a remembered computer. Omitted: this computer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub remote_id: Option<RemoteId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -555,10 +527,6 @@ pub struct AuthLoginResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub server: Option<crate::connect::ServerInfo>,
-    /// Set when this connection is bound to a remembered computer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub remote: Option<RemoteBinding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1598,97 +1566,6 @@ pub struct HarnessConnectParams {
     pub args: Option<Vec<String>>,
 }
 
-/// `connect.account`: signs in to the Connect service for the owner and links this computer to
-/// that account, as `zerohead connect` does (level 5). The service is the one this computer is
-/// set to offer (`default_service_url`), never one the request names.
-///
-/// The server reads `password` apart from the rest (it takes it out before the other fields are
-/// parsed, so no error can quote it), never stores it and never logs it. It is a field here only
-/// so the web app's type for the call is complete; the server's own copy of this type has none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ConnectAccountParams {
-    pub mode: ConnectAccountMode,
-    pub email: String,
-    pub password: String,
-    /// The owner's name, for a new account (`sign_up`).
-    #[serde(default)]
-    #[ts(optional)]
-    pub name: Option<String>,
-    /// "Email me news about zerohead", for a new account (`sign_up`). Left out or `false`, the
-    /// account is not opted in. `true` only asks: the service sends the address a confirmation
-    /// email, and nobody is opted in before its link is pressed. An app sends it only to a
-    /// computer of API level 15 or newer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub marketing_opt_in: Option<bool>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum ConnectAccountMode {
-    SignIn,
-    SignUp,
-}
-
-/// `remotes.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RemotesListResult {
-    pub remotes: Vec<RemoteComputer>,
-    /// This computer's own name (`ZEROHEAD_COMPUTER_NAME`, else `COMPUTERNAME`, else `HOSTNAME`,
-    /// else "This computer").
-    pub local_name: String,
-}
-
-/// `remotes.add_by_code`. `code` is read apart from the other fields before they are parsed, so
-/// an error cannot quote it. It is a field here so the web app's type for the call is complete.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, optional_fields)]
-pub struct RemotesAddByCodeParams {
-    pub code: String,
-    /// The name to show. Omitted: the other computer's own name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
-/// `remotes.add_by_code` and `remotes.rename`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RemoteResult {
-    pub remote: RemoteComputer,
-}
-
-/// `remotes.rename`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RemotesRenameParams {
-    pub remote_id: RemoteId,
-    pub name: String,
-}
-
-/// `remotes.remove`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RemotesRemoveParams {
-    pub remote_id: RemoteId,
-}
-
-/// What `connect.pair_start` returns: the code, once, and where to enter it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ConnectPairStartResult {
-    /// `ABCDE-FGHJK`. Only this answer carries it.
-    pub code: String,
-    pub expires_at: i64,
-    /// The service's address, as the person types it.
-    pub service_url: String,
-    /// The same service with the code filled in (`<service>/#code=ABCDE-FGHJK`, a fragment, so the browser never sends the code to the service).
-    pub link_url: String,
-    pub status: ConnectStatus,
-}
-
 /// The params and result types of one method. Only used to give the web app a typed method
 /// table; see [`Methods`].
 #[derive(TS)]
@@ -1926,12 +1803,6 @@ pub struct Methods {
     pub connect_refuse: MethodDef<ConnectDeviceParams, ConnectStatusResult>,
     #[ts(rename = "connect.allow")]
     pub connect_allow: MethodDef<ConnectDeviceParams, ConnectStatusResult>,
-    #[ts(rename = "connect.account")]
-    pub connect_account: MethodDef<ConnectAccountParams, ConnectStatusResult>,
-    #[ts(rename = "connect.pair_start")]
-    pub connect_pair_start: MethodDef<Empty, ConnectPairStartResult>,
-    #[ts(rename = "connect.pair_cancel")]
-    pub connect_pair_cancel: MethodDef<Empty, ConnectStatusResult>,
     #[ts(rename = "connect.remove_device")]
     pub connect_remove_device: MethodDef<ConnectDeviceParams, ConnectStatusResult>,
     #[ts(rename = "account.status")]
@@ -1956,14 +1827,6 @@ pub struct Methods {
     pub trust_entries: MethodDef<TrustEntriesParams, TrustEntriesResult>,
     #[ts(rename = "trust.follow")]
     pub trust_follow: MethodDef<TrustFollowParams, TrustFollowResult>,
-    #[ts(rename = "remotes.list")]
-    pub remotes_list: MethodDef<Empty, RemotesListResult>,
-    #[ts(rename = "remotes.add_by_code")]
-    pub remotes_add_by_code: MethodDef<RemotesAddByCodeParams, RemoteResult>,
-    #[ts(rename = "remotes.rename")]
-    pub remotes_rename: MethodDef<RemotesRenameParams, RemoteResult>,
-    #[ts(rename = "remotes.remove")]
-    pub remotes_remove: MethodDef<RemotesRemoveParams, Empty>,
     #[ts(rename = "harness.list")]
     pub harness_list: MethodDef<Empty, HarnessesResult>,
     #[ts(rename = "harness.check")]

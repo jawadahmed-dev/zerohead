@@ -63,9 +63,6 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "connect.refuse",
   "connect.allow",
   // Signing in sends a password, and a code is made once: neither is sent again by itself.
-  "connect.account",
-  "connect.pair_start",
-  "connect.pair_cancel",
   "connect.remove_device",
   "account.host_offer",
   "account.withdraw_offer",
@@ -75,9 +72,6 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "account.choose_branch",
   "trust.follow",
   // A code is used once, and a rename or a removal is not sent again by itself.
-  "remotes.add_by_code",
-  "remotes.rename",
-  "remotes.remove",
   // Connect and Disconnect change what zerohead adds to a tool; Install runs the vendor's installer.
   "harness.connect",
   "harness.disconnect",
@@ -285,7 +279,6 @@ export const READING_METHODS: ReadonlySet<string> = new Set([
   "account.sync",
   "trust.entries",
   "agents.hold_status",
-  "remotes.list",
   "harness.list",
   "harness.waiting",
   "harness.models",

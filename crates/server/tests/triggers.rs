@@ -106,7 +106,7 @@ async fn start(
             .await
             .unwrap();
     }
-    let (_, token) = server.store().add_device("Test").unwrap();
+    let token = server.test_device("Test").unwrap();
     let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws", server.address()))
         .await
         .unwrap();

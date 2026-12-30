@@ -151,7 +151,7 @@ impl TestServer {
     /// An ordinary device, with its own revocable row. Never use access.json here:
     /// that would give every test the privileges of the owner at this computer.
     pub async fn pair(&self, device_name: &str) -> String {
-        self.server.store().add_device(device_name).unwrap().1
+        self.server.test_device(device_name).unwrap()
     }
 
     /// A socket that has not logged in.

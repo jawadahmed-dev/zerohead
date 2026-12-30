@@ -4,13 +4,12 @@ use std::path::Path;
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::http::{Uri, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::{Json, Router};
 use tokio_util::io::ReaderStream;
-use zerohead_core::rpc::{ErrorBody, Health, PairRequest, PairResponse};
+use zerohead_core::rpc::{ErrorBody, Health};
 use zerohead_core::{ErrorCode, RpcError};
 
 use crate::AppState;
@@ -22,56 +21,6 @@ pub(crate) async fn health() -> Json<Health> {
         ok: true,
         version: zerohead_core::version().to_owned(),
     })
-}
-
-/// Trades a one-time pairing code for a device token.
-pub(crate) async fn pair(
-    State(state): State<AppState>,
-    request: Result<Json<PairRequest>, JsonRejection>,
-) -> Response {
-    let Ok(Json(request)) = request else {
-        return error(RpcError::invalid(
-            "expected JSON like {\"code\":\"…\",\"device_name\":\"…\"}",
-        ));
-    };
-    let device_name = request.device_name.trim().to_owned();
-    if device_name.is_empty() || device_name.chars().count() > 100 {
-        return error(RpcError::invalid("device_name must be 1 to 100 characters"));
-    }
-    let store = state.store.clone();
-    let paired =
-        tokio::task::spawn_blocking(move || store.pair_device(&request.code, &device_name)).await;
-    match paired {
-        Ok(Ok(Some((device, token)))) => {
-            state.pairing_failures.lock().await.succeeded();
-            let device_id = device.id;
-            Json(PairResponse { token, device_id }).into_response()
-        }
-        Ok(Ok(None)) => {
-            let now = std::time::Instant::now();
-            let mut failures = state.pairing_failures.lock().await;
-            if failures.failed(now) {
-                let mut response = error(RpcError::invalid("too many failed pairing attempts"));
-                *response.status_mut() = StatusCode::TOO_MANY_REQUESTS;
-                response
-                    .headers_mut()
-                    .insert("retry-after", axum::http::HeaderValue::from_static("60"));
-                response
-            } else {
-                error(RpcError::unauthenticated(
-                    "the pairing code is wrong, already used or expired",
-                ))
-            }
-        }
-        Ok(Err(failure)) => {
-            tracing::error!(error = %failure, "pairing failed");
-            error(RpcError::internal("pairing failed"))
-        }
-        Err(failure) => {
-            tracing::error!(error = %failure, "pairing failed");
-            error(RpcError::internal("pairing failed"))
-        }
-    }
 }
 
 pub(crate) async fn not_found() -> Response {

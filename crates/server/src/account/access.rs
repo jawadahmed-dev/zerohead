@@ -20,6 +20,8 @@ pub(crate) struct AccessToken {
     proof_key: Zeroizing<String>,
     /// As the file has it.
     url: OnceLock<String>,
+    #[cfg(feature = "test-devices")]
+    fixtures: std::sync::Mutex<std::collections::HashSet<zerohead_core::DeviceId>>,
 }
 
 impl AccessToken {
@@ -34,6 +36,8 @@ impl AccessToken {
             )),
             proof_key: Zeroizing::new(zerohead_store::new_token()),
             url: OnceLock::new(),
+            #[cfg(feature = "test-devices")]
+            fixtures: Default::default(),
         }
     }
 
@@ -51,6 +55,13 @@ impl AccessToken {
         Sha256::digest(token) == Sha256::digest(self.token.as_str())
     }
 
+    #[cfg(feature = "test-devices")]
+    pub(crate) fn fixture(&self, store: &Store, name: &str) -> zerohead_store::Result<String> {
+        let (device, token) = store.add_device(name)?;
+        self.fixtures.lock().unwrap().insert(device.id);
+        Ok(token)
+    }
+
     /// The device behind a token, and whether it is this computer's own access file.
     pub(crate) fn sign_in(
         &self,
@@ -60,7 +71,13 @@ impl AccessToken {
         if self.is(token) {
             return Ok(Some((store.local_access_device()?, true)));
         }
-        Ok(store.device_for_token(token)?.map(|device| (device, false)))
+        #[cfg(feature = "test-devices")]
+        if let Some(device) = store.device_for_token(token)?
+            && self.fixtures.lock().unwrap().contains(&device.id)
+        {
+            return Ok(Some((device, false)));
+        }
+        Ok(None)
     }
 
     pub(crate) fn write(&self, home: &Path, url: &str, server_id: &str) -> std::io::Result<()> {

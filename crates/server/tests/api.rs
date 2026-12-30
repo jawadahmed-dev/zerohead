@@ -1,18 +1,17 @@
-//! Plain HTTP, pairing, the socket's rules, and each group of client protocol methods.
+//! Plain HTTP, the socket rules and client protocol methods.
 
 mod common;
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use common::{Client, HoldingAdapter, TestServer, fake_agent, get, next_run, post, post_text};
+use common::{Client, HoldingAdapter, TestServer, fake_agent, get, next_run, post};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use zerohead_core::rpc::METHODS;
 use zerohead_core::{
     Actor, AdapterKind, AgentTrust, DeviceId, TaskKind, TaskPriority, TaskStatus, WakeReason,
 };
-use zerohead_server::PAIRING_CODE_LIFETIME;
 use zerohead_store::{NewAgent, NewTask, Store};
 
 /// A company plus a socket that is logged in and subscribed to it.
@@ -224,58 +223,48 @@ async fn raw_http(address: SocketAddr, request: &str) -> (u16, String) {
 }
 
 #[tokio::test]
-async fn pairing_failures_are_rate_limited_server_wide() {
-    let server = TestServer::start().await;
-    for attempt in 0..10 {
-        let (status, _) = post(
-            &server.url("/api/pair"),
-            None,
-            json!({"code":"wrong", "device_name":"Phone"}),
-        )
-        .await;
-        assert_eq!(status, 401, "failure {attempt} is below the limit");
-    }
-    let (status, body) = post(
-        &server.url("/api/pair"),
-        None,
-        json!({"code":"wrong", "device_name":"Phone"}),
-    )
-    .await;
-    assert_eq!(status, 429, "the eleventh failure is refused: {body}");
-    let retry_url = server.url("/api/pair");
-    let retry_header = tokio::task::spawn_blocking(move || {
-        let client = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        let response = client
-            .post(&retry_url)
-            .header("Content-Type", "application/json")
-            .send(json!({"code":"wrong-again", "device_name":"Phone"}).to_string())
-            .unwrap();
-        response
-            .headers()
-            .get("retry-after")
-            .map(|header| header.to_str().unwrap().to_owned())
-    })
-    .await
-    .unwrap();
-    assert_eq!(retry_header.as_deref(), Some("60"));
-    let code = server
-        .server
-        .store()
-        .create_pairing_code(PAIRING_CODE_LIFETIME)
-        .unwrap();
-    let (status, body) = post(
-        &server.url("/api/pair"),
-        None,
-        json!({"code":code, "device_name":"Phone"}),
-    )
-    .await;
+async fn an_old_browser_and_a_proxy_login_cannot_write_here() {
+    let server = TestServer::start_unconnected().await;
+    assert_eq!(post(&server.url("/api/pair"), None, json!({})).await.0, 404);
+    let (_, old) = server.server.store().add_device("Old browser").unwrap();
+    let mut c = server.connect().await;
     assert_eq!(
-        status, 200,
-        "a successful pairing is never throttled: {body}"
+        c.fails("auth.login", json!({"token":old})).await,
+        "unauthenticated"
     );
+    let bytes = std::fs::read(server.dir.path().join("data/access.json")).unwrap();
+    let access: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        c.fails(
+            "auth.login",
+            json!({"token":access["token"],"remote_id":"another"})
+        )
+        .await,
+        "invalid"
+    );
+    assert_eq!(
+        c.fails("companies.create", json!({"name":"Wrong computer"}))
+            .await,
+        "unauthenticated"
+    );
+    c.ok("auth.login", json!({"token":access["token"]})).await;
+    for method in [
+        "remotes.add_by_code",
+        "remotes.rename",
+        "remotes.list",
+        "remotes.remove",
+        "connect.account",
+        "connect.pair_start",
+        "connect.pair_cancel",
+        "push.public_key",
+    ] {
+        let error = c.call(method, json!({})).await.unwrap_err();
+        assert!(
+            error.message.contains("unknown method"),
+            "{method}: {error:?}"
+        );
+    }
+    assert!(server.server.store().list_companies().unwrap().is_empty());
     server.stop().await;
 }
 
@@ -366,81 +355,6 @@ async fn static_files_cannot_escape_the_web_root_through_symlinks() {
 
 // Pairing
 
-#[tokio::test]
-async fn a_pairing_code_works_exactly_once() {
-    let server = TestServer::start().await;
-    let code = server
-        .server
-        .store()
-        .create_pairing_code(Duration::from_secs(600))
-        .unwrap();
-    let body = json!({"code": code, "device_name": "Laptop"});
-
-    let (status, paired) = post(&server.url("/api/pair"), None, body.clone()).await;
-    assert_eq!(status, 200, "{paired}");
-    let token = paired["token"].as_str().unwrap();
-    assert_eq!(token.len(), 64);
-    assert!(paired["device_id"].is_string());
-
-    let (status, again) = post(&server.url("/api/pair"), None, body).await;
-    assert_eq!(status, 401, "a code is used up by its first use");
-    assert_eq!(again["error"]["code"], "unauthenticated");
-
-    let mut client = server.connect().await;
-    let login = client.ok("auth.login", json!({"token": token})).await;
-    assert_eq!(login["device"]["id"], paired["device_id"]);
-    assert_eq!(login["device"]["name"], "Laptop");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn expired_wrong_and_malformed_pairing_requests_are_refused() {
-    let server = TestServer::start().await;
-    let url = server.url("/api/pair");
-    let store = server.server.store();
-
-    let expired = store.create_pairing_code(Duration::ZERO).unwrap();
-    let (status, body) = post(
-        &url,
-        None,
-        json!({"code": expired, "device_name": "Laptop"}),
-    )
-    .await;
-    assert_eq!(
-        (status, &body["error"]["code"]),
-        (401, &json!("unauthenticated")),
-        "expired code"
-    );
-
-    let (status, _) = post(
-        &url,
-        None,
-        json!({"code": "AAAA-AAAA", "device_name": "Laptop"}),
-    )
-    .await;
-    assert_eq!(status, 401, "wrong code");
-
-    let (status, body) = post_text(&url, None, "not json".into()).await;
-    assert_eq!(status, 400, "{body}");
-    let (status, body) = post(&url, None, json!({"code": "AAAA-AAAA"})).await;
-    assert_eq!(
-        (status, &body["error"]["code"]),
-        (400, &json!("invalid")),
-        "no device name"
-    );
-
-    // A request that is refused for its device name does not use the code up.
-    let code = store.create_pairing_code(Duration::from_secs(600)).unwrap();
-    let (status, _) = post(&url, None, json!({"code": code, "device_name": "  "})).await;
-    assert_eq!(status, 400);
-    let (status, _) = post(&url, None, json!({"code": code, "device_name": "Laptop"})).await;
-    assert_eq!(status, 200);
-    assert_eq!(store.list_devices().unwrap().len(), 1);
-    server.stop().await;
-}
-
-/// A program that is just starting has a copy of every open file for a moment, so closing the lock
-/// does not give it back at once.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stopped_server_gives_its_data_folder_back_while_programs_start() {
@@ -643,12 +557,10 @@ async fn every_method_in_the_design_is_implemented() {
                 | "connectors.presets"
                 | "push.unsubscribe"
                 | "connect.status"
-                | "connect.pair_cancel"
                 | "account.status"
                 | "account.sync"
                 | "trust.entries"
                 | "agents.hold_status"
-                | "remotes.list"
                 | "harness.list"
                 | "harness.models"
                 | "harness.commands"
@@ -700,7 +612,7 @@ async fn every_method_in_the_design_is_implemented() {
             }
         }
     }
-    assert_eq!(METHODS.len(), 317);
+    assert_eq!(METHODS.len(), 310);
     server.stop().await;
 }
 

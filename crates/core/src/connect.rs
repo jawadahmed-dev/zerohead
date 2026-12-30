@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneChatMessageId};
+use crate::ids::{AttachmentId, DeviceId, StandaloneChatId, StandaloneChatMessageId};
 
 /// The server's API level. Raise it by one whenever the server gains something an app may
 /// depend on (a method, a field, an event, a form of message), so an app that needs it can tell
@@ -386,71 +386,11 @@ pub struct ConnectStatus {
     /// When the next connection attempt is due, while `offline`.
     pub retry_at: Option<i64>,
     pub devices: Vec<ConnectDevice>,
-    /// The pairing code on show, if the owner asked for one (level 5). Never the code itself:
-    /// that goes only to the connection that asked for it.
-    #[serde(default)]
-    pub pairing: Option<PairingState>,
-}
-
-/// Where a pairing code stands (PROTOCOL.md §10): shown and waiting, used by a device, or gone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum PairingPhase {
-    /// Shown, not used yet.
-    Waiting,
-    /// A device used it. `device_name` and `connect_device_id` say which.
-    Paired,
-    /// Ten minutes passed without a device, or the service no longer knows the code.
-    Expired,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct PairingState {
-    pub phase: PairingPhase,
-    /// When the code stops working (Unix milliseconds).
-    pub expires_at: i64,
-    /// The name the device gave, once one has used the code.
-    pub device_name: Option<String>,
-    /// The device's ID at the Connect service, to find it in `devices`.
-    pub connect_device_id: Option<String>,
-}
-
-/// One remembered computer, as a client may see it. The device credential and the keys stay
-/// in `connect-remotes.json` and are never in this struct.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, optional_fields)]
-pub struct RemoteComputer {
-    pub id: RemoteId,
-    /// The name the owner gave it on this computer.
-    pub name: String,
-    /// The computer's ID at the Connect service.
-    pub computer_id: String,
-    /// This computer's device ID at that computer, at the Connect service.
-    pub device_id: String,
-    pub added_at: i64,
-    /// When a local client last had a session open to it. Absent until then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub last_connected_at: Option<i64>,
-}
-
-/// What `auth.login` says once the connection is bound to a remembered computer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RemoteBinding {
-    pub id: RemoteId,
-    pub name: String,
-    /// The device ID at the Connect service, the one a refusal names.
-    pub connect_device_id: String,
 }
 
 /// An install frame has no top-level `company_id`. Operator events go only
 /// to the requesting connection. General install events reach signed-in connections:
 /// `{"event":"connect.changed","seq":43,"data":{"status":{…}}}`.
-/// `remotes.changed` is the list of remembered computers, and it is sent only to connections
-/// that are not themselves remote.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "data")]
@@ -477,9 +417,6 @@ pub enum InstallEvent {
     /// `account.status`.
     #[serde(rename = "account.changed")]
     AccountChanged {},
-    /// The list of remembered computers changed.
-    #[serde(rename = "remotes.changed")]
-    RemotesChanged { remotes: Vec<RemoteComputer> },
     /// The update state changed: a check, a phase, the mode. Sent to every signed-in connection,
     /// remote ones included (they may see the state, not change it).
     #[serde(rename = "update.changed")]
@@ -600,7 +537,6 @@ pub struct InstallEventFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rpc::{AuthLoginParams, AuthLoginResult, RemotesListResult};
     use serde_json::json;
 
     #[test]
@@ -614,7 +550,6 @@ mod tests {
             detail: None,
             retry_at: None,
             devices: vec![],
-            pairing: None,
         };
         let frame = InstallEventFrame {
             seq: 3,
@@ -627,66 +562,5 @@ mod tests {
         assert_eq!(value["seq"], 3);
         assert_eq!(value["data"]["status"]["relay"], json!("not_linked"));
         assert!(value.get("company_id").is_none());
-    }
-
-    #[test]
-    fn remembered_computers_round_trip_at_api_level_eight() {
-        const { assert!(API_LEVEL >= 8) };
-        let remote = RemoteComputer {
-            id: crate::ids::RemoteId::new(),
-            name: "Home".into(),
-            computer_id: "computer-1".into(),
-            device_id: "device-1".into(),
-            added_at: 10,
-            last_connected_at: None,
-        };
-        let list = RemotesListResult {
-            remotes: vec![remote.clone()],
-            local_name: "This computer".into(),
-        };
-        let json = serde_json::to_value(&list).unwrap();
-        assert_eq!(json["local_name"], "This computer");
-        assert!(json["remotes"][0].get("credential").is_none());
-        assert_eq!(
-            serde_json::from_value::<RemotesListResult>(json).unwrap(),
-            list
-        );
-        let frame = InstallEventFrame {
-            seq: 4,
-            event: InstallEvent::RemotesChanged {
-                remotes: vec![remote.clone()],
-            },
-        };
-        let value = serde_json::to_value(&frame).unwrap();
-        assert_eq!(value["event"], "remotes.changed");
-        assert!(value.get("company_id").is_none());
-        let binding = RemoteBinding {
-            id: remote.id.clone(),
-            name: remote.name.clone(),
-            connect_device_id: remote.device_id.clone(),
-        };
-        let login = AuthLoginResult {
-            device: crate::model::Device {
-                id: crate::ids::DeviceId::from("d"),
-                name: "Laptop".into(),
-                created_at: 1,
-                last_seen_at: None,
-                connect_device_id: None,
-            },
-            server: None,
-            remote: Some(binding.clone()),
-        };
-        let login_json = serde_json::to_value(&login).unwrap();
-        assert_eq!(login_json["remote"]["connect_device_id"], "device-1");
-        let params = AuthLoginParams {
-            token: "local-token".into(),
-            remote_id: Some(remote.id),
-        };
-        let params_json = serde_json::to_value(&params).unwrap();
-        assert_eq!(params_json["remote_id"], binding.id.as_str());
-        assert_eq!(
-            serde_json::from_value::<AuthLoginParams>(params_json).unwrap(),
-            params
-        );
     }
 }

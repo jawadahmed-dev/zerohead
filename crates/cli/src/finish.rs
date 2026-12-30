@@ -437,7 +437,6 @@ mod tests {
         assert!(matches!(
             action,
             crate::ServiceAction::Install {
-                no_pairing_link: true,
                 from_app: false,
                 json: false,
             }

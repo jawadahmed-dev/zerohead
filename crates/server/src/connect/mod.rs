@@ -2,21 +2,12 @@
 //! verified device session with the same request handling as `/ws`, lets the owner refuse a
 //! device locally, and carries notifications to Connect devices through the service.
 //!
-//! Connect is off until the owner links the install (`zerohead connect`). A server whose data
-//! directory has no link file makes no outbound connection. The link file is the local truth: a
-//! running server re-reads it every half second and starts, stops or swaps the link when the
-//! linked computer changes, so `zerohead disconnect` cuts the computer off even when the service
-//! cannot be reached. Nothing here starts a run or wakes an agent, and losing the relay never
-//! touches the engine. The proxy forwards an owner's request to another computer and does not
-//! wake an agent on this one.
+//! A change to the link file starts, stops or swaps the relay without waking an agent.
 
 pub mod stored;
 
-pub(crate) mod pairing;
-pub(crate) mod proxy;
 pub(crate) mod remote;
-pub(crate) mod remotes;
-pub(crate) mod remotes_store;
+pub(crate) mod remove;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,8 +18,8 @@ use std::time::Duration;
 use tokio::sync::{Notify, broadcast, mpsc, watch};
 use zerohead_core::rpc::{ConnectDeviceParams, ConnectStatusResult};
 use zerohead_core::{
-    ConnectAccount, ConnectDevice, ConnectStatus, DeviceId, PushSubscription, RelayState,
-    RemoteComputer, RemoteId, RpcError, now_ms,
+    ConnectAccount, ConnectDevice, ConnectStatus, DeviceId, PushSubscription, RelayState, RpcError,
+    now_ms,
 };
 use zerohead_link::{
     ComputerLink, ConnectConfig, DEVICE_NOT_APPROVED, DeviceHello, DevicePins, Judgement, Link,
@@ -102,8 +93,6 @@ struct Inner {
     active: Option<Arc<Active>>,
     sessions: HashMap<u64, Live>,
     next_session: u64,
-    /// The pairing code on show (never the code itself), and its watcher.
-    pairing: Option<pairing::Pairing>,
 }
 
 /// The install's Connect state, shared by the supervisor, the sessions and the methods.
@@ -111,16 +100,8 @@ pub(crate) struct Connect {
     pub(crate) home: PathBuf,
     /// The service the app offers to link to (`Config::connect_url`).
     default_url: String,
-    /// Held while the app links this computer (`connect.account`).
-    linking: tokio::sync::Mutex<()>,
     store: Arc<Store>,
     events: broadcast::Sender<ConnectStatus>,
-    /// Full snapshots of remembered computers. Sent only to local signed-in connections.
-    remote_events: broadcast::Sender<Vec<RemoteComputer>>,
-    /// A remembered computer was removed. Proxied sockets for that id close.
-    removed: broadcast::Sender<RemoteId>,
-    /// One add, rename, or remove at a time, so two of them cannot both redeem and both save.
-    remotes_gate: tokio::sync::Mutex<()>,
     /// The refused devices, read by the link as sockets open. The database is the truth; this copy
     /// is refreshed from it every [`RECONCILE_EVERY`].
     refused: Arc<Mutex<Refused>>,
@@ -139,12 +120,8 @@ impl Connect {
         Self {
             home,
             default_url,
-            linking: tokio::sync::Mutex::new(()),
             store,
             events: broadcast::channel(64).0,
-            remote_events: broadcast::channel(64).0,
-            removed: broadcast::channel(16).0,
-            remotes_gate: tokio::sync::Mutex::new(()),
             refused: Arc::default(),
             stops: watch::channel(0).0,
             // Nothing runs before the supervisor does.
@@ -159,7 +136,6 @@ impl Connect {
                 active: None,
                 sessions: HashMap::new(),
                 next_session: 1,
-                pairing: None,
             }),
             dirty: Notify::new(),
             refusal_reads: AtomicUsize::new(0),
@@ -179,26 +155,6 @@ impl Connect {
     /// `connect.changed` events, for every signed-in connection.
     pub(crate) fn subscribe(&self) -> broadcast::Receiver<ConnectStatus> {
         self.events.subscribe()
-    }
-
-    /// `remotes.changed` snapshots. The socket sends one only to a local signed-in connection.
-    pub(crate) fn subscribe_remotes(&self) -> broadcast::Receiver<Vec<RemoteComputer>> {
-        self.remote_events.subscribe()
-    }
-
-    /// Replaces what every local signed-in connection is showing. A lagged receiver keeps going:
-    /// the next snapshot is the whole list.
-    pub(crate) fn publish_remotes(&self, remotes: Vec<RemoteComputer>) {
-        let _ = self.remote_events.send(remotes);
-    }
-
-    /// Told when a remembered computer is removed, before the row is deleted.
-    pub(crate) fn subscribe_removed(&self) -> broadcast::Receiver<RemoteId> {
-        self.removed.subscribe()
-    }
-
-    pub(crate) fn publish_removed(&self, id: RemoteId) {
-        let _ = self.removed.send(id);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -258,7 +214,6 @@ impl Connect {
             detail: inner.detail.clone(),
             retry_at: inner.retry_at,
             devices,
-            pairing: inner.pairing.as_ref().map(|p| p.state.clone()),
         })
     }
 
@@ -566,8 +521,6 @@ pub(crate) async fn supervise(state: AppState) {
                 inner.service_url = None;
                 inner.computer_id = None;
                 inner.account = None;
-                // A code belongs to the link it was asked for.
-                inner.pairing = None;
             }
             // The device list holds Connect entries of one computer only: the server removes
             // them when the link goes or names another computer (also one changed while the
@@ -1022,7 +975,7 @@ pub(crate) fn status(state: &AppState) -> Outcome<ConnectStatusResult> {
     Ok(ConnectStatusResult {
         status: state.connect.status()?,
         server: Some(crate::server_info()),
-        default_service_url: Some(state.connect.offered_service()),
+        default_service_url: Some(state.connect.default_url.clone()),
     })
 }
 

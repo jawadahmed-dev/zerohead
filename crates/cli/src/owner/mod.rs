@@ -173,11 +173,7 @@ async fn execute(home: &Path, addr: SocketAddr, action: Action) -> Result<()> {
         addr.ip().is_loopback(),
         Usage("Use this command on the computer running zerohead.".into())
     );
-    let (client, login, _events, _flags) = RpcClient::connect_local(home, addr).await?;
-    ensure!(
-        !client.is_remote() && login.remote.is_none(),
-        "This command needs a local connection."
-    );
+    let (client, _login, _events, _flags) = RpcClient::connect_local(home, addr).await?;
     if let Bridge(cmd) | Chat(cmd) = action {
         return bridge::run(&client, cmd).await;
     }

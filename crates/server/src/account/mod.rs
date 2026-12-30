@@ -57,8 +57,6 @@ const ENTRIES_AT_ONCE: usize = 200;
 const AT_THE_COMPUTER: &str =
     "Only the zerohead app or the zerohead command on the computer itself can do this.";
 /// Why the ways to link a computer or a device from before lists are over here.
-const APPROVE_INSTEAD: &str = "This computer belongs to an account now. Sign in on the new device and approve it on one that is in the account.";
-const SIGN_IN_INSTEAD: &str = "This computer was in an account with trusted devices, so one of them has to let it in again. Sign in to your account in the zerohead app on this computer.";
 
 /// The account as it is in the database, and its list, verified.
 #[derive(Clone)]
@@ -254,16 +252,6 @@ impl Account {
     /// Whether this server ever had a list.
     pub(crate) fn had_list(&self) -> bool {
         self.lock().had
-    }
-
-    /// Why this computer cannot be linked, or show a code, the way it was before lists.
-    pub(crate) fn instead_of_linking(&self) -> Option<&'static str> {
-        let lists = self.lock();
-        match (&lists.current, lists.had) {
-            (Some(_), _) => Some(APPROVE_INSTEAD),
-            (None, true) => Some(SIGN_IN_INSTEAD),
-            (None, false) => None,
-        }
     }
 
     /// Asks for a look at the service soon.

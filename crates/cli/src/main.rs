@@ -1,5 +1,4 @@
-//! The `zerohead` binary: `serve`, `pair`, `tui`, `status`, `update`, `service`, `harness`, `connect`,
-//! `disconnect`, and `agent` inside an agent's run.
+//! The zerohead server, service, account, owner and agent commands.
 
 mod account;
 mod agent;
@@ -33,7 +32,7 @@ use clap::parser::ValueSource;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use etcetera::base_strategy::{BaseStrategy, choose_native_strategy};
 use zerohead_engine::EngineConfig;
-use zerohead_server::{Config, PAIRING_CODE_LIFETIME, Server, StartupOverride};
+use zerohead_server::{Config, Server, StartupOverride};
 use zerohead_store::Store;
 
 #[derive(Parser)]
@@ -108,12 +107,10 @@ enum Command {
         /// Additional Host and Origin names accepted by the server, comma-separated.
         #[arg(long, env = "ZEROHEAD_ALLOWED_HOSTS", value_delimiter = ',')]
         allowed_hosts: Vec<String>,
-        /// Do not print a pairing code at start (the service uses it, so no code reaches the
-        /// journal; `zerohead service install` and `zerohead pair` print one).
+        // Accepted by service units installed before the desktop app.
         #[arg(long, hide = true)]
         no_pairing_code: bool,
-        /// The Connect service the app offers to link this computer to when you pair a device
-        /// from the app. Default: https://connect.zerohead.app
+        /// The Connect service address.
         #[arg(long, env = "ZEROHEAD_CONNECT_URL")]
         connect_url: Option<String>,
         /// The service that runs this server, so it can update itself through it: Windows'
@@ -126,38 +123,13 @@ enum Command {
         #[arg(long = "service-runtime", hide = true)]
         service_runtime: bool,
     },
-    /// Print a one-time pairing code and the pairing URL.
-    Pair {
-        /// Print the code as one JSON object, for a program.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Open the terminal user interface connected to the local server.
-    Tui {
-        /// Disable moving indicators in the terminal.
-        #[arg(long, env = "ZEROHEAD_NO_MOTION")]
-        no_motion: bool,
-    },
     /// Show whether the server is running and what the data directory holds.
     Status,
-    /// Link this computer to a zerohead Connect service, so registered devices can reach it.
-    #[command(args_conflicts_with_subcommands = true)]
+    /// Inspect or refuse devices registered before account approval.
     Connect {
-        /// The Connect service address: https, or http to a loopback address for development.
-        /// A service you run yourself works the same way.
-        #[arg(long, env = "ZEROHEAD_CONNECT_URL", default_value = zerohead_server::DEFAULT_CONNECT_URL)]
-        url: String,
-        /// Link again even though the install is linked; the old link is removed.
-        #[arg(long)]
-        relink: bool,
-        /// What to call this computer at the service. Defaults to the computer's name.
-        #[arg(long)]
-        name: Option<String>,
         #[command(subcommand)]
-        action: Option<ConnectAction>,
+        action: ConnectAction,
     },
-    /// Unlink this computer from Connect, whether or not the service can be reached.
-    Disconnect,
     /// Sign this computer in to your zerohead account, and let another device approve it.
     SignIn {
         /// The Connect service of the account. Left out: the one this computer used last.
@@ -397,8 +369,7 @@ enum CompanyAction {
 enum ServiceAction {
     /// Install the service and start it; run again to restart it after an update.
     Install {
-        /// Print no pairing link and make no pairing code, so none reaches a journal (the update
-        /// helper uses it).
+        // The installed updater passes this when rewriting an existing unit.
         #[arg(long, hide = true)]
         no_pairing_link: bool,
         /// For the desktop app: put this program in the usual folder first, unless the same or a
@@ -533,7 +504,7 @@ fn run() -> Result<()> {
             run_timeout_s,
             web_dir,
             allowed_hosts,
-            no_pairing_code,
+            no_pairing_code: _,
             connect_url,
             service_name,
             service_runtime,
@@ -580,43 +551,16 @@ fn run() -> Result<()> {
                 ),
                 composio_cli: Default::default(),
             };
-            tokio::runtime::Runtime::new()?.block_on(serve(config, !no_pairing_code))
-        }
-        Command::Pair { json: false } => {
-            pair(&mut std::io::stdout(), &Store::open(&home)?, cli.port)
-        }
-        Command::Pair { json: true } => app::answer(app::pair(&home, cli.port)),
-        Command::Tui { no_motion } => {
-            let options = zerohead_tui::TuiOptions {
-                target: zerohead_tui::Target::Local {
-                    home,
-                    addr: local_address(cli.bind, cli.port),
-                },
-                reduce_motion: no_motion,
-            };
-            tokio::runtime::Runtime::new()?
-                .block_on(zerohead_tui::run(options))
-                .map_err(anyhow::Error::from)
+            tokio::runtime::Runtime::new()?.block_on(serve(config))
         }
         Command::Status => status(&home, local_address(cli.bind, cli.port)),
-        Command::Connect {
-            url,
-            relink,
-            name,
-            action,
-        } => match action {
-            None => connect::link(&home, &url, relink, name.as_deref()),
-            Some(ConnectAction::Status) => {
-                connect::status(&home, local_address(cli.bind, cli.port))
-            }
-            Some(ConnectAction::Refuse { connect_device_id }) => {
+        Command::Connect { action } => match action {
+            ConnectAction::Status => connect::status(&home, local_address(cli.bind, cli.port)),
+            ConnectAction::Refuse { connect_device_id } => {
                 connect::refuse(&home, &connect_device_id)
             }
-            Some(ConnectAction::Allow { connect_device_id }) => {
-                connect::allow(&home, &connect_device_id)
-            }
+            ConnectAction::Allow { connect_device_id } => connect::allow(&home, &connect_device_id),
         },
-        Command::Disconnect => connect::disconnect(&home),
         Command::SignIn { url } => account::sign_in(&home, url.as_deref()),
         Command::SignOut {
             stop_agents,
@@ -871,7 +815,7 @@ fn served_by(
     ))
 }
 
-async fn serve(config: Config, print_pairing_code: bool) -> Result<()> {
+async fn serve(config: Config) -> Result<()> {
     use std::io::IsTerminal as _;
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -888,33 +832,10 @@ async fn serve(config: Config, print_pairing_code: bool) -> Result<()> {
         );
     }
     println!("Data directory: {}", home.display());
-    if server.store().list_devices()?.is_empty() {
-        println!("No device is paired yet.");
-        if print_pairing_code {
-            pair(&mut std::io::stdout(), server.store(), address.port())?;
-        } else {
-            println!("`zerohead pair` prints a pairing link.");
-        }
-    }
     zerohead_runner::platform::stop_signal().await;
     println!("Stopping: cancelling active runs.");
     server.shutdown().await;
     Ok(())
-}
-
-fn pair(out: &mut dyn std::io::Write, store: &Store, port: u16) -> Result<()> {
-    let code = store.create_pairing_code(PAIRING_CODE_LIFETIME)?;
-    let minutes = PAIRING_CODE_LIFETIME.as_secs() / 60;
-    writeln!(
-        out,
-        "Pairing code: {code} (works once, for {minutes} minutes)"
-    )?;
-    writeln!(out, "Open {}", pairing_url(port, &code))?;
-    Ok(())
-}
-
-fn pairing_url(port: u16, code: &str) -> String {
-    format!("http://localhost:{port}/pair#code={code}")
 }
 
 /// Where the default data folder goes. On Windows that is the local profile folder
@@ -973,7 +894,6 @@ fn status(home: &std::path::Path, address: SocketAddr) -> Result<()> {
         Err(error) => return Err(error.into()),
     };
     println!("Companies: {}", store.list_companies()?.len());
-    println!("Paired devices: {}", store.list_devices()?.len());
     println!("{}", update_line(Some(&store))?);
     Ok(())
 }

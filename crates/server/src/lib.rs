@@ -1,4 +1,4 @@
-//! The zerohead server: the client protocol over a WebSocket at `/ws`, pairing and health over
+//! The zerohead server: the client protocol over a WebSocket at `/ws`, health over
 //! plain HTTP, the agent tool endpoint at `/mcp`, and the web app at everything else.
 
 mod account;
@@ -81,9 +81,6 @@ use zerohead_store::{Store, StoreError};
 /// only release builds turn on).
 pub const EMBEDDED_WEB_APP: bool = cfg!(feature = "embedded-web");
 
-/// How long a pairing code works.
-pub const PAIRING_CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
-
 #[derive(Clone)]
 pub struct Config {
     /// The data directory.
@@ -156,7 +153,6 @@ pub(crate) struct AppState {
     pub port: u16,
     pub unauthenticated_sockets: Arc<AtomicUsize>,
     pub tracker_deliveries: Arc<Mutex<Vec<std::time::Instant>>>,
-    pub pairing_failures: Arc<Mutex<PairingFailures>>,
     /// Outside servers (connectors) and the key that seals their credentials.
     pub connectors: Arc<connectors::ConnectorRuntime>,
     /// Sign-ins to an app on their way, and the locks that keep them signed in (`plan/52`).
@@ -202,41 +198,6 @@ pub(crate) struct AppState {
     pub captures: Arc<capture::CaptureUploadManager>,
     /// Native managed browser coordinator (`plan/49`, API level 62).
     pub browser: Arc<browser::BrowserRuntime>,
-}
-
-pub(crate) struct PairingFailures {
-    attempts: std::collections::VecDeque<std::time::Instant>,
-    blocked_until: Option<std::time::Instant>,
-}
-
-impl PairingFailures {
-    fn new() -> Self {
-        Self {
-            attempts: std::collections::VecDeque::new(),
-            blocked_until: None,
-        }
-    }
-
-    /// Records a failed redemption; `true` means the caller must return 429.
-    pub(crate) fn failed(&mut self, now: std::time::Instant) -> bool {
-        self.attempts
-            .retain(|attempt| now.duration_since(*attempt) < Duration::from_secs(60));
-        if self.blocked_until.is_some_and(|until| now < until) {
-            return true;
-        }
-        self.blocked_until = None;
-        if self.attempts.len() >= 10 {
-            self.blocked_until = Some(now + Duration::from_secs(60));
-            return true;
-        }
-        self.attempts.push_back(now);
-        false
-    }
-
-    pub(crate) fn succeeded(&mut self) {
-        self.attempts.clear();
-        self.blocked_until = None;
-    }
 }
 
 /// A running server.
@@ -632,7 +593,6 @@ impl Server {
             port: address.port(),
             unauthenticated_sockets: Arc::new(AtomicUsize::new(0)),
             tracker_deliveries: Default::default(),
-            pairing_failures: Arc::new(Mutex::new(PairingFailures::new())),
             connect: Arc::new(connect::Connect::new(
                 config.home.clone(),
                 connect_store,
@@ -868,6 +828,12 @@ impl Server {
 
     pub fn store(&self) -> &Arc<Store> {
         &self.state.store
+    }
+
+    /// A separate, revocable, non-owner session for integration tests of this server only.
+    #[cfg(feature = "test-devices")]
+    pub fn test_device(&self, name: &str) -> zerohead_store::Result<String> {
+        self.state.account.access.fixture(self.store(), name)
     }
 
     /// The agent harnesses of this server, as `harness.*` and `zerohead harness` use them.
@@ -1124,7 +1090,6 @@ fn router(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
             post(http::tracker_webhook).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
         )
         .route("/api/health", get(http::health))
-        .route("/api/pair", post(http::pair))
         .route(
             zerohead_connectors::LOOPBACK_RETURN_PATH,
             get(app_sign_in::return_route),
@@ -1221,21 +1186,6 @@ fn host_port_matches(authority: &Authority, server_port: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pairing_failures_lock_out_then_clear_after_a_minute_or_success() {
-        let start = std::time::Instant::now();
-        let mut failures = PairingFailures::new();
-        for n in 0..10 {
-            assert!(!failures.failed(start + Duration::from_secs(n)));
-        }
-        assert!(failures.failed(start + Duration::from_secs(10)));
-        assert!(failures.failed(start + Duration::from_secs(20)));
-        assert!(!failures.failed(start + Duration::from_secs(70)));
-
-        failures.succeeded();
-        assert!(!failures.failed(start + Duration::from_secs(71)));
-    }
 
     #[test]
     fn an_omitted_host_port_is_allowed_only_on_80_and_443() {

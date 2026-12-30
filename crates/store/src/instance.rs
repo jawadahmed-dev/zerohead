@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use zerohead_core::{Company, CompanyId, Device, DeviceId, now_ms};
@@ -338,69 +337,6 @@ impl Store {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    // Pairing codes and devices. Only hashes of codes and tokens are stored.
-
-    /// A new one-time pairing code, valid for `valid_for`.
-    pub fn create_pairing_code(&self, valid_for: Duration) -> Result<String> {
-        let code = secret::new_pairing_code();
-        let now = now_ms();
-        self.conn().execute(
-            "INSERT INTO pairing_codes (code_hash, expires_at, created_at) VALUES (?1, ?2, ?3)",
-            params![
-                secret::hash_pairing_code(&code),
-                now + valid_for.as_millis() as i64,
-                now
-            ],
-        )?;
-        Ok(code)
-    }
-
-    /// Uses a pairing code up. `false` if it is unknown, already used or expired.
-    pub fn redeem_pairing_code(&self, code: &str) -> Result<bool> {
-        let redeemed = self.conn().execute(
-            "UPDATE pairing_codes SET used_at = ?2
-             WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2",
-            params![secret::hash_pairing_code(code), now_ms()],
-        )?;
-        Ok(redeemed == 1)
-    }
-
-    /// Redeems a code and creates its device atomically. A storage failure cannot consume a
-    /// code without also creating the corresponding device.
-    pub fn pair_device(&self, code: &str, name: &str) -> Result<Option<(Device, String)>> {
-        let token = secret::new_token();
-        let now = now_ms();
-        let device = Device {
-            id: DeviceId::new(),
-            name: name.to_owned(),
-            created_at: now,
-            last_seen_at: None,
-            connect_device_id: None,
-        };
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let redeemed = tx.execute(
-            "UPDATE pairing_codes SET used_at = ?2
-             WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2",
-            params![secret::hash_pairing_code(code), now],
-        )?;
-        if redeemed != 1 {
-            return Ok(None);
-        }
-        tx.execute(
-            "INSERT INTO devices (id, name, token_hash, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![
-                device.id.as_str(),
-                device.name,
-                secret::hash_token(&token),
-                now
-            ],
-        )?;
-        tx.commit()?;
-        Ok(Some((device, token)))
-    }
-
     /// Adds a device and returns it with its token. The token is not stored and cannot be read
     /// back.
     pub fn add_device(&self, name: &str) -> Result<(Device, String)> {
@@ -697,45 +633,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pairing_code_works_once_and_not_after_it_expires() {
-        let (_dir, store) = store();
-        let fresh = store.create_pairing_code(Duration::from_secs(600)).unwrap();
-        let stale = store.create_pairing_code(Duration::ZERO).unwrap();
-        assert!(
-            !store.redeem_pairing_code("AAAA-AAAA").unwrap(),
-            "unknown code"
-        );
-        assert!(!store.redeem_pairing_code(&stale).unwrap(), "expired code");
-        assert!(store.redeem_pairing_code(&fresh.to_lowercase()).unwrap());
-        assert!(
-            !store.redeem_pairing_code(&fresh).unwrap(),
-            "a code works only once"
-        );
-    }
-
-    #[test]
-    fn pairing_rolls_back_code_redemption_when_device_creation_fails() {
-        let (_dir, store) = store();
-        let code = store.create_pairing_code(Duration::from_secs(600)).unwrap();
-        store
-            .conn()
-            .execute_batch(
-                "CREATE TRIGGER fail_device_insert BEFORE INSERT ON devices
-             BEGIN SELECT RAISE(FAIL, 'injected device insert failure'); END;",
-            )
-            .unwrap();
-        assert!(store.pair_device(&code, "Laptop").is_err());
-        store
-            .conn()
-            .execute_batch("DROP TRIGGER fail_device_insert;")
-            .unwrap();
-        assert!(
-            store.redeem_pairing_code(&code).unwrap(),
-            "the transaction rolled back code redemption"
-        );
-    }
-
-    #[test]
     fn devices_are_found_by_token_until_deleted() {
         let (_dir, store) = store();
         let (device, token) = store.add_device("Laptop").unwrap();
@@ -752,20 +649,15 @@ mod tests {
     }
 
     #[test]
-    fn tokens_and_codes_are_not_stored_in_the_clear() {
+    fn tokens_are_not_stored_in_the_clear() {
         let (_dir, store) = store();
         let (_, token) = store.add_device("Laptop").unwrap();
-        let code = store.create_pairing_code(Duration::from_secs(600)).unwrap();
         let conn = store.conn();
         let token_hash: String = conn
             .query_row("SELECT token_hash FROM devices", [], |row| row.get(0))
             .unwrap();
-        let code_hash: String = conn
-            .query_row("SELECT code_hash FROM pairing_codes", [], |row| row.get(0))
-            .unwrap();
         assert_eq!(token_hash, secret::hash_token(&token));
         assert_ne!(token_hash, token);
-        assert_ne!(code_hash, code);
     }
 
     #[test]

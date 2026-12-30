@@ -31,10 +31,6 @@ pub enum ClientError {
     Rpc { method: String, error: RpcError },
     #[error("connection closed")]
     ConnectionClosed,
-    /// The server closed the socket with this code and reason (a remembered computer that could
-    /// not be reached, `plan/08` §4.3).
-    #[error("connection closed ({code} {reason})")]
-    Closed { code: u16, reason: String },
     #[error("protocol error: {0}")]
     Protocol(String),
     #[error("store error: {0}")]

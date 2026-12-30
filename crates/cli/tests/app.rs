@@ -1,5 +1,5 @@
 //! What the desktop app asks of the real program (`plan/55` §13): `service … --json`, `--from-app`
-//! and `pair --json`. As in `scripts/test-install.sh`, everything is in a temporary home, on a free
+//! in a temporary home, on a free
 //! port, with a test service of its own name that is gone at the end. Where there is no service
 //! manager, the tests that need one say so and pass.
 #![cfg(unix)]
@@ -142,28 +142,6 @@ fn no_manager() -> bool {
         eprintln!("skipped: {reason}");
     }
     missing.is_some()
-}
-
-#[test]
-fn pair_answers_with_a_code_that_works_and_says_it_nowhere_else() {
-    let place = Place::new("pair");
-    let output = place.command(&["pair", "--json"]).output().unwrap();
-    assert!(output.stderr.is_empty(), "a code is not for a log");
-    let (code, answer) = read(output);
-    assert_eq!((code, &answer["ok"]), (0, &Value::Bool(true)));
-    let pairing = answer["code"].as_str().unwrap();
-    assert_eq!(
-        answer["url"],
-        format!("http://localhost:{}/pair#code={pairing}", place.port)
-    );
-    assert_eq!(answer["port"], place.port);
-    assert_eq!(answer["expires_in_s"], 600);
-    assert!(
-        Store::open(place.data())
-            .unwrap()
-            .redeem_pairing_code(pairing)
-            .unwrap()
-    );
 }
 
 #[test]
