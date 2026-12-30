@@ -43,7 +43,7 @@ internal actual fun PageView(html: String, modifier: Modifier) {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val address = request.url
                     if (request.isForMainFrame && request.hasGesture() && address.scheme in setOf("http", "https")) {
-                        runCatching { browser.openUri(address.toString()) }
+                        runCatching { browser.openUri(address.toString()) }.getOrDefault(Unit)
                     }
                     return address.toString() !in setOf("about:blank", "about:srcdoc")
                 }

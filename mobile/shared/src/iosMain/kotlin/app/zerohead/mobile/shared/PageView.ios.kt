@@ -11,8 +11,8 @@ import kotlinx.cinterop.cValue
 import platform.CoreGraphics.CGRect
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
-import platform.WebKit.WKNavigationActionPolicyAllow
-import platform.WebKit.WKNavigationActionPolicyCancel
+import platform.WebKit.WKNavigationActionPolicy.WKNavigationActionPolicyAllow
+import platform.WebKit.WKNavigationActionPolicy.WKNavigationActionPolicyCancel
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
@@ -34,7 +34,7 @@ internal actual fun PageView(html: String, modifier: Modifier) {
                 decisionHandler(if (local) WKNavigationActionPolicyAllow else WKNavigationActionPolicyCancel)
                 // Only the trusted, outer viewer can navigate, after showing the whole address.
                 if (action.targetFrame?.mainFrame == true && (url.startsWith("https://") || url.startsWith("http://"))) {
-                    runCatching { browser.openUri(url) }
+                    runCatching { browser.openUri(url) }.getOrDefault(Unit)
                 }
             }
         }

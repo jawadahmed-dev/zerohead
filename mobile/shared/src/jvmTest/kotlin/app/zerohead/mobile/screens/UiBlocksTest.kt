@@ -5,6 +5,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 class UiBlocksTest {
+    @Test
+    fun aPageWithoutAPictureHasItsDescriptionAndReadsNothingUntilOpen() {
+        val page = """{"id":"page-1","company_id":"c1","task_id":"t2","inbox_item_id":"i2","kind":"page","status":"active","payload":{"kind":"page","title":"Schedule","about":"Three days from start to finish","pictures":[]}}"""
+        openApp(ANSWERS + ("ui_blocks.list" to "[$page]")) {
+            press("More")
+            press("Inbox")
+            scrollTo("Three days from start to finish")
+            scrollTo("Open")
+            picture("page-no-picture")
+            assertEquals(0, computer.params("ui_blocks.read_page").size)
+        }
+    }
+
     private val decision = """{"id":"block-1","company_id":"c1","task_id":"t2","inbox_item_id":"i2","kind":"decision_card","status":"active","payload":{"kind":"decision_card","title":"Choose a finish","fields":[{"input":"single_choice","key":"finish","label":"Finish","options":[{"value":" matte ","label":"Matte"}],"required":true},{"input":"toggle","key":"proof","label":"Send a proof","default_value":true}],"submit_label":"Use this"}}"""
     private val answers = ANSWERS + mapOf(
         "ui_blocks.list" to "[$decision]",
