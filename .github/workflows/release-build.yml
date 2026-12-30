@@ -53,6 +53,12 @@ env:
   VERSION: ${{ inputs.version }}
 
 jobs:
+  rehearsal:
+    if: github.event_name == 'workflow_dispatch' && inputs.rehearse != ''
+    uses: ./.github/workflows/rehearse.yml
+    with:
+      stage: ${{ inputs.rehearse }}
+
   linux:
     name: Linux x86_64
     if: inputs.rehearse == '' && (inputs.part == '' || inputs.part == 'linux-x86_64')

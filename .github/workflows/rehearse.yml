@@ -1,0 +1,235 @@
+# Branch-only dry publication. No inherited secrets, environments, tag or deploy workflows.
+name: Rehearse
+on:
+  workflow_call:
+    inputs:
+      stage:
+        type: string
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  plan:
+    if: startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.stage.outputs.run }}
+      files: ${{ steps.stage.outputs.files }}
+      version: ${{ steps.stage.outputs.version }}
+      android: ${{ steps.stage.outputs.android }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: &scripts
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/actions/
+            /mobile/gradle.properties
+            /Cargo.toml
+            /CHANGELOG.md
+      - id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ inputs.stage }}
+        run: python3 scripts/release_stage.py select "$STAGE"
+
+  deployments:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 11
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: *scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/rehearse.py wait
+
+  notes:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: scripts/release-notes.sh "$VERSION" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-notes
+          path: dist
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
+
+  apps:
+    name: Sign ${{ matrix.platform }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [desktop-linux-x86_64, desktop-windows-x86_64, desktop-macos-aarch64, android]
+    env: &sign_env
+      PLATFORM: ${{ matrix.platform }}
+      VERSION: ${{ matrix.platform == 'android' && needs.plan.outputs.android || needs.plan.outputs.version }}
+    steps: &sign
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: *scripts
+      - uses: ./.github/actions/release-input
+        with: &input
+          name: ${{ env.PLATFORM == 'android' && 'android-unsigned' || startsWith(env.PLATFORM, 'desktop-') && env.PLATFORM || format('build-{0}', env.PLATFORM) }}
+          run: ${{ needs.plan.outputs.run }}
+          files: ${{ needs.plan.outputs.files }}
+          path: ${{ env.PLATFORM == 'android' && 'unsigned' || 'dist' }}
+      - &notes
+        if: env.PLATFORM != 'android' && !startsWith(env.PLATFORM, 'desktop-')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-notes
+          path: dist
+      - run: bash scripts/rehearse.sh sign
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-${{ env.PLATFORM }}
+          path: signed
+          overwrite: true
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  servers:
+    name: Sign ${{ matrix.platform }}
+    needs: [plan, notes]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux-x86_64, windows-x86_64, macos-aarch64]
+    env: *sign_env
+    steps: *sign
+
+  windows_app:
+    name: Upload desktop Windows
+    needs: [plan, apps, deployments]
+    runs-on: ubuntu-latest
+    outputs:
+      setup: ${{ steps.upload.outputs.sha256_desktop_windows_x86_64_setup_exe }}
+    env:
+      PLATFORM: desktop-windows-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: &upload
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: *scripts
+      - uses: ./.github/actions/release-input
+        if: env.PLATFORM != 'android'
+        with: *input
+      - *notes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signed-${{ env.PLATFORM }}
+          path: dist
+      - id: upload
+        run: bash scripts/rehearse.sh upload
+
+  mac_app:
+    name: Upload desktop macOS
+    needs: [plan, apps, deployments]
+    runs-on: ubuntu-latest
+    outputs:
+      dmg: ${{ steps.upload.outputs.sha256_desktop_macos_aarch64_dmg }}
+    env:
+      PLATFORM: desktop-macos-aarch64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *upload
+
+  linux_app:
+    name: Upload desktop Linux
+    needs: [plan, apps, deployments]
+    runs-on: ubuntu-latest
+    outputs:
+      deb: ${{ steps.upload.outputs.sha256_desktop_linux_x86_64_deb }}
+      rpm: ${{ steps.upload.outputs.sha256_desktop_linux_x86_64_rpm }}
+      image: ${{ steps.upload.outputs.sha256_desktop_linux_x86_64_AppImage }}
+    env:
+      PLATFORM: desktop-linux-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *upload
+
+  android:
+    name: Upload Android
+    needs: [plan, apps, deployments]
+    runs-on: ubuntu-latest
+    env:
+      PLATFORM: android
+      VERSION: ${{ needs.plan.outputs.android }}
+    steps: *upload
+
+  linux:
+    name: Upload Linux
+    needs: [plan, servers, linux_app, windows_app]
+    runs-on: ubuntu-latest
+    outputs:
+      sum: ${{ steps.upload.outputs.sha256_linux_x86_64 }}
+    env:
+      PLATFORM: linux-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *upload
+
+  windows:
+    name: Upload Windows
+    needs: [plan, servers, windows_app]
+    runs-on: ubuntu-latest
+    outputs:
+      sum: ${{ steps.upload.outputs.sha256_windows_x86_64 }}
+    env:
+      PLATFORM: windows-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *upload
+
+  mac:
+    name: Upload macOS
+    needs: [plan, servers, mac_app]
+    runs-on: ubuntu-latest
+    outputs:
+      sum: ${{ steps.upload.outputs.sha256_macos_aarch64 }}
+    env:
+      PLATFORM: macos-aarch64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *upload
+
+  record:
+    needs: [plan, linux, windows, mac, linux_app, windows_app, mac_app]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: *scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-notes
+          path: dist
+      - env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA256_LINUX: ${{ needs.linux.outputs.sum }}
+          SHA256_WINDOWS: ${{ needs.windows.outputs.sum }}
+          SHA256_MACOS: ${{ needs.mac.outputs.sum }}
+          SHA256_DESKTOP_WINDOWS: ${{ needs.windows_app.outputs.setup }}
+          SHA256_DESKTOP_MACOS: ${{ needs.mac_app.outputs.dmg }}
+          SHA256_DESKTOP_DEB: ${{ needs.linux_app.outputs.deb }}
+          SHA256_DESKTOP_RPM: ${{ needs.linux_app.outputs.rpm }}
+          SHA256_DESKTOP_APPIMAGE: ${{ needs.linux_app.outputs.image }}
+        run: bash scripts/rehearse.sh github
+
+  times:
+    needs: [record, android]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: *scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/rehearse.py times

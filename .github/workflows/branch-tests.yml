@@ -21,6 +21,10 @@ on:
         description: cargo fmt and clippy, workflow and design checks
         type: boolean
         default: false
+      release_scripts:
+        description: Release scripts, artifact selection and deployment gates
+        type: boolean
+        default: false
       cross:
         description: clippy for macOS and Windows too (scripts/cross-lint.sh)
         type: boolean
@@ -79,6 +83,19 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  release_scripts:
+    if: inputs.release_scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - run: |
+          python3 scripts/test-release-stage.py
+          for test in scripts/test-release-*.sh scripts/test-desktop-update-sign.py; do "$test"; done
+
   cached-tabs:
     if: inputs.bridge == 'tabs' || (inputs.bridge != '' && !contains(inputs.bridge, ':'))
     runs-on: ubuntu-latest
