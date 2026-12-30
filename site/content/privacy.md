@@ -3,7 +3,7 @@ title: Privacy policy
 description: What zerohead, this website and your zerohead account keep about you, why, and for how long.
 ---
 
-Updated [RELEASE DATE].
+Updated 31 December 2026.
 
 zerohead runs on your own computer. It stores your companies there. The AI tools and apps you use can receive messages, files and other parts of your work.
 

@@ -4769,7 +4769,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4816,7 +4816,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-backup"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "age",
  "cap-std",
@@ -4843,7 +4843,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-browser"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -4864,7 +4864,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-client"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "futures-util",
  "serde",
@@ -4881,7 +4881,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-connectors"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4909,7 +4909,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-core"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4921,7 +4921,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-engine"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4953,7 +4953,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-fake-agent"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "serde_json",
  "ureq",
@@ -4961,7 +4961,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-git"
-version = "0.41.0"
+version = "0.42.0"
 
 [[package]]
 name = "zerohead-link"
@@ -5005,7 +5005,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-presence"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -5025,7 +5025,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-runner"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -5053,7 +5053,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-server"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "async-trait",
@@ -5104,7 +5104,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-store"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "getrandom 0.4.3",
  "rusqlite",
@@ -5118,7 +5118,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-trackers"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -5136,7 +5136,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-trust"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "hex",
  "hkdf 0.12.4",
@@ -5150,7 +5150,7 @@ dependencies = [
 
 [[package]]
 name = "zerohead-update"
-version = "0.41.0"
+version = "0.42.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-31
+
 **What to know before you update**
 
 - **Send what you have written in the old desktop window first.** Unsent words there do not come along.
