@@ -1,14 +1,12 @@
-# zerohead Connect Protocol Specification (v1, revision 7)
+# zerohead Connect Protocol Specification (v1, revision 8)
 
-Revision 2 adds pairing by code (§10), revision 3 hook deliveries for Composio triggers (§12), revision 4 email about zerohead (§13), revision 5 signing in to an app (§14), revision 6 codes by email for an account (§15) and signing in with Google (§16), and revision 7 the trust list (§17) with approvals (§18). Revisions 2 to 6 only add. Revision 7 changes who a computer lets in, for an account that has a list (§11).
-
-This document specifies the complete wire protocol for **zerohead Connect**: the hosted account service, WebSocket relay, offline-verifiable access passes, end-to-end encryption (E2EE), and Web Push relay.
+Revision 8 retires the hosted app, pairing codes and browser notifications. It changes no relay frame, signed entry or access pass. Revision 7 clients can still sign in and get approved. The apps require computer API level 78 for an existing connection, level 90 for account approval. See §10 for devices from before, and §11 for the history.
 
 It is the single contract for:
 - the hosted Connect service (`connect/`, TypeScript on Cloudflare Workers),
 - the computer client (`crates/link`, Rust),
-- the phone/browser device library (`connect/device/`, TypeScript; the web app calls it), and
-- the Android and iPhone apps (`mobile/shared`, Kotlin), a client that is not a browser.
+- the desktop and phone apps (`mobile/shared`, Kotlin), and
+- the test device (`connect/device/`, TypeScript) for the relay and vectors.
 
 ---
 
@@ -33,7 +31,7 @@ It is the single contract for:
     }
   }
   ```
-  `details` is omitted when not applicable. Common error codes: `invalid_json` (400), `invalid_request` (400), `invalid_public_key` (400), `invalid_push_endpoint` (400), `unauthenticated` (401), `invalid_origin` (403), `invalid_pairing_code` (400), `plan_limit_exceeded` (403), `device_not_registered` (403), `computer_not_found` (404), `device_not_found` (404), `pairing_not_found` (404), `push_subscription_not_found` (404), `method_not_allowed` (405), `too_many_paired_devices` (403), `rate_limited` (429), `push_subscription_gone` (410), `upgrade_required` (426), `push_delivery_failed` (502), `internal_error` (500).
+  `details` is omitted when not applicable. Common error codes: `invalid_json` (400), `invalid_request` (400), `invalid_public_key` (400), `invalid_push_endpoint` (400), `unauthenticated` (401), `invalid_origin` (403), `plan_limit_exceeded` (403), `device_not_registered` (403), `computer_not_found` (404), `device_not_found` (404), `push_subscription_not_found` (404), `method_not_allowed` (405), `update_required` (410), `push_subscription_gone` (410), `upgrade_required` (426), `rate_limited` (429), `push_delivery_failed` (502), `internal_error` (500).
 
 ---
 
@@ -43,10 +41,10 @@ It is the single contract for:
 |---|---|---|
 | **Account device** | `Authorization: Bearer zhd_…` (made by the app; §18.1) | The listed app itself. Only the methods in §18; never a Better Auth session or a computer credential |
 | **Approval ticket** | `Authorization: Bearer zhr_…` | Only the `/v1/approvals/mine` routes of §18.5 |
-| **Account Session** | Better Auth session cookie (`Cookie`) **or** `Authorization: Bearer <session_token>` | Browser/phone PWA; computer during initial linking right after device-code flow |
-| **Computer Credential** | `Authorization: Bearer <credential>` (prefix `zhc_`, returned once by `POST /v1/computers`) | Active computer for relay socket, `GET /v1/computers/me`, `GET /v1/computers/me/devices`, push, hooks and app sign-in. §18.1–5 govern trust reads, approvals and unlinking. Pairing (§10.1) is only for accounts without a list. |
-| **Device Credential** | `Authorization: Bearer <credential>` (prefix `zhd_`, returned once by `POST /v1/pairing/redeem`), or, in a browser, the `HttpOnly` cookie `zh_device` (`__Host-zh_device` over https) that the same call sets | A device paired to one computer with a code (§10): the access pass and relay socket for that computer, its own push subscription, `GET /v1/pairing/session` and `DELETE /v1/devices/me`. Nothing else: never an account route, never another computer |
-| **Public (none)** | No credentials required | `GET /health`, `POST /v1/pairing/redeem`, `GET /v1/pairing/session`, `GET /.well-known/jwks.json`, `GET /v1/push/vapid-public-key`, `GET /device`, sign-up/sign-in/device-code initiation |
+| **Account Session** | Better Auth session cookie or `Authorization: Bearer <session_token>` | Apps, `/device` and computers during sign-in |
+| **Computer Credential** | `Authorization: Bearer zhc_…`, returned once by `POST /v1/computers` | The computer, for its own routes, relay, push and trust (§18) |
+| **Legacy Device Credential** | `Authorization: Bearer zhd_…` or a previously issued device cookie | One device of one computer (§10); never an account |
+| **Public** | None | Health, discovery, sign-in, public pages and the self-authenticating mail link (§13.3) |
 
 **Important:** Better Auth's session-JWT endpoint (`/api/auth/token`) is disabled and Better Auth's JWT plugin is not mounted. Account session tokens are opaque Better Auth tokens and can never be verified as access passes.
 
@@ -66,6 +64,8 @@ Connect accepts only the exact `/api/auth/` methods and paths in §3.1, the comp
 | `POST` | `/api/auth/sign-out` | Session | `{}` | `200` `{success: true}` |
 
 Non-browser clients may store the opaque `token` from the JSON response (or `set-auth-token` header) and send `Authorization: Bearer <token>` on subsequent requests.
+
+The response table above describes non-browser requests. In a browser the session stays in an HttpOnly cookie. Connect removes the bearer token from the body and response headers, including on session lookup. The device code of §3.2 authorizes an account session; it is independent of the retired pairing code (§10).
 
 `POST /api/auth/sign-in/email` counts wrong email/password answers in D1. A foreign origin or cross-site request is refused before taking a place. An in-flight request reserves a place for at most one minute. A success, malformed request or service error releases it. A wrong password keeps its place for the applicable rolling windows:
 
@@ -198,12 +198,11 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
   }
   ```
 
-#### `GET /v1/push/vapid-public-key`
-- **Auth:** Public (`Cache-Control: public, max-age=300`)
-- **Response `200`:**
-  ```json
-  { "vapid_public_key": "<base64url 65-byte uncompressed P-256 public key>" }
-  ```
+#### Public pages
+
+`GET /`, `/index.html` and former in-app destinations (including task, chat, settings and memory deep links) show the download link at `https://zerohead.app/docs/get-started/install`. There is no app or asset fallback. Unknown API routes and old files return 404, even on a navigation. `GET /sw.js` is JavaScript for previously installed copies. At the browser's next update check it skips waiting, clears Cache Storage, unregisters itself and reloads the controlled app windows. Local storage, device keys, cookies and account sessions are untouched.
+
+These responses and `/confirm-email` (§13.3) use `no-store`, `nosniff`, `no-referrer`, no framing, and a default-deny policy. Only the confirmation page runs a script (by hash); it connects only to the same origin. The sign-in and return routes of §§3, 14 and 16 remain separate.
 
 ### 4.2 Account & Plan
 
@@ -335,7 +334,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
     "public_key": "<base64url 65-byte uncompressed P-256 ECDH HPKE sender public key>"
   }
   ```
-  The device's `public_key` MUST be the raw 65-byte uncompressed public key of the device's long-lived NIST P-256 **ECDH** key pair used for HPKE auth mode (`mode_auth`, §7.1). Web clients MUST generate this key pair as non-extractable and store the `CryptoKeyPair` in IndexedDB (§7.1).
+  The device's `public_key` MUST be the raw 65-byte uncompressed public key of the device's long-lived NIST P-256 **ECDH** key pair used for HPKE auth mode (`mode_auth`, §7.1).
 - **Response `201`:**
   ```json
   {
@@ -356,7 +355,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 
 #### `GET /v1/devices`
 - **Auth:** Account Session or Account device (the latter also sees devices from before, §18.4).
-- **Response `200`:** `{"devices": [ ... ]}`: the account's own devices. A device paired to a computer with a code (§10) is not listed and does not count against `max_devices`.
+- **Response `200`:** `{"devices": [ ... ]}`: the account's own devices. Previously paired devices (§10) are included only for a listed device credential and do not count against `max_devices`.
 
 #### `DELETE /v1/devices/:deviceId`
 - **Auth:** Account Session (must own `deviceId`), only for devices from before. Listed devices need a signed entry (§18.4).
@@ -556,7 +555,7 @@ Every binary WebSocket message uses a **5-byte big-endian header**:
 
 > **Security Review Notice:** **This end-to-end encryption design has not been security reviewed.** Do not treat it as audited cryptography until an independent cryptographic review is completed.
 
-The Connect relay never implements, holds keys for, or inspects this layer. Encryption and decryption occur exclusively in the device library (`connect/device/`) and the computer (`crates/link`).
+The Connect relay never implements, holds keys for, or inspects this layer. Encryption and decryption occur on the device and the computer (`crates/link`).
 
 ### 7.1 Cipher Suite, Mode & Key Management
 
@@ -570,26 +569,8 @@ RFC 9180 HPKE **Auth Mode** (`mode_auth = 0x02`):
 | Mode | `mode_auth` (asymmetric sender auth) | `0x02` | Authenticates sender `skS` to recipient `skR` |
 
 - **Protocol version byte:** `0x01`.
-- **Long-lived computer key pair (`skR`, `pkR`):** Generated on the computer as a NIST P-256 ECDH/DHKEM key pair. Its 65-byte uncompressed public key `pkR` is registered with Connect (`POST /v1/computers`) and pinned by the device on first link. `skR` MUST be stored in OS-protected or 0600-permissioned local storage and never transmitted. zerohead keeps it in `connect-link.json` in its data folder. On Linux and macOS that file is owner-only (mode 0600). On Windows zerohead sets no access list of its own: the file's privacy rests on the access list of the folder it is in. The default data folder there is the user's local profile folder (`%LOCALAPPDATA%\zerohead`), and `zerohead connect` warns when the data folder is outside the user's profile folder.
-- **Long-lived device key pair (`skS`, `pkS`):** The device's registered key is a NIST P-256 **ECDH** key pair used as the HPKE `mode_auth` sender key:
-  - **Web client creation & storage requirements:**
-    1. Generate with WebCrypto as **non-extractable**:
-       ```ts
-       const deviceKeyPair = await crypto.subtle.generateKey(
-         { name: "ECDH", namedCurve: "P-256" },
-         false, // privateKey MUST be non-extractable
-         ["deriveBits"],
-       );
-       ```
-    2. Export the 65-byte uncompressed public key (`publicKey` is always exportable even when the private key is non-extractable):
-       ```ts
-       const pkS = new Uint8Array(
-         await crypto.subtle.exportKey("raw", deviceKeyPair.publicKey),
-       );
-       ```
-       Encode `pkS` as unpadded `base64url` (87 chars) and register it via `POST /v1/devices`.
-    3. Persist the full `CryptoKeyPair` (`{ privateKey, publicKey }`) in **IndexedDB** (structured cloning preserves non-extractable `CryptoKey` objects). Never store raw private key material in `localStorage` or `sessionStorage`.
-    4. When calling `@hpke/core`, pass the full `CryptoKeyPair` as `senderKey` (`suite.createSenderContext({ recipientPublicKey, senderKey: deviceKeyPair, info })`). Passing only `deviceKeyPair.privateKey` will fail on a non-extractable key because `@hpke/core` would attempt to derive/export `publicKey` from `privateKey`; passing the `CryptoKeyPair` reads `deviceKeyPair.publicKey` directly.
+- **Long-lived computer key pair (`skR`, `pkR`):** Generated on the computer as a NIST P-256 ECDH/DHKEM key pair. Its 65-byte uncompressed public key `pkR` is registered with Connect (`POST /v1/computers`). `skR` MUST be stored in OS-protected or 0600-permissioned local storage and never transmitted. zerohead keeps it in `connect-link.json` in its data folder.
+- **Long-lived device key pair (`skS`, `pkS`):** The device's registered key is a NIST P-256 **ECDH** key pair used as the HPKE `mode_auth` sender key. This is the agreement key, separate from the signing key of §17.1. The TypeScript test peer uses a non-extractable WebCrypto private key and passes the full key pair to `@hpke/core`.
 - **HPKE `info` parameter:**
   ```text
   info = UTF8("zerohead-connect-e2ee-v1:" || computer_id)
@@ -740,13 +721,11 @@ Before receiving Message 0, the computer has already received `OPEN(conn_id, UTF
 - **Device impersonation after the computer's key leaks (key-compromise impersonation):** In `mode_auth` the sender-authentication term is `DH(skS, pkR)`, and the holder of the computer's private key can compute the same value as `DH(skR, pkS)`. An attacker who has stolen `skR` can therefore build a Message 0 that claims any registered device's `pkS` without knowing that device's `skS`. The access pass still limits this: the attacker also needs a currently valid pass bound to that device and this computer that the computer has not yet accepted, for example one taken from a Message 0 they intercepted and withheld (which `skR` lets them decrypt). So `mode_auth` proves possession of the device key only to a computer whose own key has not leaked. If `skR` may have leaked, unlink and re-link the computer to create a new key pair.
 - **What a stolen device private key `skS` allows:** Impersonating that registered device to the computer **if** the attacker also obtains a valid access pass (e.g., via a stolen account session or a stolen 60-second pass). On its own, `skS` does **not** decrypt past recorded sessions from that device (each session uses a fresh ephemeral key `skE`, and `skS` alone cannot compute `DH(skE, pkR)`), and does not bypass Connect account authentication required to mint new access passes.
 - **Whoever reads the account's email** can set a new password (§15.3) and then do what the next point says.
-- **Account compromise (registering a new device):** An attacker with the account's password/session cannot impersonate an *existing* registered device (no `skS`), but can register a *new* attacker-controlled device with their own key pair (if plan quota allows, or after deleting an existing device, which immediately disconnects it with `4004` and is visible in the device list).
+- **Registration:** Before first trust, a session can register a device and the device trusts the service for its first host key. With a list, a session alone cannot add a device or replace a host key. The signed entries and the computer's own checks apply (§17.6). An older client may still hold both a key and a credential on disk, for example in `connect-remotes.json`; retiring the app does not revoke them.
 - **Owner settings from a device:** A lost paired device or a stolen account can change the computer's setup until access is revoked. Remove a lost device. After account theft, secure the account and remove devices you do not recognize.
-- **Trust in the Connect service for first-use key distribution and hosted PWA code:** The phone learns `computer_public_key` from the Connect API on first link (pinning detects later substitution, not initial MITM), and the hosted PWA JavaScript is served by zerohead.
 - **What the computer's credential reveals:** its holder can list the ID and name of every device registered to the account (`GET /v1/computers/me/devices`), including devices that never connected to this computer.
 - **Metadata & traffic analysis:** The relay observes `computer_id`, `device_id`, `pkS`, connection timestamps, message counts, and ciphertext lengths.
 - **Endpoint compromise:** Compromise of either the computer or the phone exposes plaintext and credentials.
-- **Non-browser (local server) device client (`connect-remotes.json`):** When a local `zerohead` server acts as a code-paired device to another computer (`plan/08-host-and-client.md`), its device private key `skS` and pairing credential (`zhd_...`) are stored together on disk in `<data dir>/connect-remotes.json` (mode `0o600` on Unix; profile folder permissions on Windows) rather than in a browser's non-extractable WebCrypto store. Any process running as the same OS user — including an unsandboxed local AI agent with shell access — can read both and open owner-level control-plane sessions to the remembered remote computer (subject to the relay and proxy restrictions in §9.3). Because pairing is by code only, no Connect account session or password is stored on disk, past recorded sessions remain protected by fresh per-session ephemeral `skE`, and host (`connect-link.json`) and client (`connect-remotes.json`) keys stay separate. End-to-end encryption terminates at the local `zerohead` server; the final hop to the local browser or terminal client is loopback `/ws` (protected by loopback binding and `Host`/`Origin` checks). Inbound remote sessions cannot call `remotes.*` or bind `auth.login { remote_id }` (blocking direct relay-to-relay chaining), though full OS-user compromise on Computer A still exposes Computer A's `connect-remotes.json`. Revocation works from either side: `connect.refuse` / `connect.remove_device` / `zerohead disconnect` on the target computer, or `remotes.remove` (`DELETE /v1/devices/me`) on the client computer.
 - **Phone apps (`mobile/`):** the device private key is made in the phone's key hardware (Android Keystore, or the Secure Enclave) for key agreement only and cannot be exported. The account session or device credential and the pinned computer keys are encrypted with a key of the same store (Android) or kept in the Keychain (iPhone), and are in no backup. The shared secrets of an open session are in the app's memory.
 - **Not independently audited:** As stated above, **this design has not been security reviewed.**
 
@@ -764,30 +743,13 @@ Both `crates/link` (Rust) and `connect/device` (TypeScript) MUST verify against 
 
 ---
 
-## 8. Web Push Relay
+## 8. Phone notifications
 
-The Connect service forwards end-to-end encrypted Web Push notifications (RFC 8291 `aes128gcm`) using RFC 8292 VAPID authentication. Connect holds **only** the device's push endpoint URL—never the browser's `p256dh` or `auth` secrets (which the phone sends directly to the computer over the E2EE channel).
+### 8.1 Registration
 
-### 8.1 Allowed Push Service Endpoints & Registration (Device → Connect)
+`PUT /v1/devices/:deviceId/push-subscription` takes `{"fid":"<installation ID>"}`. The ID is 16–64 ASCII letters, digits, underscores or hyphens. Success: `200 {"device_id":"…","endpoint":"fcm:<fid>","updated_at":…}`. The app uses its own device credential (§18.1); legacy devices use their existing session or scoped credential. `DELETE` at the same path removes the address (`200 {"removed":true,"device_id":"…"}` or `404 push_subscription_not_found`).
 
-To prevent SSRF and outbound-proxy abuse, Connect accepts a push subscription `endpoint` **only** if:
-- it is a valid `https:` URL (max 2048 chars),
-- it has no embedded `username`/`password` credentials,
-- it uses the default HTTPS port (`443`, i.e., no custom `:port`), and
-- its hostname matches the push-service allowlist:
-  - exact hosts: `fcm.googleapis.com`, `updates.push.services.mozilla.com`
-  - host suffixes (subdomains only): `.push.apple.com`, `.notify.windows.com`
-  - (for local/automated testing only, extra hosts/suffixes may be configured via `PUSH_ALLOWED_EXTRA_HOSTS`)
-  - For the local end-to-end run only (`connect/README.md`): when `PUSH_ALLOW_LOOPBACK` is exactly `1` or `true`, Connect also accepts `http://127.0.0.1`, `http://localhost` and `http://[::1]` with an explicit port and no userinfo, so a stand-in push service can listen on loopback. `https://127.0.0.1` stays rejected, and an endpoint with userinfo is rejected before this exception is considered. Any other value, including unset, leaves only the public https allowlist. **Never set this on a deployed service:** it would let an account holder make the service send requests to its own loopback interface.
-
-1. Device fetches Connect's VAPID public key via `GET /v1/push/vapid-public-key` and passes it as `applicationServerKey` to `PushManager.subscribe({ userVisibleOnly: true, applicationServerKey })`.
-2. Device registers only the resulting `subscription.endpoint` URL with Connect:
-   - **`PUT /v1/devices/:deviceId/push-subscription`** (Account Session, or the Device Credential of `deviceId`)
-   - Request: `{"endpoint": "https://fcm.googleapis.com/fcm/send/..."}`
-   - Response `200`: `{"device_id": "uuid", "endpoint": "https://...", "updated_at": 1764350000000}`.
-   - Errors: `400 invalid_push_endpoint`, `401 unauthenticated`, `404 device_not_found`.
-3. Device may remove its subscription via **`DELETE /v1/devices/:deviceId/push-subscription`** (Account Session, or the Device Credential of `deviceId`) -> `200 {"removed": true, "device_id": "uuid"}`.
-4. Device sends its `(endpoint, p256dh, auth)` keys to the computer over the E2EE WebSocket channel so the computer can encrypt RFC 8291 payloads itself.
+`GET /v1/push/vapid-public-key` is gone (404). A PUT containing `endpoint`, even alongside `fid`, returns `400 invalid_push_endpoint`. No URL from a subscription is used for delivery. Connect never receives the notification keys.
 
 ### 8.2 Sending a Push Notification (Computer → Connect → Push Service)
 
@@ -806,30 +768,12 @@ To prevent SSRF and outbound-proxy abuse, Connect accepts a push subscription `e
   - `urgency`: `"very-low" | "low" | "normal" | "high"` (defaults to `"normal"` if omitted).
 - **Server action:**
   1. Verifies `device_id` has a push subscription belonging to the computer's account (`user_id`), and that the device is not paired (§10) to another computer.
-  2. **Re-validates** the stored `endpoint` against the push-service allowlist (§8.1). If the stored endpoint is not allowed, refuses immediately with `400 invalid_push_endpoint` without signing VAPID or making any outbound request.
-  3. Signs an RFC 8292 VAPID JWT (`alg: "ES256"`, `typ: "JWT"`, `aud: origin(endpoint)`, `exp: now + 43200`, `sub: VAPID_SUBJECT`) using Connect's VAPID P-256 private key.
-  4. Sends `POST <endpoint>` with `redirect: "manual"` (redirects are NEVER followed) and headers:
-     - `Authorization: vapid t=<jwt>, k=<base64url 65-byte uncompressed VAPID public key>`
-     - `Content-Encoding: aes128gcm`
-     - `Content-Type: application/octet-stream`
-     - `TTL: <ttl>`
-     - `Urgency: <urgency>`
-     - Body: raw decoded `ciphertext` bytes.
-- **Responses:**
-  - Upstream `2xx`: `200 {"delivered": true, "status": 201}`
-  - Upstream `3xx` redirect: NOT followed; returns `502 push_delivery_failed` with `details.upstream_status`.
-  - Upstream `404` or `410`: Connect **deletes** the stored subscription row from D1 and returns `410 {"error": {"code": "push_subscription_gone", "message": "...", "details": {"upstream_status": 410}}}`.
-  - Disallowed stored endpoint: `400 invalid_push_endpoint`.
-  - Missing subscription: `404 push_subscription_not_found`.
-  - Other upstream failures: `502 push_delivery_failed` with `details.upstream_status`.
-
-A computer may add `"replaces": true` for a message that takes the place of the one before, such as the live status. It changes nothing for a browser (§8.3 for the app). An older computer leaves it out.
+  2. Checks the stored `fcm:` address again. A missing address or stale browser row returns `404 push_subscription_not_found` without sending. A stale row is deleted on that attempt, or replaced on registration, or removed with the device.
+  3. Delivers through FCM (§8.3). Success: `200 {"delivered":true,"status":200}`. The optional `replaces: true` marks a live replacement. Errors from Google are `502 push_delivery_failed` except for a gone installation. Redirects are never followed.
 
 ### 8.3 The Android app (Firebase Cloud Messaging)
 
-An Android app has no Web Push endpoint. It uses the same encryption (RFC 8291) with a key pair and an `auth` secret of its own, and another address:
-
-1. The app gets a Firebase installation ID (FID) from Google and registers it with **`PUT /v1/devices/:deviceId/push-subscription`** and `{"fid": "<16..64 characters of A-Z a-z 0-9 _ ->"}` in place of `endpoint`. The answer is the same as in §8.1, with `endpoint` as `fcm:<fid>`. An `endpoint` that starts with `fcm:` is refused.
+1. The app registers its Firebase installation ID (FID) as in §8.1. The encrypted payload still uses RFC 8291 `aes128gcm`, independently of browser push.
    - `400 invalid_push_endpoint`: not an installation ID. `503 app_push_unavailable`: this service has no `FCM_SERVICE_ACCOUNT`.
 2. Over the E2EE channel it sends the computer `push.subscribe` with its `p256dh` and `auth`. The `endpoint` there is `<CONNECT_URL>/v1/devices/<device_id>`: the computer never contacts it and only needs it to stay the same when Google gives the app another FID. The computer never learns the FID.
 3. For `POST /v1/push/send` the service signs in at Google with its service account (`https://oauth2.googleapis.com/token`, scope `firebase.messaging`, the token kept in memory only) and calls FCM's `messages:send` with `data: {"m": "<ciphertext, base64url>"}`.
@@ -845,18 +789,16 @@ Google sees the service's project, the FID, the time and the size of each messag
 
 ## 9. Device
 
-The device library in `connect/device/` does the phone's part of this document. It has no UI and uses only WebCrypto, `fetch` and the standard `WebSocket`, so the same code runs in a browser and in Node 22 or newer. Its API is described in `connect/device/README.md`. This section states what a device MUST do; a different implementation has to do the same.
-
 ### 9.1 Key and account
 
-1. The device creates its key pair as in §7.1: P-256 ECDH, private key non-extractable, usage `deriveBits`. It keeps the `CryptoKeyPair` itself (in a browser, in IndexedDB) and MUST refuse to use a stored key whose private half is extractable.
-2. It registers the 65-byte public key with `POST /v1/devices` and keeps the returned device `id`.
+1. The device keeps the agreement key of §7.1 locally.
+2. It joins through §18 and keeps its device ID. On accounts from before trust lists, older clients registered through §4.4 or had a scoped credential (§10).
 3. It lists computers with `GET /v1/computers` and asks for an access pass with `POST /v1/computers/:computerId/access-pass`.
 4. A pass is valid for 60 seconds and the computer accepts it once (§5.2 rule 14). The device MUST fetch a new pass for every connection and MUST NOT present a pass a second time.
 
 ### 9.2 The computer's public key
 
-The access-pass response carries `computer_public_key`, which is **not** inside the signed pass. The device:
+A listed app uses the verified host key (§17.6). The access-pass response carries `computer_public_key`, which is **not** inside the signed pass. A legacy device:
 
 1. requires it to decode to 65 bytes that are an uncompressed point on P-256, and otherwise opens nothing;
 2. remembers (pins) the key per `computer_id` the first time a relay socket for that computer opens;
@@ -867,7 +809,7 @@ The pin detects a later substitution, not a wrong key on first use: the first co
 ### 9.3 Opening a channel
 
 1. The device builds Message 0 (§7.3) with a fresh ephemeral key, then opens `GET /v1/relay/device/:computerId?device_id=<device_id>` and sends Message 0 as the first binary frame.
-2. A browser authenticates that socket with its session cookie, and the page that opens it must be served from `<CONNECT_URL>`: the service refuses a socket whose `Origin` is any other (§3.1). A non-browser client sends `Authorization: Bearer <session_token>` and no `Origin`.
+2. Apps send `Authorization: Bearer <device_credential>` and no `Origin`. Older sessions and device cookies remain subject to §§3.1, 6.2 and 10.
 3. **The computer sends no acknowledgement.** If it accepts the handshake, nothing happens until either side sends a message. If it refuses, the relay closes the socket with `4400` (the handshake did not decrypt) or `4401` (the pass, the device key or the device identity was refused). After `4401` the device MUST NOT send the same pass again.
 4. When the service refuses the upgrade itself (`401`, `403 device_not_registered`, `404 computer_not_found`), a browser reports only an abnormal close (`1006`) with no detail. The device can learn the reason from the access-pass route, which fails with the matching error.
 
@@ -876,12 +818,7 @@ including run limits, updates, OpenRouter and Composio, command refresh and `/mo
 voice, browser, project trackers, Chat Bridge, Operator, folders and linked skills,
 worktrees, cooldowns and sandbox checks. Older computers keep their original limits.
 
-Only a direct session can call `connect.account` or `connect.pair_start`, manage
-remembered computers with `remotes.*`, or import or export a company bundle by a
-path on the host. A relayed session receives attachment content through the attachment
-API. Its attachment responses omit local file paths, and errors hide host paths.
-Saved credentials stay on the computer. The remembered-computer proxy also refuses
-`auth.login` and the proxy’s blocked `push.*` calls.
+Company bundles by host path and local account changes require a direct session. Relayed sessions read attachments through the attachment API; attachment responses and errors omit host paths. Saved credentials stay on the computer.
 
 ### 9.4 Messages
 
@@ -926,115 +863,40 @@ Codes `4001`, `1002`, `1003` and `1009` are sent to the computer or by the relay
 
 ---
 
-## 10. Pairing by Code (revision 2)
+## 10. Previously paired devices (revisions 2 and 8)
 
-A computer that is linked can show a short code. Another device enters it at the service and becomes a device of that computer, with no account on the device and no sign-in. It is the same device as any other from the computer's side (the same access pass, the same relay socket, the same end-to-end encryption and the computer's own refusal list, §7.3); only how it is registered and how it proves who it is differ.
+### 10.1 The computer's side
 
-The flow:
-
-1. The computer asks for a code (§10.1) and shows it with the service's address.
-2. The person opens the service in a browser on the other device, enters the code, and the page sends it with the device's public key (§10.2).
-3. The service answers with a **device credential**. The device is now a device of that computer. It keeps the credential, and with it fetches an access pass for that computer whenever it wants (§4.5), until it or the computer removes it.
-4. The computer asks the service what became of its code (§10.1) and shows who paired. The device reaches it through the relay like any device.
-
-### 10.1 The computer's side (Computer Credential)
-
-#### `POST /v1/computers/me/pairing-codes`
-- **Response `201`** (`Cache-Control: no-store`):
-  ```json
-  { "pairing": { "id": "uuid", "code": "ABCDE-FGHJK", "expires_at": 1764350600000 } }
-  ```
-  The code is shown to the computer here and never again; the service keeps only a keyed hash of it. A new code makes the computer's earlier unused codes stop working, so a computer has one live code. A code lives 10 minutes and works once.
-- **Errors:** `401 unauthenticated`; `403 too_many_paired_devices` when the computer already has its limit of paired devices (default 8); `429 rate_limited` after 10 codes in an hour.
-
-#### `GET /v1/computers/me/pairing-codes/:pairingId`
-- **Response `200`:**
-  ```json
-  {
-    "pairing": {
-      "id": "uuid",
-      "status": "pending",
-      "expires_at": 1764350600000,
-      "redeemed_at": null,
-      "device": null
-    }
-  }
-  ```
-  `status` is `pending`, `redeemed` or `expired`. When `redeemed`, `device` is `{"id": "uuid", "name": "Chrome on Mac"}` (`null` if the device was removed since).
-- **Errors:** `401 unauthenticated`, `404 pairing_not_found` (also for another computer's code).
-
-#### `DELETE /v1/computers/me/pairing-codes/:pairingId`
-- Cancels an unused code. **Response `200`:** `{"cancelled": true}` (`false` when there was nothing to cancel).
+`POST /v1/computers/me/pairing-codes`, `GET` and `DELETE /v1/computers/me/pairing-codes/:pairingId` now return `410 update_required` (§1), with the message “Pairing codes have ended. Update zerohead on your computer and sign in on both devices.” This also applies before first trust. An older app that substitutes its own text may only show a refusal. Outstanding codes cannot be used. The five-minute cleanup deletes up to 500 `pairing_codes` rows per pass without touching the devices.
 
 #### `DELETE /v1/computers/me/devices/:deviceId`
 - Removes a device paired to this computer: the device row and its credential go at once, and its relay sockets close with `4004` (`device_removed`). **Response `200`:** `{"removed": true, "device_id": "uuid"}`.
 - **Errors:** `401 unauthenticated`, `404 device_not_found` for any device that is not paired to this computer (an account device or another computer's device is not the computer's to remove).
 
-### 10.2 The device's side (public)
+### 10.2 The device's side
 
-#### `POST /v1/pairing/redeem`
-- **Auth:** none. Like every `/v1/*` route it is refused with `403 invalid_origin` when it carries an `Origin` other than the service's (§3.1 rule 3), so a page on another site cannot pair a browser.
-- **Request:**
-  ```json
-  { "code": "ABCDE-FGHJK", "name": "Chrome on Mac", "public_key": "<base64url 65-byte P-256 ECDH key, as §4.4>" }
-  ```
-  The code is read without case, spaces or hyphens. `name` is 1–100 characters; `public_key` is validated as in §4.4. These two are checked before the code, so a bad key never says anything about a code.
-- **Response `201`** (`Cache-Control: no-store`):
-  ```json
-  {
-    "device": { "id": "uuid", "name": "Chrome on Mac", "public_key": "...", "public_key_hash": "...", "computer_id": "uuid", "created_at": 1764350000000, "updated_at": 1764350000000 },
-    "computer": { "id": "uuid", "name": "Desk", "public_key": "<base64url>", "last_seen_at": 1764350000000, "online": true },
-    "credential": "zhd_<43-char random base64url>"
-  }
-  ```
-  The **credential** is returned once and stored only as a SHA-256 hash. A request that looks like it comes from a browser (it carries `Origin`, a Fetch Metadata header or a cookie, as in §3.1) is not given it: the service sets the `HttpOnly` cookie instead, `__Host-zh_device=zhd_...; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=31536000` (`zh_device`, without `Secure` and the prefix, on a service at `http://`), and the page's scripts never see it. Any other client keeps `credential`.
-- **Errors:**
-  - `400 invalid_pairing_code`: the code is wrong, used, expired, malformed, or its computer was unlinked. **One answer for all of them**: nothing tells which, or that any code exists.
-  - `400 invalid_request` / `invalid_public_key`, `403 invalid_origin`.
-  - `403 too_many_paired_devices`: the code was right, but the computer is full. The code is not used up.
-  - `429 rate_limited` with a `Retry-After` header (seconds) and `details.retry_after_s`: see §10.4. A code is not tried while the answer is `429`, so a right code is not used up by it either.
-
-#### `GET /v1/pairing/session`
-- **Auth:** the Device Credential, if there is one. **Always `200`** (`Cache-Control: no-store`), so a page that is not paired makes no failed request: `{"paired": null}`, or `{"paired": {"device": {...}, "computer": {...}}}` shaped as above. A browser whose cookie no longer means anything (the device was removed) is told to drop it.
+`POST /v1/pairing/redeem` and `GET /v1/pairing/session` return the same `410` as §10.1. They never check a code, issue a credential or set or expire a cookie. Origin rules still apply. Old phones retain their existing sign-in. An old browser's `__Host-zh_device` cookie (`zh_device` on HTTP) stays HttpOnly and SameSite=Strict until its original expiry (one year from issuance) or removal. The new pages do not read it.
 
 #### `DELETE /v1/devices/me`
 - **Auth:** Device Credential. A paired device removes itself, as the computer can (§10.1): the row, its credential, its push subscription, and its relay sockets (`4004`). The cookie is cleared. **Response `200`:** `{"removed": true, "device_id": "uuid"}`. Registered before `/v1/devices/:deviceId`; an account session takes the latter.
 
-### 10.3 What a device credential is, and is not
+### 10.3 Scope of a legacy device credential
 
 It names **one device of one computer**. With it, and only it:
 
 - `POST /v1/computers/:computerId/access-pass` and `GET /v1/relay/device/:computerId` for that computer and that device (§4.5, §6.2). For any other computer, including another computer of the same account, the answer is `404`.
 - `PUT` and `DELETE /v1/devices/:deviceId/push-subscription` for that device (§8.1).
-- `GET /v1/pairing/session` and `DELETE /v1/devices/me`.
+- `DELETE /v1/devices/me` to forget itself. The account-device use of this address remains separate (§18.4).
 
 It is **never** an account session and never a computer credential: every route that takes an account session (`/v1/me`, `/v1/computers`, `/v1/devices`, `/api/auth/*`, ...) and every route that takes a computer credential answers `401`. It has no account name and no password, and nothing in it identifies a person.
 
 The credential does not expire. It stops working when the device is removed (by the device, by the computer, or by an account session `DELETE /v1/devices/:deviceId`), when the computer is unlinked (the device is deleted with it), or when the computer refuses the device locally (§7.3, which the service does not see and cannot override).
 
-A device paired with a code is a device of the computer's account (`user_id` is the account that owns the computer, so the pass verifies as in §5.2). It does not count against `max_devices`; a computer may have at most `PAIRED_DEVICES_PER_COMPUTER` (8) of them.
-
-### 10.4 Guessing
-
-A code is 10 characters from a 31-character alphabet without `0 1 I L O` (31^10, about 8 × 10^14, 49.5 bits), live for 10 minutes, and good once.
-
-- **Per address:** an address may make 10 wrong attempts in 10 minutes. The 11th and every one after, wrong or right, are answered `429` until the window ends. The address is the `CF-Connecting-IP` the platform reports, reduced to the client it stands for and stored only as a keyed hash: an IPv4 address as it is, an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) as that IPv4 address, and any other IPv6 address as its /64 (the first four groups of the expanded address), because one host owns a whole /64 and could otherwise use a new address for every try.
-- **The increment is the check.** A try is counted (one atomic `INSERT ... ON CONFLICT DO UPDATE ... RETURNING count`, in the address's bucket and then the service's) **before** the code is looked up, and refused when the count is over the limit, so requests that start together are counted one by one and no more than the limit get past. A try that is refused, and a try with a right code, are given back; only wrong guesses stay counted. A blocked address therefore cannot use up the service's budget.
-- **Across the service:** all addresses together may make 3000 wrong attempts in 10 minutes (`PAIRING_ATTEMPTS_GLOBAL`), so a swarm of addresses does not multiply the rate. At most 3000 guesses against 8 × 10^14 per window, with a handful of codes live, is far below any chance worth the name; the cost is that a swarm that burns the whole budget can hold pairing off for the rest of the window (it cannot pair anything).
-- **Per code:** a wrong guess is not tied to a code (a wrong code is no code), so no count can be kept per code. A code is instead used up by its first right use, replaced by the computer's next code, and gone after 10 minutes; one computer may ask for 10 codes an hour. That count lives in a row of its own (`codes:<computer>`, a one-hour window) because the computer's earlier codes are deleted when it asks for a new one and could not be counted.
-- Codes are stored under HMAC-SHA-256 keyed with a service secret, so a copy of the database cannot be searched for them; credentials, being 256 random bits, as SHA-256. Comparisons of stored hashes are constant-time. No log line carries a code, a credential or an address; the service logs events with the computer, pairing and device IDs only.
-
-A device that pairs again with the **same key** (a browser that lost its cookie but kept its key) replaces its old row in the same batch, so it does not fill the computer's limit, and the old credential stops working. If anything fails after a code was taken, the code is given back: a right code is not burnt by a failure of the service's or by a computer that is full.
-
-### 10.5 What this does not protect against
-
-- **Anyone who sees the code in its ten minutes and enters it first** becomes a device of that computer. The computer's pairing screen shows the name of the device that used the code, so a surprise is visible at once, and the owner can refuse or remove it. A code that is read out loud or sent in a message should be treated as the key it is.
-- **A link that carries the code** (`<CONNECT_URL>/#code=ABCDE-FGHJK`) only fills the code in; the page uses it when the person presses a button, never on load. The code is in the fragment, not the query: a browser never sends a fragment to the service, so the code is in no request and no log there. The page takes it out of the address once it is used. A person who is sent such a link by someone else should not use it.
-- The service is trusted for the computer's public key at first use, as in §7.7 (a pairing makes no difference to that).
-- **A device that came through the relay cannot mint access.** On the computer, `connect.pair_start` and `connect.account` answer "Do this on the computer itself." to a session that arrived through the relay (paired with a code or not); only a session on the computer itself may make a code or link the computer. `connect.pair_cancel` and `connect.remove_device` stay open to it, since taking access away from a distance is safe. Otherwise a phone that was lost and then removed could already have paired a second device that the removal does not reach.
-- A stolen credential (the cookie of a browser that is not locked, for instance) is a device of that computer until it is removed. It still needs the device's private key to open a channel (§7.7): in a browser the key is non-extractable; on a local `zerohead` server acting as a client (`connect-remotes.json`, §7.7) both the credential and `skS` live on disk at mode `0o600`, so OS-user compromise yields both.
-
 ---
+
+### 10.4 Network limits retained from revision 2
+
+Sign-in, mail and trust limits still use `pairing_attempts`. For network limits, `CF-Connecting-IP` is reduced to a client before hashing: IPv4 as itself, IPv4-mapped IPv6 as its IPv4 address, other IPv6 as the first 64 bits. `bump` counts an attempt atomically and `giveBack` refunds attempts that should not count. The pairing-specific limits are retired.
 
 ## 12. Hook Deliveries (revision 3)
 
@@ -1126,7 +988,7 @@ All three take an account session or the credential of a device that is in the a
 ### 13.3 The confirmation email and its link
 
 - The email carries one link, `<service>/confirm-email#t=<token>`. `token` is 32 random bytes, `base64url` (43 characters). The service keeps only its SHA-256 (D1 `marketing_confirmations`). It works **once**, for **48 hours**. A newer link, or opting out, ends the account's older ones. The email holds nothing a person typed.
-- The token is in the fragment, so no request carries it until the person acts. `/confirm-email` is a screen of the hosted app (§ "The hosted app" in `plan/05`), under its Content-Security-Policy, that needs no session. **Opening the link changes nothing** (mail scanners open links): the screen's one button posts the token.
+- `/confirm-email` is a standalone page (§4.1). It removes the fragment from the address, holds the token in memory and requires no session. **Opening the link changes nothing**, even when a scanner runs scripts. Only pressing **Yes, email me news** posts the token to `/v1/marketing/confirm`. Existing links keep their original lifetime.
 - **Limits:** for one account, 1 confirmation email in 5 minutes and 3 in 24 hours; for one network address (§10.4's rule: a keyed hash of `CF-Connecting-IP`, an IPv6 /64 as one), 5 in 24 hours, sign-ups included. An email the email service did not take does not count.
 - **A link is made, and its email sent, only for a choice that is `pending` at that moment.** The statement that stores the link checks the choice, so an opt-out that came first (a sign-up's email goes after the answer) leaves no link and no email, and counts for no limit. An opt-out that comes while the email is on its way deletes the link, so that email's link is `not_valid`.
 - The email is tried once and never again by itself: the link's token is not kept, and a late email is worse than none.
@@ -1382,7 +1244,7 @@ Ending a session cancels its open approval (including `confirmed`) and drops its
 
 - **Device credential of an account.** The app makes it itself: `zhd_` and 32 random bytes in base64url. It gives the service only `credential_hash`, the hex SHA-256 of the whole string, at the moment it is let in. So no answer ever carries it and a lost answer loses nothing. Send it in `Authorization: Bearer`, never as a cookie. It works for `GET /v1/me`, the account's choice about news (`/v1/me/marketing`, §13.2), `GET /v1/computers`, access passes and relay sockets of its account, its own push address, and the routes below that explicitly take it. It does not expire. A changed password does not touch it.
 - **Ticket** (`zhr_…`): what an approval request is followed with. Returned once.
-- For an account with a list, `POST /v1/devices` and new pairing codes answer `409 approval_needed`, and outstanding pairing codes cannot be redeemed. A listed device needs its own credential for passes, relay and its push address. The old session and paired-device paths keep working for devices from before, with their existing keys, until they are removed themselves. One with only a session may have to sign in again before that (above). A computer still applies §17.6 independently. Only a signed entry can change a listed device or host's membership. `DELETE /v1/computers/me` may discard a waiting reservation or unlink a computer from before; it cannot delete a listed host.
+- For an account with a list, `POST /v1/devices` answers `409 approval_needed`. The pairing routes are retired for everyone (§10). A listed device needs its own credential for passes, relay and its push address. The old session and paired-device paths keep working for devices from before, with their existing keys, until they are removed themselves. One with only a session may have to sign in again before that (above). A computer still applies §17.6 independently. Only a signed entry can change a listed device or host's membership. `DELETE /v1/computers/me` may discard a waiting reservation or unlink a computer from before; it cannot delete a listed host.
 - **Signed-out and removed.** A credential of a device that was removed answers `401` with the code `device_removed`. Removal also ends the account session the device joined with. A removed computer's credential works only for `GET /v1/trust`, for 400 days. Its list, head and entries end at the entry that removed or replaced it, even if the account later starts again or closes. It sees no pending account changes.
 
 ### 18.2 Reading the list
@@ -1404,7 +1266,7 @@ For 400 days after deletion a computer or device gets `410 account_closed` with 
 
 - `409 list_exists` when there is a list. The same entry again with the same `credential_hash` answers as the first time.
 - An account that has had a computer but no list needs an existing computer credential (`403 computer_credential_needed`). Only computers already linked at migration, or the initial legacy computer registered afterwards, can prove first trust. A password holder cannot create another eligible computer or erase this requirement by unlinking. On a self-hosted service only, `ALLOW_UNCONFIRMED_EMAIL=1` can waive confirmation for this route; it never waives the computer proof.
-- Devices and paired devices from before stay, shown as such, and do not count.
+- Devices and paired devices from before stay, shown as such, and do not count. The end of code enrollment does not change membership or sign anyone out.
 - On an older account, show the linked computers (`GET /v1/computers`) for the owner to check before making the first list. An email reset on an older account does not erase them.
 
 ### 18.4 Entries
@@ -1484,3 +1346,4 @@ The service tells an account's devices that something changed, never what: a new
 - **Revision 5:** signing in to an app (§14). Only additions: the routes of §14 and the `kind` field in a sealed delivery's header, which is left out for a webhook. Only a computer that called §14.2 is ever sent a delivery with a `kind`. The computer's `API_LEVEL` 76 (the server's own) tells an app that the computer can sign in to apps.
 - **Revision 6:** codes by email (§15) and signing in with Google (§16). Only additions: the routes of §15 and §16, `user.email_confirmed` in `GET /v1/me`, and the codes `invalid_code`, `invalid_email`, `password_too_short`, `password_too_long`, `email_unavailable` and `email_failed`. A client finds out by calling the route (a service without it answers `404`).
 - **Revision 7:** the trust list (§17) and accounts with one (§18). Password reset changed for **all accounts** (§15.3): `/v1/password/code` returns `sent` and `request` instead of `accepted`, and optionally takes an account session or device credential. `/v1/password/reset` requires that `request` and returns `cleared` counts. See §3.1 for sign-in limits. Accounts without a list keep the earlier linking and pairing flows. Once a computer has a list it accepts only the devices in it and those it knew before. New: the routes of §18, `usage.trusted` and `plan.max_trusted`, the frame `ACCOUNT` for a computer that asks for it, the close reasons `trust_behind` and `device_not_approved`, and the error codes named in §18.
+- **Revision 8:** the download notice and retiring service worker (§4.1), standalone confirmation (§13), `410 update_required` for code pairing (§10), and FID-only delivery (§8). Computer device authorization (§3.2), legacy device scope and trust-list approvals continue. The apps use the same sign-in and phone notification requests with revision 7 or 8.

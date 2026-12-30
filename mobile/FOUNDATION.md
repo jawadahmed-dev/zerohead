@@ -1,6 +1,6 @@
 # Building a screen in `mobile/`
 
-What every screen stands on. The apps have the web app's two looks, Ashfall and Photocopy (`plan/60`), in light and dark. A corner is `corner(8.dp)` or one of the shapes in `parts/Press.kt`, never `RoundedCornerShape`, because Photocopy has none. The spec of a screen is the web app at phone width: `web/src` for its words and rules, `design/tokens.css` for its colours. Take the web's words unchanged.
+The phone and desktop apps share screens, words and rules. Both have Ashfall and Photocopy (`plan/60`) in light and dark, with colours from `design/tokens.css`. A corner is `corner(8.dp)` or one of the shapes in `parts/Press.kt`, never `RoundedCornerShape`, because Photocopy has none.
 
 Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 
@@ -12,7 +12,7 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 | `character/` | The bots' characters and `AgentFace` |
 | `trust/` | The rules of the account's list of devices, the same as in `crates/trust`. Never change them here alone |
 | `account/` | Signing in, being let in, approving, and signing changes, without a screen. See "The account" |
-| `lib/` | Rules without a screen, ported from `web/src/lib` |
+| `lib/` | Rules without a screen, shared by all the apps |
 | `model/`, `data/` | What is read, and how, one file for each group |
 | `shell/` | The bars, navigation, and what all screens share (`Here`, `Overview`) |
 | `shared/` | Large pieces that several groups use: `ModelRow`, `FolderSheet`, `Files` with `Gallery`, `DictateButton`. Their names and parameters are fixed |
@@ -94,7 +94,7 @@ State that has to come back after the screen was left goes into `rememberSaveabl
 - **Read** with `rememberLive`. It asks again after a reconnect and after an event its `…Changes` object names, and keeps the last answer while it does. Draw it with `live(…)` in a list or `Loaded(…)` elsewhere: both say loading, error and "out of date". For one thing asked for by its ID say what it is, `live(task, "Loading task…", "task")`, and one that was deleted says that it is gone.
 - **Change** through `work.run { … }` of `rememberWork()`. A second press does nothing while the first is on its way, and `work.error` holds the words. A change is never sent twice, so never repeat one by yourself.
 - **Methods** are only in `data/`: `read("runs.get")` for what changes nothing, `change("runs.cancel")` for the rest. The test compares both with `methodKinds.ts`.
-- **Events:** each `data/` file ends with an object such as `TaskChanges`. Take the rules from `web/src/api/events.ts`.
+- **Events:** each `data/` file ends with an object such as `TaskChanges`. Match the events in `crates/core/src/event.rs` and include changes that affect Inbox in `InboxChanges`.
 - **Models** hold only the fields used. What can be missing has a default. A kind or a status is a `String`, and one that is unknown is shown and never breaks.
 - **Levels:** the app needs level 78. For more, add a question to `Levels` with the constant's name from `contract/apiLevels.ts`. A setting that the computer keeps to itself (`!here.levels.hasRemoteSettings`) can be read, and says `ON_THE_COMPUTER`.
 
@@ -171,7 +171,7 @@ Switch("Agents hire without asking you", on, { … }, note = "Off: each hire wai
 SettingsCard("Voice", Lucide.Mic, actions = { … }) { … }                                                      // what needs more room
 ```
 
-Each card is a file of its own in `screens/settings/`, listed in its section in `SettingsScreen.kt`, and in `lib/SettingsIndex.kt` for the search. A test holds that list to the web's.
+Each card is a file of its own in `screens/settings/`, listed in its section in `SettingsScreen.kt`, and in `lib/SettingsIndex.kt` for the search. A test holds that list to `contract/settingsIndex.ts`.
 
 **Colours and type:** `Zh.colors.textMuted`, `Zh.type.small`, `Zh.ink`, `Zh.look.dark`, `Zh.still` (less motion). Never write a colour in a screen. `light` and the sun (`NeedsDisc`) are only for what needs the owner, always with words or a number. `water` is only for what runs.
 
@@ -222,7 +222,7 @@ class RunsTest {
 - **`Member.attach` is the only place that trusts a list for the zerohead beside the app.** By then the list has that computer. `SavedMembership.attach` keeps the person's yes for one server ID, and what was cut short before its entry was signed is dropped, so that the page asks again (`dropUnsigned`).
 - **A computer in another account** moves with `anew` in `account.host_offer`, only after the person at it said yes. It stays in the other account until `account.attach`. That is so for a link from before there were lists too: after a yes its credential and key are never used here.
 - **A no counts at once.** `Approver.refuse` ends the request here first, and goes on telling Connect behind it.
-- **The way from before there were lists** goes back only to the computer that this phone had open, with the key it kept (`Account.old`). Such a phone has only its session, and Connect ends that when another device is removed. Then it signs in again with everything it had, and forgets nothing (`Account.signInAgain`).
+- **The way from before there were lists** goes back only to the computer that this phone had open, with the key it kept. A phone that signed in with a password has only its session, and Connect ends that when another device is removed. Then it signs in again and forgets nothing (`Account.signInAgain`). A phone already paired by code instead keeps its own credential for one computer (§10). New devices use account approval.
 - **A zerohead that the desktop app cannot open** is an `Already` (`desktop/ServerSetUp.kt`): older, stopped, started by hand, or in a Linux on Windows. Then nothing offers to set one up or to take a file, except in Windows itself beside one in Linux that does not answer. An older one updates itself with its own `zerohead update`, which waits for its agents.
 - **The recovery code** is only in `Account.newCode`, which gives it only while the list has its key: a code goes with its key everywhere (`FreshCode`), and one that did not come to count is never shown. A screen that shows or takes it calls `KeepScreenPrivate()`.
 - Classes with a credential have their own `toString()` without it.
