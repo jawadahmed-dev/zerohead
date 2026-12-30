@@ -1,4 +1,4 @@
-title: zerohead — Local control plane for AI agents
+title: zerohead · Run a team of AI agents on your computer
 headline: Run a company of AI agents.
 lede: Give each one a job. They work together on your own computer, remember what they learn, and come to you when something needs your yes.
 primary:
@@ -22,7 +22,7 @@ chapters:
       to: /docs/using-zerohead/teams
   - id: week
     headline: Some things just happen every week.
-    copy: Say it once and pick a time. You hear about it when it is done, or only when it needs you.
+    copy: Pick the days and times, even several times a day. Get each result in the chat or hear only when the team needs you.
     link:
       label: How regular work runs
       to: /docs/using-zerohead/routines
@@ -33,7 +33,7 @@ chapters:
       to: /docs/using-zerohead/budgets-and-approvals
   - id: library
     headline: What they learn stays in the company.
-    copy: Pages, pictures and lessons are kept in one library that the whole team can use. The pages are plain files on your own computer. You can read them, change them and undo what a teammate wrote.
+    copy: Find pages and files in the Library. Your team can use what you save in company memory. You can read it, change it and undo what a teammate wrote.
     link:
       label: How memory works
       to: /docs/using-zerohead/company-memory
@@ -45,23 +45,23 @@ chapters:
       label: Use it from your phone
       to: /docs/get-started/sign-in#add-your-next-phone-or-computer
 limits:
-  - title: You see the exact words
-    copy: What goes out through a connected app waits until you say yes, unless you decide otherwise. You read what is really sent.
-  - title: Spending stops at your limit
-    copy: Set a monthly limit for the company, a team or one teammate. At the limit, no new work starts.
-  - title: What failed stays stopped
-    copy: Nothing tries again by itself and runs up a bill. You decide whether it gets a second try.
+  - title: Review requests in your Inbox
+    copy: Choose which actions in connected apps need your approval. Read the request before you decide.
+  - title: Set a monthly budget
+    copy: At the limit, new runs wait. Work already under way can finish. Usage without a price does not count towards a dollar budget.
+  - title: Retries have a limit
+    copy: An agent can try a failed task twice more. After three failures in a row, it needs your help.
 faq:
   title: Common questions
   items:
     - question: Do I need an account?
-      answer: Yes, a free one. It holds your email address and the list of your devices, so your phone finds your computer and nobody else gets in. Your agents and everything they make stay on your own computer. When our service is down, zerohead on that computer keeps working.
+      answer: Yes. A free account connects up to three devices. Approve each new device by comparing six digits. Your computer stores your companies and runs your agents. If our service is down, you can still work on that computer.
     - question: Where are my files, memory and passwords kept?
-      answer: On your own computer. Each company has its own folder there, and the keys of connected apps are sealed on disk. We have only what your account needs, such as your email address and the list of your devices. Your work leaves your computer only through what you turn on or connect, such as the AI services your agents use, a connected app or a chat app. zerohead itself checks once a day for updates and sends usage statistics (counts and a random install ID, never names, messages or files). You can turn both off in Settings.
+      answer: Your computer keeps each company in its own folder and encrypts saved sign-ins for connected apps. Our account service keeps your email address, a hash of your password and your device list. AI providers and apps can receive parts of your work. You can turn off daily update checks and usage statistics in Settings.
     - question: Which AI agents can I use, and do I pay for them separately?
-      answer: Claude Code, Codex, Antigravity, OpenCode, Cursor and Pi work out of the box. So do seven more, such as Gemini CLI and GitHub Copilot, and your own scripts and web services. You use the subscriptions or keys you already have, and zerohead adds no fee of its own.
+      answer: Connect Claude Code, Codex, Antigravity, OpenCode, Cursor, Pi or one of seven more tools, including Gemini CLI and GitHub Copilot. You can also use your own scripts and web services. You pay your providers directly. zerohead adds no fee.
     - question: How does it prevent surprise bills?
-      answer: Every piece of work ends, and nothing that failed starts again by itself. You set a monthly limit in dollars. When it is reached, or when it cannot be checked, no new work starts until you decide. Outside actions through connected apps wait for your yes unless you change that.
+      answer: Set limits on how often agents run and how long each run lasts. A task that runs out of time can continue once by itself. Retries and follow-ups also use your subscription. Check Spending for costs and usage that has no reported price.
     - question: Can I use it from my phone?
       answer: Yes, with the Android app. You sign in on the phone and approve it once on your computer. The connection is end-to-end encrypted, and you open nothing on your network. There is no iPhone app, but on any phone you can answer in Telegram, Slack or WhatsApp. Those messages pass through that chat service, and you can choose to send titles only.
   licenseQuestion: What does zerohead cost, and what is the license?
