@@ -268,7 +268,14 @@ impl Inspector {
                     block: UiBlockPayload,
                 }
                 let input: Emit = serde_json::from_value(args).map_err(|_| bad())?;
-                let plan = Plan::new(&db, &self.company, &self.turn, input.block)?;
+                let zone = self.state.engine.time_zone();
+                let plan = Plan::new(
+                    &db,
+                    &self.company,
+                    &self.turn,
+                    input.block,
+                    zerohead_engine::time_zone::name(&zone),
+                )?;
                 self.check_output(&json!(plan.block.payload).to_string())?;
                 let mut plans = self.plans.lock().map_err(|_| unavailable())?;
                 if plans.len() >= MAX_UI_BLOCKS || !self.live() {

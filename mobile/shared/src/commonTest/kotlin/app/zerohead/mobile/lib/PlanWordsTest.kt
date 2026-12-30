@@ -17,6 +17,12 @@ class PlanWordsTest {
     private fun words(json: String) = assertNotNull(step(json), json).let { listOfNotNull(it.title, it.detail) }
 
     @Test
+    fun aRoutineShowsTheZoneItWillKeep() {
+        assertEquals(listOf("Create routine Count", "daily at 09:00 Asia/Tokyo · Ada"),
+            words("""{"op":"create_routine","name":"Count","time_zone":"Asia/Tokyo","schedule":{"kind":"daily","at":"09:00"},"prompt":"Count.","assignee_agent_id":"a1"}"""))
+    }
+
+    @Test
     fun eachStepSaysWhatItDoes() {
         assertEquals(listOf("Create team Ink", "inside Print · under Ada"), words("""{"op":"create_team","name":"Ink","parent_team_id":"t1","manager_agent_id":"a1"}"""))
         assertEquals(

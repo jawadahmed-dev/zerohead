@@ -126,9 +126,10 @@ private fun read(op: Reader, names: PlanNames): PlanStep {
         )
         "create_routine" -> {
             val schedule = op.part("schedule")
+            val zone = op.text("time_zone") ?: "UTC"
             val whenWords = when (schedule.need("kind")) {
-                "daily" -> "daily at ${schedule.need("at")} UTC"
-                "weekdays" -> "${schedule.words("days").orEmpty().joinToString(", ") { weekdayWords[it] ?: it }.ifEmpty { "weekdays" }} at ${schedule.need("at")} UTC"
+                "daily" -> "daily at ${schedule.need("at")} $zone"
+                "weekdays" -> "${schedule.words("days").orEmpty().joinToString(", ") { weekdayWords[it] ?: it }.ifEmpty { "weekdays" }} at ${schedule.need("at")} $zone"
                 "every_hours" -> schedule.number("hours").let { if (it == 1L) "every hour" else "every ${it}h" }
                 else -> throw Unread()
             }

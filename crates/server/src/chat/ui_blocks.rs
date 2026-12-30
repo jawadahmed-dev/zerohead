@@ -356,11 +356,12 @@ fn describe_proposed_action(db: Option<&CompanyDb>, op: &ProposedAction) -> Stri
         ProposedAction::CreateRoutine {
             name,
             schedule,
+            time_zone,
             assignee_agent_id,
             ..
         } => format!(
             "Create routine {name} ({}, {})",
-            format_schedule(schedule, "UTC"),
+            format_schedule(schedule, time_zone.as_deref().unwrap_or("UTC")),
             agent_name(assignee_agent_id)
         ),
         ProposedAction::ToggleRoutine { routine_id, paused } => format!(
