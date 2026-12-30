@@ -48,7 +48,7 @@ class WholeStartTest {
                     window.see("Order the parts")
                     // What people open first, so that its classes are in the archive too.
                     window.press("New task")
-                    window.see("Give it to")
+                    window.see("Create task")
                     window.escape()
                     window.press("Library")
                     window.press("Settings")
