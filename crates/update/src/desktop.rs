@@ -558,6 +558,17 @@ pub mod setup {
     }
 }
 
+/// What Windows and Java leave in a folder by themselves. Nobody misses it, and it must not keep the
+/// app from every later update.
+#[cfg(windows)]
+fn written_by_itself(name: &str) -> bool {
+    matches!(name, "desktop.ini" | "thumbs.db")
+        || (["hs_err_pid", "replay_pid"]
+            .iter()
+            .any(|start| name.starts_with(start))
+            && name.ends_with(".log"))
+}
+
 /// An installation is replaced as a whole. Refuse an unrelated directory, including a file
 /// somebody put beside the launcher. Allow a damaged installation to be installed over.
 #[cfg(windows)]
@@ -573,12 +584,13 @@ fn check_installation(app: &Path) -> io::Result<()> {
     for entry in fs::read_dir(app)? {
         let entry = entry?;
         empty = false;
-        let expected = match entry.file_name().to_str() {
-            Some("zerohead-desktop.exe" | "zerohead.exe" | "uninstall.exe") => {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let expected = match name.as_str() {
+            "zerohead-desktop.exe" | "zerohead.exe" | "uninstall.exe" => {
                 entry.file_type()?.is_file()
             }
-            Some("app" | "runtime") => entry.file_type()?.is_dir(),
-            _ => false,
+            "app" | "runtime" => entry.file_type()?.is_dir(),
+            name => written_by_itself(name) && entry.file_type()?.is_file(),
         };
         if !expected || !plain(&entry.path()) {
             return Err(conflict());

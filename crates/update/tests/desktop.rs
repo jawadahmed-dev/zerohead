@@ -141,6 +141,15 @@ fn setup_leaves_an_unrelated_installation_folder_alone() {
     fs::write(zerohead_update::desktop::launcher(&app), "old").unwrap();
     assert!(zerohead_update::desktop::setup::begin(&app).is_err());
     assert_eq!(fs::read_to_string(app.join("mine")).unwrap(), "keep");
+    // What Windows and Java write there by themselves is nobody's, and holds up no setup.
+    fs::remove_file(app.join("mine")).unwrap();
+    for file in ["desktop.ini", "Thumbs.db", "hs_err_pid1234.log"] {
+        fs::write(app.join(file), "").unwrap();
+    }
+    zerohead_update::desktop::setup::begin(&app).unwrap();
+    // A folder of such a name is somebody's all the same.
+    fs::create_dir(app.join("hs_err_pid1.log")).unwrap();
+    assert!(zerohead_update::desktop::setup::begin(&app).is_err());
 }
 
 fn publish(bucket: &Bucket, system: &str, version: &str, payload: &[u8]) -> PathBuf {
