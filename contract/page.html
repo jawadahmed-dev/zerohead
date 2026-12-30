@@ -48,6 +48,8 @@ function draw(source) {
   const svg = new Set('svg g title desc defs rect path text tspan line circle polygon polyline ellipse linearGradient radialGradient stop clipPath marker pattern use'.split(' '));
   const attrs = new Set('id class style hidden src href alt role aria-label aria-hidden aria-selected aria-expanded title dir lang colspan rowspan open disabled selected checked value min max step placeholder width height viewBox preserveAspectRatio x y dx dy x1 y1 x2 y2 r rx ry cx cy fx fy fr d points fill fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-linecap stroke-linejoin opacity transform text-anchor dominant-baseline font-size font-family font-weight offset stop-color stop-opacity clip-path marker-start marker-mid marker-end refX refY orient markerWidth markerHeight markerUnits gradientUnits gradientTransform spreadMethod clipPathUnits patternUnits patternContentUnits patternTransform'.split(' '));
   const scripts = [], ids = new Map();
+  attrs.add('name');
+  const groupPrefix = 'zerohead-choice-';
   // Check both the data URL and the signature. The CSP's data: alone would allow SVG.
   function raster(url) {
     const match = /^data:image\/(png|jpeg|webp|gif);base64,([a-z0-9+/]+={0,2})$/i.exec(url);
@@ -150,7 +152,10 @@ function draw(source) {
   }
   function attribute(el, name, value) {
     if (!attrs.has(name)) { problem('Unsupported attribute: ' + name); return; }
-    if (name === 'href') {
+    if (name === 'name') {
+      if (el.localName !== 'input' || !['radio','checkbox'].includes(el.type)) return;
+      value = value ? groupPrefix + value : '';
+    } else if (name === 'href') {
       if (el.localName !== 'use' || !/^#[a-z_][a-z0-9_-]*$/i.test(value)) {
         problem('Refused href. Use #id on SVG use, or an HTML link'); return;
       }
@@ -183,7 +188,13 @@ function draw(source) {
     for (const type of ['click','input','change']) el.addEventListener(type,e => {
       if (!worker || !e.isTrusted || ids.get(el.id) !== el) return;
       reset(); deadline();
-      worker.postMessage({id:el.id,type,value:el.value,checked:el.checked});
+      const group = [];
+      if (el.localName === 'input' && el.type === 'radio' && el.name) {
+        for (const [id, other] of ids) {
+          if (other.localName === 'input' && other.type === 'radio' && other.name === el.name) group.push([id,other.checked]);
+        }
+      }
+      worker.postMessage({id:el.id,type,value:el.value,checked:el.checked,group});
     });
   }
   function copy(node, into, depth) {
@@ -246,32 +257,65 @@ function draw(source) {
         set:(target,k,v) => { if (!(k in target)) unsupported(k); target[k]=v; return true; }
       });
     }
-    function control(id, value, checked, text, attributes) {
+    function control(id, value, checked, text, attributes, tag, type, options = [], owner) {
       if (items.size >= 512 && !items.has(id)) throw Error('Use at most 512 IDs');
       const fields = new Map(attributes), listeners = new Map(), styles = new Map();
-      let markup = '', children = [];
-      function change(key, v, name) { postMessage({id,key,value:String(v),name}); }
+      const choice = tag === 'input' && (type === 'radio' || type === 'checkbox');
+      if (!choice) fields.delete('name');
+      let markup = '', entry, selected = options.length > 0;
+      function change(key, v, name) {
+        if (items.get(id) === entry) postMessage({id,key,value:String(v),name});
+      }
       function forget() {
-        for (const child of children) {
-          items.get(child)?.forget();
-          items.delete(child);
+        for (const [child, record] of items) {
+          if (record.owner !== entry) continue;
+          record.forget(); items.delete(child);
         }
-        children = [];
+        if (tag === 'select') { options = []; value = ''; selected = false; }
+      }
+      function choose(on) {
+        checked = !!on;
+        if (checked && type === 'radio' && fields.get('name') && items.get(id) === entry) {
+          for (const other of items.values()) {
+            if (other !== entry && other.type === 'radio' && other.fields.get('name') === fields.get('name')) other.sync(false);
+          }
+        }
+      }
+      function normalize(v) {
+        if (tag === 'select') return options.some(o=>o.value === v) ? v : '';
+        if (type !== 'range') return v;
+        const number = (s, fallback) => s != null && s.trim() !== '' && Number.isFinite(Number(s)) ? Number(s) : fallback;
+        const min = number(fields.get('min'),0), max = Math.max(min,number(fields.get('max'),100));
+        let current = Math.min(max,Math.max(min,number(v,(min+max)/2)));
+        if (fields.get('step') !== 'any') {
+          const step = number(fields.get('step'),1);
+          const unit = step > 0 ? step : 1;
+          const base = number(fields.get('min'),number(fields.get('value'),0));
+          const units = Math.min(Math.floor((max-base)/unit+1e-10),Math.max(Math.ceil((min-base)/unit-1e-10),Math.round((current-base)/unit+1e-10)));
+          const nearest = Number((base+units*unit).toPrecision(14));
+          if (nearest >= min && nearest <= max) current = nearest;
+        }
+        return String(current);
       }
       function get(name) {
         if (!names.includes(name)) unsupported(name);
         return fields.get(name) ?? null;
       }
       function set(name, v) {
-        if (!names.includes(name)) unsupported(name);
+        if (!names.includes(name) || (name === 'name' && !choice)) unsupported(name);
+        if (items.get(id) !== entry) return;
         const word = String(v);
+        if (name === 'id' && (!word || word.length > 256 || items.has(word))) return;
         change('attribute', word, name);
         if (name === 'id' && word !== id) {
-          const entry = items.get(id);
           items.delete(id); id = word; items.set(id,entry);
         }
-        if (name === 'hidden' && word === 'false') fields.delete(name);
+        if ((name === 'hidden' || name === 'disabled') && word === 'false') fields.delete(name);
         else fields.set(name,word);
+        if (name === 'checked' && choice) choose(true);
+        if (name === 'name' && checked) choose(true);
+        if (name === 'value' && tag === 'input') value = normalize(word);
+        if (type === 'range' && ['min','max','step'].includes(name)) value = normalize(value);
       }
       const classes = () => new Set((get('class') || '').split(/\s+/).filter(Boolean));
       function editClasses(fn) {
@@ -279,29 +323,52 @@ function draw(source) {
       }
       const item = strict({
         get id() { return id; }, set id(v) { set('id',v); },
-        get value() { return value; }, set value(v) { value=String(v); change('value',value); },
-        get checked() { return checked; }, set checked(v) { checked=!!v; change('checked',checked); },
+        get value() { return value; }, set value(v) { value=normalize(String(v)); change('value',String(v)); },
+        get checked() { return checked; }, set checked(v) { choose(v); change('checked',checked); },
+        get disabled() { return fields.has('disabled'); }, set disabled(v) { set('disabled',!!v); },
+        get min() { return fields.get('min') ?? ''; }, set min(v) { set('min',v); },
+        get max() { return fields.get('max') ?? ''; }, set max(v) { set('max',v); },
+        get step() { return fields.get('step') ?? ''; }, set step(v) { set('step',v); },
+        get name() { return fields.get('name') ?? ''; }, set name(v) { set('name',v); },
         get textContent() { return text; }, set textContent(v) {
           forget(); text=String(v); markup=''; change('textContent',text);
         },
         get innerText() { return text; }, set innerText(v) { this.textContent=v; },
         get innerHTML() { return markup; }, set innerHTML(v) {
+          if (items.get(id) !== entry) return;
           markup=String(v);
           if (markup.length > 65536) throw Error('Use less than 64 KiB per update');
           forget(); change('innerHTML',markup);
           // Index literal IDs immediately so the following line can bind a handler. Only
           // the inert parser and copy() in the frame decide which nodes actually exist.
-          for (const tag of markup.matchAll(/<[a-z][^<>]*>/gi)) {
+          const stack = [{tag,record:entry}];
+          let select = tag === 'select' ? entry : null;
+          for (const token of markup.matchAll(/<(\/?)([a-z][\w-]*)(?:[^<>"']|"[^"]*"|'[^']*')*>/gi)) {
+            const name = token[2].toLowerCase();
+            if (token[1]) {
+              if (name === 'select') select = null;
+              while (stack.length > 1 && stack.pop().tag !== name) { /* close nested controls */ }
+              continue;
+            }
             const pairs = [];
-            for (const match of tag[0].matchAll(/\s([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
-              if (names.includes(match[1])) pairs.push([match[1], match[2] ?? match[3] ?? match[4] ?? '']);
+            for (const match of token[0].matchAll(/\s([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+              const key = match[1].toLowerCase();
+              if (names.includes(key) || key === 'type') pairs.push([key,match[2] ?? match[3] ?? match[4] ?? '']);
             }
             const info = new Map(pairs), next = info.get('id');
-            if (!next || items.has(next)) continue;
-            children.push(next);
-            const start = tag.index+tag[0].length;
+            const start = token.index+token[0].length;
             const end = markup.indexOf('<',start);
-            control(next,info.get('value') || '',info.has('checked'),markup.slice(start,end<0 ? undefined : end),pairs);
+            const label = markup.slice(start,end<0 ? undefined : end);
+            const kind = name === 'input' ? info.get('type')?.toLowerCase() : undefined;
+            const fallback = name === 'option' ? label.trim().replace(/\s+/g,' ') : ['radio','checkbox'].includes(kind) ? 'on' : '';
+            const val = info.get('value') ?? fallback;
+            let parent = stack[stack.length-1].record;
+            if (next && !items.has(next)) {
+              parent = control(next,val,info.has('checked'),label,pairs,name,kind,[],parent);
+            }
+            if (name === 'select') select = next ? items.get(next) : null;
+            if (name === 'option' && select) select.addOption({value:val, selected:info.has('selected'), disabled:info.has('disabled')});
+            if (!['input','br','hr','img'].includes(name) && !token[0].endsWith('/>')) stack.push({tag:name,record:parent});
           }
         },
         get className() { return get('class') || ''; }, set className(v) { set('class',v); },
@@ -334,14 +401,23 @@ function draw(source) {
           listeners.get(type).add(fn);
         }
       });
-      items.set(id,{item,forget,dispatch(data) {
+      entry = {item,forget,owner,type,fields,sync(on) { checked=on; },
+        addOption(option) {
+          options.push(option);
+          if (option.selected || (!selected && !option.disabled)) { value=option.value; selected=true; }
+        },
+        dispatch(data) {
         value=data.value; checked=data.checked;
         const event = {type:data.type,target:item,currentTarget:item};
         item['on'+data.type]?.(event);
         for (const fn of listeners.get(data.type) || []) fn.call(item,event);
-      }});
+      }};
+      items.set(id,entry);
+      if (type === 'range') value = normalize(value);
+      if (checked) choose(true);
+      return entry;
     }
-    for (const args of values) control(...args);
+    for (const args of values) { const parent = args.pop(); control(...args,items.get(parent)); }
     function byId(id) { return items.get(id)?.item ?? null; }
     function select(q) {
       if (!/^#[^\s,>]+$/.test(q)) throw Error('Use an ID selector such as #total');
@@ -352,7 +428,10 @@ function draw(source) {
     }});
     self.console.error = (...args) => postMessage({error:args.join(' ')});
     self.onmessage = ({data}) => {
-      try { items.get(data.id)?.dispatch(data); }
+      try {
+        for (const [id,checked] of data.group) items.get(id)?.sync(checked);
+        items.get(data.id)?.dispatch(data);
+      }
       finally { postMessage({ready:true}); }
     };
   }
@@ -369,7 +448,9 @@ function draw(source) {
   }
   if (!scripts.length) { ready(); return; }
   const values = Array.from(ids, ([id,el])=>[id,el.value,el.checked,el.firstChild?.nodeValue?.slice(0,2048) ?? '',
-    Array.from(el.attributes,a=>[a.name,a.value])]);
+    Array.from(el.attributes,a=>[a.name,a.name === 'name' ? a.value.slice(groupPrefix.length) : a.value]),
+    el.localName,el.type,el.localName === 'select' ? Array.from(el.options,o=>({value:o.value,selected:o.selected,disabled:o.disabled})) : [],
+    el.parentElement?.closest('[id]')?.id]);
   const properties = [];
   for (const name in document.body.style) {
     if (/^[a-z][a-zA-Z]*$/.test(name) && name !== 'cssText' && typeof document.body.style[name] === 'string') properties.push(name);
@@ -411,7 +492,7 @@ function draw(source) {
     }
     if (data.key === 'attribute' && typeof data.name === 'string') {
       const old = el.id;
-      if (data.name === 'hidden' && data.value === 'false') el.removeAttribute('hidden');
+      if ((data.name === 'hidden' || data.name === 'disabled') && data.value === 'false') el.removeAttribute(data.name);
       else attribute(el,data.name,data.value);
       if (old !== el.id) { ids.delete(old); if (el.id) ids.set(el.id,el); }
     }

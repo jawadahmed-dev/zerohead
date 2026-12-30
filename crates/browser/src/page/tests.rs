@@ -16,7 +16,8 @@ pub(super) fn instrument(viewer: &str) -> String {
           const field = id => document.getElementById(id);
           new MutationObserver(() => {
             if (field('total')?.textContent) parent.postMessage({quote:[
-              field('regular').checked, field('rush').checked, field('total').textContent
+              field('regular').checked, field('rush').checked, field('total').textContent,
+              field('rush').name === 'zerohead-choice-delivery', !field('total').hasAttribute('name')
             ]}, '*');
           }).observe(document, {childList:true, subtree:true});
         "#;
@@ -189,7 +190,7 @@ async fn review_page_radio_group_and_price_follow_the_same_press() {
     let page = r#"<style>input{margin:0;width:32px;height:32px;vertical-align:top}</style>
       <label><input type="radio" name="delivery" id="rush">Rush</label>
       <label><input type="radio" name="delivery" id="regular" checked>Regular</label>
-      <output id="total"></output><script>
+      <output id="total" name="body"></output><script>
         const el = id => document.getElementById(id);
         el('rush').onchange = () => {
           el('total').textContent = el('regular').checked ? '5' : '15';
@@ -203,7 +204,10 @@ async fn review_page_radio_group_and_price_follow_the_same_press() {
                 assert!(shot.errors.is_empty(), "{:?}", shot.errors);
             }
             SHIPPING.with(|values| {
-                assert_eq!(*values.borrow(), vec![json!([false, true, "15"]); 4]);
+                assert_eq!(
+                    *values.borrow(),
+                    vec![json!([false, true, "15", true, true]); 4]
+                );
             });
         })
         .await;
@@ -216,12 +220,33 @@ async fn review_page_price_uses_the_selected_option_after_rebuilding_the_menu() 
         return;
     }
     let page = r#"<select id="price"><option value="5">Regular</option></select>
-      <output id="total"></output><script>
+      <div id="holder"><button id="old">Old choice</button></div><output id="total"></output><script>
         const price = document.getElementById('price');
         price.innerHTML = '<option value="15" selected>Rush</option>';
         const total = Number(price.value) * 2;
         document.getElementById('total').textContent = total;
         if (total !== 30) console.error('Two rush orders should cost 30, got ' + total);
+        price.value = '999';
+        if (price.value !== '') console.error('An unknown option retained the old value');
+        price.innerHTML = '<option>Small</option><option>Large</option>';
+        if (price.value !== 'Small') console.error('Expected first option text');
+        price.textContent = '';
+        if (price.value !== '') console.error('Cleared menu retained a price');
+        const el = id => document.getElementById(id);
+        const old = el('old');
+        old.onclick = () => console.error('Stale listener');
+        el('holder').innerHTML = '<select id="size"><option value="10">Small</option><option selected value="20">Large</option></select><input type="checkbox" checked id="extra" value="7"><input id="qty" type="range" min="1" max="5" value="9" disabled><button id="old">New choice</button>';
+        old.textContent = 'Detached';
+        if (el('old') === old || el('old').onclick || el('old').textContent !== 'New choice') console.error('Reused an old control');
+        if (el('size').value !== '20' || !el('extra').checked || el('extra').value !== '7') console.error('Wrong rebuilt price');
+        const qty = el('qty');
+        if (qty.value !== '5' || !qty.disabled) console.error('Initial range');
+        qty.disabled = false; qty.max = 3;
+        if (qty.value !== '3' || qty.disabled) console.error('Updated range');
+        qty.value = '-1'; qty.setAttribute('min','2');
+        if (qty.value !== '2') console.error('Lower bound');
+        el('holder').innerHTML = '<select id="size"><option>New</option></select>';
+        if (el('size').value !== 'New' || el('qty')) console.error('Retained removed children');
       </script>"#;
     let shots = pictures(page, None).await.unwrap();
     assert_eq!(shots.len(), 4);
