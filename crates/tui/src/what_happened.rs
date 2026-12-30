@@ -215,6 +215,8 @@ pub(crate) enum Kind {
     TaskComment,
     TaskStatus,
     TaskCreate,
+    GoOnInChat,
+    TaskTryAgain,
     ApprovalRequest,
     ApprovalRun,
     SetMyInstructions,
@@ -238,6 +240,8 @@ fn zerohead_kind(name: &str) -> Option<Kind> {
         "task_comment" => Kind::TaskComment,
         "task_set_status" => Kind::TaskStatus,
         "task_create" => Kind::TaskCreate,
+        "go_on_in_chat" => Kind::GoOnInChat,
+        "task_try_again" => Kind::TaskTryAgain,
         "memory_search" => Kind::MemorySearch,
         "chat_search" => Kind::ChatSearch,
         "message_react" => Kind::MessageReact,
@@ -1225,6 +1229,18 @@ fn say(action: &Action, tense: Tense, context: &SayContext<'_>) -> Vec<Part> {
                 format!(": {}", shorten(detail, 80))
             }
         ))],
+        Kind::GoOnInChat | Kind::TaskTryAgain => {
+            let words = if action.tool.kind == Kind::GoOnInChat {
+                "Goes on in the chat"
+            } else {
+                "Tries again"
+            };
+            vec![text(if detail.is_empty() {
+                words.to_owned()
+            } else {
+                format!("{words}: {}", shorten(detail, 100))
+            })]
+        }
         Kind::ApprovalRequest => {
             let ask = if detail.is_empty() {
                 String::new()
@@ -2617,6 +2633,18 @@ mod tests {
 
     fn step_lines(steps: &RunSteps) -> Vec<String> {
         steps.steps.iter().map(step_text).collect()
+    }
+
+    #[test]
+    fn task_steps_say_why() {
+        assert_eq!(
+            said(vec![call("mcp__zerohead__go_on_in_chat", "Compare them")]),
+            ["Goes on in the chat: Compare them."]
+        );
+        assert_eq!(
+            said(vec![call("mcp__zerohead__task_try_again", "Use the copy")]),
+            ["Tries again: Use the copy."]
+        );
     }
 
     /// A made-up value, joined at run time so no source line looks like a real secret.

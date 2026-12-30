@@ -427,7 +427,7 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
                         Note(if (value.status == "timed_out") "The run ran out of time." else "The run failed. ${errorFirst(story.error ?: value.error)}")
                         val whole = (story.error ?: value.error)?.trim()?.lines().orEmpty().filter(String::isNotBlank)
                         if (desk && whole.size > 1) Exact(whole.takeLast(12).joinToString("\n"))
-                        Note("It will not be retried automatically.")
+                        if (!here.levels.hasTasksInChat) Note("It will not be retried automatically.")
                         if (desk) value.taskId?.let { taskId ->
                             TextLink("Write to $name ${if (chat == null) "on the task" else "in the chat"} to have it try again") {
                                 if (chat == null) here.go(TaskRoute(taskId)) else here.openChat(taskId, name)

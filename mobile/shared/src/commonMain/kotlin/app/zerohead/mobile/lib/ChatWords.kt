@@ -129,6 +129,7 @@ internal fun chatSteps(lines: List<app.zerohead.mobile.model.ChatRunLog>): List<
         val type = (event["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content
         if (type != "tool_call") return@mapNotNull null
         val name = (event["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.lowercase().orEmpty()
+        taskStep(name, event.text("summary").orEmpty())?.let { return@mapNotNull it }
         when {
             name in setOf("read", "read_file", "readfile") -> "Read a file"
             name in setOf("write", "edit", "apply_patch", "write_file", "replace") -> "Changed a file"

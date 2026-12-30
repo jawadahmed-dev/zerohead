@@ -39,6 +39,7 @@ class TaskCardsTest {
     private val finished = entry(""""state":"done","ended":"done","parts_count":1,"parts_done":1,"parts":[{"task":$done,"agent_id":"a2","state":"done"}]""",
         2, task.replace("in_progress", "done"), ""","text":"**Nordic** can deliver by Friday.","more":true,"run":{"id":"r9","status":"succeeded","started_at":${NOW - 240000},"finished_at":$NOW},"attachments":[{"id":"f9","kind":"link","title":"The quote","url":"https://example.org/quote"}]""")
     private val failed = entry(""""state":"failed","ended":"failed","failed":{"id":"r8","status":"failed","error":"The printer is offline."}""", result = "")
+    private val withAgent = entry(""""state":"waiting","waits_for_others":true,"parts_count":1,"parts":[{"task":$child,"agent_id":"a2","state":"failed","ended":"failed"}]""")
     private val routine = entry(""""state":"done","ended":"done","routine":{"id":"rt","title":"Morning prices"},"earlier_count":3,"earlier_from":1,"earlier":[${listOf("review", "failed", "done").mapIndexed { i, end -> """{"task":$done,"ended":"$end","at":${NOW - (i + 1) * 86400000L}}""" }.joinToString(",")}]""",
         4, done, ""","text":"No change since yesterday."""")
     private val request = entry(""""state":"needs","asks":[{"id":"i1","kind":"approval","title":"Send the order","approval_id":"p1","created_at":$NOW}]""")
@@ -65,6 +66,30 @@ class TaskCardsTest {
     }
 
     private val needs = "inbox.list" to ANSWERS.getValue("inbox.list").replace("\"t2\"", "\"other\"")
+
+    @Test
+    fun aFailedPartCanStillBeWithItsManager() = openApp(answers(withAgent)) {
+        phoneChat()
+        see("Last run failed")
+        see("0 of 1 done")
+        assertFalse(has("needs you"))
+        assertFalse(has("Waiting on you"))
+        assertFalse(presses("Try again"))
+    }
+
+    @Test
+    fun aNewResultLeavesOneLineWhereItStarted() = openApp(answers(received)) {
+        phoneChat()
+        see("Writing")
+        val first = entry(""""state":"done","ended":"done"""", task = task.replace("in_progress", "done")).replace("\"newest\":true", "\"newest\":false")
+        computer.answers["bot_chats.entries"] = page("$first,$finished", 2, 1, 1)
+        computer.event("bot_chat.changed", """{"task_id":"ch1"}""")
+        see("The result of Compare the prices")
+        see("Compare the prices · Finished")
+        assertFalse(presses("Stop"))
+        assertEquals("2", sent("bot_chats.read").word("through_seq"))
+        assertTrue(computer.params("agents.run_now").isEmpty())
+    }
 
     @Test
     fun theManagerShowsWhoWorksForIt() = openApp(answers(running, PARTS) + ("agents.list" to
@@ -171,6 +196,7 @@ class TaskCardsTest {
         openDesk(answers(entries) + needs + ("bot_chats.search" to """{"hits":[{"task_id":"ch1","seq":50,"text":"Order 50","bot":"Ada","kind":"result"}]}""")) { at ->
             openAda()
             see("Order 300")
+            val before = computer.params("ui_blocks.list").size
             assertFalse(has("Order 50"))
             val words = "Where is my order?"
             val took = measureTime { for (letter in words) insert("Message Ada", letter.toString()) }
@@ -181,7 +207,8 @@ class TaskCardsTest {
             see("The result of Order 50")
             press("Back to latest")
             see("The result of Order 300")
-            assertTrue(computer.params("ui_blocks.list").size <= 2)
+            val reads = computer.params("ui_blocks.list").size - before
+            assertTrue(reads <= 1 && before <= 5, "$before reads including Today, $reads more while navigating")
             assertTrue(computer.params("tasks.get").isEmpty())
         }
     }
@@ -277,7 +304,7 @@ class TaskCardsTest {
     @Test
     fun cardsInBothLooks() {
         val scenes = mapOf("parts" to answers(running, PARTS), "result" to answers(finished), "routine" to answers(routine), "failed" to answers(failed),
-            "approval" to answers(request), "given" to answers("$given,${received.replace("\"seq\":1", "\"seq\":2")}"))
+            "part-failed" to answers(withAgent), "approval" to answers(request), "given" to answers("$given,${received.replace("\"seq\":1", "\"seq\":2")}"))
         for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) {
             val chosen = mapOf("zerohead.design" to design)
             fun TestPhone.cards(width: String) {
@@ -292,6 +319,7 @@ class TaskCardsTest {
                         "result" -> see("Packing list")
                         "routine" -> { see("3 earlier"); press("3 earlier") }
                         "failed" -> see("printer is offline")
+                        "part-failed" -> see("Waiting for the parts")
                         "approval" -> see("Please send 30 housings")
                         "given" -> see("From Kit, for Launch page")
                     }

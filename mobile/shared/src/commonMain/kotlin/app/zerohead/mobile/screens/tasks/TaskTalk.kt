@@ -704,7 +704,8 @@ private fun EndedRun(here: Here, run: Run, story: RunStory?, who: String?, newes
         if (lines.size > 1) Exact(lines.takeLast(12).joinToString("\n"))
         val tool = run.effectiveAdapter ?: here.all.known(run.agentId)?.adapter
         if (saysSignedOut(tool, error)) PlainButton("Sign in to ${adapterLabel(tool.orEmpty())}") { here.go(AgentToolsRoute) }
-        Note("It will not be retried automatically.${who?.let { " Write to $it below to have it try again." }.orEmpty()}")
+        if (!here.levels.hasTasksInChat) Note("It will not be retried automatically.")
+        if (who != null) Note("Write to $who below to have it try again.")
     }
 }
 

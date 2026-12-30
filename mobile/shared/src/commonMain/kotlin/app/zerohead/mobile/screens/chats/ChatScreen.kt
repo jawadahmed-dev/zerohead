@@ -196,7 +196,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         paging.run {
             val visible = drawn.indexOfFirst { it.holds(seq) }
             if (visible >= 0) {
-                list.scrollToItem(visible + 1, restore)
+                if (list.firstVisibleItemIndex != visible + 1 || restore == 0) list.scrollToItem(visible + 1, restore)
             } else {
                 val target = api.entries(task, around = seq)
                 kept = emptyList()
@@ -215,7 +215,9 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     LaunchedEffect(list, task, jump) {
         if (jump != null) return@LaunchedEffect
         snapshotFlow {
-            if (atBottom && center == null) null else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { row -> row.entrySeq()?.let { it to -row.offset } }
+            if (atBottom && center == null) null else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { row ->
+                row.entrySeq()?.takeIf { row.index >= list.firstVisibleItemIndex }?.let { it to list.firstVisibleItemScrollOffset }
+            }
         }.collect { place -> offset = place?.second ?: 0; api.keepPlace(task, place?.first) }
     }
 
