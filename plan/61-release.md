@@ -11,9 +11,11 @@ Written on 2026-12-30. **Nothing here is approved by being written down: the own
 | Start time and memory on a real Mac, Touch ID, the unsigned app after a download | Owner, on his Mac, which has the older app. With "zerohead trial" from `feature/trial-devices` beside it | GitHub's Mac: 5.4 s until Today (the old app 6.5 s), the first start 14.5 s. The limit is 3 s |
 | The phone app on a real Android phone: sign in, approve a device, open a page of an agent once | Owner, on his phone, which has today's app. With "zerohead trial" beside it | |
 | An account only for other devices (`plan/61` §3, "Without an account"), in the app, on the website and in the release notes | `feature/account-optional` | |
-| The trial copy of Connect for these two, `zerohead-connect-trial` in the owner's Cloudflare account, deleted after the test | He said yes on 2026-12-30 | |
+| The trial copy of Connect for these two, `zerohead-connect-trial` in the owner's Cloudflare account, deployed and deleted with `connect/scripts/trial-service.ts` of that branch | He said yes on 2026-12-30 | |
 | The rules for the list of devices read by somebody who knows encryption (`PROTOCOL.md` §17, §18) | If possible | |
 | Google sign-in | Owner, can come later | Off until its two settings are there (`connect/README.md`), then `google: true` in `site/content/connect.yml` |
+
+`feature/trial-devices` is never merged. It serves this one test, and its special cases don't belong in the program that people get. Its apps are built after `feature/account-optional` was merged here and from here into it, so he tries what goes out.
 
 The iPhone app is not published, so nothing of it holds up this release. Before it is published, a page of an agent has to be opened once on a real iPhone.
 
