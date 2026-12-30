@@ -77,7 +77,9 @@ fun canApprove(request: Approval, exact: Live<ApprovalPayload>?): Boolean = requ
     "hire_agent" -> request.hire?.let { saysWhom(it) } == true
     "delete_agent" -> request.delete != null
     "ask_bot" -> false
-    "automation_change" -> request.details.isNotBlank()
+    "automation_change" -> request.details.isNotBlank() && request.routineTimes?.let { times ->
+        times.isNotBlank() && request.details.substringBefore("\n\nBefore\n").contains("\n$times (")
+    } != false
     else -> plainRequest(request) && listOf(request.external, request.hire, request.delete, request.ask).all { it == null }
 }
 

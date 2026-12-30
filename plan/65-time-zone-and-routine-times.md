@@ -1,6 +1,6 @@
 # 65. The owner's time zone, and routines that run several times a day
 
-Status: asked for by the owner on 2026-12-30, being built for the new apps (plan 61), before their first release.
+Status: built for the new apps (plan 61), API 90, 2026-12-30.
 
 In his words: a time zone setting that starts with the zone of his own desktop and can be changed by hand later. Agents are told it, so that whenever they say something they use it as their reference, and know where he is based. And one routine runs several times a day, such as every 2 hours from 9 AM to 6 PM, without making a routine for each.
 
@@ -21,6 +21,8 @@ In his words: a time zone setting that starts with the zone of his own desktop a
 * **Nothing else changes about spending:** one open task for each routine (a time that comes while the last one is still open is skipped and says so), no time is made up for, at most 24 a day and one an hour, nothing for an agent that cannot run. In the hour that the clocks skip or repeat no time makes two tasks.
 * Every place that says or works out when a routine runs knows all its times: its page, the list, Week, the agent's page, the approval of a routine an agent suggests (a yes must show every time), saved views, templates and exports, `routine_create` and `routine_update`, action proposals, `zerohead agent routine`.
 * The old web app and the terminal only get the right words where they show a schedule, because one can still say yes there.
+* **Clock changes:** resolve a missing time with the offset before the change, and a repeated time at its first occurrence. In real time keep the first slot, then only slots at least an hour after the last kept one, even if the computer slept. That leaves at most 24 in any 24 hours. The store still checks both limits, including a press of Run now.
+* **Approval:** the proposed schedule and the one before it name every time with its zone. `routine_times` repeats the proposed schedule for a change from or to several times. An older app sees an unknown field and offers no yes.
 
 ## 3. Checks
 

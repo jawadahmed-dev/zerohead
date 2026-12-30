@@ -52,12 +52,84 @@ impl Weekday {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export)]
 pub enum RoutineSchedule {
-    /// Every day at `at`.
-    Daily { at: String },
-    /// On the chosen days at `at`.
-    Weekdays { days: Vec<Weekday>, at: String },
+    Daily {
+        at: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<String>>")]
+        also: Vec<String>,
+    },
+    Weekdays {
+        days: Vec<Weekday>,
+        at: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<String>>")]
+        also: Vec<String>,
+    },
     /// Every `hours` hours (1–24), counted from when the schedule was saved.
     EveryHours { hours: u32 },
+}
+
+impl RoutineSchedule {
+    /// Clock times in order. An interval has no clock times.
+    pub fn times(&self) -> impl Iterator<Item = &str> {
+        let (first, rest) = match self {
+            Self::Daily { at, also } | Self::Weekdays { at, also, .. } => {
+                (Some(at), also.as_slice())
+            }
+            Self::EveryHours { .. } => (None, &[][..]),
+        };
+        first.into_iter().chain(rest).map(String::as_str)
+    }
+
+    /// Always spell out every time for the person approving a change.
+    pub fn words(&self) -> String {
+        let days = match self {
+            Self::Daily { .. } => "Every day".to_owned(),
+            Self::Weekdays { days, .. } => days
+                .iter()
+                .map(|d| format!("{d:?}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Self::EveryHours { hours: 1 } => return "Every hour".to_owned(),
+            Self::EveryHours { hours } => return format!("Every {hours} hours"),
+        };
+        format!("{days} at {}", self.times().collect::<Vec<_>>().join(", "))
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        match self {
+            Self::EveryHours { hours } => {
+                return if (1..=24).contains(hours) {
+                    Ok(())
+                } else {
+                    Err("Every 1 to 24 hours, as a whole number.".into())
+                };
+            }
+            Self::Weekdays { days, .. } if days.is_empty() => {
+                return Err("Choose at least one day.".into());
+            }
+            Self::Daily { also, .. } | Self::Weekdays { also, .. }
+                if also.len() >= ROUTINE_MAX_PER_DAY as usize =>
+            {
+                return Err("Choose at most 24 times a day.".into());
+            }
+            _ => {}
+        }
+        let mut first = None;
+        let mut last = None;
+        for time in self.times() {
+            let minute =
+                parse_clock(time).ok_or_else(|| format!("\"{time}\" is not a time like 09:00."))?;
+            let start = *first.get_or_insert(minute);
+            if last.is_some_and(|before: u32| minute < before + 60) || minute + 60 > start + 1440 {
+                return Err(
+                    "Choose times in order, at least an hour apart, even across midnight.".into(),
+                );
+            }
+            last = Some(minute);
+        }
+        Ok(())
+    }
 }
 
 /// `HH:MM` as minutes after midnight; `None` when it is not a clock time.
@@ -243,6 +315,7 @@ mod tests {
         let schedule = RoutineSchedule::Weekdays {
             days: vec![Weekday::Mon, Weekday::Fri],
             at: "09:00".into(),
+            also: vec![],
         };
         assert_eq!(
             serde_json::to_value(&schedule).unwrap(),

@@ -536,7 +536,10 @@ async fn telegram_pairing_stranger_drop_mirror_buttons_delete_guard_reply_and_ra
                 agent_id: ada.id.clone(),
                 title: "Morning check".into(),
                 instructions: "Check mail".into(),
-                schedule: zerohead_core::RoutineSchedule::Daily { at: "09:00".into() },
+                schedule: zerohead_core::RoutineSchedule::Daily {
+                    at: "09:00".into(),
+                    also: vec![],
+                },
                 time_zone: "UTC".into(),
                 notify: None,
                 steps: None,

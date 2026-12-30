@@ -75,7 +75,7 @@ class InboxApi internal constructor(private val company: CompanyApi) {
 
 private val approvalFields = setOf(
     "id", "kind", "title", "details", "agent_id", "run_id", "task_id", "blocked_task", "status", "decided_by", "decided_at", "reason",
-    "external", "hire", "delete", "handoff", "ask", "created_at", "updated_at",
+    "external", "hire", "delete", "handoff", "ask", "routine_times", "created_at", "updated_at",
 )
 
 /** What stands inside a request, as far as this app knows it. A hire is kept whole and shows what it has no words for. */

@@ -177,6 +177,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/company/0059_steps.sql"),
     include_str!("../../migrations/company/0060_tool_questions.sql"),
     include_str!("../../migrations/company/0061_task_entries.sql"),
+    include_str!("../../migrations/company/0062_routine_times.sql"),
 ];
 
 pub struct CompanyDb {
@@ -2386,6 +2387,7 @@ pub(crate) mod tests {
                     slot_at: 2_000,
                     agent_id: worker.id.clone(),
                     routine_title: routine.title.clone(),
+                    schedule: routine.schedule.clone(),
                     time_zone: "UTC".into(),
                     block: None,
                     title: "Daily check".into(),

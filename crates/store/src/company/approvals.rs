@@ -1346,6 +1346,7 @@ pub(super) fn approval_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<App
         kind: row.get("kind")?,
         title: row.get("title")?,
         details: row.get("details")?,
+        routine_times: row.get("routine_times")?,
         // Level 66 has required strings. A tracker approval can originate outside a run.
         agent_id: get_opt_id(row, "agent_id")?.unwrap_or_else(|| AgentId::from("")),
         run_id: get_opt_id(row, "run_id")?.unwrap_or_else(|| RunId::from("")),

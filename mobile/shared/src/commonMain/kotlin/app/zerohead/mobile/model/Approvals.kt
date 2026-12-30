@@ -60,6 +60,7 @@ data class Approval(
     val delete: DeleteRequest? = null,
     val handoff: ApprovalHandoff? = null,
     val ask: AskRequest? = null,
+    @SerialName("routine_times") val routineTimes: String? = null,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("decided_by") val decidedBy: String? = null,
     @SerialName("decided_at") val decidedAt: Long? = null,

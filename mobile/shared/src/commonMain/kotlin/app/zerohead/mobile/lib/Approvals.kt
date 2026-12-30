@@ -74,6 +74,8 @@ private fun askedLine(approval: Approval, bot: String): String? = approval.hando
 
 /** The line under a request on a list. Empty when there is nothing to say. */
 fun requestLine(approval: Approval, bot: String, task: Task?): String = when {
+    approval.kind == "automation_change" && approval.routineTimes != null ->
+        approval.details.lineSequence().firstOrNull { it.startsWith("${approval.routineTimes} (") } ?: UPDATE_TO_ANSWER
     approval.kind == "automation_change" -> approval.details.lines().drop(1).take(2).joinToString(" · ") + "."
     approval.handoff != null -> askedLine(approval, bot).orEmpty()
     approval.external != null -> externalLine(approval).orEmpty()

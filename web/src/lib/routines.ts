@@ -23,17 +23,22 @@ function dayList(days: Weekday[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : (names[0] ?? "");
 }
 
+export function clockTimes(schedule: Exclude<RoutineSchedule, { kind: "every_hours" }>): string[] {
+  return [schedule.at, ...(schedule.also ?? [])];
+}
+
 /** "Every day at 09:00", "Every weekday at 09:00", "Every Mon and Thu at 18:30", "Every 3 hours". */
 export function scheduleWords(schedule: RoutineSchedule): string {
   switch (schedule.kind) {
     case "daily":
-      return `Every day at ${schedule.at}`;
+      return `Every day at ${clockTimes(schedule).join(", ")}`;
     case "weekdays": {
       const days = inOrder(schedule.days);
-      if (days.length === 7) return `Every day at ${schedule.at}`;
-      if (same(days, ["mon", "tue", "wed", "thu", "fri"])) return `Every weekday at ${schedule.at}`;
-      if (same(days, ["sat", "sun"])) return `Every Saturday and Sunday at ${schedule.at}`;
-      return `Every ${dayList(days)} at ${schedule.at}`;
+      const times = clockTimes(schedule).join(", ");
+      if (days.length === 7) return `Every day at ${times}`;
+      if (same(days, ["mon", "tue", "wed", "thu", "fri"])) return `Every weekday at ${times}`;
+      if (same(days, ["sat", "sun"])) return `Every Saturday and Sunday at ${times}`;
+      return `Every ${dayList(days)} at ${times}`;
     }
     case "every_hours":
       return schedule.hours === 1 ? "Every hour" : `Every ${schedule.hours} hours`;
@@ -132,6 +137,7 @@ export function knownZones(): string[] {
 export interface ScheduleDraft {
   kind: RoutineSchedule["kind"];
   at: string;
+  also?: string[];
   days: Weekday[];
   hours: string;
 }
@@ -140,6 +146,7 @@ export function draftOf(schedule: RoutineSchedule): ScheduleDraft {
   return {
     kind: schedule.kind,
     at: schedule.kind === "every_hours" ? "09:00" : schedule.at,
+    ...(schedule.kind !== "every_hours" && schedule.also?.length ? { also: schedule.also } : {}),
     days: schedule.kind === "weekdays" ? inOrder(schedule.days) : ["mon", "tue", "wed", "thu", "fri"],
     hours: schedule.kind === "every_hours" ? String(schedule.hours) : "4",
   };
@@ -196,11 +203,12 @@ export function notifyWords(notify: RoutineNotify | undefined): string {
 }
 
 export function scheduleOf(draft: ScheduleDraft): RoutineSchedule {
+  const more = draft.also?.length ? { also: draft.also } : {};
   switch (draft.kind) {
     case "daily":
-      return { kind: "daily", at: draft.at };
+      return { kind: "daily", at: draft.at, ...more };
     case "weekdays":
-      return { kind: "weekdays", days: inOrder(draft.days), at: draft.at };
+      return { kind: "weekdays", days: inOrder(draft.days), at: draft.at, ...more };
     case "every_hours":
       return { kind: "every_hours", hours: Number(draft.hours.trim()) };
   }

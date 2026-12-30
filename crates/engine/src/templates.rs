@@ -2141,7 +2141,7 @@ fn parse_bundle_files(
             )));
         }
         validate_routine_steps(r, &manifest.agents)?;
-        validate_routine_schedule(&r.schedule)?;
+        crate::routines::check_schedule(&r.schedule)?;
         if !r.time_zone.eq_ignore_ascii_case("local") {
             crate::routines::zone_of(&r.time_zone)?;
             if r.time_zone == "Factory" {
@@ -2371,38 +2371,6 @@ fn validate_routine_steps(routine: &ManifestRoutine, agents: &[ManifestAgent]) -
             )));
         }
         before = Some(agent);
-    }
-    Ok(())
-}
-
-fn validate_routine_schedule(schedule: &RoutineSchedule) -> Result<()> {
-    match schedule {
-        RoutineSchedule::Daily { at } => {
-            if zerohead_core::parse_clock(at).is_none() {
-                return Err(EngineError::Invalid(format!(
-                    "invalid routine clock `{at}` (expected HH:MM)"
-                )));
-            }
-        }
-        RoutineSchedule::Weekdays { days, at } => {
-            if days.is_empty() {
-                return Err(EngineError::Invalid(
-                    "weekday routine must include at least one day".into(),
-                ));
-            }
-            if zerohead_core::parse_clock(at).is_none() {
-                return Err(EngineError::Invalid(format!(
-                    "invalid routine clock `{at}` (expected HH:MM)"
-                )));
-            }
-        }
-        RoutineSchedule::EveryHours { hours } => {
-            if !(1..=24).contains(hours) {
-                return Err(EngineError::Invalid(
-                    "routine every_hours must be 1 to 24".into(),
-                ));
-            }
-        }
     }
     Ok(())
 }
@@ -3261,7 +3229,10 @@ mod tests {
                 title: "Evening post".into(),
                 instructions: "Write a post.".into(),
                 agent_id: ada.id.clone(),
-                schedule: RoutineSchedule::Daily { at: "18:00".into() },
+                schedule: RoutineSchedule::Daily {
+                    at: "18:00".into(),
+                    also: vec!["20:15".into()],
+                },
                 time_zone: "UTC".into(),
                 paused: false,
                 notify: RoutineNotify::EachTime,
@@ -3281,6 +3252,10 @@ mod tests {
         let manifest: BundleManifest =
             toml::from_str(std::str::from_utf8(&files["company.toml"]).unwrap()).unwrap();
         assert_eq!(manifest.routines[0].steps[0].agent, "bo");
+        assert_eq!(
+            manifest.routines[0].schedule.words(),
+            "Every day at 18:00, 20:15"
+        );
         assert_eq!(
             manifest.routines[0].steps[0].instructions,
             "Check it.\nThen say so."

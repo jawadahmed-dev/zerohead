@@ -35,4 +35,8 @@ handoff?: ApprovalHandoff,
  * Set for an approval of kind `ask_bot` (API level 78): the request it is about. Only
  * `handoffs.decide` answers it.
  */
-ask?: AskRequest, created_at: number, updated_at: number, };
+ask?: AskRequest, 
+/**
+ * Proposed schedule in full when a routine has or had several times (API 90).
+ */
+routine_times?: string, created_at: number, updated_at: number, };

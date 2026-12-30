@@ -31,12 +31,18 @@ private fun moment(ms: Long, zone: TimeZone) = Instant.fromEpochMilliseconds(ms)
  */
 fun dueBetween(schedule: RoutineSchedule, zone: String, from: Long, to: Long): List<Long> {
     val there = runCatching { TimeZoneContext.System.get(zone) }.getOrNull() ?: TimeZone.UTC
-    val time = schedule.at?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: return emptyList()
+    val times = schedule.times.map { runCatching { LocalTime.parse(it) }.getOrNull() ?: return emptyList() }
     val days = if (schedule.kind == "weekdays") schedule.days else weekdayWords.keys.toList()
     val last = moment(to, there).date
-    return generateSequence(moment(from, there).date) { it.plus(1, DateTimeUnit.DAY) }.takeWhile { it <= last }
+    // As in next_due, keep the first if a clock change puts two times less than an hour apart.
+    var previous: Long? = null
+    val first = moment(from, there).date.plus(-1, DateTimeUnit.DAY)
+    return generateSequence(first) { it.plus(1, DateTimeUnit.DAY) }.takeWhile { it <= last }
         .filter { weekdayWords.keys.elementAt(it.dayOfWeek.ordinal) in days }
-        .map { LocalDateTime(it, time).toInstant(there, TransitionHandler.USE_OFFSET_BEFORE).toEpochMilliseconds() }
+        .flatMap { date -> times.map { LocalDateTime(date, it).toInstant(there, TransitionHandler.USE_OFFSET_BEFORE).toEpochMilliseconds() }.sorted() }
+        .filter { at ->
+            if (previous?.let { at - it < HOUR } == true) false else { previous = at; true }
+        }
         .filter { it in from until to }.toList()
 }
 
