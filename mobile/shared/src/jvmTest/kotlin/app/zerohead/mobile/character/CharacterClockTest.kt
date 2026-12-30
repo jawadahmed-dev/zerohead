@@ -49,11 +49,11 @@ class CharacterClockTest {
         clock.actors += actors(Mood.NEEDS, Mood.IDLE, Mood.SLEEP, Mood.FAILED, Mood.DONE)
         watching(clock) { count ->
             between(100, 400, count(6_000), "they move when they come")
-            count(14_000)
+            val _ = count(14_000)
             // Three turns of three seconds, and all of them in the same pictures.
             between(200, 420, count(60_000), "a minute at rest")
             clock.watched = false
-            count(3_000)
+            val _ = count(3_000)
             assertEquals(0, count(600_000), "nobody works in the window")
             clock.watched = true
             between(60, 140, count(20_000), "they move again")
@@ -66,7 +66,7 @@ class CharacterClockTest {
         val one = actors(Mood.NEEDS).single()
         clock.actors += one
         watching(clock) { count ->
-            count(30_000)
+            val _ = count(30_000)
             assertEquals(0, count(5_000), "between two turns")
             one.mood = Mood.WRITE
             clock.wake()
@@ -81,7 +81,7 @@ class CharacterClockTest {
         val clock = CharacterClock(Dispatchers.Default)
         clock.actors += actors(Mood.NEEDS)
         watching(clock) { count ->
-            count(30_000)
+            val _ = count(30_000)
             between(200, 330, count(10_000), "a phone")
         }
     }
@@ -91,7 +91,7 @@ class CharacterClockTest {
         val clock = CharacterClock(Dispatchers.Default, saving = true)
         clock.actors += actors(Mood.WRITE)
         watching(clock, from = 99_995_000) { count ->
-            count(6_000)
+            val _ = count(6_000)
             between(200, 330, count(10_000), "after 28 hours")
         }
     }
