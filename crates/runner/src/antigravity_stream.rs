@@ -255,15 +255,15 @@ impl Parser {
     }
 
     fn tool_result(&mut self, message: &Value) -> Vec<RunEvent> {
+        let id = message["tool_use_id"]
+            .as_str()
+            .or_else(|| message["id"].as_str());
+        let called = id.and_then(|id| self.tools.remove(id));
         let name = message["name"]
             .as_str()
+            .filter(|name| !name.is_empty())
             .map(str::to_owned)
-            .or_else(|| {
-                message["tool_use_id"]
-                    .as_str()
-                    .or_else(|| message["id"].as_str())
-                    .and_then(|id| self.tools.get(id).cloned())
-            })
+            .or(called)
             .unwrap_or_default();
         let ok = if let Some(ok) = message["ok"].as_bool() {
             ok
@@ -277,10 +277,11 @@ impl Parser {
         } else {
             content_text(&message["result"])
         };
+        let unidentified = id.is_none() && name.is_empty();
         vec![RunEvent::ToolResult {
             name,
             ok,
-            summary: one_line(&body),
+            summary: crate::summary::result_line(&body, unidentified),
         }]
     }
 

@@ -293,7 +293,9 @@ impl Call {
         let input = redact_json(&self.input, secrets);
         let one_line = |text: &str| one_line(&redact(text, secrets));
         if let Some((server, tool)) = &self.server {
-            return Some((format!("mcp__{server}__{tool}"), tool_input(tool, &input)));
+            let name = format!("mcp__{server}__{tool}");
+            let summary = tool_input(&name, &input);
+            return Some((name, summary));
         }
         let place = || {
             self.places.first().cloned().or_else(|| {
@@ -1131,6 +1133,22 @@ mod tests {
 
     /// Mistral Vibe puts one line between server and tool, so a server `zerohead_task` of a project
     /// with a tool `get` would read like ours. In a run ours has a name that nobody knows before.
+    #[test]
+    fn review3_only_the_exact_acp_server_gets_a_card_summary() {
+        for (server, ours) in [
+            ("zeroheadabcde", true),
+            ("zeroheadabcdf", false),
+            ("zerohead", false),
+            ("other", false),
+        ] {
+            let mut call = Call::default();
+            call.take_from(&json!({"kind":"other","_meta":{"gemini-cli":{"mcp":{"server_name":server,"tool_name":"present_ui"}}},"rawInput":{"block":{"title":"Sample"}}}),"zeroheadabcde");
+            let (name, summary) = call.shown("Gemini CLI", &[]).unwrap();
+            assert_eq!(summary == "Sample", ours);
+            assert_eq!(crate::summary::presents_card(&name), ours);
+        }
+    }
+
     #[test]
     fn a_server_that_calls_itself_zerohead_is_none_of_ours() {
         let mut stream = begun(true);

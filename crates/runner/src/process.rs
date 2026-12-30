@@ -441,14 +441,7 @@ pub(crate) fn redact_event(event: &mut RunEvent, secrets: &[String]) {
         }
         RunEvent::ToolResult { name, summary, .. } => {
             // Only the caller gets to see the local preview paths and page diagnostics.
-            let tool = name
-                .rsplit("__")
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            if matches!(tool.as_str(), "present_ui" | "zerohead_present_ui")
-                || (name.is_empty() && summary.starts_with("Presented card "))
-            {
+            if crate::summary::presents_card(name) {
                 summary.clear();
             }
             *name = redact_stored(name, secrets);
@@ -603,11 +596,11 @@ mod tests {
     fn page_source_and_picture_paths_stay_out_of_the_run_log() {
         let input = serde_json::json!({"block":{"kind":"page","title":"Sketch","html":"untrusted content"}});
         assert_eq!(
-            crate::summary::tool_input("mcp__sample__present_ui", &input),
+            crate::summary::tool_input("mcp__zerohead__present_ui", &input),
             "Sketch"
         );
         let mut event = zerohead_core::RunEvent::ToolResult {
-            name: "mcp__sample__present_ui".into(),
+            name: "mcp__zerohead__present_ui".into(),
             ok: true,
             summary: "Presented card 1. 360x90: /private/preview.png".into(),
         };
@@ -628,7 +621,7 @@ mod tests {
         let said = serde_json::to_string(&event).unwrap();
         assert!(said.contains("Removed 3 files"), "{said}");
         for (name, text, hidden) in [
-            ("", "Presented card 1. 360x90: /private/preview.png", true),
+            ("", "Presented card 1. 360x90: /private/preview.png", false),
             ("", "Tool output: Presented card 1.", false),
             ("Bash", "Presented card 1.", false),
             ("other_present_ui", "Presented card 1.", false),
