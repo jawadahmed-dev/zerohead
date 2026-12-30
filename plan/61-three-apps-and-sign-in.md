@@ -115,19 +115,16 @@ After the approval, PC B asks one question:
 
 The owner's idea of 2026-12-30: "the account should only become necessary if the user wants to use connect". It replaces "an account is required" everywhere in this plan. The background program never needed one. Only the desktop app's first page did.
 
-**The first start on a computer** offers, in this order:
+**The first start shows the sign-up form** (the owner, 2026-12-30), with **New account** chosen, **I have one** beside it, and one small button under it: **Skip sign-up**. It is a plain text button, and nothing asks "are you sure".
 
-1. **Set up zerohead here.** No account and no email. Then the person makes a company and starts chatting.
-2. **My agents are on another computer.** This needs an account, so it leads to the sign-in.
-3. **Open a saved file.**
+- **Skip sign-up** is kept on this computer, so the form comes once and never again by itself. It leads to **Set up zerohead here** and **Open a saved file**. Whoever has the agents on another computer goes back to the form from there.
+- **A zerohead that is on this computer already**, also one from before accounts: the new app shows the same form once. After the skip it opens at once. Its agents go on working meanwhile, whatever is pressed.
 
-A zerohead that is on this computer already, also one from before accounts, opens at once.
-
-**An account is asked for where it is of use, and never by itself:** to open this computer from a phone or another computer, to open another computer from here, and for what reaches this computer through Connect (WhatsApp, events from Composio). Each place says in one sentence why, with one button to sign in. The way there is also in Settings and in the menu with the name of the computer. After an account was made here, this computer is in it without another question. With an account that had devices before, the question of today stays.
+**After that first form an account is asked for only where it is of use, and never by itself:** to open this computer from a phone or another computer, to open another computer from here, and for what reaches this computer through Connect (WhatsApp, events from Composio). Each place says in one sentence why, with one button to sign in. The way there is also in Settings and in the menu with the name of the computer. After an account was made here, this computer is in it without another question. With an account that had devices before, the question of today stays.
 
 **A phone always needs one**, because it only shows what a computer does.
 
-**Signing out** no longer locks the companies away from the person at the computer. After it the app asks: sign in, or go on without an account. If the agents were stopped, going on asks whether they may work again. The same holds after the account was deleted. **A computer that another device removed stays locked until somebody signs in**, because that is what one does with a lost or sold computer.
+**Signing out** no longer locks the companies away from the person at the computer. After it the app shows the form again, with **I have one** chosen and the same small button to go on without an account. If the agents were stopped, going on asks whether they may work again. The same holds after the account was deleted. **A computer that another device removed stays locked until somebody signs in**, without the small button, because that is what one does with a lost or sold computer.
 
 Nothing changes for accounts, devices, approvals and the recovery code. Without an account only this computer's user can open zerohead, as before.
 
