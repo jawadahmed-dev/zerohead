@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.BasicTextField
@@ -74,6 +75,8 @@ private const val LONGEST = 64_000
 
 /** It stands at its newest message. The list is reversed, and its first item is what goes on now. */
 internal val LazyListState.atNewest: Boolean get() = firstVisibleItemIndex <= 1 && firstVisibleItemScrollOffset < 80
+
+internal fun LazyListItemInfo.entrySeq() = (key as? String)?.removePrefix("entry/")?.toLongOrNull()
 
 /**
  * The messages from the bottom up. [reading]: he scrolled back. [news]: something came meanwhile. With

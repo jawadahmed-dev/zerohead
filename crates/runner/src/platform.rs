@@ -111,6 +111,60 @@ pub fn canonicalize(path: impl AsRef<std::path::Path>) -> io::Result<std::path::
     std::fs::canonicalize(path).map(plain_path)
 }
 
+/// Compare by volume and file index, including on case-insensitive shares.
+#[cfg(windows)]
+pub fn file_identity(file: &std::fs::File) -> io::Result<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file stays open and info is writable for the duration of the call.
+    #[allow(unsafe_code)]
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((
+        u64::from(info.dwVolumeSerialNumber),
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+    ))
+}
+
+/// Check the handle that will supply the bytes, even if a parent changed during open.
+pub fn opened_path(file: &std::fs::File) -> io::Result<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Ok(std::ffi::OsString::from_vec(rustix::fs::getpath(file)?.into_bytes()).into())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+        let mut buf = vec![0u16; 32768];
+        // SAFETY: the borrowed file stays open; the buffer holds the supplied count of WCHARs.
+        #[allow(unsafe_code)]
+        let len = unsafe {
+            GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
+        } as usize;
+        if len == 0 || len >= buf.len() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(std::ffi::OsString::from_wide(&buf[..len]).into())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = file;
+        Err(io::Error::other("Cannot verify the opened file"))
+    }
+}
+
 /// The plain form of a verbatim drive path: `\\?\C:\x` is `C:\x`. `None` for anything else: a
 /// verbatim network path (`\\?\UNC\...`), and `\\?\C:` alone, whose plain form would mean
 /// another folder. Plain text, so it is tested on every system.

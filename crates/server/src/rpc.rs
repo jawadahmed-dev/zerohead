@@ -176,6 +176,7 @@ pub(crate) fn dispatch(
         "lenses.delete" => call(raw, |p| crate::lenses::delete(state, p)),
         "lenses.evaluate" => call(raw, |p| crate::lenses::evaluate(state, p)),
         "ui_blocks.list" => call(raw, |p| crate::ui_blocks::list(state, p)),
+        "ui_blocks.read_page" => call(raw, |p| crate::ui_blocks::page::read(state, p)),
         "ui_blocks.resolve" => call(raw, |p| crate::ui_blocks::resolve(state, p)),
         "ui_blocks.toggle_check" => call(raw, |p| crate::ui_blocks::toggle(state, p)),
         "tasks.list" => call(raw, |p| tasks_list(state, p)),

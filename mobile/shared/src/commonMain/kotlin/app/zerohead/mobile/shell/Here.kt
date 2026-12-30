@@ -37,6 +37,7 @@ import app.zerohead.mobile.screens.library.LibraryRoute
 import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.screens.spending.SpendingRoute
 import app.zerohead.mobile.screens.tasks.RunsRoute
+import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.tasks.TasksRoute
 import app.zerohead.mobile.screens.work.ActivityRoute
 import app.zerohead.mobile.screens.work.GraphRoute
@@ -127,6 +128,8 @@ class Here(
     private val inside: Boolean = false,
     /** Set for a list that stays beside what it opens: the next one takes the place of the last. */
     private val under: Any? = null,
+    /** In a wide chat the task has a place beside the messages. */
+    private val openTask: ((String) -> Unit)? = null,
     /** Shows another company. Nothing of this one stays. */
     val choose: (String) -> Unit,
 ) {
@@ -146,6 +149,7 @@ class Here(
         }
         if (inside) over?.route = null
         if (!settled) return
+        if (route is TaskRoute && openTask != null) return openTask(route.id)
         if (under != null) nav.popBackStack(under, inclusive = false)
         nav.navigate(route)
     }
@@ -153,6 +157,8 @@ class Here(
     internal fun inside() = Here(phone, company, companies, api, levels, all, sections, nav, over, inside = true, choose = choose)
 
     internal fun beside(under: Any) = Here(phone, company, companies, api, levels, all, sections, nav, over, under = under, choose = choose)
+
+    internal fun withTask(open: (String) -> Unit) = Here(phone, company, companies, api, levels, all, sections, nav, over, openTask = open, choose = choose)
 
     /** Opens [route] in place of this screen, such as a new task after it was written. */
     fun replace(route: Any) {

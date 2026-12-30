@@ -42,5 +42,12 @@ private fun String?.clip(most: Int, otherwise: String): String {
 
 private val place = Regex("/[A-Za-z0-9/_-]*")
 
-/** Only a place inside the app. What follows a `?` is for the web app's own screens. */
-fun safePath(path: String?): String = path?.substringBefore('?')?.takeIf { place.matches(it) && !it.startsWith("//") } ?: "/"
+private val chatPlace = Regex("/chats/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?\\?at=([1-9][0-9]{0,18})")
+
+/** A chat may name an entry. No other words after a question mark reach a screen. */
+internal fun chatPosition(path: String) = chatPlace.matchEntire(path)?.groupValues?.get(1)?.toLongOrNull()
+
+fun safePath(path: String?): String {
+    if (path != null && chatPosition(path) != null) return path
+    return path?.substringBefore('?')?.takeIf { place.matches(it) && !it.startsWith("//") } ?: "/"
+}

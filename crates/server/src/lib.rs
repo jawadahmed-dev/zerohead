@@ -564,9 +564,13 @@ impl Server {
         engine.set_time_zones(zerohead_engine::time_zone::TimeZones::load(&store)?);
         store.recover_orphaned_operators()?;
         engine.recover()?;
+        zerohead_browser::page::recover(store.root());
         // Orphaned runs are failed by now, and nothing runs yet.
         engine.prepare_bot_chats()?;
         for company in store.list_companies()? {
+            if ui_blocks::page::sweep(&store, &company.id).is_err() {
+                tracing::warn!(company = %company.id,"could not check unfinished pages");
+            }
             if !matches!(bot_chats::remove_chat_files(&store, &company.id), Ok(true)) {
                 tracing::warn!(company = %company.id, "could not finish removing cleared chat files");
             }

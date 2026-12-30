@@ -17,7 +17,7 @@ class TasksTest {
     private val regular = ANSWERS + ("routines.list" to """{"routines":[$news,$report]}""")
 
     @Test
-    fun byWhatTheyNeed() = openApp {
+    fun byWhatTheyNeed() = openApp(ANSWERS + ("inbox.list" to ANSWERS.getValue("inbox.list").replace("\"t2\"", "\"other\""))) {
         press("Tasks")
         see("Needs you")
         see("Bo asks: Send the order to the supplier.")

@@ -356,6 +356,7 @@ export const READING_METHODS: ReadonlySet<string> = new Set([
   "lenses.list",
   "lenses.evaluate",
   "ui_blocks.list",
+  "ui_blocks.read_page",
   "standalone_chat.ui_blocks",
   "operator.config_get",
   "standalone_chat.list",

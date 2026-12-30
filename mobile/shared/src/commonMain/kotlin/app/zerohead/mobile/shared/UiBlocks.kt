@@ -2,7 +2,9 @@ package app.zerohead.mobile.shared
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
@@ -19,6 +21,7 @@ import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.UiBlock
 import app.zerohead.mobile.parts.Actions
+import app.zerohead.mobile.parts.Card
 import app.zerohead.mobile.parts.Check
 import app.zerohead.mobile.parts.Choice
 import app.zerohead.mobile.parts.Fact
@@ -45,6 +48,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
+/** A file or block on an already raised surface needs a line instead of a second fill. */
+internal val LocalInTaskCard = compositionLocalOf { false }
+
+@Composable
+internal fun AnswerFrame(content: @Composable ColumnScope.() -> Unit) {
+    if (LocalInTaskCard.current) Card(pad = 12.dp, content = content) else Raised(content = content)
+}
+
 /** [old] is for the cards of an old chat, which can only be read. */
 @Composable
 fun UiBlocks(here: Here, blocks: List<UiBlock>, old: Boolean = false) {
@@ -52,13 +63,14 @@ fun UiBlocks(here: Here, blocks: List<UiBlock>, old: Boolean = false) {
         for (block in blocks) {
             if (block.companyId != null && block.companyId != here.company.id) continue
             key(here.company.id, block.id, block.status, block.resolvedAt) {
-                Raised {
+                AnswerFrame {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         when (block.kind) {
                             "decision_card" -> DecisionBlock(here, block, old)
                             "action_proposal" -> ProposalBlock(here, block)
                             "entity_snapshot" -> SnapshotBlock(here, block.payload)
                             "metric_table" -> MetricBlock(block.payload)
+                            "page" -> PageBlock(here, block, old)
                             "chart" -> Chart(block.payload)
                             "checklist_card" -> ChecklistBlock(here, block)
                             else -> Note(UPDATE_TO_ANSWER)
@@ -81,7 +93,7 @@ private val INPUTS = setOf("single_choice", "multi_choice", "text", "toggle")
 private fun UiBlock.canChange(here: Here) = status == "active" && companyId == here.company.id
 
 @Composable
-private fun CardTitle(payload: JsonObject, fallback: String) = Label(payload.text("title") ?: fallback)
+private fun CardTitle(payload: JsonObject, fallback: String) = Label(payload.text("title") ?: fallback, top = if (LocalInTaskCard.current) 0.dp else 26.dp)
 
 @Composable
 private fun DecisionBlock(here: Here, block: UiBlock, old: Boolean) {

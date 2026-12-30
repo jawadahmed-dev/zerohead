@@ -1,4 +1,5 @@
 //! Governed cards emitted by company runs and non-mutating standalone chat turns.
+pub(crate) mod page;
 mod proposals;
 mod validation;
 pub(crate) use validation::validate;
@@ -49,6 +50,7 @@ pub(crate) fn present(
     ctx: &RunContext,
     task: &Task,
     mut args: Present,
+    id: UiBlockId,
 ) -> Outcome<UiBlockId> {
     validation::validate(&mut args.block)?;
     let chat = task.kind == TaskKind::Chat;
@@ -58,7 +60,7 @@ pub(crate) fn present(
         );
     }
     let mut b = UiBlockRecord {
-        id: UiBlockId::new(),
+        id,
         company_id: ctx.company_id.clone(),
         run_id: ctx.run_id.clone(),
         agent_id: ctx.agent_id.clone(),
@@ -162,6 +164,9 @@ pub(crate) fn resolve(
 ) -> Outcome<UiBlocksResolveResult> {
     let db = state.store.company(&p.company_id)?;
     let (mut b, hashes) = db.ui_block(&p.block_id)?;
+    if b.kind == UiBlockKind::Page {
+        return Err(RpcError::invalid("A page cannot take an answer.").into());
+    }
     if b.status == UiBlockStatus::Active {
         let (resolution, message) = match p.action {
             UiBlockAction::Dismiss => (

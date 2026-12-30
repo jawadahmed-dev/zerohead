@@ -115,6 +115,8 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         )
         .unwrap();
     company_db.execute("INSERT INTO attachments(id,task_id,kind,title,mime_type,file_name,bytes,created_at) VALUES ('file','task','image','Sample','image/png','test.png',27,1)",[]).unwrap();
+    company_db.execute(r#"INSERT INTO ui_blocks(id,company_id,task_id,kind,status,payload_json,entity_hashes_json,created_at)
+        VALUES ('sample',?1,'task','page','active','{"kind":"page","title":"Sample","about":"An order","pictures":[]}','{}',1)"#,[id.as_str()]).unwrap();
     for directory in ["node_modules", "sub/target", ".venv"] {
         fs::create_dir_all(agent.join(directory)).unwrap();
         fs::write(agent.join(directory).join("out"), "ignore").unwrap();
@@ -130,6 +132,10 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     }
     for part in [
         "attachments/images/test.png",
+        "attachments/pages/sample/source",
+        "attachments/pages/unfinished/source",
+        "attachments/pages/sample/360-dark.png",
+        "attachments/pages/sample/photocopy-728-light.png",
         "runs/one.ndjson",
         "browser/profile",
     ] {
@@ -337,6 +343,18 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         "bad name"
     );
     assert!(company.join("attachments/images/test.png").is_file());
+    assert!(company.join("attachments/pages/sample/source").is_file());
+    assert!(!company.join("attachments/pages/unfinished").exists());
+    assert!(
+        company
+            .join("attachments/pages/sample/photocopy-728-light.png")
+            .is_file()
+    );
+    assert!(
+        company
+            .join("attachments/pages/sample/360-dark.png")
+            .is_file()
+    );
     assert!(company.join("agents/ada/empty").is_dir());
     assert!(
         company

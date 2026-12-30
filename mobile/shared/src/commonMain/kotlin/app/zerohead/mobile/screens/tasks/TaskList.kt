@@ -42,7 +42,7 @@ import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.TaskFilters
 import app.zerohead.mobile.lib.TaskNeed
 import app.zerohead.mobile.lib.TaskState
-import app.zerohead.mobile.lib.TaskStateFacts
+import app.zerohead.mobile.lib.TaskStates
 import app.zerohead.mobile.lib.asSentence
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.groupByState
@@ -50,7 +50,6 @@ import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.taskCompletionBlocker
 import app.zerohead.mobile.lib.taskDescendants
 import app.zerohead.mobile.lib.taskPriorities
-import app.zerohead.mobile.lib.taskState
 import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.lib.taskStatuses
 import app.zerohead.mobile.lib.trackerProvider
@@ -106,16 +105,9 @@ internal val priorityOptions = taskPriorities.map { Option(it, capitalize(it)) }
 
 /** What each task is doing, in the words that every list and page says of it. */
 @Composable
-internal fun rememberTaskStates(here: Here): (Task) -> TaskState {
-    val approvals = here.all.approvals.value.orEmpty().mapNotNull { it.taskId }.toSet()
-    val failed = here.all.unseenFailed.value.orEmpty().filter { it.status == "failed" && it.seenAt == null }.mapNotNull { it.taskId }.toSet()
-    val needsAgent = here.all.inbox.value?.items.orEmpty().filter { it.kind == "team_task" && it.doneAt == null }.mapNotNull { it.taskId }.toSet()
-    val runs = here.all.runs.value.orEmpty().groupBy { it.taskId }
-    val agents = here.all.agentList.associateBy { it.id }
-    return { task ->
-        taskState(task, TaskStateFacts(
-            here.all.now, agents[task.assigneeAgentId], task.id in approvals, task.id in failed, runs[task.id].orEmpty(), task.id in needsAgent,
-        ))
+internal fun rememberTaskStates(here: Here): TaskStates = with(here.all) {
+    remember(tasks.value, agentList, runs.value, unseenFailed.value, approvals.value, inbox.value, now) {
+        TaskStates(tasks.value.orEmpty(), agentList, runs.value.orEmpty(), unseenFailed.value.orEmpty(), approvals.value.orEmpty(), inbox.value?.items.orEmpty(), now)
     }
 }
 
@@ -150,15 +142,13 @@ private fun TasksPage(here: Here, wide: Boolean) {
         here.api.tasks.trackerLinks(ids)
     }
     val approvals = here.all.approvals.value.orEmpty().filter { it.taskId != null }.associateBy { it.taskId }
-    val failed = here.all.unseenFailed.value.orEmpty().filter { it.status == "failed" && it.seenAt == null }.mapNotNull { it.taskId }.toSet()
-    val needsAgent = here.all.inbox.value?.items.orEmpty().filter { it.kind == "team_task" && it.doneAt == null }.mapNotNull { it.taskId }.toSet()
-    val waits = approvals.keys + failed + needsAgent
     val costRows = rememberLive(here.computer, here.key("costs/by-task"), { it.name == "run.finished" }, ask = ids.isNotEmpty()) {
         here.api.tasks.costs()
     }
     val costs = costRows.value.orEmpty().associateBy { it.taskId }
     val runs = here.all.runs.value.orEmpty().groupBy { it.taskId }
     val states = rememberTaskStates(here)
+    val waits = remember(tasks, states) { tasks.filter { states(it).tone == Tone.YOU }.map { it.id }.toSet() }
     fun state(task: Task) = states(task)
     val running = runs.filterValues { list -> list.any { it.status == "running" } }.keys
     val filters = TaskFilters(status, owner, project, title, priority, hierarchy)

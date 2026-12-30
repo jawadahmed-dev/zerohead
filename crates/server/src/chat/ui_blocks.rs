@@ -122,6 +122,7 @@ pub(crate) fn format_run_informational_blocks(
                 b.kind,
                 UiBlockKind::EntitySnapshot
                     | UiBlockKind::MetricTable
+                    | UiBlockKind::Page
                     | UiBlockKind::Chart
                     | UiBlockKind::ChecklistCard
             )
@@ -594,6 +595,13 @@ pub(crate) fn format_ui_block_plain(
                 }
             }
             out
+        }
+        UiBlockPayload::Page { title, about, .. } => {
+            if titles_only {
+                clip(title, 120)
+            } else {
+                format!("{}\n{}", clip(title, 120), clip(about, 600))
+            }
         }
         UiBlockPayload::Chart(c) => {
             let mut out = clip(&c.title, 120);
@@ -1506,6 +1514,16 @@ mod tests {
             assert!(!plain.trim().is_empty());
         }
 
+        let page = sample_block(UiBlockPayload::Page {
+            title: "Order timeline".into(),
+            about: "Three days".into(),
+            pictures: vec![],
+        });
+        assert_eq!(format_ui_block_plain(None, &page, true), "Order timeline");
+        assert_eq!(
+            format_ui_block_plain(None, &page, false),
+            "Order timeline\nThree days"
+        );
         let proposal = format_ui_block_plain(None, &blocks[1], false);
         assert!(proposal.contains("Create team QA"));
         assert!(proposal.contains("Set company budget to $30/mo"));

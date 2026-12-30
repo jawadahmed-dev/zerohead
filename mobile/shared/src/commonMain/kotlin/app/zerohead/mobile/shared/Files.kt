@@ -47,7 +47,9 @@ import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.Raised
+import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
@@ -356,13 +358,19 @@ private fun GalleryFile(here: Here, file: Attachment, onDeleted: (() -> Unit)?) 
         else -> null
     }
     Ink(Zh.colors.text) {
-        Raised {
+        AnswerFrame {
             image?.let {
                 Image(it, null, Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(bottom = 4.dp))
             }
-            ListRow(file.title, file.caption, open?.takeUnless { work.busy }, line = false)
+            if (LocalInTaskCard.current) {
+                val button = if (open == null) Modifier else Modifier.fillMaxWidth().press(enabled = !work.busy, onClick = open).heightIn(min = Finger)
+                Column(button, verticalArrangement = Arrangement.Center) {
+                    Text(file.title, style = Zh.type.strong)
+                    file.caption?.takeIf { it.isNotBlank() }?.let { Note(it) }
+                }
+            } else ListRow(file.title, file.caption, open?.takeUnless { work.busy }, line = false)
             if (file.kind == "document") Note(listOfNotNull(documentLabel(file.mimeType), file.bytes?.let(::attachmentBytes)).joinToString(" · "))
-            Actions {
+            if (viewer != null && url == null || onDeleted != null) Actions {
                 if (viewer != null && url == null) PlainButton(if (Zh.desk) "Save a copy" else "Share file", enabled = !work.busy) {
                     work.run { viewer.share(downloaded ?: api.attachment(file).also { downloaded = it }) }
                 }

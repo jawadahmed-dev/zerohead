@@ -160,15 +160,14 @@ impl Parser {
     }
 
     fn tool_end(&mut self, message: &Value) -> Vec<RunEvent> {
+        let called = message["toolCallId"]
+            .as_str()
+            .and_then(|id| self.tools.remove(id));
         let name = message["toolName"]
             .as_str()
+            .filter(|name| !name.is_empty())
             .map(str::to_owned)
-            .or_else(|| {
-                message["toolCallId"]
-                    .as_str()
-                    .and_then(|id| self.tools.get(id))
-                    .cloned()
-            })
+            .or(called)
             .unwrap_or_else(|| "tool".to_owned());
         let ok = message["isError"] != true;
         let result = &message["result"];

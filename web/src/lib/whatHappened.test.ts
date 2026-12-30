@@ -162,6 +162,11 @@ describe("tools, in words", () => {
     ]);
   });
 
+  it("says why a task goes on or is tried again", () => {
+    expect(said([call("mcp__zerohead__go_on_in_chat", "Compare them")])).toEqual(["Goes on in the chat: Compare them."]);
+    expect(said([call("mcp__zerohead__task_try_again", "Use the copy")])).toEqual(["Tries again: Use the copy."]);
+  });
+
   it("a hire is said in words (`plan/21`)", () => {
     expect(said([call("mcp__zerohead__hire_agent", "{}")])).toEqual(["Asked you to hire an agent."]);
     expect(said([call("mcp__zerohead__delete_agent", "{}")])).toEqual(["Asked you to delete an agent."]);

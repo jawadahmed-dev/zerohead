@@ -73,7 +73,6 @@ import app.zerohead.mobile.lib.Said
 import app.zerohead.mobile.lib.Shown
 import app.zerohead.mobile.lib.TalkPart
 import app.zerohead.mobile.lib.TaskPress
-import app.zerohead.mobile.lib.TaskState
 import app.zerohead.mobile.lib.TaskWait
 import app.zerohead.mobile.lib.actorWords
 import app.zerohead.mobile.lib.adapterLabel
@@ -236,8 +235,8 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     val partAsks = here.all.inbox.value?.items.orEmpty().filter { it.taskId in below && it.needsYou && it.approvalId == null }
     val outOfTime = asks.firstOrNull { it.kind == "time_limit" }
     val questions = asks.filter { it.kind != "time_limit" }
-    val stuck = task.status == "blocked" && going == null && runList.none { !it.isOver } && handed.none { it.open } &&
-        task.blockedBy.none { blocker -> all.firstOrNull { it.id == blocker }?.open != false }
+    val states = rememberTaskStates(here)
+    val stuck = states.stuck(task) && runList.none { !it.isOver }
     // Only while nothing was said after it.
     val answer = parts.filterIsInstance<Said>().firstOrNull()?.takeIf { it.by.startsWith("agent:") && it.key != "asked" }
     val wants: AnswerAsks? = answer?.takeIf { task.status == "in_review" || stuck }?.takeIf { sent.isEmpty() }?.let { needsFromYou(it.text) }
@@ -379,14 +378,8 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     TalkFrame(desk, desk?.panel == true, { DetailsPanel({ desk?.turnPanel() }, about) }) { sides ->
         Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(!work.busy, { over = it }, files::select)) {
             if (!bare) {
-                val state = rememberTaskStates(here)(task)
-                val (tone, words) = when {
-                    pending.isNotEmpty() || partRequests.isNotEmpty() || partAsks.isNotEmpty() -> Tone.YOU to "Waiting on you"
-                    going == null && task.status == "in_review" -> Tone.YOU to "In review, waiting on you"
-                    going == null && stuck -> Tone.YOU to "Blocked, waiting on you"
-                    else -> state.tone to state.text
-                }
-                TaskHead(here, task, tone, listOfNotNull(words, partsWords(handed)).joinToString(" · "), who, partOf(task, all)) {
+                val state = states(task)
+                TaskHead(here, task, state.tone, listOfNotNull(state.text, partsWords(handed)).joinToString(" · "), who, partOf(task, all)) {
                     if (going != null || partRuns.isNotEmpty() || task.open && openParts) OutlineButton("Stop", icon = Lucide.Square) { stopping = true }
                     if (task.open) OutlineButton("Mark as done", enabled = !work.busy, icon = Lucide.Check) { complete() }
                     val open = desk?.panel == true
@@ -469,25 +462,28 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     if (details && desk?.fits != true) Sheet("Details", { details = false }, lead = task.title, large = true, out = { PlainButton("Close") { details = false } }) { about() }
     if (stopping) {
         val stopped = suspend { runs.refresh(); here.all.runs.refresh(); here.all.tasks.refresh(); changed() }
-        if (task.open && openParts) StopWhole(here, task, going, partRuns, { stopping = false }, stopped)
-        else StopTask(here, going, partRuns, handed.any { it.open }, { stopping = false }, stopped)
+        StopTask(here, task.id.takeIf { task.open && openParts }, going?.let { Stopping(it.id, it.agentId) },
+            partRuns.map { Stopping(it.id, it.agentId) }, handed.any { it.open }, { stopping = false }, stopped)
     }
 }
 
-private const val OUT_OF_TIME = "The run ran out of time. What it did so far is kept. Continue lets it go on from there."
+internal const val OUT_OF_TIME = "The run ran out of time. What it did so far is kept. Continue lets it go on from there."
+
+/** The chat knows these two IDs even when a run is outside the newest hundred. */
+internal data class Stopping(val id: String, val agentId: String)
 
 /**
  * Stop for a task with open parts. Either only the run of the task itself ends, and the parts go on, or the
  * computer closes the task and all its parts together, which wakes nobody.
  */
 @Composable
-private fun StopWhole(here: Here, task: Task, own: Run?, parts: List<Run>, close: () -> Unit, stopped: suspend () -> Unit) {
+private fun StopWhole(here: Here, task: String, own: Stopping?, parts: List<Stopping>, close: () -> Unit, stopped: suspend () -> Unit) {
     val name = own?.let { here.all.nameOf(it.agentId) }
     val others = nameList(parts.map { here.all.nameOf(it.agentId) }.distinct())
     val now = if (parts.isEmpty()) "Nobody works on its open parts now." else "$others ${if (parts.size == 1) "works on a part" else "work on parts"} of this."
     val whole = "Stopping all of it cancels this task and its open parts. What was changed so far stays, and you can open it again."
     suspend fun all() {
-        val _ = here.api.tasks.setStatus(task.id, "cancelled", includeSubtasks = true)
+        val _ = here.api.tasks.setStatus(task, "cancelled", includeSubtasks = true)
         stopped()
         close()
     }
@@ -504,7 +500,7 @@ private fun StopWhole(here: Here, task: Task, own: Run?, parts: List<Run>, close
     ) { Note("With $name only, the parts go on, and $name goes on by itself when they are over. $whole") }
 }
 
-private suspend fun endRuns(here: Here, runs: List<Run>) {
+private suspend fun endRuns(here: Here, runs: List<Stopping>) {
     for (run in runs) try {
         here.api.runs.cancel(run.id)
     } catch (over: ApiError) {
@@ -518,10 +514,11 @@ private suspend fun endRuns(here: Here, runs: List<Run>) {
  * nothing: there a part that is closed would wake the one who handed it on.
  */
 @Composable
-private fun StopTask(here: Here, own: Run?, parts: List<Run>, open: Boolean, close: () -> Unit, stopped: suspend () -> Unit) {
+internal fun StopTask(here: Here, whole: String?, own: Stopping?, parts: List<Stopping>, open: Boolean, close: () -> Unit, stopped: suspend () -> Unit) {
+    if (whole != null) return StopWhole(here, whole, own, parts, close, stopped)
     val name = own?.let { here.all.nameOf(it.agentId) }
     val later = if (open) " A part that has not started yet still starts." else ""
-    suspend fun stop(runs: List<Run>) {
+    suspend fun stop(runs: List<Stopping>) {
         endRuns(here, runs)
         stopped()
         close()
@@ -553,10 +550,7 @@ private fun HandedPart(here: Here, part: Task) = Column(Modifier.fillMaxWidth().
     val to = part.assigneeAgentId?.let(here.all::nameOf) ?: here.all.teams.value.orEmpty().firstOrNull { it.id == part.assigneeTeamId }?.name
     val all = here.all.tasks.value.orEmpty()
     val below = all.filter { it.parentTaskId == part.id && it.kind != "chat" }
-    // Also when a part of it does.
-    val its = taskDescendants(all, part.id) + part.id
-    val asks = here.all.inbox.value?.items.orEmpty().any { it.taskId in its && it.needsYou } || here.all.approvals.value.orEmpty().any { it.taskId in its && it.status == "pending" }
-    val state = rememberTaskStates(here)(part).let { if (asks) TaskState("Waiting on you", Tone.YOU) else it }
+    val state = rememberTaskStates(here)(part)
     var open by rememberSaveable(part.id) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().press { here.go(TaskRoute(part.id)) }.padding(horizontal = 13.dp, vertical = 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         AgentFace(part.assigneeAgentId, to ?: "Nobody", ring = if (state.tone == Tone.YOU) Ring.YOU else if (state.tone == Tone.ALIVE) Ring.WORKING else null, size = 32.dp)
@@ -710,7 +704,8 @@ private fun EndedRun(here: Here, run: Run, story: RunStory?, who: String?, newes
         if (lines.size > 1) Exact(lines.takeLast(12).joinToString("\n"))
         val tool = run.effectiveAdapter ?: here.all.known(run.agentId)?.adapter
         if (saysSignedOut(tool, error)) PlainButton("Sign in to ${adapterLabel(tool.orEmpty())}") { here.go(AgentToolsRoute) }
-        Note("It will not be retried automatically.${who?.let { " Write to $it below to have it try again." }.orEmpty()}")
+        if (!here.levels.hasTasksInChat) Note("It will not be retried automatically.")
+        if (who != null) Note("Write to $who below to have it try again.")
     }
 }
 
