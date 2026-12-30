@@ -179,7 +179,9 @@ fun DesktopBackground(desk: Desk, state: DesktopState, gate: AccountGate = NoAcc
     LaunchedEffect(state, state.turn) { state.look() }
     gate.Background(desk)
     // The one that is shown, or else the first: all of them at once could say the same thing twice.
-    (state.local.firstOrNull { it.id == state.chosenId } ?: state.local.firstOrNull())?.let { ListenToNotices(it, desk, state::show) }
+    (state.local.firstOrNull { it.id == state.chosenId } ?: state.local.firstOrNull())?.let { place ->
+        ListenToNotices(place, desk, { state.local.filter { it.here && it.id != place.id } }) { state.show(it) }
+    }
 }
 
 /**
@@ -195,6 +197,7 @@ fun DesktopApp(platform: Platform, desk: Desk, state: DesktopState, gate: Accoun
             CharacterStage(paintOn) {
                 Box(Modifier.fillMaxSize().background(Zh.colors.page).onPreviewKeyEvent(desk.keys::before).onKeyEvent(desk.keys::after)) {
                     DataLayer(desk, state, gate) { gate.Gate(state.here) { Opened(platform, appearance, state, gate) } }
+                    QuitQuestion(desk)
                 }
             }
         }

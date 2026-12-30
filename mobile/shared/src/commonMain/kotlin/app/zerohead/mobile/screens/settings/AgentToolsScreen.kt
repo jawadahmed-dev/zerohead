@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.agentTools
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.OTHER_PROGRAM
@@ -70,6 +71,7 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
     var confirm by remember { mutableStateOf<String?>(null) }
     var path by remember { mutableStateOf("") }
     var behind by remember { mutableStateOf("") }
+    HoldRestart { !present && (path.isNotBlank() || behind.isNotBlank()) }
     val other = current.harness == OTHER_PROGRAM
     val uri = LocalUriHandler.current
     val run = current.install?.run

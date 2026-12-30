@@ -26,6 +26,8 @@ import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.SignedIn
 import app.zerohead.mobile.desktop.desktopDesk
+import app.zerohead.mobile.desktop.finished
+import app.zerohead.mobile.desktop.quitOrAsk
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.platform.clearCopied
 import app.zerohead.mobile.removal.AppRecord
@@ -37,6 +39,8 @@ import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.Frame
+import java.io.File
+import java.nio.file.Path
 import kotlin.system.exitProcess
 import org.jetbrains.skia.Image
 
@@ -62,6 +66,7 @@ fun main(args: Array<String>) {
     val folder = DesktopProduct.folder()
     if ("--check" in args) exitProcess(check(folder, "--offscreen" in args))
     val removes = RemoveCall.ARGUMENT in args
+    if (!removes && startedElsewhere(args)) return
     if (removes) RemoveCall.clear(folder)
     val link = if (removes) RemoveCall.WORD else linkOf(args.toList())
     val only = OneWindow.take(folder, link) ?: if (removes) exitProcess(RemoveCall.wait(folder)) else return
@@ -71,10 +76,15 @@ fun main(args: Array<String>) {
     var called by mutableIntStateOf(0)
     var over by mutableStateOf(false)
     val system = SystemDesk({ shown = true; called++ }, { over = true }, platform)
-    val desk = desktopDesk(platform.settings, system = system, computer = DesktopComputer(platform) { over = true })
+    val desk = desktopDesk(platform.settings, system = system, computer = DesktopComputer(platform) { over = true }, waiting = platform.waiting)
     AppRecord.atStart(platform.settings)
     var removed = false
     system.leads = { desk.leads() }
+    fun leave() {
+        // For the uninstaller there is only its own question, and leaving means "Keep it".
+        if (removes) over = true else desk.quitOrAsk({ shown = true; called++ }) { over = true }
+    }
+    system.leave = { leave() }
     // At login the window stays away, unless there is no icon to open it with.
     shown = "--hidden" !in args || !system.stays
     fun ask() = desk.askToRemove {
@@ -101,11 +111,20 @@ fun main(args: Array<String>) {
         LaunchedEffect(place) { snapshotFlow { shown && !place.isMinimized }.collect { desk.seen.set(it) } }
         LaunchedEffect(Unit) {
             only.listen(::open)
-            if (Os.now == Os.MAC) Desktop.getDesktop().setOpenURIHandler { event -> open(linkOf(listOf(event.uri.toString()))) }
+            if (Os.now == Os.MAC) {
+                Desktop.getDesktop().setOpenURIHandler { event -> open(linkOf(listOf(event.uri.toString()))) }
+                // Cmd+Q, and signing out of the Mac.
+                Desktop.getDesktop().setQuitHandler { _, answer ->
+                    if (desk.finished) answer.performQuit() else {
+                        answer.cancelQuit()
+                        leave()
+                    }
+                }
+            }
             DesktopWindow.askForStillness()
         }
         fun close() {
-            if (!system.stays) return exitApplication()
+            if (removes || !system.stays) return leave()
             shown = false
             if (platform.settings.get(TOLD) == null) {
                 platform.settings.set(TOLD, "yes")
@@ -130,6 +149,17 @@ fun main(args: Array<String>) {
     only.close()
     platform.close()
     exitProcess(if (!removes) 0 else if (removed) RemoveCall.REMOVED else RemoveCall.KEPT)
+}
+
+/**
+ * Windows lets a program stand in the folder it was opened from, and whatever that program opens stands there
+ * too. A browser would hold the app's own folder in this way, and no update could be put in place while it is
+ * open. So the app starts once more from the person's folder. The shortcuts do that by themselves.
+ */
+private fun startedElsewhere(args: Array<String>): Boolean {
+    val program = System.getProperty("jpackage.app-path")?.let(Path::of) ?: return false
+    if (Os.now != Os.WINDOWS || !Path.of("").toAbsolutePath().startsWith(program.parent)) return false
+    return runCatching { ProcessBuilder(listOf(program.toString()) + args).directory(File(System.getProperty("user.home"))).start() }.isSuccess
 }
 
 private const val TOLD = "zerohead.tray_told"

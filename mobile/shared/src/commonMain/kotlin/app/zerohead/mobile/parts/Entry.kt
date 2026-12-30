@@ -19,6 +19,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import app.zerohead.mobile.desktop.tabLeaves
 import app.zerohead.mobile.theme.Zh
 
 /** Text in the phone's own field, given and told as a plain string. */
@@ -77,7 +78,7 @@ internal fun Entry(
     SideEffect { go.value = onGo }
     val ink = Zh.colors.text
     BasicTextField(
-        typed.state, modifier, enabled, readOnly,
+        typed.state, modifier.tabLeaves(), enabled, readOnly,
         textStyle = style.copy(color = ink), keyboardOptions = options, onKeyboardAction = if (onGo == null) null else ({ go.value?.invoke() }),
         lineLimits = lines, interactionSource = interactions, cursorBrush = SolidColor(ink), decorator = { around(it) },
     )

@@ -244,7 +244,7 @@ internal fun GraphScreen(here: Here) {
                                 "agent" -> OutlineButton("Open agent") { here.go(AgentRoute(node.id)) }
                                 "task" -> OutlineButton("Open task") { here.go(TaskRoute(node.id)) }
                                 "memory" -> OutlineButton("Open page") { here.go(MemoryPageRoute(node.id)) }
-                                "project" -> OutlineButton("Open projects") { here.go(ProjectsRoute) }
+                                "project" -> OutlineButton("Open projects") { here.go(ProjectsRoute(node.id)) }
                             }
                             if (foldNode != null) PlainButton(if (node.key in folded) "Unfold" else "Fold", onClick = foldNode)
                         }

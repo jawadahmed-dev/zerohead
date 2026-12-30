@@ -107,6 +107,9 @@ class DesktopPlatform(private val folder: Path, override val appVersion: String)
     private val kept = KeptSettings(WordsFile(folder.resolve("settings.json")))
     override val settings: SettingsStore get() = kept
 
+    /** The files of messages that were not sent yet. */
+    val waiting: Path = folder.resolve("waiting")
+
     override val system: String = when (Os.now) {
         Os.WINDOWS -> "windows"
         Os.MAC -> "macos"
@@ -135,6 +138,7 @@ class DesktopPlatform(private val folder: Path, override val appVersion: String)
     /** Choices and unsent words, and with [keys] also who this app is. For who deletes zerohead's data too. */
     fun forget(keys: Boolean) {
         kept.forget()
+        waiting.toFile().deleteRecursively()
         val names = if (keys) listOf("settings.json", "secrets.json", "device-key.json", "account-key.json", "approval-key.json", "account-key-2.json", "approval-key-2.json") else listOf("settings.json")
         for (name in names) Files.deleteIfExists(folder.resolve(name))
     }
@@ -156,6 +160,9 @@ private class KeptSettings(private val file: WordsFile) : SettingsStore, AutoClo
         if (value == null) words.remove(name) else words[name] = value
         if (waiting?.isDone != false) waiting = writer.schedule(::write, 400, TimeUnit.MILLISECONDS)
     }
+
+    @Synchronized
+    override fun forget(prefix: String) = words.keys.filter { it.startsWith(prefix) }.forEach { set(it, null) }
 
     @Synchronized
     private fun write() {

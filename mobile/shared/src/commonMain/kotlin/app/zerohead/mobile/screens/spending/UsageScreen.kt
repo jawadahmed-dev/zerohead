@@ -64,7 +64,7 @@ fun UsageScreen(here: Here) {
                             Hairline()
                             val model = cooldown.modelKey.takeIf(String::isNotBlank)?.let { " ($it)" }.orEmpty()
                             Text("${adapterLabel(cooldown.adapter)}$model · ${cooldownReason(cooldown.reason)}")
-                            Note("On cooldown until ${utcWords(cooldown.untilAt)}")
+                            Note("On cooldown until ${resetWords(cooldown.untilAt, now)}")
                             if (here.levels.hasRemoteSettings) OutlineButton(if (work.busy) "Clearing…" else "Clear", enabled = !work.busy) {
                                 work.run {
                                     here.computer.usage.clearCooldown(cooldown.adapter, cooldown.modelKey)
@@ -88,7 +88,7 @@ private fun WindowRow(here: Here, window: UsageWindow, now: Long, changed: () ->
     val percent = rounded.toString().removeSuffix(".0") + "% used"
     Text("$label · $percent")
     BudgetBar(window.usedPercent.roundToInt(), "$label: $percent")
-    val reset = window.resetsAt?.let { "${if (it > now) "Resets" else "Reset time was"} ${utcWords(it)}" }
+    val reset = window.resetsAt?.let { "${if (it > now) "Resets" else "Reset time was"} ${resetWords(it, now)}" }
         ?: "No reset time reported"
     Note("$reset · last observed ${relativeTime(window.observedAt, now)}")
     val end = windowHoldEnd(window)
@@ -98,7 +98,7 @@ private fun WindowRow(here: Here, window: UsageWindow, now: Long, changed: () ->
             end < window.resetsAt -> " (capped at 8 days from when it was seen)"
             else -> ""
         }
-        Alert("This window is full. Agents of this type are held until it resets at ${utcWords(end)}$why.", tone = AlertTone.WARNING)
+        Alert("This window is full. Agents of this type are held until it resets at ${resetWords(end, now)}$why.", tone = AlertTone.WARNING)
         OutlineButton("Clear this limit") { clear = true }
     } else if (window.usedPercent >= 100) {
         Note("It was full when last seen, but its reset time has passed, so nothing is held for it now.")

@@ -2,7 +2,6 @@ package app.zerohead.mobile.screens.data
 
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,6 +17,7 @@ import app.zerohead.mobile.data.yourData
 import app.zerohead.mobile.parts.Fold
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.shell.rememberNow
 import kotlin.time.Clock
@@ -46,7 +46,7 @@ internal fun SavedFile(saved: Saving, whole: Boolean) {
     val at = dateWords(saved.savedAt)
     Label(if (whole) "Everything is saved" else "Saved on $at", top = 18.dp)
     Note(if (whole) "On $at." else "Work since then is not in it.")
-    SelectionContainer { Note(saved.where) }
+    Selectable { Note(saved.where) }
 }
 
 internal val Saving.where: String get() = file?.shown ?: "It is where it was saved to. That was chosen before this app was opened."
@@ -56,7 +56,7 @@ internal val Saving.where: String get() = file?.shown ?: "It is where it was sav
 internal fun ColumnScope.Missing(out: LeftOut, then: String) {
     if (out.unexpected.isEmpty()) return
     Label("Not in the file")
-    SelectionContainer { Lines(out.unexpected.take(MOST)) }
+    Selectable { Lines(out.unexpected.take(MOST)) }
     if (out.unexpected.size > MOST) Note("And ${out.unexpected.size - MOST} more, in the list below.", Modifier.padding(top = 6.dp))
     Note(then, Modifier.padding(top = 6.dp))
 }
@@ -72,5 +72,5 @@ internal fun ColumnScope.ByName(out: LeftOut) {
 @Composable
 internal fun ColumnScope.Names(title: String, all: List<String>) {
     var open by remember { mutableStateOf(false) }
-    Fold("$title (${all.size})", open, { open = it }, Modifier.padding(top = 14.dp)) { SelectionContainer { Lines(all) } }
+    Fold("$title (${all.size})", open, { open = it }, Modifier.padding(top = 14.dp)) { Selectable { Lines(all) } }
 }

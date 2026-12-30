@@ -1,6 +1,5 @@
 package app.zerohead.mobile.screens.data
 
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import app.zerohead.mobile.data.YourDataChanges
 import app.zerohead.mobile.data.rememberLive
@@ -13,6 +12,7 @@ import app.zerohead.mobile.parts.Alert
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.ButtonKind
 import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.SettingsCard
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
@@ -47,7 +47,7 @@ internal fun YourDataCard(here: Here) {
                 } else {
                     saving?.problem?.let { Alert(it) }
                     // Always with its date: this app stays open for weeks.
-                    if (saved != null) SelectionContainer { Note("Saved on ${dateWords(saved.savedAt)}" + saved.file?.let { " to ${it.shown}" }.orEmpty() + ". Work since then is not in it.") }
+                    if (saved != null) Selectable { Note("Saved on ${dateWords(saved.savedAt)}" + saved.file?.let { " to ${it.shown}" }.orEmpty() + ". Work since then is not in it.") }
                     Actions {
                         Button("Save everything to a file…") {
                             mine.saving = null

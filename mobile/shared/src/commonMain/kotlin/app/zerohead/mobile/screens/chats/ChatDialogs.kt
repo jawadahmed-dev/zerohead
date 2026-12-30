@@ -8,6 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.OldChatChanges
@@ -17,6 +20,7 @@ import app.zerohead.mobile.data.oldChats
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.lib.availableIn
 import app.zerohead.mobile.lib.clockTime
+import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.lib.chatModelForPicker
 import app.zerohead.mobile.lib.chatModelFromPicker
 import app.zerohead.mobile.model.BotConversation
@@ -27,6 +31,7 @@ import app.zerohead.mobile.parts.Check
 import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Input
+import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Loaded
 import app.zerohead.mobile.parts.MainButton
@@ -99,17 +104,9 @@ internal fun ChatDialogs(
             refresh()
             close()
         }
-        "archive" -> {
-            fun count(name: String) = (openWork?.get(name) as? JsonPrimitive)?.intOrNull ?: 0
-            val words = "This thread has ${count("running")} running, ${count("waiting")} waiting and ${count("asks")} that need you. Archiving stops all of it."
-            ConfirmSheet("Archive this thread?", words, "Archive thread", close, calm = true) {
-                check(api.archive(task, confirm = true).let { (it as JsonObject)["archived"] } == JsonPrimitive(true)) {
-                    "The thread could not be archived."
-                }
-                refresh()
-                close()
-                here.back()
-            }
+        "archive" -> ArchiveAnyway(here, task, openWork, close) {
+            refresh()
+            here.back()
         }
         "delete" -> ConfirmSheet("Delete this thread?", "What was said in it is gone for good.", "Delete thread", close, calm = true) {
             api.delete(task)
@@ -126,6 +123,30 @@ internal fun ChatDialogs(
             }
         }
     }
+}
+
+/** What still goes on in a thread: "1 message waiting for an answer and 2 questions for you". */
+internal fun openWords(open: JsonObject?): String {
+    fun count(name: String, one: String, more: String) = ((open?.get(name) as? JsonPrimitive)?.intOrNull ?: 0).takeIf { it > 0 }?.let { "$it ${if (it == 1) one else more}" }
+    return nameList(
+        listOfNotNull(
+            count("running", "answer or piece of work going", "answers or pieces of work going"),
+            count("waiting", "message waiting for an answer", "messages waiting for an answer"),
+            count("asks", "question for you", "questions for you"),
+        ),
+    ).ifEmpty { "something open" }
+}
+
+/** The computer said that something still goes on in the thread. */
+@Composable
+internal fun ArchiveAnyway(here: Here, task: String, open: JsonObject?, close: () -> Unit, done: () -> Unit) = ConfirmSheet(
+    "Archive this thread all the same?",
+    "It still has ${openWords(open)}. All of that is stopped and closed first, without an answer. What was written is kept.",
+    "Stop and archive", close, calm = true,
+) {
+    check((here.api.chats.archive(task, confirm = true) as JsonObject)["archived"] == JsonPrimitive(true)) { "The thread could not be archived." }
+    close()
+    done()
 }
 
 @Composable
@@ -356,8 +377,12 @@ internal fun ResultsSheet(here: Here, agent: String, name: String, close: () -> 
     Sheet("Results of $name", close, out = { PlainButton("Close", onClick = close) }) {
         Loaded(results, "Loading results…") { page ->
             val rows = (page.items + more).distinct()
-            if (rows.isEmpty()) Note("No results yet.")
-            for (entry in rows) ChatResult(here, entry, name, close)
+            if (rows.isEmpty()) Note("Nothing yet. Files, finished work and the messages you star are listed here.")
+            for ((kind, title) in listOf("file" to "Files", "work" to "Finished work", "star" to "Starred messages")) {
+                val own = rows.filter { it.kind == kind }
+                if (own.isNotEmpty()) Label(title, top = 14.dp)
+                for (entry in own) ChatResult(here, entry, name, close)
+            }
             val next = if (paged) cursor else page.next
             if (next != null) OutlineButton("Show more", enabled = !work.busy) {
                 work.run {
@@ -374,11 +399,20 @@ internal fun ResultsSheet(here: Here, agent: String, name: String, close: () -> 
 
 @Composable
 internal fun ChatResult(here: Here, item: BotResultItem, name: String, close: () -> Unit = {}) {
-    if (item.attachment != null) Gallery(here, listOf(item.attachment))
-    else ListRow(item.title, clockTime(item.at, here.all.now), {
+    val task = item.task?.takeIf { it.kind != "chat" }
+    fun inChat() {
         close()
-        val task = item.task
-        if (task != null && task.kind != "chat") here.go(TaskRoute(task.id))
-        else here.go(ChatRoute(item.taskId, name, item.seq))
+        here.go(ChatRoute(item.taskId, name, item.seq))
+    }
+    if (item.attachment != null) Gallery(here, listOf(item.attachment))
+    else ListRow(item.title, listOfNotNull(item.thread?.let { "In the thread $it" }, clockTime(item.at, here.all.now)).joinToString(" · "), {
+        if (task != null) {
+            close()
+            here.go(TaskRoute(task.id))
+        } else inChat()
     }, line = false)
+    // The file or the work is one place, and where it was said another.
+    if ((item.attachment != null || task != null) && item.seq != null) {
+        PlainButton("Show in the chat", Modifier.semantics { contentDescription = "Show ${item.title} in the chat" }) { inChat() }
+    }
 }

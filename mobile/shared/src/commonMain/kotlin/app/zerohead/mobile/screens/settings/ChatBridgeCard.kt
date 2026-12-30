@@ -14,6 +14,7 @@ import app.zerohead.mobile.data.ChatBridgeSettingsChanges
 import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.chatBridge
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.flag
@@ -130,6 +131,7 @@ private fun ChatCredentials(platform: String, busy: Boolean, onSave: (Map<String
     }
     val inputs = remember(platform) { fields.associateWith { TextFieldState() } }
     var phone by remember(platform) { mutableStateOf("") }
+    HoldRestart { phone.isNotBlank() }
     val ready = inputs.values.all { it.text.isNotBlank() } && (platform != "whatsapp" || phone.isNotBlank())
     val save: () -> Unit = {
         if (ready && !busy) {

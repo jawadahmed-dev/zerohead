@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -63,6 +62,7 @@ import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.shell.Here
@@ -140,7 +140,7 @@ internal fun DeskEditor(
                 Box(Modifier.fillMaxSize().clip(CardShape).border(1.dp, Zh.colors.line, CardShape)) {
                     Box(Modifier.fillMaxSize().verticalScroll(scroll).padding(18.dp)) {
                         when {
-                            view == "other" -> SelectionContainer { Text(shown, style = Zh.type.code.copy(fontSize = 13.5.sp, lineHeight = 21.sp)) }
+                            view == "other" -> Selectable { Text(shown, style = Zh.type.code.copy(fontSize = 13.5.sp, lineHeight = 21.sp)) }
                             shown.isBlank() -> Note("Nothing to preview yet.")
                             else -> MarkdownText(shown)
                         }
@@ -186,7 +186,7 @@ internal fun DiffText(lines: List<DiffLine>, modifier: Modifier = Modifier) {
     val colors = Zh.colors
     if (lines.isEmpty()) return Note("No text changes.", modifier)
     Column(modifier.fillMaxWidth().clip(ControlShape).border(1.dp, colors.line, ControlShape).padding(vertical = 6.dp).semantics { contentDescription = "What changed" }) {
-        SelectionContainer {
+        Selectable {
             Column {
                 for (line in lines) {
                     val style = Zh.type.code.copy(fontSize = 12.5.sp, lineHeight = 19.sp)

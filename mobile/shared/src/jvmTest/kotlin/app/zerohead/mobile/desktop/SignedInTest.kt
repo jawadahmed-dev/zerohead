@@ -199,6 +199,7 @@ class SignedInTest {
             assertFalse(has("pairing code"))
             picture("desk-welcome")
             check("welcome")
+            stops("welcome", window.desk)
             type("Email", EMAIL)
             type("Password", PASSWORD)
             press("Create account")
@@ -208,6 +209,7 @@ class SignedInTest {
             see("Confirm with Windows Hello")
             see("Say no whenever it asks and you did not just press something in zerohead.")
             check("protect")
+            stops("protect", window.desk)
             press("Go on")
             see("Save your recovery code")
             picture("desk-code")
@@ -217,6 +219,7 @@ class SignedInTest {
             see("Next you confirm it with Windows Hello.")
             picture("desk-add-this-computer")
             check("add this computer")
+            stops("add this computer", window.desk)
             press("Add this computer")
             see("Tasks")
             gone("Add this computer to your account?")
@@ -233,15 +236,19 @@ class SignedInTest {
             see("It asks for Windows Hello.")
             picture("desk-account")
             check("account and devices")
+            stops("account and devices", window.desk)
             scrollLast("Email me news about zerohead")
             bring("you can unsubscribe at any time")
             picture("desk-account-news")
             check("news by email")
+            platform.settings.set("zerohead.draft.c1/chat/ch1", "Half a thought")
+            stops("news by email", window.desk)
             press("Sign out this computer")
             see("Your agents are still working. What should they do?")
             press("Stop them and sign out")
             see("Create your account")
             assertEquals(true, pc.stopped)
+            waitFor("what was written to be forgotten") { platform.settings.get("zerohead.draft.c1/chat/ch1") == null }
         }
     }
 

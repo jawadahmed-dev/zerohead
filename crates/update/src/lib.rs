@@ -91,6 +91,8 @@ pub struct Tuning {
     pub small_total: Duration,
     /// For the archive, connecting to the last byte.
     pub archive_total: Duration,
+    /// For the archive, how long nothing at all may arrive.
+    pub archive_silence: Option<Duration>,
     /// For the unpacked program to say its version.
     pub run_check: Duration,
     /// Bytes: `latest/` and a statement are a few hundred.
@@ -109,6 +111,7 @@ impl Default for Tuning {
             connect: Duration::from_secs(10),
             small_total: Duration::from_secs(30),
             archive_total: Duration::from_secs(15 * 60),
+            archive_silence: None,
             run_check: Duration::from_secs(10),
             max_small: 4 * 1024,
             max_notes: 64 * 1024,
@@ -461,7 +464,7 @@ impl Updater {
             self.base, release.version, release.file
         );
         let response = self
-            .agent(self.tuning.archive_total)
+            .agent(self.tuning.archive_total, self.tuning.archive_silence)
             .get(&url)
             .call()
             .map_err(|_| self.unreachable())?;
@@ -512,10 +515,11 @@ impl Updater {
         }
     }
 
-    fn agent(&self, total: Duration) -> ureq::Agent {
+    fn agent(&self, total: Duration, silence: Option<Duration>) -> ureq::Agent {
         ureq::Agent::config_builder()
             .timeout_connect(Some(self.tuning.connect))
             .timeout_global(Some(total))
+            .timeout_per_read(silence)
             .user_agent("zerohead")
             .max_redirects(0)
             // No proxy from `HTTPS_PROXY` and the like: nothing in the environment changes where
@@ -539,7 +543,7 @@ impl Updater {
 
     fn get_capped_status(&self, path: &str, limit: u64) -> Fetch {
         let url = format!("{}/{path}", self.base);
-        let Ok(mut response) = self.agent(self.tuning.small_total).get(&url).call() else {
+        let Ok(mut response) = self.agent(self.tuning.small_total, None).get(&url).call() else {
             return Fetch::Failed;
         };
         let status = response.status().as_u16();

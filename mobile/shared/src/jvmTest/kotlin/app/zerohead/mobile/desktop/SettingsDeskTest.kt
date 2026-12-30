@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 private fun update(more: String) = """{"mode":"notify","running":"0.35.0","can_update":true,"runs_going":0,$more}"""
 
-private val answers = SETTINGS_ANSWERS + mapOf(
+internal val SETTINGS_DESK = SETTINGS_ANSWERS + mapOf(
     "connect.status" to SETTINGS_ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":85"),
     "update.status" to update(""""available":"0.36.0","available_notes":[{"version":"0.36.0","notes":"More room for notes."}],"phase":{"state":"idle"}"""),
     "update.apply" to update(""""available":"0.36.0","phase":{"state":"downloading","version":"0.36.0"}"""),
@@ -28,6 +28,17 @@ private val answers = SETTINGS_ANSWERS + mapOf(
     "connectors.test" to """{"ok":true,"tools":[{"name":"list_issues","description":"Lists issues.","read_only":true},{"name":"create_issue","description":"Writes an issue.","read_only":false}],"skipped_total":0}""",
 )
 
+/** A mailbox through Composio, with a trigger that waits for a yes. */
+internal val MAIL = SETTINGS_DESK + mapOf(
+    "connectors.list" to """{"connectors":[{"id":"k3","kind":"composio","name":"Gmail","enabled":true,"approval":{"type":"all_except","tools":["GMAIL_FETCH"]},"disabled_tools":["GMAIL_DELETE"],"composio":{"toolkit":"gmail","account_status":"active","version":"20251201_00"}}]}""",
+    "composio.toolkit_tools" to """{"pinned_version":"20251201_00","skipped_total":1,"skipped":[{"name":"GMAIL ODD NAME","reason":"bad_name"}],"tools":[{"name":"GMAIL_FETCH","description":"Reads mail.","read_only":true},{"name":"GMAIL_SEND","description":"Sends mail.","read_only":false},{"name":"GMAIL_DELETE","description":"","read_only":false}]}""",
+    "composio.status" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""",
+    "composio.accounts" to """{"accounts":[],"calls_this_month":12}""",
+    "triggers.list" to """{"triggers":[{"id":"r1","connector_id":"k3","toolkit":"gmail","name":"New message","rule":"create_task","agent_id":"a1","resume":"owner","paused":false,"per_day":5,"tasks_today":5,"last_event_at":${System.currentTimeMillis() - 600_000},"held":{"cap":"day","limit":5,"since":${System.currentTimeMillis() - 900_000}}}]}""",
+    "triggers.events" to """{"events":[{"id":"e1","summary":"A letter from the museum","outcome":"held_by_cap","received_at":${System.currentTimeMillis() - 600_000},"payload":{"from":"museum"}}]}""",
+    "connectors.calls" to """{"calls":[{"id":"c1","agent_id":"a1","exposed_name":"x_gmail_GMAIL_SEND","started_at":${System.currentTimeMillis() - 60_000},"duration_ms":1240,"status":"ok","approved":true}]}""",
+)
+
 class SettingsDeskTest {
     @Test
     fun onlyAutomaticMayBringTheServiceAlong() {
@@ -36,13 +47,13 @@ class SettingsDeskTest {
                 override val followsUpdates = true
                 override val appUpdate = AppUpdate.Service("0.36.0")
                 var heard: Boolean? = null
-                override fun service(version: String, automatic: Boolean): Boolean {
+                override fun service(version: String, automatic: Boolean, oldest: String): Boolean {
                     heard = automatic
                     return true // Even a mistaken request must not override the owner's choice.
                 }
             }
-            val status = answers.getValue("update.status").replace("notify", mode)
-            openDesk(answers + ("update.status" to status), system = system) {
+            val status = SETTINGS_DESK.getValue("update.status").replace("notify", mode)
+            openDesk(SETTINGS_DESK + ("update.status" to status), system = system) {
                 waitFor("the update mode") { system.heard != null }
                 assertEquals(mode == "auto", system.heard)
                 if (mode == "auto") sent("update.apply") else {
@@ -59,7 +70,7 @@ class SettingsDeskTest {
         val system = object : DeskSystem by DeskSystem.None {
             override val appUpdate = AppUpdate.Ready { restarted = true }
         }
-        openDesk(answers, system = system) { at ->
+        openDesk(SETTINGS_DESK, system = system) { at ->
             see("The app is updated when you quit it.")
             val recording = { true }
             main { at.desk.holds.add(recording) }
@@ -72,6 +83,38 @@ class SettingsDeskTest {
         }
     }
 
+    /** What is typed here is kept as in a chat, so an update may come at any time, and the words are there again. */
+    private fun keptOverTheUpdate(field: String, words: String, name: String, open: TestPhone.() -> Unit) {
+        val system = object : DeskSystem by DeskSystem.None {
+            override val appUpdate = AppUpdate.Ready { }
+        }
+        val key = "zerohead.draft.c1/$name"
+        openDesk(OFFICE, system = system) { at ->
+            see("The app is updated when you quit it.")
+            open()
+            type(field, words)
+            waitFor("the words to be kept") { at.platform.settings.get(key) == words }
+            assertTrue(enabled("Restart now"))
+        }
+        openDesk(OFFICE, chosen = mapOf(key to words)) { at ->
+            open()
+            waitFor("the words again") { written(field) == words }
+            type(field, "")
+            waitFor("nothing to be kept") { at.platform.settings.get(key) == null }
+        }
+    }
+
+    @Test
+    fun anAnswerThatIsNotSentIsThereAfterTheAppUpdate() = keptOverTheUpdate("Your answer", "Blue, but only for the first thirty", "answer/i2") {
+        see("Spent this month")
+        press("More")
+        press("Inbox")
+        see("Which colour should the housing be?")
+    }
+
+    @Test
+    fun aTaskThatIsNotSentIsThereAfterTheAppUpdate() = keptOverTheUpdate("New task", "Ask the supplier for a second offer", "new-task/") { press("Tasks") }
+
     @Test
     fun aPackageIsDownloadedOnlyOnAPress() {
         var downloads = 0
@@ -79,13 +122,56 @@ class SettingsDeskTest {
         val system = object : DeskSystem by DeskSystem.None {
             override val appUpdate = AppUpdate.Package("0.42.0", { downloads++ }, { later = true })
         }
-        openDesk(answers, system = system) {
+        openDesk(SETTINGS_DESK, system = system) {
             see("zerohead 0.42.0 is ready to install.")
             assertEquals(0, downloads)
             press("Download")
             assertEquals(1, downloads)
             press("Not now")
             assertTrue(later)
+        }
+    }
+
+    /** When the app cannot do it, it says why, and where the new version is. */
+    @Test
+    fun whyTheAppCannotUpdateItselfIsSaid() {
+        for ((why, words) in mapOf(
+            AppUpdate.Why.FOLDER to "your account may not change the folder it is in", AppUpdate.Why.DISK to "on the disk it is on",
+            AppUpdate.Why.COPY to "This copy of the app", AppUpdate.Why.FAILED to "did not work on this computer",
+        )) {
+            var downloads = 0
+            var later = false
+            val system = object : DeskSystem by DeskSystem.None {
+                override val appUpdate = AppUpdate.ByHand("0.42.0", why, { downloads++ }, { later = true })
+            }
+            openDesk(answers, system = system) {
+                see("zerohead 0.42.0")
+                see(words)
+                check("the update line, $why")
+                press("Download")
+                assertEquals(1, downloads)
+                press("Not now")
+                assertTrue(later)
+            }
+        }
+    }
+
+    @Test
+    fun anAppWithAMissingPartSaysSoInSettings() {
+        var downloads = 0
+        val system = object : DeskSystem by DeskSystem.None {
+            override val repairApp = { downloads++; Unit }
+        }
+        openDesk(answers, system = system) {
+            settings()
+            scrollLast("A part of the app is missing.")
+            press("Download")
+            assertEquals(1, downloads)
+        }
+        openDesk(answers) {
+            settings()
+            scrollLast("How zerohead updates")
+            assertFalse(has("A part of the app is missing."))
         }
     }
 
@@ -99,9 +185,9 @@ class SettingsDeskTest {
     @Test
     fun theSectionsStandBesideWhatIsInThem() {
         for ((section, words) in listOf("General" to "Runs at once", "Your team’s rules" to "Export company…", "Apps and tools" to "OpenRouter", "Notifications" to "Show notifications", "Account and devices" to "Remote access")) {
-            everyWindow("settings-${section.substringBefore(' ').lowercase()}", answers) { settings(section); scrollLast(words) }
+            everyWindow("settings-${section.substringBefore(' ').lowercase()}", SETTINGS_DESK) { settings(section); scrollLast(words) }
         }
-        openDesk(answers) {
+        openDesk(SETTINGS_DESK) {
             settings()
             type("Search settings", "notifications")
             see("Notifications on this computer")
@@ -111,7 +197,7 @@ class SettingsDeskTest {
     }
 
     @Test
-    fun zeroheadIsUpdatedFromHere() = openDesk(answers) { at ->
+    fun zeroheadIsUpdatedFromHere() = openDesk(SETTINGS_DESK) { at ->
         see("zerohead 0.36.0 is available.")
         settings()
         press("Automatic")
@@ -130,14 +216,14 @@ class SettingsDeskTest {
     }
 
     @Test
-    fun theLineAtTheTopIsPutAway() = openDesk(answers) { at ->
+    fun theLineAtTheTopIsPutAway() = openDesk(SETTINGS_DESK) { at ->
         press("Put away the notice for 0.36.0")
         gone("zerohead 0.36.0 is available.")
         assertEquals("0.36.0", at.platform.settings.get("zerohead.update_notice_dismissed"))
     }
 
     @Test
-    fun aCompanyIsWrittenToAFileAndReadFromOne() = openDesk(answers) { at ->
+    fun aCompanyIsWrittenToAFileAndReadFromOne() = openDesk(SETTINGS_DESK) { at ->
         at.files.path = "/home/jo/acme.zerohead.tar.gz"
         settings("Your team’s rules")
         scrollLast("Export company…")
@@ -150,20 +236,10 @@ class SettingsDeskTest {
 
     @Test
     fun anAppSaysWhatItsBotsMayDoAndWhatItsTriggersDid() {
-        val now = System.currentTimeMillis()
         val open: TestPhone.() -> Unit = { see("need you"); press("More"); press("Connectors"); press("Gmail"); see("What your bots may do") }
-        val mail = answers + mapOf(
-            "connectors.list" to """{"connectors":[{"id":"k3","kind":"composio","name":"Gmail","enabled":true,"approval":{"type":"all_except","tools":["GMAIL_FETCH"]},"disabled_tools":["GMAIL_DELETE"],"composio":{"toolkit":"gmail","account_status":"active","version":"20251201_00"}}]}""",
-            "composio.toolkit_tools" to """{"pinned_version":"20251201_00","skipped_total":1,"skipped":[{"name":"GMAIL ODD NAME","reason":"bad_name"}],"tools":[{"name":"GMAIL_FETCH","description":"Reads mail.","read_only":true},{"name":"GMAIL_SEND","description":"Sends mail.","read_only":false},{"name":"GMAIL_DELETE","description":"","read_only":false}]}""",
-            "composio.status" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""",
-            "composio.accounts" to """{"accounts":[],"calls_this_month":12}""",
-            "triggers.list" to """{"triggers":[{"id":"r1","connector_id":"k3","toolkit":"gmail","name":"New message","rule":"create_task","agent_id":"a1","resume":"owner","paused":false,"per_day":5,"tasks_today":5,"last_event_at":${now - 600_000},"held":{"cap":"day","limit":5,"since":${now - 900_000}}}]}""",
-            "triggers.events" to """{"events":[{"id":"e1","summary":"A letter from the museum","outcome":"held_by_cap","received_at":${now - 600_000},"payload":{"from":"museum"}}]}""",
-            "connectors.calls" to """{"calls":[{"id":"c1","agent_id":"a1","exposed_name":"x_gmail_GMAIL_SEND","started_at":${now - 60_000},"duration_ms":1240,"status":"ok","approved":true}]}""",
-        )
-        everyWindow("app-page", mail) { open() }
-        everyWindow("app-page-triggers", mail) { open(); scrollLast("creates no task until you let it") }
-        openDesk(mail) {
+        everyWindow("app-page", MAIL) { open() }
+        everyWindow("app-page-triggers", MAIL) { open(); scrollLast("creates no task until you let it") }
+        openDesk(MAIL) {
             open()
             see("Everything needs your approval except: GMAIL_FETCH.")
             scrollLast("2 of 3 tools can be used.")
@@ -174,13 +250,13 @@ class SettingsDeskTest {
 
     @Test
     fun connectorsStandBesideTheirPage() {
-        everyWindow("connectors", answers) { see("need you"); press("More"); press("Connectors"); see("Granola") }
-        everyWindow("connectors-page", answers) {
+        everyWindow("connectors", SETTINGS_DESK) { see("need you"); press("More"); press("Connectors"); see("Granola") }
+        everyWindow("connectors-page", SETTINGS_DESK) {
             see("need you"); press("More"); press("Connectors"); press("Linear")
             press("Test connection")
             see("create_issue")
         }
-        openDesk(answers) {
+        openDesk(SETTINGS_DESK) {
             see("need you"); press("More"); press("Connectors"); see("Granola")
             // These words are only for who opens Advanced.
             for (word in listOf("API key", "token", "webhook", "MCP")) assertFalse(has(word), word)
@@ -192,7 +268,7 @@ class SettingsDeskTest {
     }
 
     @Test
-    fun aFolderComesFromTheSystem() = openDesk(answers + mapOf("personal_skills.sources.list" to """{"sources":[]}""", "personal_skills.list" to """{"skills":[]}""", "skills.list" to """{"skills":[]}""")) { at ->
+    fun aFolderComesFromTheSystem() = openDesk(SETTINGS_DESK + mapOf("personal_skills.sources.list" to """{"sources":[]}""", "personal_skills.list" to """{"skills":[]}""", "skills.list" to """{"skills":[]}""")) { at ->
         at.files.folder = "/home/jo/skills"
         see("need you")
         press("Library")

@@ -32,17 +32,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lock.lock()?;
     }
     #[cfg(windows)]
-    if ceiling == "--repair" {
-        let dir = PathBuf::from(args.next().ok_or("missing working folder")?);
-        let app = windows_app()?;
-        desktop::repair(&app, &dir)?;
-        return Ok(());
+    if let Some(step @ ("--repair" | "--setup-begin" | "--setup")) = ceiling.to_str() {
+        return windows_step(step, args.next());
     }
     if ceiling == "--clean" {
         if let Some(path) = args.next() {
             let app = PathBuf::from(path);
             validate(&app)?;
-            desktop::clean(&app)?;
+            if args.next().is_some_and(|word| word == "all") {
+                desktop::discard(&app)?;
+            } else {
+                desktop::clean(&app, env!("CARGO_PKG_VERSION"))?;
+            }
         }
         for entry in std::fs::read_dir(&home)?.flatten() {
             let name = entry.file_name();
@@ -63,24 +64,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let ceiling = Version::parse(ceiling.to_str().ok_or("invalid version")?)?;
     let updater = Updater::new(env!("CARGO_PKG_VERSION"))?.desktop();
-    let Outcome::Available(release) = updater.check() else {
-        return Ok(());
+    // The app knows these words (`AppUpdates.kt`). `trying` is followed by one more line, and the others are
+    // the last. No line at all is a try that failed.
+    let release = match updater.check() {
+        Outcome::Available(release) if release.version() <= &ceiling => release,
+        _ => {
+            println!("nothing");
+            return Ok(());
+        }
     };
-    if release.version() > &ceiling {
-        return Ok(());
-    }
+    let version = release.version();
     let Some(path) = args.next() else {
-        println!("package {}", release.version());
+        println!("package {version}");
         return Ok(());
     };
     let app = PathBuf::from(path);
-    validate(&app)?;
-    let staged = updater.stage_app(&release, &app)?;
-    println!("ready {}", release.version());
+    if let Err(error) = validate(&app) {
+        println!("cannot {version} copy");
+        return Err(error);
+    }
+    if let Some(obstacle) = desktop::obstacle(&app) {
+        println!("cannot {version} {obstacle}");
+        return Ok(());
+    }
+    let staged = updater.fetch_app(&release, &app).and_then(|_| {
+        // From here on it counts, and not while it was fetched: a slow line is not the version's fault.
+        println!("trying {version}");
+        updater.stage_app(&release, &app)
+    });
+    let staged = match staged {
+        Ok(staged) => staged,
+        Err(error) if desktop::cut_off(&error) => {
+            println!("nothing");
+            return Err(error.into());
+        }
+        Err(error) => {
+            // The app gives this version up after its last try, so nothing of it is needed any more.
+            if args.next().is_some_and(|word| word == "last") {
+                desktop::discard(&app)?;
+            }
+            println!("cannot {version} work");
+            return Err(error.into());
+        }
+    };
+    println!("ready {version}");
     io::stdout().flush()?;
     // EOF comes after all the JVM shutdown hooks, including the draft writer.
     let mut answer = String::new();
     io::stdin().take(16).read_to_string(&mut answer)?;
+    if answer == "remove\n" {
+        drop(staged);
+        desktop::discard(&app)?;
+        return Ok(());
+    }
     if answer != "quit\n" && answer != "restart\n" {
         return Ok(());
     }
@@ -89,9 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = staged.replace();
     #[cfg(windows)]
     if desktop::launcher(&app).is_file() {
-        let _ = registry()
-            .args(["delete", RUN_ONCE, "/v", "zerohead-repair", "/f"])
-            .status();
+        forget_repair();
         if result.is_ok() {
             let _ = registry()
                 .args([
@@ -109,7 +143,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if answer == "restart\n" {
         // On failure this starts the restored copy. Do not pass the helper's pipe on.
-        Command::new(desktop::launcher(&app))
+        let mut command = Command::new(desktop::launcher(&app));
+        // The app hands this folder on to what it opens, and it must not be one that is moved.
+        #[cfg(windows)]
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            command.current_dir(home);
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -130,8 +170,8 @@ fn validate(app: &Path) -> Result<(), Box<dyn std::error::Error>> {
     if cfg!(target_os = "linux") {
         let mut header = [0; 11];
         std::fs::File::open(app)?.read_exact(&mut header)?;
-        if &header[8..] != b"AI\x02" {
-            return Err("not an AppImage".into());
+        if &header[8..] != b"AI\x02" || !desktop::is_ours(app)? {
+            return Err("not the AppImage of zerohead".into());
         }
     } else {
         let helper = if cfg!(windows) {
@@ -164,6 +204,54 @@ fn registry() -> Command {
     let mut command = Command::new("reg.exe");
     command.stdout(Stdio::null()).creation_flags(0x08000000); // CREATE_NO_WINDOW
     command
+}
+
+/// What the setup program and the next login after a cut need. The setup is bundle/installer.nsi.
+#[cfg(windows)]
+fn windows_step(
+    step: &str,
+    word: Option<std::ffi::OsString>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::process::CommandExt;
+    let app = windows_app()?;
+    match step {
+        "--repair" => {
+            desktop::repair(&app, &PathBuf::from(word.ok_or("missing working folder")?))?;
+            // The setup can have been cut short before it told Windows about the new app.
+            if desktop::registers(&app) {
+                // NSIS takes the folder only without quotes and as the last word.
+                Command::new(app.join("uninstall.exe"))
+                    .args(["/S", "/REGISTER"])
+                    .raw_arg(format!("_?={}", app.display()))
+                    .status()?;
+            }
+        }
+        "--setup-begin" => desktop::setup::begin(&app)?,
+        _ => {
+            let version = word.ok_or("missing version")?;
+            let version = version.to_str().ok_or("invalid version")?;
+            match desktop::setup::finish(&app, version, arrange_repair) {
+                // The setup says these two in different words.
+                Ok(false) => std::process::exit(2),
+                // The login looks again until the setup has told Windows about the app.
+                Ok(true) => {}
+                Err(error) => {
+                    if desktop::launcher(&app).is_file() {
+                        forget_repair();
+                    }
+                    return Err(error.into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn forget_repair() {
+    let _ = registry()
+        .args(["delete", RUN_ONCE, "/v", "zerohead-repair", "/f"])
+        .status();
 }
 
 #[cfg(windows)]

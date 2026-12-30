@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.theme.Zh
 
 /** Inside a dialog fields have no box, and buttons a stronger line. */
@@ -138,6 +139,8 @@ fun PasswordInput(
     go: ImeAction = ImeAction.Go,
     onGo: () -> Unit,
 ) {
+    // Never written down, so an update waits for it.
+    HoldRestart { state.text.isNotEmpty() }
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val ticket = LocalInTicket.current

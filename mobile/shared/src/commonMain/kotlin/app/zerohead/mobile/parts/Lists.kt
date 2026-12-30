@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -287,7 +286,7 @@ fun Facts(facts: List<Fact>, modifier: Modifier = Modifier) {
             if (fact.long) {
                 Column(Modifier.padding(vertical = 3.dp).semantics(mergeDescendants = true) {}) {
                     Text(fact.label, color = muted)
-                    SelectionContainer { Text(fact.value) }
+                    Selectable { Text(fact.value) }
                 }
             } else {
                 Leader(Modifier.fillMaxWidth().padding(vertical = 3.dp).semantics(mergeDescendants = true) {}, { Text(fact.label, color = muted) }) {
@@ -366,7 +365,7 @@ fun BudgetBar(percent: Int, label: String, modifier: Modifier = Modifier, warnAt
 /** Words as they were given or are sent: selectable, and never cut (`.tk-quote`). */
 @Composable
 fun Exact(text: String, modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().border(1.dp, Zh.colors.line, ControlShape).padding(12.dp)) {
-    SelectionContainer { Text(text, style = Zh.type.code.copy(fontSize = 12.5.sp)) }
+    Selectable { Text(text, style = Zh.type.code.copy(fontSize = 12.5.sp)) }
 }
 
 @Composable

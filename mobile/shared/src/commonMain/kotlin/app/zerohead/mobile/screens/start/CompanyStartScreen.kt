@@ -3,6 +3,7 @@ package app.zerohead.mobile.screens.start
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.THIS_SYSTEM
 import app.zerohead.mobile.lib.firstTool
@@ -63,6 +64,7 @@ private fun FirstBot(computer: Computer, openTools: () -> Unit, starting: () -> 
     var tried by rememberSaveable { mutableStateOf<String?>(null) }
     var made by remember { mutableStateOf<Company?>(null) }
     val work = rememberWork()
+    HoldRestart { bot.isNotBlank() || what.isNotBlank() }
     Card {
         Say("Start with one bot", "It gets its own chat, files and memory. You can add more bots later.")
         if (tool != null) ToolSignIn(computer, tool) { tools.refresh() }

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +49,7 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PasswordInput
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Sheet
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TicketText
@@ -172,7 +172,7 @@ private fun SaveForm(computer: Computer, place: String, data: DataDesk, mine: Pl
         else {
             TicketText("${counted.companies.joinToString(", ")}. The file will be about ${sizeWords(counted.bytes)}.")
             Field("Where", error = choosing.error ?: wrongFile?.takeIf { tried || chosen != null }, hint = "A USB disk or a folder that is copied elsewhere is safest.") {
-                if (chosen != null) SelectionContainer { Text(chosen.shown, Modifier.padding(vertical = 6.dp)) }
+                if (chosen != null) Selectable { Text(chosen.shown, Modifier.padding(vertical = 6.dp)) }
                 OutlineButton(if (chosen == null) "Choose a place…" else "Choose another place…", enabled = !work.busy && !choosing.busy) { choose() }
             }
             Field("Password", error = wrongWord?.takeIf { tried }, hint = "At least $LEAST_PASSWORD characters.", action = {
@@ -258,7 +258,7 @@ private fun SaveIsDone(computer: Computer, saving: Saving, news: Boolean, onClos
     val report = saving.status.report
     Sheet(if (news) "Everything is saved" else "What is not in the file", onClose, large = true, out = null, main = { MainButton("Done", onClick = onClose) }) {
         TicketText("Saved on ${dateWords(saving.savedAt)}." + if (news) "" else " Work since then is not in it.")
-        saving.file?.let { file -> SelectionContainer { TicketText(file.shown) } }
+        saving.file?.let { file -> Selectable { TicketText(file.shown) } }
         if (report != null) TicketText("${sizeWords(report.bytes)}, read back and checked. Keep the password in another place than the file.")
         else TicketText("Keep the password in another place than the file.")
         if (report != null) NotInTheFile(computer, report)

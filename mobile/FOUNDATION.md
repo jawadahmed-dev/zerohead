@@ -59,7 +59,7 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 - A section whose list stays beside what it opens is one line in `listOf` (`desktop/DesktopCompany.kt`). `LocalPane` says whether a screen stands beside its list.
 - A route that is only a `Sheet` stands over the open screen: both functions of `desktop/Over.kt`.
 - Every key is in `Shortcut` (`desktop/Keys.kt`), which is also the list the owner sees with Ctrl+/. Take one with `OnKey(Shortcut.X) { … }`, which gives false to pass it on, or name it on an `IconButton(key = …)`. In a box to write in, `sendOnEnter`, `pasteFiles`, `dropFiles` and `offerKeys` (`desktop/Focus.kt`, `Offers.kt`).
-- What is written and not sent goes through `LocalDesk.current?.drafts`, so that it is there after a restart.
+- What is written and not sent is there again after a restart, an update or Quit: `rememberDraft(here, "answer/$id")` for one box and `rememberUnsentForm` for a form (`desktop/Unsent.kt`). What cannot be kept calls `HoldRestart { changed }`: then the update waits and Quit asks once, as it does while a dialog is open. A sign-out forgets all of it.
 - In a window `LocalLifecycleOwner` is `desk.seen`: resumed while the window is on the screen, with or without the keyboard, and stopped in the tray. A dialog keeps it through `StillSeen`. Use it for what only goes on while somebody looks.
 - What the sidebar holds lives longer than a section, and each section has its own `Here`. Never `remember(here)` there what has to last.
 - A link from outside goes through `placeOf` (`shell/Links.kt`). A new place in `findLink` goes into `PLACES` too. A link only shows something.

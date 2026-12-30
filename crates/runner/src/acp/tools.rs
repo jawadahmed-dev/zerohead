@@ -41,8 +41,8 @@ pub enum WithoutInput {
     /// Nothing is known about it, or it sends the input each time.
     Unknown,
     /// Gemini CLI: only the title says it. A command of its shell, a change of a file and a tool
-    /// from outside are whole. Of its other tools only those whose title is: the kind and how the
-    /// title begins, which no other tool of that kind can write.
+    /// from outside are whole. Of its other tools only those whose title shows what they really
+    /// use, however a model fills in the fields: the kind and how the title begins.
     Titles(&'static [(&'static str, &'static str)]),
     /// Kimi Code, when a helper of it asks: a command, a change and the values stand as a text
     /// beside the title. When there is none, its title and its sentence are only a preview.
@@ -60,10 +60,8 @@ pub const fn tool(tool: AcpTool) -> Tool {
             title_is_name: false,
             cuts_at: Some(500),
             without_input: WithoutInput::Titles(&[
-                ("fetch", "Fetching content from: "),
                 ("fetch", "Processing URLs and instructions from prompt: \""),
                 ("search", "Searching the web for: \""),
-                ("read", "Allow access to absolute path: "),
             ]),
             needs_sign_in: true,
             notes: &[

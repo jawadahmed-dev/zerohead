@@ -39,6 +39,9 @@ import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.OutState
+import app.zerohead.mobile.desktop.Outgoing
+import app.zerohead.mobile.desktop.Quoted
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.dropFiles
 import app.zerohead.mobile.icons.Lucide
@@ -46,11 +49,11 @@ import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.botLine
 import app.zerohead.mobile.lib.chatDay
 import app.zerohead.mobile.lib.drawnEntries
+import app.zerohead.mobile.lib.holdOf
 import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.lib.orderedThreads
 import app.zerohead.mobile.lib.stillAtWork
 import app.zerohead.mobile.lib.threadState
-import app.zerohead.mobile.lib.waitWords
 import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.model.BotEntry
 import app.zerohead.mobile.model.BotPage
@@ -95,7 +98,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     val work = rememberWork()
     val paging = rememberWork()
     val sending = rememberWork()
-    val files = rememberFiles(here, task)
+    val files = rememberFiles(here, task, draft = scope)
     val focus = remember { FocusRequester() }
 
     val desk = rememberDeskChat()
@@ -106,8 +109,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     var lastSubmission by rememberSaveable(scope) { mutableStateOf<String?>(null) }
     var focusBox by remember(scope) { mutableStateOf(autofocus || desk != null) }
     val threadKeys = remember(scope) { mutableMapOf<Long?, String>() }
-    var quote by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
-    var quoteText by rememberSaveable(scope) { mutableStateOf("") }
+    var quote by rememberSaveable(scope) { mutableStateOf(drafts?.quote(scope)?.seq) }
+    var quoteText by rememberSaveable(scope) { mutableStateOf(drafts?.quote(scope)?.text.orEmpty()) }
+    if (drafts != null) LaunchedEffect(scope, quote, quoteText) { drafts.setQuote(scope, quote?.let { Quoted(it, quoteText) }) }
+    val outbox = rememberOutbox(here)
     var dialog by rememberSaveable(scope) { mutableStateOf("") }
     var menu by rememberSaveable(scope) { mutableStateOf(false) }
     var notice by rememberSaveable(scope) { mutableStateOf<String?>(null) }
@@ -236,6 +241,15 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             newThread()
             return
         }
+        if (outbox != null && drafts != null) {
+            outbox.add(Outgoing(newKey(), scope, here.company.id, task, chat.generation, message, here.all.now, chat.lastSeq, quote?.let { Quoted(it, quoteText) }, files.give()))
+            draft.setTextAndPlaceCursorAtEnd("")
+            drafts.set(scope, "")
+            quote = null
+            notice = null
+            latest()
+            return
+        }
         val uploads = files.ids
         val fingerprint = listOf(chat.generation.toString(), quote.toString(), uploads.joinToString(","), message).joinToString("\n")
         if (lastSubmission != fingerprint) {
@@ -277,6 +291,32 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         }
     }
 
+    val sent = outbox?.of(scope).orEmpty()
+    fun edit(message: Outgoing) {
+        val back = outbox?.take(message.key) ?: return
+        draft.setTextAndPlaceCursorAtEnd(listOf(back.body, draft.text.toString()).filter { it.isNotBlank() }.joinToString("\n\n"))
+        if (quote == null && back.quote != null) {
+            quote = back.quote.seq
+            quoteText = back.quote.text
+        }
+        files.takeBack(back.files)
+        focusBox = true
+    }
+    if (outbox != null) {
+        LaunchedEffect(live, sent) { if (live != null) outbox.settle(scope, live.chat.generation, live.entries) }
+        val gone = sent.count { it.state == OutState.SENT }
+        LaunchedEffect(gone) { if (gone > 0) livePage.refresh() }
+        // Nothing of a refused message is on the computer, so it is his again. It comes back once, and
+        // only into an empty box. Else it stays in the chat with its reason.
+        val refused = sent.firstOrNull { it.refused }
+        val seen = remember(scope) { mutableSetOf<String>() }
+        LaunchedEffect(refused?.key, refused?.error) {
+            if (refused == null || !seen.add(refused.key) || draft.text.isNotBlank() || quote != null || !files.empty) return@LaunchedEffect
+            edit(refused)
+            notice = refused.error
+        }
+    }
+
     ChatPresence(here, task, visible = dialog.isEmpty() && bringing == null)
     var over by remember { mutableStateOf(false) }
     if (desk != null) {
@@ -302,7 +342,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                         Text(if (chat?.isMain == false) chat.title else name, style = Zh.type.strong, maxLines = 2)
                         if (chat?.isMain == true && !row?.title.isNullOrBlank()) RoleTag(row.title)
                     }
-                    val state = if (chat?.isMain == false) threadState(chat.state) else row?.let(::botLine)
+                    val state = if (chat?.isMain == false) threadState(chat.state) else row?.let { botLine(it, here.all.now) }
                     val details = listOfNotNull("Answer only".takeIf { chat?.answerOnly == true },
                         "With $name".takeIf { chat?.isMain == false }, state).joinToString(" · ")
                     if (details.isNotEmpty()) Text(details, style = Zh.type.small, maxLines = 2, color = Zh.colors.textMuted)
@@ -402,9 +442,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     when {
                         chat.reply != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Dot(Tone.ALIVE)
-                            Note("$name is working on an answer.")
+                            Note("$name is working on an answer.", Modifier.weight(1f, fill = false))
+                            if (desk != null) PlainButton("Stop") { dialog = "stop" }
                         }
-                        chat.wait != null -> Note(waitWords(chat.wait.why, name, chat.wait.project))
+                        chat.wait != null -> HoldLine(here, holdOf(chat.wait, name, here.all.now), chat.agentId, chat.wait.root) { refresh() }
                         row?.state != "paused" -> stillAtWork(entries).takeIf { it.isNotEmpty() }?.let { StillWorking(here, it) { dialog = "stop" } }
                     }
                     val requests = entries.mapNotNull { it.approvalId }.toSet()
@@ -414,12 +455,16 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     chat.retrySeq?.let { seq ->
                         OutlineButton("Try again", enabled = !work.busy) { work.run { api.retry(task, seq); refresh() } }
                     }
-                    if (chat.isMain) {
+                    // In a window the sidebar and the panel have them.
+                    if (chat.isMain && desk == null) {
                         val knownWork = entries.flatMap { it.work }.mapNotNull { it.thread?.taskId }.toSet()
                         ChatWork(here, orderedThreads(row?.threads.orEmpty()).filter { it.taskId !in knownWork && it.state != "not_sent" }.map { thread ->
                             thread.work ?: BotWork(thread = app.zerohead.mobile.model.BotSourceChat(thread.taskId, thread.title),
                                 state = thread.state, answer = if (thread.brought) "brought" else null)
                         }, name, { refresh() }, { target, seq, result -> bring(target, seq, result) })
+                    }
+                    if (outbox != null) for (message in sent) androidx.compose.runtime.key(message.key) {
+                        SentMessage(message, outbox.percent[message.key], { outbox.cancelUpload(message.key) }, { outbox.sendAgain(message.key) }) { edit(message) }
                     }
                     Trouble(livePage.error)
                 }
@@ -503,7 +548,11 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             val label = if (chat?.isMain == false) "Write in this thread" else "Message $name"
             if (chat?.isMain == false && writable && entries.any { it.kind == "reply" }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = sides), verticalAlignment = Alignment.CenterVertically) {
-                    Note("This stays in the thread.", Modifier.weight(1f))
+                    // One that failed or is too long waits for him all the same.
+                    if (chat.returnsByItself && chat.work?.held != true) {
+                        Note("The final answer goes to the main chat by itself.", Modifier.weight(1f))
+                        PlainButton("Turn off", enabled = !work.busy) { work.run { api.settings(chat.agentId) { put("threads_return", "ask") }; refresh() } }
+                    } else Note("This stays in the thread.", Modifier.weight(1f))
                     PlainButton("Bring over", enabled = !work.busy) { bring(task, result = chat.work?.id?.takeIf { chat.work.held }) }
                 }
             }

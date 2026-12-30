@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.agentTools
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.lib.offersSignIn
 import app.zerohead.mobile.lib.signInAdvice
 import app.zerohead.mobile.model.HarnessInfo
@@ -31,6 +32,7 @@ internal fun ToolSignIn(computer: Computer, info: HarnessInfo, refresh: () -> Un
     val going = current.signingIn
     val state = going?.state
     var code by remember(info.harness) { mutableStateOf("") }
+    HoldRestart { code.isNotBlank() }
     val work = rememberWork()
     val uri = LocalUriHandler.current
     val waits = state != null && state != "failed"

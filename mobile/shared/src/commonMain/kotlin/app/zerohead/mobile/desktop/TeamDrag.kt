@@ -168,8 +168,8 @@ internal class TeamDrag(here: Here, private val work: Work) {
             .onPreviewKeyEvent {
                 when {
                     keys == null -> false
-                    keys.pressed(Shortcut.TEAMMATE_UP, it) -> step(agent, -1)
-                    keys.pressed(Shortcut.TEAMMATE_DOWN, it) -> step(agent, 1)
+                    keys.pressed(Shortcut.MOVE_UP, it) -> step(agent, -1)
+                    keys.pressed(Shortcut.MOVE_DOWN, it) -> step(agent, 1)
                     else -> false
                 }
             }

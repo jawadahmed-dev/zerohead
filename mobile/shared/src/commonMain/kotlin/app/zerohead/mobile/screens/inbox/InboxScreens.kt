@@ -45,6 +45,7 @@ import app.zerohead.mobile.desktop.DeskRow
 import app.zerohead.mobile.desktop.Room
 import app.zerohead.mobile.desktop.TwoParts
 import app.zerohead.mobile.desktop.idOf
+import app.zerohead.mobile.desktop.rememberDraft
 import app.zerohead.mobile.desktop.standsBeside
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.approvalActor
@@ -406,7 +407,8 @@ private fun openInboxTarget(here: Here, item: InboxItem) {
 internal fun InboxAnswer(here: Here, item: InboxItem, after: () -> Unit = {}) {
     if (!item.needsYou) return
     val work = rememberWork()
-    var answer by rememberSaveable { mutableStateOf("") }
+    val draft = rememberDraft(here, "answer/${item.id}")
+    var answer by draft
     var choice by rememberSaveable { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf(false) }
     if (done) {
@@ -419,7 +421,7 @@ internal fun InboxAnswer(here: Here, item: InboxItem, after: () -> Unit = {}) {
     }
     suspend fun send(option: String?, body: String?) {
         here.api.inbox.answer(item.id, option, body)
-        answer = ""
+        draft.clear()
         done = true
         here.all.inbox.refresh()
         after()

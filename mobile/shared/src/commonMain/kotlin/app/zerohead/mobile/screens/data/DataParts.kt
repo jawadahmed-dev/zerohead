@@ -3,7 +3,6 @@ package app.zerohead.mobile.screens.data
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -16,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.desktop.LocalMainKey
 import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Text
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.seconds
@@ -26,7 +26,7 @@ internal fun Lines(all: List<String>) = Column(Modifier.padding(top = 4.dp), Arr
 @Composable
 internal fun NameAndPath(name: String, path: String) = Column(Modifier.padding(top = 8.dp)) {
     Text(name)
-    SelectionContainer { Note(path) }
+    Selectable { Note(path) }
 }
 
 /**

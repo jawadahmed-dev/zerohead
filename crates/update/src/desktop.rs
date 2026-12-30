@@ -1,8 +1,10 @@
 //! Desktop releases use the server's signed statements. Only the last file in each
 //! desktop index is for self-update. A system package may check but never replace itself.
-use super::{Latest, PLATFORM, Release, Updater, is_sha256, parse_strict_version};
+use super::{Failure, Latest, PLATFORM, Release, Updater, is_sha256, parse_strict_version};
+use semver::Version;
+use sha2::{Digest as _, Sha256};
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -44,30 +46,40 @@ pub(super) fn latest(text: &str, system: &str) -> Option<Latest> {
 impl Updater {
     pub fn desktop(mut self) -> Self {
         self.platform = format!("desktop-{}", self.platform);
-        self.tuning.max_archive = 150_000_000;
+        // Twice what `scripts/desktop-common.sh` lets a release be. An installed app keeps this number, and
+        // one that refused a larger release would never be updated again.
+        self.tuning.max_archive = 500_000_000;
+        // 250 MB over a slow line, and an end to one that is dead.
+        self.tuning.archive_total = Duration::from_secs(60 * 60);
+        self.tuning.archive_silence = Some(Duration::from_secs(60));
         self
     }
 
-    /// Download into a fresh sibling. No installed file changes before `replace`.
+    /// Fetch and unpack beside the app, and see there that it opens. No installed file changes before
+    /// `replace`, so a computer that is switched off meanwhile still has the app it had, and what was
+    /// fetched is still there the next time.
     pub fn stage_app(&self, release: &Release, app: &Path) -> io::Result<Staged> {
-        let suffix = suffixes(PLATFORM).and_then(|s| s.last());
-        if self.platform != format!("desktop-{PLATFORM}")
-            || release.version <= self.current
-            || !suffix.is_some_and(|s| release.file.ends_with(s))
-            || app.is_symlink()
-            || !launcher(app).is_file()
-        {
-            return Err(io::Error::other("wrong application"));
+        let work = self.fetch_app(release, app)?;
+        let before = launcher(app).metadata()?.modified()?;
+        let archive = work.join(&release.file);
+        let unpacked = work.join("new");
+        // Of a try that was cut short.
+        if unpacked.try_exists()? {
+            fs::remove_dir_all(&unpacked)?;
         }
-        let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
-        let work = tempfile::Builder::new()
-            .prefix(".zerohead-")
-            .tempdir_in(parent)?;
-        fs::write(work.path().join(OWNER), app.as_os_str().as_encoded_bytes())?;
-        let archive = work.path().join("setup.exe");
-        self.fetch_archive(release, &archive)
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        let mut new = work.path().join("new");
+        let new = if cfg!(windows) {
+            unpacked
+        } else if cfg!(target_os = "macos") {
+            unpacked.join("zerohead.app")
+        } else {
+            archive.clone()
+        };
+        let staged = Staged {
+            work,
+            new,
+            app: app.to_owned(),
+            before,
+        };
         if cfg!(windows) {
             if !Command::new(archive)
                 .args(["/S", "/STAGE"])
@@ -78,23 +90,117 @@ impl Updater {
             }
         } else if cfg!(target_os = "macos") {
             let gzip = flate2::read::GzDecoder::new(fs::File::open(archive)?);
-            tar::Archive::new(gzip).unpack(work.path())?;
-            new = work.path().join("zerohead.app");
+            tar::Archive::new(gzip).unpack(staged.work.join("new"))?;
         } else {
-            fs::rename(archive, &new)?;
-            super::make_executable(&new)?;
+            super::make_executable(&staged.new)?;
         }
-        if !launcher(&new).is_file() {
+        // Without the mark it would be the last update this computer gets.
+        if !launcher(&staged.new).is_file() || !is_ours(&staged.new)? {
             return Err(io::Error::other("missing launcher"));
         }
-        Ok(Staged {
-            work,
-            new,
-            app: app.to_owned(),
-            before: launcher(app).metadata()?.modified()?,
-            version: release.version.to_string(),
-        })
+        probe(&staged.new, &release.version.to_string())?;
+        Ok(staged)
     }
+
+    /// The folder beside the app with the release's file in it. One from an earlier try is used again when
+    /// it still is what was signed, and any other goes. See [`cut_off`] for an error.
+    pub fn fetch_app(&self, release: &Release, app: &Path) -> io::Result<PathBuf> {
+        let suffix = suffixes(PLATFORM).and_then(|s| s.last());
+        if self.platform != format!("desktop-{PLATFORM}")
+            || release.version <= self.current
+            || !suffix.is_some_and(|s| release.file.ends_with(s))
+            || app.is_symlink()
+            || !launcher(app).is_file()
+            || !is_ours(app)?
+        {
+            return Err(io::Error::other("wrong application"));
+        }
+        let mut found = None;
+        for work in staging(app)? {
+            let file = work.join(&release.file);
+            if found.is_none() && checksum(&file).is_ok_and(|sum| sum == release.sha256) {
+                found = Some(work);
+            } else {
+                let _ = fs::remove_dir_all(work);
+            }
+        }
+        if let Some(work) = found {
+            return Ok(work);
+        }
+        let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
+        let work = tempfile::Builder::new().prefix(PREFIX).tempdir_in(parent)?;
+        fs::write(work.path().join(OWNER), app.as_os_str().as_encoded_bytes())?;
+        // It gets its name only when it is complete and checked.
+        let part = work.path().join("part");
+        self.fetch_archive(release, &part).map_err(|failure| {
+            let kind = match failure {
+                Failure::CouldNotReach { .. } => io::ErrorKind::ConnectionAborted,
+                _ => io::ErrorKind::Other,
+            };
+            io::Error::new(kind, failure.to_string())
+        })?;
+        fs::rename(part, work.path().join(&release.file))?;
+        Ok(work.keep())
+    }
+}
+
+/// The network's fault or the time's, and not the release's: it is fetched again another time.
+pub fn cut_off(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::ConnectionAborted
+}
+
+fn checksum(file: &Path) -> io::Result<String> {
+    if file.is_symlink() {
+        return Err(io::Error::other("a link"));
+    }
+    let mut hash = Sha256::new();
+    let mut file = fs::File::open(file)?;
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut chunk)? {
+            0 => return Ok(super::hex(&hash.finalize())),
+            n => hash.update(&chunk[..n]),
+        }
+    }
+}
+
+/// Why an app can never be replaced where it is, in a word that the app knows. Looked at before anything
+/// is fetched.
+pub fn obstacle(app: &Path) -> Option<&'static str> {
+    let folder = |error: &io::Error| {
+        use io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
+        matches!(error.kind(), PermissionDenied | ReadOnlyFilesystem).then_some("folder")
+    };
+    let trial = match tempfile::Builder::new()
+        .prefix(PREFIX)
+        .tempdir_in(app.parent()?)
+    {
+        Ok(trial) => trial,
+        // A full disk, for one, can be another one tomorrow.
+        Err(error) => return folder(&error),
+    };
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Access, CWD, RenameFlags, access, renameat_with};
+        use rustix::io::Errno;
+        // An app that is a folder has to be ours to be moved into another folder.
+        if app.is_dir()
+            && let Err(error) = access(app, Access::WRITE_OK)
+        {
+            return folder(&error.into());
+        }
+        let (one, two) = (trial.path().join("one"), trial.path().join("two"));
+        for file in [&one, &two] {
+            fs::write(file, "").ok()?;
+        }
+        if let Err(error) = renameat_with(CWD, &one, CWD, &two, RenameFlags::EXCHANGE)
+            && [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&error)
+        {
+            return Some("disk");
+        }
+    }
+    drop(trial);
+    None
 }
 
 pub fn launcher(app: &Path) -> PathBuf {
@@ -107,43 +213,96 @@ pub fn launcher(app: &Path) -> PathBuf {
     }
 }
 
+/// What `scripts/desktop-linux.sh` writes at the end of our AppImage, behind its file system.
+pub const APPIMAGE_MARK: &[u8] = b"\nzerohead-desktop-appimage-v1\n";
+
+/// Whether an AppImage is ours. Its path comes from `APPIMAGE`, which another program can have set, so
+/// the file itself has to say it before anything is written. Elsewhere the folder says it (`validate`
+/// in `desktop/main.rs`).
+pub fn is_ours(app: &Path) -> io::Result<bool> {
+    if !cfg!(target_os = "linux") {
+        return Ok(true);
+    }
+    let mut file = fs::File::open(app)?;
+    let length = APPIMAGE_MARK.len() as u64;
+    if file.metadata()?.len() < length {
+        return Ok(false);
+    }
+    file.seek(io::SeekFrom::End(-(length as i64)))?;
+    let mut end = Vec::new();
+    file.take(length).read_to_end(&mut end)?;
+    Ok(end == APPIMAGE_MARK)
+}
+
 pub struct Staged {
-    work: tempfile::TempDir,
+    work: PathBuf,
     new: PathBuf,
     app: PathBuf,
     before: std::time::SystemTime,
-    version: String,
+}
+
+/// What was fetched stays for the next time.
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.work.join("new"));
+    }
 }
 
 const OWNER: &str = "zerohead-staging-v1";
+const PREFIX: &str = ".zerohead-";
 
 fn belongs(dir: &Path, app: &Path) -> bool {
     dir.parent() == app.parent()
         && dir.file_name().is_some_and(|name| {
             name.to_str()
-                .is_some_and(|s| s.starts_with(".zerohead-") && s.len() == 16)
+                .is_some_and(|s| s.starts_with(PREFIX) && s.len() == 16)
         })
         && !dir.is_symlink()
         && !dir.join(OWNER).is_symlink()
         && fs::read(dir.join(OWNER)).is_ok_and(|bytes| bytes == app.as_os_str().as_encoded_bytes())
 }
 
-/// Only under the helper lock. A name alone never authorizes deletion, and a
-/// backup that could not be restored is left for manual recovery.
-pub fn clean(app: &Path) -> io::Result<()> {
+/// The folders beside the app that an update made. Only under the helper lock. A name alone never
+/// authorizes deletion.
+fn staging(app: &Path) -> io::Result<Vec<PathBuf>> {
     if app.is_symlink() || !launcher(app).is_file() {
         return Err(io::Error::other("missing app"));
     }
     let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
-    for entry in fs::read_dir(parent)?.flatten() {
-        let path = entry.path();
-        if belongs(&path, app) && !path.join("keep").try_exists().unwrap_or(true) {
-            let _ = fs::remove_dir_all(path);
-        }
+    let all = fs::read_dir(parent)?.flatten().map(|entry| entry.path());
+    Ok(all.filter(|path| belongs(path, app)).collect())
+}
+
+/// Takes away what an update left, but for a file that was fetched for a later version than the
+/// `running` one.
+pub fn clean(app: &Path, running: &str) -> io::Result<()> {
+    let running = parse_strict_version(running).ok_or_else(|| io::Error::other("no version"))?;
+    for work in staging(app)? {
+        let waits = fs::read_dir(&work)?
+            .flatten()
+            .filter_map(|entry| version_of(entry.file_name().to_str()?))
+            .any(|version| version > running);
+        let _ = fs::remove_dir_all(if waits { work.join("new") } else { work });
     }
     Ok(())
 }
 
+/// Takes away all of it.
+pub fn discard(app: &Path) -> io::Result<()> {
+    staging(app)?.into_iter().try_for_each(fs::remove_dir_all)
+}
+
+fn version_of(file: &str) -> Option<Version> {
+    let suffix: &str = suffixes(PLATFORM)?.last()?;
+    parse_strict_version(
+        file.strip_prefix("zerohead-desktop-")?
+            .strip_suffix(suffix)?
+            .strip_suffix(PLATFORM)?
+            .strip_suffix('-')?,
+    )
+}
+
+/// Puts the app back that was moved away when the computer was switched off.
 #[cfg(windows)]
 pub fn repair(app: &Path, dir: &Path) -> io::Result<()> {
     let previous = dir.join("previous");
@@ -158,55 +317,97 @@ pub fn repair(app: &Path, dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the `uninstall.exe` of this app knows `/REGISTER`. The app of before has the same names for its
+/// launcher and its uninstaller, and that one takes any word it does not know for "uninstall": it would
+/// remove the app and the service. Only the app since then has its updater in this place.
+#[cfg(windows)]
+pub fn registers(app: &Path) -> bool {
+    let updater = app.join("app/resources/zerohead-app-update.exe");
+    updater.is_file() && launcher(app).is_file() && app.join("uninstall.exe").is_file()
+}
+
+/// The setup program for Windows works beside the app too, in a folder that `clean` knows.
+#[cfg(windows)]
+pub mod setup {
+    use super::*;
+
+    fn folder(app: &Path) -> PathBuf {
+        app.with_file_name(".zerohead-setup1")
+    }
+
+    /// Repairs what an earlier setup left when it was cut short, and makes room to unpack into.
+    pub fn begin(app: &Path) -> io::Result<()> {
+        let work = folder(app);
+        repair(app, &work)?;
+        if work.is_symlink() {
+            fs::remove_dir(&work)?;
+        } else if work.try_exists()? {
+            fs::remove_dir_all(&work)?;
+        }
+        fs::create_dir_all(&work)?;
+        fs::write(work.join(OWNER), app.as_os_str().as_encoded_bytes())
+    }
+
+    /// False when the new app does not open here. Nothing was moved then. `arrange` gets the folder
+    /// that the next login has to look at, right before the first move.
+    pub fn finish(
+        app: &Path,
+        version: &str,
+        arrange: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<bool> {
+        let work = folder(app);
+        let new = work.join("new");
+        if !belongs(&work, app) || new.is_symlink() {
+            return Err(io::Error::other("not unpacked by this setup"));
+        }
+        if probe(&new, version).is_err() {
+            let _ = fs::remove_dir_all(work);
+            return Ok(false);
+        }
+        arrange(&work)?;
+        swap(app, &new, &work.join("previous"))?;
+        let _ = fs::remove_dir_all(work);
+        Ok(true)
+    }
+}
+
 impl Staged {
     #[cfg(windows)]
     pub fn directory(&self) -> &Path {
-        self.work.path()
+        &self.work
     }
 
     /// Called by the separate helper only after the app has closed its pipe.
     pub fn replace(self) -> io::Result<()> {
-        if launcher(&self.app).metadata()?.modified()? != self.before {
+        if launcher(&self.app).metadata()?.modified()? != self.before || !is_ours(&self.app)? {
             return Err(io::Error::other("the app changed while waiting"));
         }
-        let work = self.work.keep();
-        let check = || probe(&self.app, &self.version);
         #[cfg(unix)]
-        let result = {
+        {
             use rustix::fs::{CWD, RenameFlags, renameat_with};
             // An interrupted exchange always leaves one complete app at the original path.
-            let exchange = || renameat_with(CWD, &self.new, CWD, &self.app, RenameFlags::EXCHANGE);
-            exchange()?;
-            let result = check();
-            if result.is_err()
-                && let Err(err) = exchange()
-            {
-                let _ = fs::write(work.join("keep"), b"rollback failed");
-                return Err(err.into());
-            }
-            result
-        };
+            renameat_with(CWD, &self.new, CWD, &self.app, RenameFlags::EXCHANGE)?;
+        }
         #[cfg(windows)]
-        let result = {
-            let old = work.join("previous");
-            move_folder(&self.app, &old)?;
-            if let Err(error) = move_folder(&self.new, &self.app) {
-                move_folder(&old, &self.app)?;
-                return Err(error);
-            }
-            let result = check();
-            if result.is_err() {
-                if let Err(error) = move_folder(&self.app, &self.new) {
-                    let _ = fs::write(work.join("keep"), b"rollback failed");
-                    return Err(error);
-                }
-                move_folder(&old, &self.app)?;
-            }
-            result
-        };
-        let _ = fs::remove_dir_all(work);
-        result
+        swap(&self.app, &self.new, &self.work.join("previous"))?;
+        let _ = fs::remove_dir_all(&self.work);
+        Ok(())
     }
+}
+
+/// `previous` is the only copy of the old app between the two moves, and stays when it cannot be put back.
+#[cfg(windows)]
+fn swap(app: &Path, new: &Path, previous: &Path) -> io::Result<()> {
+    let had = app.try_exists()?;
+    if had {
+        move_folder(app, previous)?;
+    }
+    move_folder(new, app).or_else(|error| {
+        if had {
+            move_folder(previous, app)?;
+        }
+        Err(error)
+    })
 }
 
 #[cfg(windows)]
