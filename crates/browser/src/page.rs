@@ -161,12 +161,21 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
             }
         };
         // Keep the pipe flowing without collecting diagnostics from an untrusted page.
-        let drain = async { while let Ok(Some(_)) = lines.next_line().await {} };
+        let drain = async {
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line.contains("FATAL") || line.contains("Out of memory") {
+                    eprintln!("Chrome fatal error");
+                }
+            }
+        };
         let cdp = CdpClient::connect(&url).await?;
         let result = tokio::select! {
             result = draw(&cdp,html) => result,
             () = drain => Err(failed()),
         };
+        if let Err(BrowserError::CdpProtocol { method, .. }) = &result {
+            eprintln!("Page protocol error: {method}");
+        }
         cdp.close().await;
         result
     };
@@ -187,6 +196,7 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
     let mut output = vec![];
     for width in [360, 728] {
         for dark in [false, true] {
+            eprintln!("Start {width} {dark}");
             let target = cdp
                 .send("Target.createTarget", json!({"url":"about:blank"}))
                 .await?["targetId"]
@@ -260,12 +270,14 @@ async fn shot(
         json!({"frameId":frame,"html":document(html,dark)}),
     )
     .await?;
+    eprintln!("Document set");
     let ready = send(
         "Runtime.evaluate",
         json!({"expression":"window.pageReady","awaitPromise":true,"returnByValue":true}),
     )
     .await?;
     let value = &ready["result"]["value"];
+    eprintln!("Height {}", value["height"]);
     let height = value["height"]
         .as_u64()
         .ok_or_else(|| BrowserError::InvalidArgument("height".into()))?

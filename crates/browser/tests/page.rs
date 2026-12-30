@@ -50,6 +50,11 @@ async fn offline_diagram_and_hostile_pages() {
     let shots = pictures(diagram, None).await.unwrap();
     assert_eq!(shots.len(), 4);
     for (i, shot) in shots.iter().enumerate() {
+        use base64::Engine as _;
+        println!(
+            "DIAGRAM_{i}={}",
+            base64::engine::general_purpose::STANDARD.encode(&shot.png)
+        );
         assert_eq!(shot.size.width, if i < 2 { 360 } else { 728 });
         assert_eq!(shot.size.dark, i % 2 == 1);
         assert!((90..200).contains(&shot.size.height));
