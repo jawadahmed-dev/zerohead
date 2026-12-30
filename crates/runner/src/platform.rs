@@ -111,6 +111,26 @@ pub fn canonicalize(path: impl AsRef<std::path::Path>) -> io::Result<std::path::
     std::fs::canonicalize(path).map(plain_path)
 }
 
+/// Compare by volume and file index, including on case-insensitive shares.
+#[cfg(windows)]
+pub fn file_identity(file: &std::fs::File) -> io::Result<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file stays open and info is writable for the duration of the call.
+    #[allow(unsafe_code)]
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((
+        u64::from(info.dwVolumeSerialNumber),
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+    ))
+}
+
 /// Check the handle that will supply the bytes, even if a parent changed during open.
 pub fn opened_path(file: &std::fs::File) -> io::Result<std::path::PathBuf> {
     #[cfg(target_os = "linux")]

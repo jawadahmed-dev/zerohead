@@ -160,15 +160,6 @@ pub fn recover(home: &Path) {
         {
             continue;
         }
-        let proof = record.profile.join(MARKER);
-        if !ordinary(&record.profile)
-            || !proof
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
-            || !fs::read(proof).is_ok_and(|b| b == bytes)
-        {
-            continue;
-        }
         let Ok(mut system) = System::new() else {
             continue;
         };
@@ -178,16 +169,39 @@ pub fn recover(home: &Path) {
             true,
             ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
         );
-        if let Some(process) = system.process(pid) {
-            let exact = format!("--user-data-dir={}", record.profile.display());
-            if process.start_time().to_string() != record.start
-                || !process.cmd().iter().any(|v| v == exact.as_str())
-                || !process
+        let exact = format!("--user-data-dir={}", record.profile.display());
+        let owned = system.process(pid).is_some_and(|process| {
+            process.start_time().to_string() == record.start
+                && process.cmd().iter().any(|v| v == exact.as_str())
+                && process
                     .cmd()
                     .iter()
                     .any(|v| v == "--remote-debugging-port=0")
-                || !process.cmd().iter().any(|v| v == "--headless=new")
-            {
+                && process.cmd().iter().any(|v| v == "--headless=new")
+        });
+        // A reboot may have cleared the temporary directory. With neither that directory
+        // nor a matching renderer, only the installation's own stale record is left.
+        if !owned
+            && record
+                .profile
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            let _ = fs::remove_file(marker);
+            let _ = fs::remove_dir(folder);
+            continue;
+        }
+        let proof = record.profile.join(MARKER);
+        if !ordinary(&record.profile)
+            || !proof
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+            || !fs::read(proof).is_ok_and(|b| b == bytes)
+        {
+            continue;
+        }
+        if let Some(process) = system.process(pid) {
+            if !owned {
                 continue;
             }
             if !process.kill() {

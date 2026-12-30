@@ -704,15 +704,128 @@ fn local_path(path: &Path) -> bool {
         return false;
     }
     #[cfg(windows)]
-    if let Some(Component::Prefix(prefix)) = path.components().next() {
-        return matches!(prefix.kind(), std::path::Prefix::Disk(_)) && path.has_root();
+    {
+        if path.has_root() && !path.is_absolute() {
+            return false;
+        }
+        if let Some(Component::Prefix(prefix)) = path.components().next()
+            && (!matches!(prefix.kind(), std::path::Prefix::Disk(_)) || !path.has_root())
+        {
+            return false;
+        }
+        if path
+            .components()
+            .any(|c| matches!(c, Component::Normal(s) if s.as_encoded_bytes().contains(&b':')))
+        {
+            return false;
+        }
     }
     true
 }
 
-fn local_folder(path: &Path) -> bool {
-    // A folder supplied by the server itself can be a canonicalized local drive.
-    local_path(&zerohead_runner::platform::plain_path(path.to_owned()))
+// The owner may have picked a share as the run folder. Only that root is trusted;
+// resolve each directory link below it before inspecting the next component.
+fn checked_parent(input: &Path, root: Option<&Path>, confined: bool) -> Result<PathBuf, String> {
+    let outside = "A directory link must stay inside the run folder.";
+    let missing = "file directory does not exist";
+    let canonical = root
+        .map(std::fs::canonicalize)
+        .transpose()
+        .map_err(|_| missing)?;
+    let parent = input.parent().ok_or("path must have a parent directory")?;
+    let mut base = PathBuf::new();
+    let relative = if !parent.is_absolute() {
+        base = canonical
+            .clone()
+            .ok_or("relative path requires an active run working directory")?;
+        parent
+    } else if let Some((dir, real)) = root.zip(canonical.as_deref())
+        && let Some(rest) = parent
+            .strip_prefix(dir)
+            .ok()
+            .or_else(|| parent.strip_prefix(real).ok())
+    {
+        base = real.to_owned();
+        rest
+    } else {
+        // An absolute company attachment may be outside the project. Do not use
+        // canonicalize on an agent's full path: it would follow intermediate links.
+        parent
+    };
+    let mut pending = relative
+        .components()
+        .map(|c| c.as_os_str().to_owned())
+        .collect::<std::collections::VecDeque<_>>();
+    let mut links = 0;
+    while let Some(piece) = pending.pop_front() {
+        if piece == "." {
+            continue;
+        }
+        if piece == ".." {
+            if (confined || links > 0) && canonical.as_ref() == Some(&base) {
+                return Err(outside.into());
+            }
+            if !base.pop() {
+                return Err(outside.into());
+            }
+            continue;
+        }
+        if base.as_os_str().is_empty() || !base.has_root() {
+            base.push(&piece);
+            continue;
+        }
+        if !matches!(
+            Path::new(&piece).components().next(),
+            Some(Component::Normal(_))
+        ) {
+            return Err(outside.into());
+        }
+        let next = base.join(&piece);
+        let meta = next.symlink_metadata().map_err(|_| missing)?;
+        if !is_reparse_point(&meta) {
+            if !meta.is_dir() {
+                return Err(missing.into());
+            }
+            base = next;
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        if next == Path::new("/var") || next == Path::new("/tmp") {
+            base = next.canonicalize().map_err(|_| missing)?;
+            continue;
+        }
+        links += 1;
+        if links > 32 {
+            return Err(outside.into());
+        }
+        let real = canonical.as_deref().ok_or(outside)?;
+        if !base.starts_with(real) {
+            return Err(outside.into());
+        }
+        let dest = std::fs::read_link(&next).map_err(|_| outside)?;
+        let dest = if dest.is_absolute() {
+            let rest = dest
+                .strip_prefix(real)
+                .ok()
+                .or_else(|| root.and_then(|r| dest.strip_prefix(r).ok()))
+                .ok_or(outside)?;
+            base = real.to_owned();
+            rest
+        } else {
+            if !local_path(&dest) {
+                return Err(outside.into());
+            }
+            &dest
+        };
+        for part in dest.components().rev() {
+            pending.push_front(part.as_os_str().to_owned());
+        }
+    }
+    let resolved = base.canonicalize().map_err(|_| missing)?;
+    if (confined || links > 0) && !canonical.is_some_and(|r| resolved.starts_with(r)) {
+        return Err(outside.into());
+    }
+    Ok(resolved)
 }
 
 pub(crate) fn resolve_and_check_path(
@@ -720,13 +833,7 @@ pub(crate) fn resolve_and_check_path(
     policy: &PathPolicy<'_>,
 ) -> Result<PathBuf, String> {
     let input = Path::new(raw_path);
-    let local = match policy {
-        PathPolicy::Confined { root_dir } => local_folder(root_dir),
-        PathPolicy::Company {
-            data_dir, run_cwd, ..
-        } => local_folder(data_dir) && run_cwd.is_none_or(local_folder),
-    };
-    if raw_path.is_empty() || raw_path.contains('\0') || !local_path(input) || !local {
+    if raw_path.is_empty() || raw_path.contains('\0') || !local_path(input) {
         return Err("Expected a local file in the run folder.".into());
     }
     match policy {
@@ -737,22 +844,8 @@ pub(crate) fn resolve_and_check_path(
             {
                 return Err("path traversal (`..`) is not allowed".to_owned());
             }
-            let candidate = if input.is_absolute() {
-                input.to_path_buf()
-            } else {
-                root_dir.join(input)
-            };
-            let canonical_root = std::fs::canonicalize(root_dir)
-                .map_err(|_| "chat workspace directory does not exist".to_owned())?;
-            let parent = candidate
-                .parent()
-                .ok_or_else(|| "path must be inside the chat workspace".to_owned())?;
-            let canonical_parent = std::fs::canonicalize(parent)
-                .map_err(|_| "file directory does not exist".to_owned())?;
-            if !canonical_parent.starts_with(&canonical_root) {
-                return Err("path must stay inside the chat workspace".to_owned());
-            }
-            let file_name = candidate
+            let canonical_parent = checked_parent(input, Some(root_dir), true)?;
+            let file_name = input
                 .file_name()
                 .ok_or_else(|| "path must refer to a file".to_owned())?;
             Ok(canonical_parent.join(file_name))
@@ -762,24 +855,10 @@ pub(crate) fn resolve_and_check_path(
             allowed_in_data_dir,
             run_cwd,
         } => {
-            let candidate = if input.is_absolute() {
-                input.to_path_buf()
-            } else if let Some(cwd) = run_cwd {
-                cwd.join(input)
-            } else {
-                return Err("relative path requires an active run working directory".to_owned());
-            };
-            let parent = candidate
-                .parent()
-                .ok_or_else(|| "path must have a parent directory".to_owned())?;
-            let canonical_parent = std::fs::canonicalize(parent)
-                .map_err(|_| "file directory does not exist".to_owned())?;
+            let canonical_parent = checked_parent(input, *run_cwd, false)?;
 
             // Explicit sensitive-directory deny-list.
             for denied in sensitive_denied_dirs() {
-                if !local_folder(&denied) {
-                    continue;
-                }
                 if let Ok(canon_denied) = std::fs::canonicalize(&denied)
                     && canonical_parent.starts_with(&canon_denied)
                 {
@@ -795,7 +874,6 @@ pub(crate) fn resolve_and_check_path(
             if canonical_parent.starts_with(&canon_data_dir) {
                 let allowed = allowed_in_data_dir.iter().any(|dir| {
                     !dir.as_os_str().is_empty()
-                        && local_folder(dir)
                         && std::fs::canonicalize(dir).ok().is_some_and(|canon| {
                             !canon.as_os_str().is_empty() && canonical_parent.starts_with(&canon)
                         })
@@ -805,7 +883,7 @@ pub(crate) fn resolve_and_check_path(
                 }
             }
 
-            let file_name = candidate
+            let file_name = input
                 .file_name()
                 .ok_or_else(|| "path must refer to a file".to_owned())?;
             Ok(canonical_parent.join(file_name))
@@ -835,10 +913,30 @@ fn sensitive_denied_dirs() -> Vec<PathBuf> {
 }
 
 pub(crate) fn open_checked(path: &Path) -> Result<File, String> {
+    let changed = "The file changed while it was opening.";
+    let meta = path.symlink_metadata().map_err(|_| changed)?;
+    if !meta.is_file() || is_reparse_point(&meta) {
+        return Err(changed.into());
+    }
+    #[cfg(windows)]
+    let before = open_regular_nofollow(path)?;
     let file = open_regular_nofollow(path)?;
     let opened = zerohead_runner::platform::opened_path(&file)
         .map_err(|_| "Cannot verify the opened file.")?;
-    if opened != path || !file.metadata().is_ok_and(|m| m.is_file()) {
+    #[cfg(unix)]
+    let same = {
+        use std::os::unix::fs::MetadataExt;
+        let after = file.metadata().map_err(|_| changed)?;
+        (after.dev(), after.ino()) == (meta.dev(), meta.ino())
+    };
+    #[cfg(windows)]
+    let same = {
+        use zerohead_runner::platform::file_identity;
+        file_identity(&before).map_err(|_| changed)? == file_identity(&file).map_err(|_| changed)?
+    };
+    #[cfg(not(any(windows, unix)))]
+    let same = false;
+    if !same || opened.parent() != path.parent() || !file.metadata().is_ok_and(|m| m.is_file()) {
         return Err("The file changed while it was opening.".into());
     }
     Ok(file)
@@ -2603,6 +2701,41 @@ mod tests {
             data_dir: data,
             run_cwd: Some(run),
             allowed_in_data_dir: vec![],
+        }
+    }
+
+    #[test]
+    fn review3_directory_links_stay_under_the_chosen_root() {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as link;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir as link;
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        let path = run.path();
+        let inside = path.join("inside");
+        std::fs::create_dir(&inside).unwrap();
+        std::fs::write(inside.join("file"), "test").unwrap();
+        link(&inside, path.join("direct")).unwrap();
+        link("direct", path.join("indirect")).unwrap();
+        link(data.path().join("missing"), path.join("outside")).unwrap();
+        link("../outside", inside.join("nested")).unwrap();
+        for policy in [
+            company(data.path(), path),
+            PathPolicy::Confined { root_dir: path },
+        ] {
+            for good in ["direct/file", "indirect/file"] {
+                let checked = resolve_and_check_path(good, &policy).unwrap();
+                assert_eq!(checked, inside.canonicalize().unwrap().join("file"));
+                assert!(open_checked(&checked).is_ok());
+            }
+            for bad in ["outside/file", "indirect/nested/file"] {
+                assert!(
+                    resolve_and_check_path(bad, &policy)
+                        .unwrap_err()
+                        .contains("inside the run folder")
+                );
+            }
         }
     }
 
