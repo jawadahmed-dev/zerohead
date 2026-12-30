@@ -25,7 +25,7 @@ The iPhone app is not published, so nothing of it holds up this release, and it 
 ## On the day
 
 1. ~~The owner's account to `unlimited`~~ It is already. Checked on 2026-12-31, only by reading and counting: migrations 0001 to 0008 are applied, no row is without its account, no account has two passwords, and the settings for sending email are there. So migration 0009 meets nothing it was not made for.
-2. **One pull request from `feature/three-apps` to `main`** with, in a commit of its own:
+2. **One pull request from `release/0.42.0` (off the integrated `feature/three-apps`) to `main`** with, in a commit of its own:
    - `version` in `Cargo.toml`, then `cargo update --workspace`. `NEXT` in `connect/scripts/interop-homes.ts` is the version after it.
    - `zerohead.version` and `zerohead.build` in `mobile/gradle.properties`. This publishes the Android app.
    - `[RELEASE DATE]` in `site/content/privacy.md`.
@@ -39,7 +39,7 @@ The iPhone app is not published, so nothing of it holds up this release, and it 
 Use a branch containing the latest main, the final version changes and all the work to publish. Keep main quiet through publication. Check the tests above, the owner's device checks and the account change. Check that the original Android keystore and password, release key and both Tauri secrets are still in `release`, the public update key is set, and the repository has the Firebase configuration, bucket and deployment credentials. Keep GitHub runners free. An approval wait in `release` counts against the five minutes.
 
 ```sh
-branch=feature/three-apps
+branch=release/0.42.0
 git fetch origin main "$branch"
 git merge-base --is-ancestor origin/main "origin/$branch" || exit 1
 head=$(git rev-parse "origin/$branch")
@@ -63,6 +63,8 @@ gh run view "$rehearsal" --web  # job times and 7/7 in the summary
 ```
 
 The rehearsal uses read-only GitHub access, disposable keys, a directory per upload and simulated deployment times. Allow for two successive real uploads (desktop then server). If the branch changes, check again: only `site/content/**`, `plan/**` and `CHANGELOG.md` may differ. Notes always come from the merge. Any other change, including a workflow change, needs another stage. Automatic lookup considers the last 100 manual Release builds; the status command without an ID must find the intended stage too. A failed lookup on main logs the reason and starts normal builds, which take longer than five minutes.
+
+**Timing on the workflow branch, before the version changes.** Stage `52790134217` took 22m30s. Rehearsal `52794249214` finished the last local upload job at +134s (the pointer at +132s), down from +178s in `52788952728`. The first Linux installer download after the gate took 29s. Downloads now overlap the deploys. Connect and site stood in at +100s and +98s, from `52464736217` and `52465762426`. Adding the longest real desktop and server upload steps in `52465544654` (24s and 15s) gives **about 2m53s** to the last upload job. Allow for larger installers, runner queues, live checks, approvals and network delays. Use the new stage and rehearsal on the versioned branch for the decision.
 
 ### Only after the owner says go
 
