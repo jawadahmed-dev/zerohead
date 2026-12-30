@@ -277,6 +277,8 @@ async fn the_endpoint_works_only_with_the_token_of_an_active_run() {
             "trigger_update",
             "trigger_delete",
             "trigger_events",
+            "go_on_in_chat",
+            "task_try_again",
             "ask_bot",
             "bot_directory",
         ]
@@ -3114,7 +3116,7 @@ async fn full_subagent_control_is_off_by_default_and_gates_eleven_tools() {
     assert!(org.tool("Boss", "budget_list", json!({})).await.is_ok());
     assert!(org.tool("Boss", "skill_list", json!({})).await.is_ok());
     let mut on = boss_tool_names(&org).await;
-    assert_eq!(on.len(), 63, "the gate is on for Boss");
+    assert_eq!(on.len(), 65, "the gate is on for Boss");
     for gated in &gated_names {
         assert!(on.contains(&gated.to_string()), "{gated} is missing");
     }
