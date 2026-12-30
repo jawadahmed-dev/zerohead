@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from contextlib import closing
 
 assert sys.platform == 'darwin' and os.environ.get('GITHUB_ACTIONS') == 'true'
 home = Path.home()
@@ -70,7 +71,7 @@ def reopen():
     settings = trial / 'choices/settings.json'
     before = json.loads(settings.read_text())
     end = time.monotonic() + 90
-    with select.kqueue() as events:
+    with closing(select.kqueue()) as events:
         fd = os.open(settings.parent, os.O_RDONLY)
         events.control([select.kevent(fd, filter=select.KQ_FILTER_VNODE, flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
                                      fflags=select.KQ_NOTE_WRITE)], 0)
