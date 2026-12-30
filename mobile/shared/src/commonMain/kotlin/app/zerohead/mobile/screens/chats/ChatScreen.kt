@@ -68,6 +68,8 @@ import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.screens.tasks.CreateTaskSheet
+import app.zerohead.mobile.screens.tasks.TaskAttempt
 import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.shell.Here
@@ -78,7 +80,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 
 @Composable
-fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocus: Boolean = false) {
+fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocus: Boolean = false, create: Boolean = false) {
     val api = here.api.chats
     val scope = here.key("chat/$task")
     val livePage = rememberLive(here.computer, scope, { BotChatChanges.one(it, task) }) { api.entries(task) }
@@ -123,6 +125,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     val newest = live?.entries?.lastOrNull()?.seq
     val archive = chat?.archivedAt != null
     val writable = chat != null && !archive && chat.closed == null && row?.closed == null
+
+    val giving = here.all.agentList.firstOrNull { it.id == chat?.agentId }
+    var taskWords by rememberSaveable(scope) { mutableStateOf("") }
+    val attempt = remember(scope) { TaskAttempt() }
 
     // A newest page that has a beginning replaces it completely, including after a remote clear.
     LaunchedEffect(live) {
@@ -219,6 +225,13 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         }
     }
 
+    /** [words] go into the dialog, and what is in the box stays there until the task was made. */
+    fun newTask(words: String = draft.text.toString()) {
+        if (!writable || giving == null || sending.busy) return
+        taskWords = words.trim().let { if (it == "/$TASK" || it.startsWith("/$TASK ")) it.drop(TASK.length + 1).trim() else it }
+        dialog = "create"
+    }
+
     fun send(body: String) {
         if (!writable || work.busy || files.busy || files.failed || sending.busy) return
         val message = body.trim()
@@ -228,6 +241,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             dialog = "clear"
             return
         }
+        if (message == "/$TASK" || message.startsWith("/$TASK ")) return newTask(message)
         if (message == "/thread" && files.empty && chat.isMain) {
             draft.setTextAndPlaceCursorAtEnd("")
             newThread()
@@ -307,7 +321,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     ChatPresence(here, task, visible = dialog.isEmpty() && bringing == null)
     var over by remember { mutableStateOf(false) }
     if (desk != null) {
-        ChatKeys(desk, { latest() })
+        ChatKeys(desk, { latest() }) { (writable && giving != null).also { if (it) newTask() } }
         OlderByItself(list, live != null && jump == null && paging.error == null && (older ?: page?.hasBefore ?: false)) { loadOlder(OLDER_AT_ONCE) }
         // The sidebar is the way to the others, so Esc does not leave a main chat. It drops a quote.
         Back(quote != null || chat?.isMain == true) { quote = null }
@@ -523,7 +537,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 }
             }
             ChatComposer(here, chat, label, draft, files, focus,
-                sending.busy || work.busy, quoteText.takeIf { quote != null }, { quote = null }, sides.takeIf { desk != null } ?: 12.dp, { send(it) })
+                sending.busy || work.busy, quoteText.takeIf { quote != null }, { quote = null }, sides.takeIf { desk != null } ?: 12.dp, { newTask(it) }, { send(it) })
             LaunchedEffect(focusBox, chat?.taskId) {
                 if (focusBox && chat != null) {
                     val _ = runCatching { focus.requestFocus() }
@@ -541,6 +555,23 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
     if (chat == null) return
     val close = { dialog = "" }
+    // From the first steps on Today, which send here for it.
+    var asked by rememberSaveable(scope) { mutableStateOf(!create) }
+    LaunchedEffect(writable, giving?.id) {
+        if (asked || !writable || giving == null) return@LaunchedEffect
+        asked = true
+        newTask()
+    }
+    if (dialog == "create" && giving != null) CreateTaskSheet(here, giving, task, taskWords, files, attempt, close) { made ->
+        close()
+        draft.setTextAndPlaceCursorAtEnd("")
+        drafts?.set(scope, "")
+        quote = null
+        // An older computer draws no card for it.
+        notice = if (here.levels.hasTasksInChat) null else "Task #${made.number} given to $name. It is in Tasks."
+        refresh()
+        latest()
+    }
     ChatDialogs(here, chat, name, row, dialog, close, archivedWork, actionSeq, refresh = { refresh() },
         afterClear = {
             cleared = chat.generation

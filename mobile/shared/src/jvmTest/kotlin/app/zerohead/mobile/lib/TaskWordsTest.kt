@@ -80,4 +80,15 @@ class TaskWordsTest {
         assertNull(askedForBy(open.copy(createdBy = "agent:a")))
         assertNull(askedForBy(open))
     }
+
+    @Test
+    fun theWordsOfABoxMakeATitleAndTheRest() {
+        assertEquals("Print the labels" to "Forty of them.", taskFrom("  Print the labels\n\nForty of them. "))
+        assertEquals("Print the labels" to "", taskFrom("Print the labels"))
+        assertEquals("" to "", taskFrom("  "))
+        val long = "Print " + "many ".repeat(40) + "labels"
+        val (title, what) = taskFrom(long)
+        assertTrue(title.length <= 120 && title.endsWith("many…"), title)
+        assertEquals(long, what)
+    }
 }

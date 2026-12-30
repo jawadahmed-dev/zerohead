@@ -1,18 +1,11 @@
 package app.zerohead.mobile.screens.tasks
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.SkillChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.skills
@@ -21,8 +14,6 @@ import app.zerohead.mobile.lib.insertSlash
 import app.zerohead.mobile.lib.slashToken
 import app.zerohead.mobile.model.SkillSummary
 import app.zerohead.mobile.model.SlashEntry
-import app.zerohead.mobile.parts.ListRow
-import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.shell.Here
 
 private val COMMAND = Regex("^/([^/\\s]*)(\\s[\\s\\S]*)?$")
@@ -39,7 +30,7 @@ internal class SkillPick {
     var settled by mutableStateOf<String?>(null)
 }
 
-/** The skills that a slash in the box of Tasks offers (`SlashComposer` on `home_dock`). */
+/** The skills that a slash in the box of a task offers. */
 internal data class TaskSkills(
     val pick: SkillPick,
     val text: String,
@@ -53,11 +44,11 @@ internal data class TaskSkills(
 private val SkillSummary.scoped get() = teamId != null || appliesTo.agents.isNotEmpty() || appliesTo.teams.isNotEmpty()
 
 @Composable
-internal fun rememberTaskSkills(here: Here, text: String, agent: String?, on: Boolean, surface: String = "home_dock"): TaskSkills {
+internal fun rememberTaskSkills(here: Here, text: String, agent: String?, on: Boolean): TaskSkills {
     val pick = remember(here.api) { SkillPick() }
     val ask = on && '/' in text
-    val catalog = rememberLive(here.computer, here.key("task-skills/$surface/${agent.orEmpty()}"), { SkillChanges.list(it) || it.name.startsWith("agent.") }, ask) {
-        here.api.skills().commands(agent, surface).filter { it.kind == "skill" }
+    val catalog = rememberLive(here.computer, here.key("task-skills/${agent.orEmpty()}"), { SkillChanges.list(it) || it.name.startsWith("agent.") }, ask) {
+        here.api.skills().commands(agent, "tasks").filter { it.kind == "skill" }
     }
     val all = rememberLive(here.computer, here.key("skills/dock"), SkillChanges::list, ask) { here.api.skills().list() }
     if (!ask) return TaskSkills(pick, text)
@@ -77,19 +68,9 @@ internal fun rememberTaskSkills(here: Here, text: String, agent: String?, on: Bo
     return TaskSkills(pick, text, offered, unreachable, blocked = unreachable || name.isNotEmpty() && !catalog.settled)
 }
 
-/** [run] is for a skill that needs nothing more: it is given away at once. */
-@Composable
-internal fun TaskSkillMenu(skills: TaskSkills, enabled: Boolean, write: (String) -> Unit, run: (String) -> Unit) {
-    if (skills.unreachable) Trouble(SKILL_OUT_OF_REACH, Modifier.padding(horizontal = 4.dp, vertical = 6.dp))
-    if (!enabled || skills.offered.isEmpty()) return
-    Column(Modifier.heightIn(max = 156.dp).verticalScroll(rememberScrollState())) {
-        for (offer in skills.offers({ words, _ -> write(words) }, run)) ListRow(offer.title, offer.note, offer.take, noteLines = 2, line = false)
-    }
-}
-
 internal const val SKILL_OUT_OF_REACH = "This assignee cannot reach the selected skill. Choose another assignee or skill."
 
-/** The same for a box that offers them itself. [write] also gets where to go on writing. */
+/** For the box: [write] also gets where to go on writing, and [run] is for a skill that needs nothing more, which is given away at once. */
 internal fun TaskSkills.offers(write: (String, Int) -> Unit, run: (String) -> Unit): List<Offer> = if (unreachable) emptyList() else offered.map { entry ->
     Offer("/${entry.command}", entry.description.ifBlank { entry.label }) {
         val token = pick.caret?.let { slashToken(text, it) }?.takeIf { it.inline }

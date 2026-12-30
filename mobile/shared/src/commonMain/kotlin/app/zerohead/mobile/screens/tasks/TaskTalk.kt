@@ -270,7 +270,7 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     var details by rememberSaveable(id) { mutableStateOf(false) }
     var editing by rememberSaveable(id) { mutableStateOf(false) }
     val written = draft.text.toString()
-    val slash = rememberTaskSkills(here, written, assignee?.id, true, "tasks")
+    val slash = rememberTaskSkills(here, written, assignee?.id, true)
     val caret = draft.selection.end.takeIf { draft.selection.collapsed }
     SideEffect { slash.pick.caret = caret }
 

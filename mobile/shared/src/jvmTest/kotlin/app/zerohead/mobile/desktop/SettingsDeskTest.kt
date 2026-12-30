@@ -113,7 +113,7 @@ class SettingsDeskTest {
     }
 
     @Test
-    fun aTaskThatIsNotSentIsThereAfterTheAppUpdate() = keptOverTheUpdate("New task", "Ask the supplier for a second offer", "new-task/") { press("Tasks") }
+    fun aTodoThatIsNotSentIsThereAfterTheAppUpdate() = keptOverTheUpdate("Add a todo for yourself", "Ask the supplier for a second offer", "new-todo") { press("Tasks") }
 
     @Test
     fun aPackageIsDownloadedOnlyOnAPress() {

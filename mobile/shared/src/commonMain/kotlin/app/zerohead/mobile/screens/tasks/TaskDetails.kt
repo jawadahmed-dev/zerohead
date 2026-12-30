@@ -116,7 +116,7 @@ internal fun TaskEditor(here: Here, current: Task, all: List<Task>, edit: TaskEd
     val personal = task.kind == "personal"
     val assignee = here.all.agentList.firstOrNull { it.id == task.assigneeAgentId }
     val owner = task.assigneeAgentId ?: task.assigneeTeamId?.let { "team:$it" }.orEmpty()
-    val choices = Assignee.options(here.all.agentList, here.all.teams.value.orEmpty()).filter { it.value != Assignee.PERSONAL }
+    val choices = Assignee.options(here.all.agentList, here.all.teams.value.orEmpty())
     val descendants = taskDescendants(all, task.id)
     val enabled = !work.busy
     fun patch(fields: JsonObjectBuilder.() -> Unit) = work.run {
@@ -212,7 +212,8 @@ internal fun TaskEditor(here: Here, current: Task, all: List<Task>, edit: TaskEd
         for (child in all.filter { it.parentTaskId == task.id && it.kind != "chat" }) {
             ListRow(child.title, taskStatus(child.status), { here.go(TaskRoute(child.id)) })
         }
-        OutlineButton("Add subtask", enabled = enabled) { here.go(NewTaskRoute(parent = task.id)) }
+        Note(if (personal) "A new task can name this one as its parent, in the chat of the agent that does it."
+            else "To hand on a part, write it to ${assignee?.name ?: "the agent"} here. A new task can also name this one as its parent, in the chat of the agent that does it.")
         Label("Blockers")
         if (task.blockedBy.isEmpty()) Note("No blockers. Agents cannot mark a task done while it has open blockers.")
         fun saveBlockers(ids: List<String>) = patch { put("blocked_by", JsonArray(ids.map(::JsonPrimitive))) }

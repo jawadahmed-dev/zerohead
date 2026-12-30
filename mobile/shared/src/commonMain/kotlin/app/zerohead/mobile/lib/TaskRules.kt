@@ -4,13 +4,6 @@ import app.zerohead.mobile.model.Task
 
 val taskStatuses = listOf("backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled")
 val taskPriorities = listOf("low", "medium", "high", "urgent")
-val taskKinds = listOf("work", "chat", "routine_run")
-
-fun taskKind(kind: String): String = when (kind) {
-    "routine_run" -> "Routine run"
-    "personal" -> "Personal todo"
-    else -> capitalize(kind)
-}
 
 data class TaskFilters(
     val status: String = "",

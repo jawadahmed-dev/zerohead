@@ -133,6 +133,8 @@ internal fun TalkBox(
     canSend: Boolean = true,
     wordless: Boolean = true,
     picking: String? = null,
+    /** Opens the dialog for a task. Then the paper clip is a plus that offers both. */
+    task: (() -> Unit)? = null,
     above: @Composable ColumnScope.() -> Unit = {},
     send: (String) -> Unit,
 ) {
@@ -156,7 +158,7 @@ internal fun TalkBox(
             Modifier.fillMaxWidth().background(colors.raised, shape).border(1.dp, colors.fieldLine, shape).padding(horizontal = 5.dp, vertical = 4.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            AddFilesButton(files, enabled)
+            AddFilesButton(files, enabled, task)
             BasicTextField(
                 state = draft,
                 modifier = Modifier.weight(1f).align(Alignment.CenterVertically).focusRequester(focus).pasteFiles(enabled, files::select)

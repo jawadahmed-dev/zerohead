@@ -32,7 +32,7 @@ class TasksTest {
         press("Tasks")
         press("Every week")
         see("Morning news")
-        assertFalse(has("Send task"))
+        assertFalse(has("Add a todo for yourself"))
     }
 
     @Test
@@ -261,20 +261,17 @@ class TasksTest {
         see("Write to this task")
     }
 
+    /** An agent's task starts in its chat, so here is only a box for himself. */
     @Test
-    fun aNewTaskWithDetails() = openApp(look = TestLook.LIGHT) {
+    fun onlyATodoOfHisOwnIsAddedHere() = openApp(ANSWERS + ("tasks.create" to """{"task":${taskJson("t9", 9, "Call the printer", "todo", null).replace("\"work\"", "\"personal\"")}}""")) {
         press("Tasks")
-        type("New task", "Print the labels")
-        press("Add details")
-        see("Assignee")
-        picture("new-task")
-        check("new task")
-        press("Assignee, Unassigned")
-        press("Ada")
-        press("Create task")
-        val sent = sent("tasks.create")
-        assertEquals("Print the labels", sent.word("title"))
-        assertEquals("a1", sent.word("assignee_agent_id"))
+        type("Add a todo for yourself", "Call the printer")
+        press("Add todo")
+        val made = sent("tasks.create")
+        assertEquals("personal", made.word("kind"))
+        assertFalse("assignee_agent_id" in made)
+        see("Personal todo #9 created.")
+        assertFalse(presses("New task"))
     }
 
     @Test
@@ -294,26 +291,24 @@ class TasksTest {
     )
 
     @Test
-    fun aSlashOffersSkillsInTheBoxOfTasks() = openApp(withSkills) {
-        press("Tasks")
-        type("New task", "for the housing /pri")
+    fun aSlashOffersSkillsInTheBoxOfATask() = openApp(answered + withSkills.filterKeys { it in setOf("slash.catalog", "skills.list") } + mapOf(
+        "slash.execute" to """{"kind":"dispatch_ready"}""", "tasks.comment" to "{}",
+    )) {
+        open()
+        type("Write to this task", "for the housing /pri")
         see("Finds the cheapest")
-        picture("tasks-skills")
+        picture("task-skills")
         assertFalse(has("/model"))
         press("/prices")
-        press("Send task")
-        assertEquals("/prices for the housing", sent("tasks.create").word("title"))
+        press("Send")
+        assertEquals("/prices for the housing", sent("tasks.comment").word("body"))
     }
 
     @Test
-    fun aSkillTheAssigneeCannotReachIsNotSent() = openApp(withSkills) {
-        press("Tasks")
-        type("New task", "/prices for the housing")
-        see("Send task")
-        computer.answers["slash.catalog"] = """{"entries":[]}"""
-        press("Assign task to, Unassigned")
-        press("Bo")
+    fun aSkillTheAssigneeCannotReachIsNotSent() = openApp(answered + withSkills.filterKeys { it == "skills.list" } + ("slash.catalog" to """{"entries":[]}""")) {
+        open()
+        type("Write to this task", "/prices for the housing")
         see("This assignee cannot reach the selected skill.")
-        assertFalse(enabled("Send task"))
+        assertFalse(enabled("Send"))
     }
 }

@@ -35,7 +35,6 @@ import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.screens.spending.CostsRoute
 import app.zerohead.mobile.screens.spending.UsageRoute
 import app.zerohead.mobile.screens.start.NewCompanyRoute
-import app.zerohead.mobile.screens.tasks.NewTaskRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
@@ -126,7 +125,7 @@ private val PARTS = mapOf(
     "tasks" to Part(
         listOf("screens/tasks"),
         listOf(
-            Opening(Section.TASKS), Opening(Section.TASKS, TaskRoute("t2")), Opening(Section.TASKS, NewTaskRoute()), Opening(Section.RUNS), Opening(Section.RUNS, RunRoute("r4")),
+            Opening(Section.TASKS), Opening(Section.TASKS, TaskRoute("t2")), Opening(Section.RUNS), Opening(Section.RUNS, RunRoute("r4")),
             // One with a task below it that is open, and a copy of the project for it alone.
             Opening(Section.TASKS, TaskRoute("t4"), mapOf(
                 "tasks.get" to """{"task":${taskJson("t4", 4, "Draw the poster for the open day", "in_progress", "a4", ""","worktree":{"branch":"zerohead/t4","base_branch":"main","base_commit":"abc","status":"active","path":"/home/jo/work/t4"}""")}}""",
@@ -135,6 +134,7 @@ private val PARTS = mapOf(
             // Somebody works on a part of it, with and without the one who handed it on.
             Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON), Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON + ("runs.list task_id=t2" to """{"runs":[]}""")),
         ),
+        listOf(Shown(Opening(Section.TEAM, ChatRoute("ch1", "Ada"))) { press("Add files or a task"); press("Create task") }),
     ),
     "memory" to Part(
         listOf("screens/memory", "screens/library"),
@@ -364,7 +364,6 @@ class KeyboardTest {
             "RoutineScreens.kt: label" to "What to do",
             "ProjectScreens.kt: editing?.let { \"Edit \${it.name}\" } ?: \"New project\"" to "New project",
             "BudgetsScreen.kt: \"\${if (budget == null) \"" to "Set budget: Kit",
-            "NewTaskScreen.kt: if (firstParent == null) \"New task\" else \"New subtask\"" to "New task",
             "ApproveSheet.kt: approval.title.trim().ifEmpty { \"Approve this request?\" }" to "Send the order to the supplier",
             "ConnectorDetailScreen.kt: call.exposedName" to "x_gmail_.*",
             "ConnectorTriggers.kt: if (trigger == null) \"Add a trigger\" else \"Edit \${trigger.name}\"" to "Add a trigger",

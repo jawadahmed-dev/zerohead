@@ -219,7 +219,8 @@ internal fun DropHint() = Box(Modifier.fillMaxSize().background(Zh.colors.page.c
 
 /** The keys that belong to one chat. */
 @Composable
-internal fun ChatKeys(desk: DeskChat, latest: () -> Unit) {
+internal fun ChatKeys(desk: DeskChat, latest: () -> Unit, task: () -> Boolean) {
+    OnKey(Shortcut.NEW_TASK) { task() }
     OnKey(Shortcut.FIND) { true.also { desk.find() } }
     OnKey(Shortcut.PANEL) { desk.fits.also { if (it) desk.turnPanel() } }
     OnKey(Shortcut.LATEST) { true.also { latest() } }

@@ -25,6 +25,9 @@ import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.shared.Files
 import app.zerohead.mobile.shell.Here
 
+/** The command that the app itself does. It never goes to the computer. */
+internal const val TASK = "task"
+
 @Composable
 internal fun ChatComposer(
     here: Here,
@@ -37,6 +40,8 @@ internal fun ChatComposer(
     quote: String?,
     clearQuote: () -> Unit,
     sides: Dp,
+    /** Opens the dialog for a task with these words in it. */
+    task: (String) -> Unit,
     send: (String) -> Unit,
 ) {
     val enabled = chat != null && !busy
@@ -74,9 +79,12 @@ internal fun ChatComposer(
             }
         }
         token != null -> {
+            val given = here.all.nameOf(checkNotNull(chat).agentId)
+            // The app's own. Whatever else is called so is reached by its long name.
+            val own = Offer("/$TASK", "Create a task for $given") { task("") }.takeIf { !token.inline && (token.query.isEmpty() || TASK.startsWith(token.query, ignoreCase = true)) }
             val currentCommand = matches.value.orEmpty().any { it.command == command || it.qualifiedName == command }
             matches.value.orEmpty().filter {
-                (!token.inline || (it.kind == "skill" && !currentCommand)) &&
+                it.command != TASK && (!token.inline || (it.kind == "skill" && !currentCommand)) &&
                     listOf(it.command, it.label, it.description).any { words -> words.contains(token.query, ignoreCase = true) }
             }.sortedWith(compareByDescending<app.zerohead.mobile.model.ChatSlash> { it.command.equals(token.query, ignoreCase = true) }
                 .thenByDescending { it.command.startsWith(token.query, ignoreCase = true) }).map { entry ->
@@ -88,11 +96,11 @@ internal fun ChatComposer(
                         dismissed = updated
                     }
                 }
-            }
+            }.let { all -> if (own == null) all else if (token.query.isEmpty()) all + own else listOf(own) + all }
         }
         else -> emptyList()
     }
-    TalkBox(here, label, draft, files, focus, enabled, offers, { dismissed = text }, sides, picking = picker.takeIf { choices.isNotEmpty() }, above = {
+    TalkBox(here, label, draft, files, focus, enabled, offers, { dismissed = text }, sides, picking = picker.takeIf { choices.isNotEmpty() }, task = { task(text) }, above = {
         if (quote != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Note("Replying to “$quote”", Modifier.weight(1f))
             IconButton(Lucide.X, "Remove reply") { clearQuote() }
