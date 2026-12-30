@@ -14,6 +14,10 @@ on:
         description: Measure how long the released app and this one take to start, and build no installers
         type: boolean
         default: false
+      trial:
+        description: Portable trial for Windows with Linux, and the same app for the Linux test
+        type: boolean
+        default: false
       starts:
         description: How many starts of each, or 0 to only see what keeps them busy at rest
         type: string
@@ -34,13 +38,13 @@ permissions:
   contents: read
 jobs:
   web:
-    if: inputs.part == '' && !inputs.start
+    if: inputs.part == '' && !inputs.start && !inputs.trial
     uses: ./.github/workflows/release-build.yml
     with:
       part: web
 
   hello:
-    if: inputs.part == '' && inputs.system == 'all' && !inputs.start
+    if: inputs.part == '' && inputs.system == 'all' && !inputs.start && !inputs.trial
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -75,7 +79,7 @@ jobs:
     needs: web
     # In a dry run the same runner builds the server and app, so one missing Mac
     # cannot hold up Windows or Linux or leave a second Mac with nothing to pack.
-    if: ${{ !cancelled() && !failure() && !inputs.start }}
+    if: ${{ !cancelled() && !failure() && !inputs.start && !inputs.trial }}
     strategy:
       fail-fast: false
       matrix:
@@ -142,11 +146,11 @@ jobs:
 
   # Both apps on one clean machine, by the pictures on its screen (scripts/desktop-start.py).
   start:
-    if: inputs.part == '' && inputs.start
+    if: inputs.part == '' && (inputs.start || inputs.trial)
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(inputs.system != 'all' && format('["{0}"]', inputs.system) || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
+        system: ${{ fromJSON(inputs.trial && '["linux-x86_64","windows-x86_64"]' || inputs.system != 'all' && format('["{0}"]', inputs.system) || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
     runs-on: ${{ startsWith(matrix.system, 'linux') && 'ubuntu-22.04' || startsWith(matrix.system, 'macos') && 'macos-latest' || 'windows-latest' }}
     timeout-minutes: 240
     defaults:
@@ -179,6 +183,7 @@ jobs:
         shell: powershell
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Build the server, the helpers and the app
+        if: ${{ !inputs.trial }}
         run: |
           if [ "$RUNNER_OS" = Windows ]; then ext=.exe; else ext=''; fi
           cargo build --locked --release -p zerohead -p zerohead-presence -p zerohead-update --bins
@@ -189,7 +194,46 @@ jobs:
           chmod 755 desktopApp/build/compose/binaries/main/app/*/lib/app/resources/zerohead* desktopApp/build/compose/binaries/main/app/*/Contents/app/resources/zerohead* 2>/dev/null || true
           cd ..
           bash scripts/desktop-archive.sh "$(ls -d mobile/desktopApp/build/compose/binaries/main/app/zerohead*)"
+      - name: Build the portable trial without the updater feature or an installer
+        if: inputs.trial
+        run: |
+          mkdir -p mobile/desktopApp/helpers/common trial
+          if [ "$RUNNER_OS" = Windows ]; then
+            ext=.exe target=x86_64-pc-windows-msvc
+            export RUSTFLAGS='-C target-feature=+crt-static'
+          else
+            sudo apt-get install -y musl-tools
+            ext='' target=x86_64-unknown-linux-musl
+            rustup target add "$target"
+            export CC_x86_64_unknown_linux_musl=musl-gcc
+          fi
+          cargo build --locked --release --target "$target" -p zerohead -p zerohead-presence -p zerohead-update --bins
+          for name in zerohead zerohead-presence zerohead-app-update; do cp "target/$target/release/$name$ext" mobile/desktopApp/helpers/common/; done
+          if [ "$RUNNER_OS" = Linux ]; then
+            cp "target/$target/release/zerohead" trial/zerohead
+            if readelf -d trial/zerohead | grep -q NEEDED; then exit 1; fi
+            trial/zerohead --version
+          fi
+          (cd mobile && ./gradlew --console=plain -PdesktopTestConnect=http://127.0.0.1:47932 :desktopApp:createDistributable :shared:jvmTestClasses)
+          image='mobile/desktopApp/build/compose/binaries/main/app/zerohead trial'
+          if [ "$RUNNER_OS" = Linux ]; then chmod 755 "$image"/lib/app/resources/zerohead*; fi
+          bash scripts/desktop-archive.sh "$image"
+          if [ "$RUNNER_OS" = Windows ]; then
+            # A zip's local time rounded to even seconds loses the timestamps start.jsa requires.
+            python -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); (p/"times.json").write_text(json.dumps({f.name:int(f.stat().st_mtime) for f in (p/"app").glob("*.jar")}))' "$image"
+            python -m zipfile -c trial/windows.zip "$image"
+          else
+            tar -C "$image" -czf trial/linux.tar.gz .
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.trial
+        with:
+          name: trial-${{ matrix.system }}
+          path: trial
+          if-no-files-found: error
+          retention-days: 7
       - name: Measure
+        if: ${{ !inputs.trial }}
         env:
           STARTS: ${{ inputs.starts }}
           REST: ${{ inputs.rest }}
@@ -217,7 +261,7 @@ jobs:
           if [ "$STARTS" = 0 ]; then exit 0; fi
           cat start/result.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: "!cancelled()"
+        if: "!cancelled() && !inputs.trial"
         with:
           name: start-${{ matrix.system }}
           path: start
