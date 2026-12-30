@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     def saved():
         with sqlite3.connect(trial / 'data/instance.sqlite') as db:
-            assert db.execute('SELECT count(*) FROM account').fetchone() == (1,)
+            assert db.execute('SELECT state,service FROM account').fetchall() == [('attached', env['ZEROHEAD_CONNECT_URL'])]
         return json.loads((trial / 'data/access.json').read_text())['server_id']
 
     def join():
@@ -121,9 +121,13 @@ with tempfile.TemporaryDirectory() as folder:
             assert not db.execute('SELECT 1 FROM routines WHERE paused=0').fetchone()
             for table in ('runs', 'tracker_integrations', 'connectors', 'triggers'):
                 assert not db.execute(f'SELECT 1 FROM {table}').fetchone()
+        join()
+        copied = saved()
         kit('stop')
         kit('start')
-        assert (data / '.restore-hold').is_file()
+        assert copied == saved() and (data / '.restore-hold').is_file()
+        with sqlite3.connect(data / 'companies' / company.name / 'company.sqlite') as db:
+            assert not db.execute('SELECT 1 FROM runs').fetchone()
         kit('remove', answer='yes\n')
         assert not trial.exists()
         print('0.41.0 migration, live WAL, hold after restart and everyday checksums passed.')

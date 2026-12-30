@@ -79,7 +79,10 @@ class TrialJourneyTest {
                     shows("Type the approval password of this computer.")
                     type("Approval password", approval)
                     next("Confirm")
-                    shows("Start with one bot")
+                    if (Files.exists(root.resolve("data/.restore-hold"))) {
+                        next("What is left to do")
+                        shows("Your companies are here. Your agents wait for you.")
+                    } else shows("Start with one bot")
                     assertEquals(1, gate.owner?.account?.member?.state?.value?.list?.hosts?.size)
                 }
             }

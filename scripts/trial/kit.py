@@ -63,6 +63,10 @@ def lock(action):
         require(not protected.resolve().is_relative_to(ROOT) and not ROOT.is_relative_to(protected.resolve()),
                 'The trial folder overlaps your installation. Choose a separate Linux home.')
     require(not os.getenv('ZEROHEAD_AGENT_SESSION'), 'Open the trial yourself from Linux.')
+    if not LINUX_TEST:
+        require(not any(os.getenv(k) for k in ('ZEROHEAD_HOME', 'ZEROHEAD_APP_HOME', 'ZEROHEAD_PORT',
+                                                'ZEROHEAD_SERVICE_NAME', 'ZEROHEAD_CONNECT_URL')),
+                'Open a fresh Ubuntu window without settings for another zerohead.')
     if not ROOT.exists():
         if action != 'start':
             print('There is no trial here.')
