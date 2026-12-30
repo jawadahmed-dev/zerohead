@@ -24,7 +24,7 @@ use zerohead_core::{
     StandaloneChatResolveUiBlockParams, StandaloneChatUiBlockAction, StandaloneChatUiBlockRecord,
     Task, TaskPriority, TaskStatus, Team, UiBlockAction, UiBlockDriftSummary, UiBlockId,
     UiBlockPayload, UiBlockRecord, UiBlockResolution, UiBlockStatus, UiBlocksListParams,
-    UiBlocksResolveParams, UiBlocksResolveResult, UiBlocksToggleCheckParams, Weekday,
+    UiBlocksResolveParams, UiBlocksResolveResult, UiBlocksToggleCheckParams,
 };
 
 use crate::attachments::sanitize_terminal_text;
@@ -1936,31 +1936,7 @@ fn format_cents(cents: i64) -> String {
 
 fn schedule_label(schedule: &RoutineSchedule, zone: &str) -> String {
     let zone = sanitize_terminal_text(zone);
-    match schedule {
-        RoutineSchedule::Daily { at } => format!("daily at {} {zone}", sanitize_terminal_text(at)),
-        RoutineSchedule::Weekdays { days, at } => {
-            let ds: Vec<&str> = days
-                .iter()
-                .map(|d| match d {
-                    Weekday::Mon => "Mon",
-                    Weekday::Tue => "Tue",
-                    Weekday::Wed => "Wed",
-                    Weekday::Thu => "Thu",
-                    Weekday::Fri => "Fri",
-                    Weekday::Sat => "Sat",
-                    Weekday::Sun => "Sun",
-                })
-                .collect();
-            format!("{} at {} {zone}", ds.join(", "), sanitize_terminal_text(at))
-        }
-        RoutineSchedule::EveryHours { hours } => {
-            if *hours == 1 {
-                "every hour".into()
-            } else {
-                format!("every {hours}h")
-            }
-        }
-    }
+    format!("{} {zone}", sanitize_terminal_text(&schedule.words()))
 }
 
 fn task_status_label(status: TaskStatus) -> &'static str {
@@ -3506,8 +3482,11 @@ mod tests {
                 },
                 ProposedAction::CreateRoutine {
                     name: "Daily".into(),
+                    schedule: RoutineSchedule::Daily {
+                        at: "09:00".into(),
+                        also: vec![],
+                    },
                     time_zone: None,
-                    schedule: RoutineSchedule::Daily { at: "09:00".into() },
                     prompt: "Literal routine prompt text".into(),
                     assignee_agent_id: agent_id.clone(),
                     notify: Some(RoutineNotify::OnlyWhenNeeded),

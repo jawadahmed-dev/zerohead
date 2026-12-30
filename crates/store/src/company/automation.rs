@@ -164,18 +164,7 @@ fn steps_words(tx: &Transaction<'_>, steps: &[NextStep]) -> Result<String> {
 }
 
 fn routine_words(r: &NewRoutine, name: &str) -> String {
-    let when = match &r.schedule {
-        RoutineSchedule::Daily { at } => format!("Every day at {at}"),
-        RoutineSchedule::Weekdays { days, at } => format!(
-            "{} at {at}",
-            days.iter()
-                .map(|d| format!("{d:?}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        RoutineSchedule::EveryHours { hours: 1 } => "Every hour".to_string(),
-        RoutineSchedule::EveryHours { hours } => format!("Every {hours} hours"),
-    };
+    let when = r.schedule.words();
     let notify = match r.notify {
         RoutineNotify::EachTime => "Tell me each time",
         RoutineNotify::Never => "No alerts",
@@ -239,6 +228,7 @@ struct Review {
     revision: i64,
     title: String,
     details: String,
+    routine_times: Option<String>,
     binding: Binding,
     provision: Option<Provision>,
     change: Change,
@@ -263,6 +253,7 @@ fn review(
     };
     target(caller)?;
     let mut before = "Off".to_owned();
+    let mut routine_times = None;
     let mut account = None;
     let mut provision = None;
     let mut revision = 0;
@@ -291,6 +282,7 @@ fn review(
         AutomationEdit::Routine(_)
         | AutomationEdit::ChangeRoutine(_)
         | AutomationEdit::Resume(_) => {
+            let mut had_several = false;
             let (id, r) = if let AutomationEdit::Routine(p) = edit {
                 (
                     None,
@@ -313,6 +305,7 @@ fn review(
                     _ => unreachable!(),
                 };
                 let old = routines::view(tx, id)?;
+                had_several = old.schedule.times().nth(1).is_some();
                 revision = tx.query_row(
                     "SELECT authority_revision FROM routines WHERE id=?",
                     [id.as_str()],
@@ -361,6 +354,9 @@ fn review(
                 }
                 (Some(id.clone()), r)
             };
+            if had_several || r.schedule.times().nth(1).is_some() {
+                routine_times = Some(r.schedule.words());
+            }
             let name = target(&r.agent_id)?.name;
             for step in &r.steps {
                 target(&step.agent_id)?;
@@ -517,6 +513,7 @@ fn review(
         revision,
         title,
         details,
+        routine_times,
         binding: Binding { agents, account },
         provision,
         change,
@@ -595,7 +592,14 @@ pub(super) fn request_in(
         task_id: None,
         actor: Actor::Agent(caller.clone()).to_string(),
     };
-    let (a, _) = CompanyDb::insert_approval_in(tx, &request, None, None, None)?;
+    let (mut a, _) = CompanyDb::insert_approval_in(tx, &request, None, None, None)?;
+    if let Some(times) = v.routine_times {
+        tx.execute(
+            "UPDATE approvals SET routine_times=? WHERE id=?",
+            params![times, a.id.as_str()],
+        )?;
+        a.routine_times = Some(times);
+    }
     tx.execute(
         "INSERT INTO automation_requests(approval_id,actor_id,run_id,root_id,kind,destination,
           expected_revision,payload,state,created_at) VALUES(?,?,?,?,?,?,?,?,'pending',?)",
@@ -631,6 +635,7 @@ fn recheck(tx: &Transaction<'_>, a: &Approval) -> Result<Review> {
         || v.revision != rev
         || v.destination != dest
         || v.details != a.details
+        || v.routine_times != a.routine_times
         || v.title != a.title
     {
         return Err(stale());

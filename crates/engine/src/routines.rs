@@ -40,30 +40,51 @@ pub const ROUTINE_LATE_MS: i64 = 15 * MINUTE_MS;
 /// does by default, to the same distance after the gap, and a time that happens twice (the
 /// clocks going back) is due the first time only. `every_hours` counts from `anchor`.
 pub fn next_due(schedule: &RoutineSchedule, zone: &TimeZone, anchor: i64, after: i64) -> i64 {
-    let (at, days) = match schedule {
+    let days = match schedule {
         RoutineSchedule::EveryHours { hours } => {
             let step = i64::from((*hours).clamp(1, 24)) * HOUR_MS;
             return anchor + ((after - anchor).div_euclid(step) + 1) * step;
         }
-        RoutineSchedule::Daily { at } => (at, None),
-        RoutineSchedule::Weekdays { days, at } => (at, Some(days)),
+        RoutineSchedule::Daily { .. } => None,
+        RoutineSchedule::Weekdays { days, .. } => Some(days),
     };
-    let minutes = parse_clock(at).unwrap_or(0);
-    let (hour, minute) = ((minutes / 60) as i8, (minutes % 60) as i8);
     let Ok(from) = Timestamp::from_millisecond(after) else {
         return after + HOUR_MS * 24;
     };
-    let mut date: Date = from.to_zoned_datetime(zone.clone()).date();
-    // Eight days always reach the next chosen weekday and a time after `after`.
-    for _ in 0..9 {
+    let today: Date = from.to_zoned_datetime(zone.clone()).date();
+    // A clock change can squeeze two good times into less than a real hour.
+    // Keep the first, including across midnight. Resolve even the slots before
+    // `after` so restarting or skipping a slot never adds another run.
+    let mut date = today.yesterday().unwrap_or(today);
+    let mut last = None;
+    for _ in 0..10 {
         let wanted = days.is_none_or(|days| {
             days.iter()
                 .any(|day| day.index() as i8 == date.weekday().to_monday_zero_offset())
         });
-        if wanted && let Ok(due) = date.at(hour, minute, 0, 0).to_zoned_datetime(zone.clone()) {
-            let due = due.timestamp().as_millisecond();
-            if due > after {
-                return due;
+        if wanted {
+            let mut slots = schedule
+                .times()
+                .filter_map(|at| {
+                    let minutes = parse_clock(at)?;
+                    let time = date.at((minutes / 60) as i8, (minutes % 60) as i8, 0, 0);
+                    Some(
+                        time.to_zoned_datetime(zone.clone())
+                            .ok()?
+                            .timestamp()
+                            .as_millisecond(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            slots.sort_unstable();
+            for due in slots {
+                if last.is_some_and(|before| due - before < HOUR_MS) {
+                    continue;
+                }
+                if due > after {
+                    return due;
+                }
+                last = Some(due);
             }
         }
         match date.tomorrow() {
@@ -95,40 +116,26 @@ pub(crate) fn check_zone(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// `<routine title> — <date>`, the date as it is in the routine's time zone at `at`.
-pub fn task_title(title: &str, zone: &TimeZone, at: i64) -> String {
+/// Include the local clock time when the same title can occur several times that day.
+pub fn task_title(title: &str, schedule: &RoutineSchedule, zone: &TimeZone, at: i64) -> String {
+    let format = if schedule.times().nth(1).is_some()
+        || matches!(schedule, RoutineSchedule::EveryHours { hours } if *hours < 24)
+    {
+        "%-d %b %Y %H:%M"
+    } else {
+        "%-d %b %Y"
+    };
     match Timestamp::from_millisecond(at) {
         Ok(at) => format!(
             "{title} — {}",
-            at.to_zoned_datetime(zone.clone()).strftime("%-d %b %Y")
+            at.to_zoned_datetime(zone.clone()).strftime(format)
         ),
         Err(_) => title.to_owned(),
     }
 }
 
 pub(crate) fn check_schedule(schedule: &RoutineSchedule) -> Result<()> {
-    let clock = |at: &str| {
-        parse_clock(at)
-            .map(|_| ())
-            .ok_or_else(|| EngineError::Invalid(format!("\"{at}\" is not a time like 09:00.")))
-    };
-    match schedule {
-        RoutineSchedule::Daily { at } => clock(at),
-        RoutineSchedule::Weekdays { days, at } => {
-            if days.is_empty() {
-                return Err(EngineError::Invalid("Choose at least one day.".into()));
-            }
-            clock(at)
-        }
-        RoutineSchedule::EveryHours { hours } => {
-            if !(1..=24).contains(hours) {
-                return Err(EngineError::Invalid(
-                    "Every 1 to 24 hours, as a whole number.".into(),
-                ));
-            }
-            Ok(())
-        }
-    }
+    schedule.check().map_err(EngineError::Invalid)
 }
 
 pub(crate) fn check_title(title: &str) -> Result<String> {
@@ -390,9 +397,10 @@ impl Engine {
             slot_at: now,
             agent_id: routine.agent_id.clone(),
             routine_title: routine.title.clone(),
+            schedule: routine.schedule.clone(),
             time_zone: routine.time_zone.clone(),
             block,
-            title: task_title(&routine.title, &zone, now),
+            title: task_title(&routine.title, &routine.schedule, &zone, now),
             now,
         };
         let refused = |why: &str| EngineError::Conflict(capital(why));
@@ -432,7 +440,7 @@ impl Engine {
             // running routine left with no due time gets one here.
             let next = due_after(now)(&routine.schedule, &routine.time_zone, anchor);
             if next != routine.next_due_at
-                && let Some(moved) = db.move_routine_due(&routine.id, routine.next_due_at, next)?
+                && let Some(moved) = db.move_routine_due(&routine, next)?
             {
                 self.announce(company_id, &moved);
             }
@@ -482,7 +490,7 @@ impl Engine {
                 .map(|zone| next_due(&routine.schedule, zone, anchor, now));
             // Missed while the computer was off or asleep: not made up.
             if now - due_at > ROUTINE_LATE_MS {
-                if let Some(moved) = db.move_routine_due(&routine.id, Some(due_at), next)? {
+                if let Some(moved) = db.move_routine_due(&routine, next)? {
                     self.announce(company_id, &moved);
                 }
                 continue;
@@ -509,10 +517,11 @@ impl Engine {
                 slot_at: due_at,
                 agent_id: routine.agent_id.clone(),
                 routine_title: routine.title.clone(),
+                schedule: routine.schedule.clone(),
                 time_zone: routine.time_zone.clone(),
                 block,
                 title: match &zone {
-                    Some(zone) => task_title(&routine.title, zone, due_at),
+                    Some(zone) => task_title(&routine.title, &routine.schedule, zone, due_at),
                     None => routine.title.clone(),
                 },
                 now,
@@ -725,7 +734,10 @@ mod tests {
     #[test]
     fn daily_times_are_read_in_the_routines_zone() {
         let zone = TimeZone::get("Asia/Kuala_Lumpur").unwrap();
-        let daily = RoutineSchedule::Daily { at: "09:00".into() };
+        let daily = RoutineSchedule::Daily {
+            at: "09:00".into(),
+            also: vec![],
+        };
         // 2026-12-09 00:30 UTC is 08:30 in Kuala Lumpur: due at 09:00 there, 01:00 UTC.
         assert_eq!(
             next_due(&daily, &zone, 0, ms("2026-12-09T00:30:00Z")),
@@ -744,6 +756,7 @@ mod tests {
         let weekdays = RoutineSchedule::Weekdays {
             days: vec![Weekday::Mon],
             at: "09:00".into(),
+            also: vec![],
         };
         // 2026-12-09 is a Wednesday; the next Monday is the 14th.
         assert_eq!(
@@ -772,7 +785,12 @@ mod tests {
         let zone = TimeZone::get("Asia/Kuala_Lumpur").unwrap();
         // 23:30 UTC on the 9th is the 10th in Kuala Lumpur.
         assert_eq!(
-            task_title("Inbox", &zone, ms("2026-12-09T23:30:00Z")),
+            task_title(
+                "Inbox",
+                &RoutineSchedule::EveryHours { hours: 24 },
+                &zone,
+                ms("2026-12-09T23:30:00Z")
+            ),
             "Inbox — 10 Dec 2026"
         );
     }

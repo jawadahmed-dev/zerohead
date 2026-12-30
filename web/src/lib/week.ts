@@ -1,5 +1,5 @@
 import type { Routine, RoutineSchedule, Weekday } from "../api/types";
-import { WEEKDAYS } from "./routines";
+import { clockTimes, WEEKDAYS } from "./routines";
 
 /**
  * The regular work of the next days (plan/56 §2). A routine is worked out in its own time zone, as
@@ -42,15 +42,22 @@ function momentOf(format: Intl.DateTimeFormat, wall: number): number {
 /** When a clock schedule is due from `from` until before `to`. */
 export function dueBetween(schedule: Exclude<RoutineSchedule, { kind: "every_hours" }>, zone: string, from: number, to: number): number[] {
   const format = clockOf(zone);
-  const [hour, minute] = schedule.at.split(":").map(Number) as [number, number];
+  const offsets = clockTimes(schedule).map((time) => {
+    const [hour, minute] = time.split(":").map(Number) as [number, number];
+    return hour * HOUR + minute * 60_000;
+  });
   const days: ReadonlySet<Weekday> = new Set(schedule.kind === "weekdays" ? schedule.days : WEEKDAYS);
   const times: number[] = [];
   const first = clockIn(format, from) - DAY;
+  let last = -Infinity;
   for (let day = first - (first % DAY); day <= to + 2 * DAY; day += DAY) {
     // The first of January 1970 was a Thursday.
     if (!days.has(WEEKDAYS[(day / DAY + 3) % 7]!)) continue;
-    const at = momentOf(format, day + hour * HOUR + minute * 60_000);
-    if (at >= from && at < to) times.push(at);
+    for (const at of offsets.map((offset) => momentOf(format, day + offset)).sort((a, b) => a - b)) {
+      if (at - last < HOUR) continue;
+      last = at;
+      if (at >= from && at < to) times.push(at);
+    }
   }
   return times;
 }

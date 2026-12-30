@@ -2042,6 +2042,7 @@ mod tests {
             delete: None,
             handoff: None,
             ask: None,
+            routine_times: None,
             created_at: 0,
             updated_at: 1,
         }

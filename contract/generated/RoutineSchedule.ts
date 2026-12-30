@@ -4,4 +4,4 @@ import type { Weekday } from "./Weekday";
 /**
  * When a routine is due. Clock times are `HH:MM` in the routine's time zone.
  */
-export type RoutineSchedule = { "kind": "daily", at: string, } | { "kind": "weekdays", days: Array<Weekday>, at: string, } | { "kind": "every_hours", hours: number, };
+export type RoutineSchedule = { "kind": "daily", at: string, also?: Array<string>, } | { "kind": "weekdays", days: Array<Weekday>, at: string, also?: Array<string>, } | { "kind": "every_hours", hours: number, };

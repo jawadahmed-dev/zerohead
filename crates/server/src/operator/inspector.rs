@@ -326,7 +326,8 @@ fn tool(name: &str) -> Value {
              entity_snapshot has refs [{kind,id}]. action_proposal has title, rationale and \
              operations with op and named fields: set_budget(scope,target_id?,monthly_limit_cents), \
              update_agent(agent_id,patch), create_team(name), create_task(title,assignee_agent_id?), \
-             update_task(task_id,status), create_routine(name,schedule,prompt,assignee_agent_id), \
+             update_task(task_id,status), create_routine(name,schedule,prompt,assignee_agent_id,time_zone?) in the owner's time zone by default \
+             (daily and weekdays take at and optional also: later HH:MM times in order at least an hour apart, including across midnight), \
              toggle_routine(routine_id,paused), toggle_connector_tool(connector_id,tool_name,disabled), \
              update_company_policy(field,enabled), save_lens(title,description?,sections). \
              Use 1-4 sections tagged by kind: filtered_tasks(status array,team_id?,limit 1-8), \

@@ -86,6 +86,8 @@ describe("routines in words", () => {
   it("opens a saved schedule in the form and saves it unchanged", () => {
     for (const schedule of [
       { kind: "daily", at: "07:30" },
+      { kind: "daily", at: "07:30", also: ["08:30", "14:15"] },
+      { kind: "weekdays", days: ["tue"], at: "08:30", also: ["14:15"] },
       { kind: "weekdays", days: ["mon", "sat"], at: "18:00" },
       { kind: "every_hours", hours: 6 },
     ] as const) {

@@ -17,9 +17,17 @@ class PlanWordsTest {
     private fun words(json: String) = assertNotNull(step(json), json).let { listOfNotNull(it.title, it.detail) }
 
     @Test
+    fun aRoutineNamesEveryTimeOrCannotBeApproved() {
+        val create = """{"op":"create_routine","name":"Check","schedule":{"kind":"daily","at":"09:00","also":["11:00","13:00"]},"prompt":"Check.","assignee_agent_id":"a1"}"""
+        assertEquals("daily at 09:00, 11:00, 13:00 UTC · Ada", words(create).last())
+        assertNull(step(create.replace("also", "later")))
+        assertNull(step(create.replace("11:00", "09:15")))
+    }
+
+    @Test
     fun aRoutineShowsTheZoneItWillKeep() {
-        assertEquals(listOf("Create routine Count", "daily at 09:00 Asia/Tokyo · Ada"),
-            words("""{"op":"create_routine","name":"Count","time_zone":"Asia/Tokyo","schedule":{"kind":"daily","at":"09:00"},"prompt":"Count.","assignee_agent_id":"a1"}"""))
+        assertEquals(listOf("Create routine Count", "daily at 09:00, 11:00, 13:00 Asia/Tokyo · Ada"),
+            words("""{"op":"create_routine","name":"Count","time_zone":"Asia/Tokyo","schedule":{"kind":"daily","at":"09:00","also":["11:00","13:00"]},"prompt":"Count.","assignee_agent_id":"a1"}"""))
     }
 
     @Test

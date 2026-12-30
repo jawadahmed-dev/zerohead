@@ -8,6 +8,11 @@ const due = (at: string, zone: string, from: string, to: string) =>
   iso(dueBetween({ kind: "daily", at }, zone, Date.parse(from), Date.parse(to)));
 
 describe("dueBetween", () => {
+  it("shows every clock time and merges times that coincide in spring", () => {
+    expect(iso(dueBetween({ kind: "daily", at: "02:30", also: ["03:30", "05:00"] }, "Europe/Berlin",
+      Date.parse("2026-03-29T00:00Z"), Date.parse("2026-03-29T23:00Z")))).toEqual(["2026-03-29T01:30", "2026-03-29T03:00"]);
+  });
+
   it("works out the clock of the routine's own zone, from the first moment until before the last", () => {
     expect(due("09:00", "Asia/Kuala_Lumpur", "2026-01-14T01:00Z", "2026-01-16T01:00Z")).toEqual([
       "2026-01-14T01:00",

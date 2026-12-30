@@ -72,6 +72,7 @@ instructions_file = "agents/dee/instructions.md"
 slug = "daily-triage"
 title = "Daily issue & PR triage"
 agent = "ada"
+# For checks every two hours until 18:00, add also = ["11:00", "13:00", "15:00", "17:00"] inside the schedule.
 schedule = { kind = "daily", at = "09:00" }
 time_zone = "local"
 notify = "each_time"
