@@ -268,7 +268,11 @@ class SignedIn(
         LaunchedEffect(member) { desk.wordsBelongTo(member.state.value.saved.accountId) }
         LaunchedEffect(member) { account.watch(member) }
         LaunchedEffect(member, said) { member.runsOn(said?.takeIf { it.isIn(member.state.value.saved.accountId, member.state.value.list.id) }?.computerId) }
-        val inList = said != null && member.state.collectAsState().value.let { said.isIn(it.saved.accountId, it.list.id) }
+        // Read the signed end from the computer too. Connect might be gone by the time the app opens.
+        val inList = said != null && member.state.collectAsState().value.let {
+            said.isIn(it.saved.accountId, it.list.id) ||
+                (said.state == "closed" && said.accountId == it.saved.accountId && said.listId == it.list.id)
+        }
         LaunchedEffect(member, server, inList) { if (inList) server?.let { account.followList(it.rpc) } }
         val request = account.approver?.state?.collectAsState()?.value
         val asks = request?.id?.takeIf { request.step == RequestStep.ASKED }
@@ -490,8 +494,9 @@ class SignedIn(
                 }
             }
         }
-        if (member != null && !account.leaving && status?.removal != null && status.removal != platform.settings.get(UNLOCKED) && now?.standing != Standing.REMOVED) {
-            LaunchedEffect(status.removal) { rememberAccess(DesktopAccess.Locked) }
+        val removed = status?.removal?.let { it != platform.settings.get(UNLOCKED) } == true
+        if (member != null && !account.leaving && (removed || access == DesktopAccess.Locked) && now?.standing != Standing.REMOVED) {
+            LaunchedEffect(member) { rememberAccess(DesktopAccess.Locked) }
             return RemovedHere { go { account.signInAgain() } }
         }
         CompositionLocalProvider(LocalThisComputer provides { Card(account) }) {
@@ -499,9 +504,11 @@ class SignedIn(
                 when (val stage = account.stage) {
                     Stage.Starting -> Opening()
                     is Stage.Failed -> Failed(stage.message, modifier = Modifier.padding(16.dp)) { go { account.start() } }
-                    Stage.SignedOut -> Local(account, here, local, status, show)
+                    Stage.SignedOut -> Local(account, here, local, status, removed, show)
                     is Stage.Entering -> Entering(account, stage.entering, here)
-                    is Stage.Home -> Inside(account, stage.member, here, show)
+                    is Stage.Home -> Inside(account, stage.member, here) {
+                        if (here != null && status == null && local?.old?.collectAsState()?.value != true) WaitingHere(local) else show()
+                    }
                     // Only a phone gets there.
                     is Stage.Computers, is Stage.Open -> app()
                 }
@@ -510,8 +517,8 @@ class SignedIn(
     }
 
     @Composable
-    private fun Local(account: Account, here: Place?, server: LocalServer?, status: ServerAccount?, app: @Composable () -> Unit) {
-        val removed = status?.removal != null && status.removal != platform.settings.get(UNLOCKED)
+    private fun Local(account: Account, here: Place?, server: LocalServer?, status: ServerAccount?, removed: Boolean, app: @Composable () -> Unit) {
+        LaunchedEffect(removed) { if (removed) rememberAccess(DesktopAccess.Locked) }
         val locked = removed || access == DesktopAccess.Locked
         val waiting = here != null && status == null && server?.old?.collectAsState()?.value != true
         val busy = step
@@ -563,7 +570,7 @@ class SignedIn(
     private fun WaitingHere(server: LocalServer?) {
         val state = server?.rpc?.state?.collectAsState()?.value
         if (state is ConnectionState.Waiting || state is ConnectionState.Blocked || server?.failed?.collectAsState()?.value == true) {
-            LocalUnavailable(this, repair(server.place)) { server.rpc.reconnectNow() }
+            LocalUnavailable(this, repair(server.place), state == ConnectionState.Waiting(Problem.NOT_RUNNING)) { server.rpc.reconnectNow() }
         } else Opening()
     }
 

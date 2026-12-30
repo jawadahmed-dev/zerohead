@@ -12,14 +12,14 @@ class ConnectorsApi internal constructor(private val company: CompanyApi) {
 
     suspend fun apps(): AppSignInCatalog = company.read("app_sign_in.apps").whole()
 
-    suspend fun startSignIn(app: String, connector: String?, open: (String) -> Unit): AppSignIn {
+    suspend fun startSignIn(app: String, connector: String?, local: Boolean = false, open: (String) -> Unit): AppSignIn {
         val result = company.change("app_sign_in.start") {
             if (connector == null) put("app_id", app) else put("connector_id", connector)
         }.jsonObject.getValue("sign_in").jsonObject
-        return openSignIn(result, open)
+        return openSignIn(result, local, open)
     }
 
-    suspend fun resumeSignIn(id: String, open: (String) -> Unit): AppSignIn = openSignIn(signInResult(id), open)
+    suspend fun resumeSignIn(id: String, local: Boolean = false, open: (String) -> Unit): AppSignIn = openSignIn(signInResult(id), local, open)
 
     suspend fun signIn(id: String): AppSignIn = signInResult(id).whole()
 
@@ -31,9 +31,9 @@ class ConnectorsApi internal constructor(private val company: CompanyApi) {
         put("sign_in_id", id)
     }.jsonObject.getValue("sign_in").jsonObject
 
-    private fun openSignIn(result: JsonObject, open: (String) -> Unit): AppSignIn {
+    private fun openSignIn(result: JsonObject, local: Boolean, open: (String) -> Unit): AppSignIn {
         val attempt = result.whole<AppSignIn>()
-        if (attempt.state == "waiting" && !attempt.onlyOnComputer) result["url"]?.jsonPrimitive?.contentOrNull?.let(open)
+        if (attempt.state == "waiting" && (local || !attempt.onlyOnComputer)) result["url"]?.jsonPrimitive?.contentOrNull?.let(open)
         return attempt
     }
 

@@ -17,6 +17,7 @@ import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.chatBridge
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.desktop.HoldRestart
+import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.flag
@@ -62,12 +63,10 @@ internal fun ChatBridgeCard(here: Here) {
         Tabs(platforms.map { it to null }, tab, { tab = it })
         Loaded(channels, "Checking the chat bridge…") {
             key(tab) {
-                if (tab == "whatsapp" && app.zerohead.mobile.desktop.LocalPlaces.current?.now?.here == true) {
-                    val link = rememberLive(here.computer, "remote-access", DeviceSettingsChanges::connected) { here.computer.deviceSettings.status() }
-                    if (link.value?.linked == false) {
-                        NeedsAccount("To receive WhatsApp messages, add this computer to a free zerohead account.")
-                        if (channel?.tokenSet != true) return@key
-                    }
+                val needsLink = tab == "whatsapp" && LocalPlaces.current?.now?.here == true
+                val link = rememberLive(here.computer, "remote-access", DeviceSettingsChanges::connected, ask = needsLink) { here.computer.deviceSettings.status() }
+                if (needsLink) Loaded(link, "Checking this computer…") {
+                    if (!it.linked) NeedsAccount("To receive WhatsApp messages, add this computer to a free zerohead account.")
                 }
                 val work = rememberWork()
                 var notice by remember { mutableStateOf<String?>(null) }
@@ -77,7 +76,7 @@ internal fun ChatBridgeCard(here: Here) {
                 Trouble(work.error)
                 if (!mayChange) Note(ON_THE_COMPUTER)
                 if (channel == null || !channel.tokenSet) {
-                    if (mayChange) ChatCredentials(tab, work.busy) { values ->
+                    if (mayChange && (!needsLink || link.value?.linked == true)) ChatCredentials(tab, work.busy) { values ->
                         work.run {
                             notice = null
                             channels.value = api.configure(tab, values)

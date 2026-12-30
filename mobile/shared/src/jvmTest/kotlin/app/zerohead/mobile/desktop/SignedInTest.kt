@@ -32,6 +32,7 @@ import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.screens.ANSWERS
+import app.zerohead.mobile.screens.SETTINGS_ANSWERS
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
@@ -326,6 +327,88 @@ class SignedInTest {
     }
 
     @Test
+    fun deliveryOffersTheAccountOnlyWhereNeeded() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        pc.table.answers.putAll(SETTINGS_ANSWERS)
+        pc.table.answers["connect.status"] = """{"server":{"version":"0.41.0","api_level":90,"min_app_level":1},"status":{"linked":false,"relay":"not_linked"}}"""
+        pc.table.answers["composio.status"] = """{"key":{"set":true},"triggers":{"on":false,"linked":false}}"""
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            press("Skip sign-up")
+            pressFirst("Settings")
+            press("Notifications")
+            scrollLast("WhatsApp")
+            assertFalse(has("To receive WhatsApp messages"))
+            press("WhatsApp")
+            see("To receive WhatsApp messages")
+            assertFalse(has("access token"))
+            press("Sign in or create an account")
+            press("Back")
+            see("To receive WhatsApp messages")
+            press("Apps and tools")
+            scrollLast("To receive events from Composio, add this computer to a free zerohead account.")
+            assertFalse(has("Turn on triggers"))
+            press("Sign in or create an account")
+            press("Back")
+            see("To receive events from Composio")
+        }
+    }
+
+    @Test
+    fun signedRemovalOfTheHostAloneLocksTheWindow() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found(Place("here", "This computer") { pc.open() })
+        opens(platform, found, table = pc.table) { window ->
+            signUp()
+            see("Order the parts")
+            pc.state = "removed"
+            service.down = true
+            pc.table.event("account.changed")
+            see("This computer was removed from your account")
+            check("removed here")
+            stops("removed here", window.desk)
+            press("Sign in again")
+            see("I have one")
+            assertFalse(has("Skip sign"))
+        }
+        opens(platform, found, table = pc.table) {
+            see("This computer was removed from your account")
+            assertFalse(has("Order the parts"))
+        }
+    }
+
+    @Test
+    fun aSignedCloseFromTheComputerIsReadEvenOffline() = world {
+        val phone = phone()
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found(Place("here", "This computer") { pc.open() })
+        opens(platform, found, table = pc.table) {
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone, Decision(mayApprove = true))
+            press("Add this computer")
+            see("Order the parts")
+        }
+        does { phone.member!!.deleteAccount(phone.connect.signIn(EMAIL, PASSWORD), stopAgents = true) }
+        service.down = true
+        pc.state = "closed"
+        pc.list = service.list
+        pc.stopped = true
+        pc.table.answers["trust.entries"] = of("entries" to service.entries.takeLast(1), "more" to false).toString()
+        opens(platform, found, table = pc.table) {
+            press("Skip sign-in")
+            see("Let your agents work again?")
+            press("Let them work")
+            see("Order the parts")
+            assertEquals(false, pc.stopped)
+        }
+    }
+
+    @Test
     fun backFromTheComputerMenuKeepsTheMessage() = world {
         val pc = LocalZerohead(service, "server-a", "Laptop")
         val platform = desktop()
@@ -351,7 +434,7 @@ class SignedInTest {
         service.down = true
         opens(desktop(), Found(place), Old(null)) { window ->
             press("Skip sign-up")
-            see("zerohead is not answering")
+            see("zerohead is not running")
             see("Repair zerohead")
             check("not answering")
             stops("not answering", window.desk)
