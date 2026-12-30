@@ -13,7 +13,7 @@ For many tasks, that is the right tool. Adding a control plane only makes sense 
 
 | Dimension | Raw terminal tabs & cron scripts | Local control plane (zerohead) |
 |---|---|---|
-| **Setup overhead** | Zero beyond the agent CLI itself | Install the app and sign in once; the agents run in the background as your user |
+| **Setup overhead** | Zero beyond the agent CLI itself | Install the app and choose Skip sign-up. Your agents run in the background as your user |
 | **Parallel coding tasks** | Manual `git worktree` commands or risking edits colliding in one checkout | Automatic per-task Git branch and worktree, unified diff viewer, clean merge/PR actions, and safe cleanup |
 | **Retries** | You set the retry and overlap rules in your script | A task can continue once after a timeout and retry twice after failure. Hourly limits apply. A routine skips a time while its previous task is open. |
 | **Spend & usage limits** | Tracked manually across provider dashboards | Company, team, and agent monthly budgets (fail-closed), subscription window tracking, and automatic fallback models for rate limits |

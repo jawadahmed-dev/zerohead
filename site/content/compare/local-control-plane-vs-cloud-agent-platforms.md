@@ -14,7 +14,7 @@ Both architectures solve real problems and carry real tradeoffs. This page lays 
 | Dimension | Local control plane (zerohead) | Cloud-hosted agent platforms |
 |---|---|---|
 | **Where the server runs** | Single Rust binary on your computer (Linux `x86_64`, Apple Silicon macOS, Windows 10/11 `x64`) | Vendor-managed cloud infrastructure |
-| **Account** | Needed. It holds your email address and the list of your devices, never your agents or their work. The computer your agents run on goes on when the account service is down | Needed. Your agents, their work and their data are in it |
+| **Account** | Optional on one computer. A free account lets you open it from your phone or another computer. Your agents keep working if the service is down | Needed. Your agents, their work and their data are in it |
 | **Data & memory storage** | Local SQLite files and git repositories in your data folder | Vendor cloud database and storage |
 | **Model & tool billing** | Uses your existing signed-in agent CLIs (Claude Code, Antigravity, Codex, OpenCode, Cursor, Pi), OpenRouter key, or local scripts/HTTP | Often requires API keys uploaded to vendor servers, platform credit markups, or seat subscriptions |
 | **Secrets & credentials** | Sealed locally with a key on your computer; never uploaded to a third-party control plane | Stored in vendor secret managers or OAuth vaults |

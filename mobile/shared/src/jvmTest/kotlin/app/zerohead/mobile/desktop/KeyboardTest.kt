@@ -234,7 +234,7 @@ private val PARTS = mapOf(
         ),
     ),
     "devices" to Part(
-        listOf("screens/settings/AgentToolsScreen.kt", "screens/settings/ChatBridgeCard.kt"),
+        listOf("screens/settings/AgentToolsScreen.kt", "screens/settings/ChatBridgeCard.kt", "desktop/SignedIn.kt"),
         listOf("notifications", "devices").map { Opening(Section.SETTINGS, SettingsRoute(it)) } +
             listOf(Opening(Section.SETTINGS, AgentToolsRoute), Opening(Section.SETTINGS, SaveRoute), Opening(Section.SETTINGS, ChecklistRoute)),
     ),
@@ -403,6 +403,7 @@ class KeyboardTest {
 
         /** Dialogs the walk does not open, with why. */
         val NOT_WALKED = mapOf(
+            "SignedIn.kt: \"Let your agents work again?\"" to "Before the company opens. SignedInTest walks this question, the form and local setup with stops.",
             "NewAgentScreen.kt: \"Meet \${agent.name}\"" to "Only after an agent was made, which the walk does not do. `MobileTeamScreensTest` has it.",
             "FallbackLine.kt: \"Add paid fallback?\"" to "Only after a paid model was chosen and saved in Fallback models, which is walked.",
             "ChatDialogs.kt: \"Find in this chat\"" to "Only on a phone. A window has a bar over the messages.",

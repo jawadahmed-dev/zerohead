@@ -52,6 +52,8 @@ fun RunScreen(here: Here, id: String) {
 
 ## In a window
 
+The desktop remembers **Skip sign-up**. Local screens can have no `Owner` and no account. Use `LocalPlaces.current?.manage` to open the sign-in or manage an account. Keep local data, drafts, notices and updates independent of Connect.
+
 The desktop app shows the same screens. A new one needs nothing for it, and these are the places where it can have more:
 
 - `Zh.desk` says how something is drawn: a mouse, a keyboard, a wide window, and things to press from 28 dp. `LocalDesk.current` is what only a computer has, and null on a phone. Never copy a screen for it.
@@ -209,6 +211,8 @@ class RunsTest {
 - Warnings are errors.
 
 ## The account
+
+Only phones and access through Connect require an account. `SignedIn.kt` remembers the desktop choice. A signed removal locks the app across restarts. A sign-out or a signed close offers **Skip sign-in** and asks before releasing a `signed_out` or `closed` hold. Only a new first entry made here can add an existing unclaimed computer automatically. See `SignedInTest` and `JourneysEndToEndTest`.
 
 `data/Account.kt` says where the app is (`Stage`), and `account/` does the work (`connect/PROTOCOL.md` §17 and §18). The desktop app uses the same.
 

@@ -16,7 +16,7 @@ Agents work as employees in an org tree. Each one has a role, a manager and inst
 - **Budgets and approvals.** Monthly dollar budgets and subscription usage windows hold agents when they are reached. Agents ask for approval before risky steps, you decide in the app, and the app can notify your phone.
 - **Connectors.** Agents can use the tools of outside MCP servers and of apps connected through Composio, such as GitHub or Gmail, but only the ones you grant. A tool can need your approval for every call, and every call leaves a record.
 - **Your computer, your data.** Your agents and everything they make stay on your own computer, in SQLite files and git repositories in your data folder.
-- **One account for your devices.** zerohead needs a free account. It holds your email address and the list of your phones and computers. A new device is let in on one you already have, by comparing two numbers, so a password alone opens nothing. What passes between your devices goes through zerohead Connect (`https://connect.zerohead.app`), which cannot read it. When Connect is down, zerohead on your computer keeps working.
+- **No account needed on one computer.** To open zerohead from your phone or another computer, use a free account. Approve a new device by comparing six digits on both screens. What passes between your devices goes through zerohead Connect (`https://connect.zerohead.app`), which cannot read it. When Connect is down, zerohead on your computer keeps working.
 
 ## Agents it can drive
 
@@ -34,7 +34,7 @@ Agents work as employees in an org tree. Each one has a role, a manager and inst
 
 ## Install
 
-Download the app for Windows, Mac or Linux from [zerohead.app](https://zerohead.app/docs/get-started/install), open it and sign in. It sets itself up. The Android app is on the same page.
+Download the app for Windows, Mac or Linux from [zerohead.app](https://zerohead.app/docs/get-started/install). Sign up, or choose **Skip sign-up**. Select **Set up zerohead here**. You can add your phone later under **Settings → Account and devices**. The Android app is on the same page.
 
 For a server, or if you like a terminal better: on Linux (x86_64) or macOS (Apple Silicon — Intel Macs are not supported):
 
@@ -50,7 +50,7 @@ irm https://zerohead.app/install.ps1 | iex
 
 On Windows, install Git for Windows (needed for company memory and Claude Code). By default, zerohead adds no OS sandbox around agent runs on any platform (Claude Code has no built-in sandbox on Windows); see [Worktrees and sandboxes](https://zerohead.app/docs/using-zerohead/worktrees) for optional Docker or SSH project isolation.
 
-It installs the `zerohead` program for your user, starts it in the background as your own service (a `systemd --user` unit on Linux, a LaunchAgent on macOS, a task that starts when you log on on Windows). Then sign in with the app, or with `zerohead sign-in` on a server. Run the command again to update, or let it update itself (below). To remove it (your data is kept), add `-s -- --uninstall` after `sh` on Linux or macOS; on Windows, see the docs.
+It installs the `zerohead` program for your user and starts it in the background as your own service (a `systemd --user` unit on Linux, a LaunchAgent on macOS, a task that starts when you log on on Windows). Local commands need no account. On a server, use `zerohead sign-in` for access from another device. Run the installer again to update, or let zerohead update itself (below). To remove it and keep your data, add `-s -- --uninstall` after `sh` on Linux or macOS. On Windows, see the docs.
 
 Every release is signed and published at `zerohead.app`.
 

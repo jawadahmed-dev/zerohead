@@ -165,7 +165,7 @@ private fun ComputerRow(places: Places) {
             for (place in places.all) MenuItem(place.name, { open = false; places.show(place) }, current = place.id == now.id, check = true, note = place.note)
             places.manage?.let {
                 MenuLine()
-                MenuItem("Account and devices", { open = false; it() }, Lucide.Settings2)
+                MenuItem(if (places.localOnly) USE_ELSEWHERE else "Account and devices", { open = false; it() }, Lucide.Settings2)
             }
         }
     }

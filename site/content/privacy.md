@@ -7,7 +7,9 @@ Updated [RELEASE DATE].
 
 zerohead runs on your own computer. It stores your companies there. The AI tools and apps you use can receive messages, files and other parts of your work.
 
-You need an **account** so your devices can find each other. **Usage statistics** are counts that zerohead sends once a day. You can turn them off. Below we explain what reaches us when you use zerohead, visit the site or connect another service.
+You can use zerohead on one computer without an account. A free **account** lets you open it from your phone or another computer. **Usage statistics** are counts that zerohead sends once a day. You can turn them off.
+
+When the sign-up form opens, it asks zerohead Connect which ways to sign in are available. This request reaches us even if you choose **Skip sign-up**. It sends no email address or company data. Your computer remembers the choice. Update checks and usage statistics work without an account too. Below we explain what reaches us when you use zerohead, visit the site or connect another service.
 
 Questions or requests: [support@zerohead.app](mailto:support@zerohead.app).
 
@@ -15,7 +17,7 @@ Questions or requests: [support@zerohead.app](mailto:support@zerohead.app).
 
 The data folder on your computer holds your companies, tasks, runs, chats, company memory, each agent’s files and notes, budgets and decisions. zerohead encrypts saved sign-ins for connected apps with a key on that computer. A file you save to move your companies includes private information and keys.
 
-Your computer also keeps its own sign-in to your account and a copy of the list of your devices, so it can check by itself who may open it.
+If you add the computer to an account, it keeps its own sign-in and a copy of the list of your devices, so it can check by itself who may open it.
 
 Your computer keeps the time zone of your desktop and any time zone you choose in Settings. Each time an agent runs, zerohead tells it your time zone and the date and time there. The company that provides the agent’s AI model gets that information too. Your time zone is not part of usage statistics.
 
@@ -81,7 +83,7 @@ Downloads of the desktop app and of the Android app are counted like the other d
 ::end-if
 ## Your account
 
-zerohead needs an account. Our service for it is **zerohead Connect**, at connect.zerohead.app. It keeps the account and the list of your devices, and carries what your devices say to each other. That is encrypted from one end to the other. Connect cannot read it and does not keep it.
+If you make an account, **zerohead Connect**, at connect.zerohead.app, keeps the account and the list of your devices. It carries what your devices say to each other. That is encrypted from one end to the other. Connect cannot read it and does not keep it.
 
 ### What we keep
 
