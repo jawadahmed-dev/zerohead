@@ -73,7 +73,7 @@ sealed interface EnterStep {
 /** What this device became. [code] is the recovery code to show, once. */
 internal class Entered(
     val member: Member,
-    val code: String?,
+    val code: FreshCode?,
     /** Something the person ticked as lost could not be taken out afterwards. */
     val left: Boolean = false,
     /** What a lost device let in meanwhile. It was taken out as well. */
@@ -100,7 +100,9 @@ class Entering internal constructor(
     private val onEntered: suspend (Entered) -> Unit,
 ) {
     private val session get() = saved.session
-    private var code: String? = null
+
+    /** The recovery codes that were made here, by their public half. One is only shown for the list that it fits. */
+    private val codes = mutableMapOf<Hex, FreshCode>()
 
     /** The keys of this device, made once and used for the one thing that lets it in. */
     private var fresh: FreshDevice? = null
@@ -261,7 +263,7 @@ class Entering internal constructor(
 
     private suspend fun start(accountId: String, proof: String?) {
         val first = first("Make this ${platform.noun} your first device", accountId) ?: return
-        code = first.code.words
+        codes[first.code.key] = first.code
         goOn(Begun(Begun.Kind.START, listOf(first.signed.entry.toBase64Url()), newCredential(), keyId(first.signed.publicKey), first.code.key, proof = proof))
     }
 
@@ -304,7 +306,7 @@ class Entering internal constructor(
      * Lets this device in with the code, in place of [lost], and takes their computers with it unless they
      * are still there. The code stops working and there is a new one. It is done on the list that the person saw
      * ([checkCode]), and throws [ListChanged] when there is another one by now: whoever has a lost device can let
-     * others in with it meanwhile. Throws [TakesMore] when a try before this one goes out again and takes more away.
+     * others in with it meanwhile. Throws [TakesMore] when a try before this one goes out again and does something else.
      */
     suspend fun recover(typed: String, lost: Set<Hex>, stopAgents: Boolean, withComputers: Boolean = true) {
         // One is on its way already, and another one for the same place is never signed.
@@ -359,7 +361,7 @@ class Entering internal constructor(
                 service.check(session.token, "recover", payloads, credential = credential)
                 val signed = key.signPayloads(payloads.take(1)) + if (payloads.size > 1) mine.key.signPayloads(payloads.drop(1)) else emptyList()
                 check(signed.fold(list) { held, entry -> held.add(entry) }.head == planned.head)
-                code = made.words
+                codes[made.key] = made
                 return sent { goOn(Begun(Begun.Kind.RECOVER, signed.asText(), credential, self, made.key, going - now.toSet(), stopAgents)) }
             } catch (error: ServiceError) {
                 if (error.code != "list_moved" || ++tries == 4) throw error
@@ -374,13 +376,16 @@ class Entering internal constructor(
         val hosts = bodies.filterIsInstance<Body.RemoveHost>()
         val computers = !withComputers && hosts.isNotEmpty()
         val stops = !stopAgents && hosts.any { it.stopAgents }
-        if (devices.isEmpty() && !computers && !stops) return null
+        // Nobody can say it to them once they are out of the list.
+        val leaves = stopAgents && !computers && hosts.any { !it.stopAgents }
+        if (devices.isEmpty() && !computers && !stops && !leaves) return null
         val what = devices.mapNotNull { seen.device(it)?.record?.name?.let(::shown) } + listOfNotNull("their computers".takeIf { computers })
         return TakesMore(
-            devices, computers, stops,
+            devices, computers, stops, leaves,
             "Your last try was signed already, and zerohead Connect can still use it. So it goes out again first, and it " +
-                listOfNotNull(what.takeIf { it.isNotEmpty() }?.let { "takes ${it.joinToString(" and ")} out of your account" }, "stops the agents there".takeIf { stops }).joinToString(" and ") +
-                ". That is ticked again now. If you agree, press the button once more." + if (devices.isEmpty()) "" else " If you have the device again, approve this ${platform.noun} on it instead.",
+                listOfNotNull(what.takeIf { it.isNotEmpty() }?.let { "takes ${it.joinToString(" and ")} out of your account" }, "stops the agents there".takeIf { stops }, "leaves the agents on the lost computers at work".takeIf { leaves }).joinToString(" and ") +
+                ". What is ticked above shows that now. If you agree, press the button once more." + (if (devices.isEmpty()) "" else " If you have the device again, approve this ${platform.noun} on it instead.") +
+                if (leaves) " To stop those agents, remove zerohead on that computer, or switch it off." else "",
         )
     }
 
@@ -404,7 +409,7 @@ class Entering internal constructor(
         if (stopAsking()) return
         val accountId = service.list(session.token).accountId
         val first = first("Start your list of devices again", accountId) ?: return
-        code = first.code.words
+        codes[first.code.key] = first.code
         sent { goOn(Begun(Begun.Kind.RESTART, listOf(first.signed.entry.toBase64Url()), newCredential(), keyId(first.signed.publicKey), first.code.key), emailCode) }
     }
 
@@ -412,7 +417,7 @@ class Entering internal constructor(
     suspend fun stopRestart() = turn.withLock { if (saved.begun != null && service.stopRestart(session.token)) stopped() else begin() }
 
     /** The recovery code of the new list, to be shown while it still waits. Null when it was shown, or lost. */
-    fun takeCode(): String? = code.also { code = null }
+    fun takeCode(): String? = saved.begun?.let { codes.remove(it.recoveryKey) }?.words
 
     /** The person looked at it, and kept it or put it off. */
     suspend fun codeShown(kept: Boolean) {
@@ -515,7 +520,7 @@ class Entering internal constructor(
     }
 
     /** A code that nobody saw, because the app was closed in between, is asked for again at once. */
-    private fun recovery(begun: Begun): SavedRecovery = SavedRecovery(begun.recoveryKey, now(), begun.savedAt).let { if (code == null && !begun.shown) it.copy(remindAt = now()) else it }
+    private fun recovery(begun: Begun): SavedRecovery = SavedRecovery(begun.recoveryKey, now(), begun.savedAt).let { if (begun.recoveryKey !in codes && !begun.shown) it.copy(remindAt = now()) else it }
 
     /** Two requests with one device's keys would spoil each other. True when this one was let in by then. */
     private suspend fun stopAsking(): Boolean {
@@ -526,7 +531,7 @@ class Entering internal constructor(
     }
 
     private suspend fun stopped() {
-        code = null
+        saved.begun?.let { codes -= it.recoveryKey }
         hold(saved.copy(begun = null))
         _step.value = EnterStep.Stopped
     }
@@ -559,16 +564,21 @@ class Entering internal constructor(
         }
         var left = false
         val met = mutableSetOf<String>()
-        if (begun != null) {
-            val devices = begun.devices.filterTo(mutableSetOf()) { list.device(it) != null }
-            val computers = begun.computers.filter { list.host(it) != null }
-            if (devices.isNotEmpty() || computers.isNotEmpty()) left = runCatching {
-                // The list that the person chose from is the one that these entries were signed for.
-                val seen = TrustList.verify(entries.take(readEntry(begun.entries.first().fromBase64Url()).entry.number.toInt()).map { it.fromBase64Url() })
-                member.removeLost(devices, computers.toSet(), begun.stopAgents, seen, met)
-            }.isFailure
+        // A lost device can be gone from the list and have left another one there, so this goes by all that were ticked.
+        if (begun != null && (begun.devices.isNotEmpty() || begun.computers.isNotEmpty())) try {
+            // The list that the person chose from is the one that these entries were signed for.
+            val seen = TrustList.verify(entries.take(readEntry(begun.entries.first().fromBase64Url()).entry.number.toInt()).map { it.fromBase64Url() })
+            if (member.removeLost(begun.devices.toSet(), begun.computers.toSet(), begun.stopAgents, seen, met)) {
+                // Kept first: when no new one can be made now, the person is asked for it.
+                member.distrustCode()
+                val _ = runCatching { member.newRecoveryCode().let { codes[it.key] = it } }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            left = true
         }
-        onEntered(Entered(member, takeCode(), left, met))
+        onEntered(Entered(member, codes[member.state.value.list.recoveryKey], left, met))
         // From here on the credential does everything, and a session is only for changing the account.
         val _ = runCatching { service.signOut(session) }
     }

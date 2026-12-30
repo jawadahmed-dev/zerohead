@@ -72,7 +72,7 @@ internal fun AccountSheets(account: Account, platform: Platform, member: Member,
             "Make a new recovery code?", "The code you have stops working at once, also where you wrote it down. The new one is shown next.", "Make a new one", onClose,
             work = rememberWork { it.accountTrouble() },
         ) {
-            account.newCode = account.stay { member.newRecoveryCode() }
+            account.makeCode()
             onClose()
         }
         AccountSheet.SignOut -> SignOutSheet(account, platform, member, onClose)
@@ -139,13 +139,14 @@ private fun RemoveSheet(account: Account, member: Member, asked: Installation, o
     val first = remember { state.list }
     // For a stolen device: what it let in may be the thief's.
     val letIn = state.list.letInBy(setOfNotNull(one.device?.id))
-    val approved = state.installations.filter { it.device != null && it.device.id in letIn && it.device.id != state.saved.keyId && it.key != one.key }
+    val by = letIn + setOfNotNull(one.device?.id)
+    val approved = state.installations.filter { other -> other.key != one.key && other.device?.id != state.saved.keyId && if (other.device != null) other.device.id in letIn else other.hosts.any { it.addedBy in by } }
     var also by remember { mutableStateOf(emptySet<String>()) }
     var stop by remember { mutableStateOf(true) }
     // A zerohead that goes on without its app counts as a device of its own.
     var computers by remember { mutableStateOf(true) }
     val going = listOf(one) + approved.filter { it.key in also }
-    val removed = if (computers || one.device == null) going.flatMapTo(mutableSetOf()) { it.hosts }.mapTo(mutableSetOf()) { it.record.computerId } else mutableSetOf()
+    val removed = going.filter { computers || it.device == null }.flatMapTo(mutableSetOf()) { it.hosts }.mapTo(mutableSetOf()) { it.record.computerId }
     Sheet(
         "Remove $name?", onClose, tone = SheetTone.CALM, busy = work.busy, error = work.error,
         out = { PlainButton("Go back", enabled = !work.busy, onClick = onClose) },
@@ -172,8 +173,8 @@ private fun RemoveSheet(account: Account, member: Member, asked: Installation, o
             for (other in approved) Check(
                 shown(other.name), other.key in also, { also = if (it) also + other.key else also - other.key }, enabled = !work.busy,
                 hint = listOfNotNull(
-                    "New since you opened this".takeIf { other.device?.let { first.device(it.id) } == null },
-                    other.hosts.takeIf { it.isNotEmpty() }?.let { hosts -> "With ${hosts.joinToString(", ") { shown(it.record.name) }}" },
+                    "New since you opened this".takeIf { if (other.device != null) first.device(other.device.id) == null else other.hosts.any { first.host(it.record.computerId) == null } },
+                    other.hosts.takeIf { it.isNotEmpty() && other.device != null }?.let { hosts -> "With ${hosts.joinToString(", ") { shown(it.record.name) }}" },
                 ).joinToString(". ").ifEmpty { null },
             )
         }
@@ -217,7 +218,7 @@ private fun SignOutSheet(account: Account, platform: Platform, member: Member, o
             Alert("This is your only device that can approve others, so nobody can take it out of the list. It stays there, and this ${platform.noun} forgets its keys. You will need your recovery code to get back in.", tone = AlertTone.WARNING)
             Button("Make a new recovery code first", enabled = !work.busy, icon = Lucide.KeyRound) {
                 work.run {
-                    account.newCode = account.stay { member.newRecoveryCode() }
+                    account.makeCode()
                     onClose()
                 }
             }

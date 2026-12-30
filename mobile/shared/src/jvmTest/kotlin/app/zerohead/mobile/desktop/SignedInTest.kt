@@ -98,7 +98,7 @@ class SignedInTest {
             does {
                 it.signUp(EMAIL, PASSWORD)
                 it.entering().confirmEmail("123456")
-                it.newCode = null
+                it.putCodeAway()
             }
         }
 
@@ -249,6 +249,27 @@ class SignedInTest {
             see("Create your account")
             assertEquals(true, pc.stopped)
             waitFor("what was written to be forgotten") { platform.settings.get("zerohead.draft.c1/chat/ch1") == null }
+        }
+    }
+
+    /** The service lost this computer, or the password was changed. The same person signs in again, and "everything it had stays". */
+    @Test
+    fun signingInAgainLosesNoWords() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) { window ->
+            signUp()
+            press("Add this computer")
+            see("Tasks")
+            platform.settings.set("zerohead.draft.c1/chat/ch1", "Half a thought")
+            service.unknown = true
+            val account = window.gate.owner!!.account
+            does { val _ = runCatching { account.look(account.member!!) } }
+            see("zerohead Connect does not know this")
+            press("Sign in again")
+            see("Go back to what was here")
+            ui.waitForIdle()
+            assertEquals("Half a thought", platform.settings.get("zerohead.draft.c1/chat/ch1"), "nobody signed out, and what was written is gone")
         }
     }
 
@@ -582,6 +603,10 @@ class SignedInTest {
             check("in Linux")
             press("Open it in my browser")
             waitFor("the browser") { old.browsed == listOf("http://localhost:4747") }
+            // Both answer at one address, so another one can only be set up when that one is off.
+            see("Or run zerohead in Windows itself")
+            see("The one in Ubuntu runs at the moment, and only one of them can.")
+            assertFalse(has("Set up zerohead here"))
             for ((there, words) in listOf(
                 Already.InLinux("Ubuntu", "0.41.0", older = true, null) to "zerohead does not run in there at the moment",
                 Already.InLinux("Ubuntu", "0.42.0", older = false, null) to "zerohead in Ubuntu does not run at the moment",
@@ -590,13 +615,34 @@ class SignedInTest {
                 old.there = there
                 see(words)
                 check(words)
-                assertFalse(has("Set up zerohead here"))
+                assertEquals(there is Already.InLinux, has("Set up zerohead here"))
             }
             // Closed by hand, so it is as on any computer.
             old.there = null
             see("Set up zerohead here")
         }
         assertEquals(0, old.installed)
+    }
+
+    /** The one in Ubuntu is not used any more. So Windows gets its own, and the one in there stays as it is. */
+    @Test
+    fun windowsGetsItsOwnBesideTheOneInLinux() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val found = Found()
+        lateinit var old: Old
+        old = Old(Already.InLinux("Ubuntu", "0.41.0", older = true, null), onInstall = {
+            found.places += Place("here", "This computer") { pc.open() }
+        })
+        opens(desktop(), found, old, table = pc.table) {
+            signUp()
+            see("Then it gets its own agents and companies, and what is in Ubuntu stays there.")
+            picture("desk-linux-off")
+            check("both")
+            press("Set up zerohead here")
+            waitFor("it to be in the list") { service.list!!.hosts.isNotEmpty() }
+            waitFor("zerohead to have been told") { "account.attach" in pc.changes }
+        }
+        assertEquals(1, old.installed)
     }
 
     /** Each computer keeps what is open and half written, and the choice outlives the app. */
@@ -1008,6 +1054,66 @@ class SignedInTest {
             assertEquals(listOf("account.trust_new_list", "account.attach"), pc.changes)
             assertEquals(0, pc.early)
             assertEquals(1, service.list!!.hosts.size)
+        }
+    }
+
+    // The fifth review
+
+    /**
+     * It is linked to another account since before there were lists, as every computer that used Connect until now.
+     * After the yes it needs a place and a key of its own here: Connect takes no computer of another account
+     * (`Change.attach` in `connect/src/trust/store.ts`), and the zerohead takes no key of the link for this account
+     * (`check_attach` in `crates/server/src/account/mod.rs`).
+     */
+    @Test
+    fun aComputerThatWasLinkedBeforeToAnotherAccountCanBeAddedAfterAYes() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop").apply {
+            linked = "computer-theirs" to "zhc_theirs"
+            belongs = "somebody-else" to null
+            email = "old@acme.example"
+        }
+        val theirs = pc.key.toHex()
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            signUp()
+            see("The companies here were used with another account, old@acme.example.")
+            // Its credential names that computer, whoever asks with it.
+            service.computers += StandInConnect.Host("computer-theirs", "Laptop", pc.key.toBase64Url(), "zhc_theirs", null)
+            press("Yes, add this computer")
+            waitFor("it to be in the list") { service.list!!.hosts.isNotEmpty() }
+            val host = service.list!!.hosts.single().record
+            assertTrue(host.computerId != "computer-theirs" && host.hostKey != theirs, "this account's list got ${host.computerId}, the computer of the other account, with its key: ${host.hostKey == theirs}")
+        }
+    }
+
+    /** The same where the phone has to say yes. It does, and then the zerohead here has to take what the phone signed. */
+    @Test
+    fun aComputerThatWasLinkedBeforeToAnotherAccountIsInAfterThePhoneSaidYes() = world {
+        val phone = phone()
+        val pc = LocalZerohead(service, "server-b", "Laptop").apply {
+            linked = "computer-theirs" to "zhc_theirs"
+            belongs = "somebody-else" to null
+            email = "old@acme.example"
+        }
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            see("May this account use what is on this computer?")
+            press("Yes, add this computer")
+            see("Say yes on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            waitFor("the list to have it") { service.list!!.hosts.isNotEmpty() }
+            waitFor("zerohead to have been told") { "account.attach" in pc.changes }
+            see("Order the parts")
+            press("Switch computer, now This computer")
+            press("Account and devices")
+            see("Devices, 2 of 3")
+            assertEquals("attached", pc.state, "the list has it, the zerohead took it as: ${pc.changes}, and the page says that it is told later: ${has("Your account has it, and it is told as soon as it answers.")}")
         }
     }
 }

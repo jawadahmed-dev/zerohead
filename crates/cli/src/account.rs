@@ -174,7 +174,7 @@ fn refused(error: AccountError) -> anyhow::Error {
                 "the list of this account's devices is full. Devices can still be removed, but none can be added"
             }
             Some("clock") => {
-                "the date on this computer is wrong, or your first try was more than a week ago. Check the date and run this again. You get a new recovery code, and the old one does not count"
+                "the date on this computer is wrong, or your first try was more than a week ago. Check the date and run this again"
             }
             _ => "",
         };
@@ -197,7 +197,9 @@ fn refused(error: AccountError) -> anyhow::Error {
         Some("email_unavailable" | "email_failed") => "the email could not be sent",
         Some("list_moved") => "the account changed meanwhile. Run the command again",
         Some("approval_taken") => "another device is approving this one already",
-        Some("list_exists") => "the account got a trusted device meanwhile. Run the command again",
+        Some("list_exists") => {
+            "the account got a trusted device meanwhile, so the recovery code that was shown here does not count. Run the command again"
+        }
         _ => return anyhow::anyhow!("{error}"),
     };
     anyhow::anyhow!("{words}")
@@ -456,7 +458,7 @@ async fn own_list(
     if !own.began(shown) {
         if own.start().is_some() {
             println!(
-                "The list of this account's devices was begun by another device, not by this computer."
+                "The list of this account's devices was begun by another device, not by this computer. The recovery code that was shown here then does not count."
             );
         }
         *device = None;
@@ -703,6 +705,10 @@ async fn first_trust(
             if error.code() == Some("entry_refused") {
                 device.set_start(None);
                 device.save(home)?;
+                bail!(
+                    "{}. The recovery code that was shown here does not count, and you get a new one the next time",
+                    refused(error)
+                );
             }
             Err(refused(error))
         }

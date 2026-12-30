@@ -954,6 +954,7 @@ fn check_attach(state: &AppState, p: &AccountAttachParams) -> Outcome<Joining> {
         (None, None) => true,
     };
     let accepted = last.accepted.as_ref() == Some(&wanted);
+    let from_another = last.had.as_ref().is_some_and(|had| *had != wanted);
     if !same && !accepted {
         return Err(refuse(
             "This computer was used with another account or list. Accept the new one first.",
@@ -992,8 +993,10 @@ fn check_attach(state: &AppState, p: &AccountAttachParams) -> Outcome<Joining> {
         return Err(refuse("The list does not have this computer.").into());
     };
     let epoch = host.record.epoch;
-    // An older record of this data must not take back the number a newer one gave it.
-    if epoch < identity.epoch {
+    // An older record of this data must not take back the number a newer one gave it. Each list
+    // counts for itself, so the number of another account's list says nothing about this one.
+    // Data from a saved file may still run where it was saved, whatever list it comes into.
+    if epoch < identity.epoch && (!from_another || is_restored(&state.store)?) {
         return Err(refuse("The list has an older record of this computer. Try again.").into());
     }
     let mut linked_as = link
