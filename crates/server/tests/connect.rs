@@ -220,7 +220,12 @@ async fn a_registered_device_calls_methods_and_receives_events_through_the_relay
     let mut remote = open_remote(&service, &phone).await;
 
     // The verified session is the sign-in: no token, and logging in again is refused.
-    let again = remote.call("auth.login", json!({"token": "x"})).await;
+    let (_, token) = server
+        .server
+        .store()
+        .add_device("Previous desktop app")
+        .unwrap();
+    let again = remote.call("auth.login", json!({"token": token})).await;
     assert_eq!(again.unwrap_err().message, "already logged in");
 
     let company = remote.ok("companies.create", json!({"name": "Acme"})).await["company"].clone();

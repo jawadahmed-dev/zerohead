@@ -562,19 +562,23 @@ pub fn capture_counts(store: &Store) -> BaselineCounts {
     }
 }
 
-/// The old row survives but cannot authenticate. Use a separate device for the readback.
+/// Only update status survives on the old socket. Use a fresh device for the readback.
 async fn readback_device(server: &Server) -> (Client, DeviceId) {
     let url = format!("ws://{}/ws", server.address());
     let (socket, _) = tokio_tungstenite::connect_async(url)
         .await
         .expect("connect ws");
     let mut client = Client::from_socket(socket);
-    assert_eq!(
-        client
-            .fails("auth.login", json!({"token":DEVICE_LAPTOP_TOKEN}))
-            .await,
-        "unauthenticated"
-    );
+    client
+        .ok("auth.login", json!({"token":DEVICE_LAPTOP_TOKEN}))
+        .await;
+    client.ok("update.status", json!({})).await;
+    assert_eq!(client.fails("companies.list", json!({})).await, "forbidden");
+    client.close().await;
+    let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws", server.address()))
+        .await
+        .unwrap();
+    let mut client = Client::from_socket(socket);
     let token = server.test_device("Readback").unwrap();
     let login = client.ok("auth.login", json!({"token":token})).await;
     (
