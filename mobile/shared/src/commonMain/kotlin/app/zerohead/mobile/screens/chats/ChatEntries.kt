@@ -119,9 +119,13 @@ internal val UNSEEN = setOf("taken_back", "folded")
 @Composable
 internal fun ChatEntry(
     here: Here, chat: BotConversation, entry: BotEntry, group: List<BotEntry>, bot: String, writable: Boolean, work: Work,
-    refresh: () -> Unit, onJump: (Long) -> Unit, onReply: () -> Unit, onThread: () -> Unit,
+    cards: TaskCards?, refresh: () -> Unit, onJump: (Long) -> Unit, onReply: () -> Unit, onThread: () -> Unit,
     onBring: () -> Unit, onTakeBack: () -> Unit, onTask: () -> Unit, bringWork: (String, Long?, String?) -> Unit,
 ) = Near {
+    if (cards != null && entry.task != null && entry.taskCard != null && (entry.kind == "work" || entry.kind == "result")) {
+        ChatTask(here, cards, chat, entry, entry.task, entry.taskCard, writable, refresh, onReply)
+        return@Near
+    }
     val api = here.api.chats
     val clipboard = LocalClipboardManager.current
     var whole by remember(entry.seq, entry.text) { mutableStateOf<String?>(null) }

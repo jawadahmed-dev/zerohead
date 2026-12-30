@@ -152,6 +152,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
 
     val drawn = remember(entries) { drawnEntries(entries) }
+    val cards = rememberTaskCards(here, entries)
 
     LaunchedEffect(jump, live?.chat?.taskId) {
         val seq = jump ?: return@LaunchedEffect
@@ -479,10 +480,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     if (prior != null && prior.seq <= unread && entry.seq > unread) {
                         NewLine()
                     }
-                    ChatEntry(here, chat, entry, one.group, name, writable, work, { refresh() }, onJump = { jump = it },
+                    ChatEntry(here, chat, entry, one.group, name, writable, work, cards, { refresh() }, onJump = { jump = it },
                         onReply = {
                             quote = entry.seq
-                            quoteText = entry.text?.take(200)?.ifBlank { "Your files" } ?: "Your files"
+                            quoteText = entry.text?.take(200)?.takeIf { it.isNotBlank() } ?: entry.task?.title ?: "Your files"
                             latest()
                             focusBox = true
                         },

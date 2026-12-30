@@ -115,6 +115,7 @@ data class BotConversation(
     val generation: Long,
     @SerialName("last_seq") val lastSeq: Long = 0,
     @SerialName("last_read_seq") val lastReadSeq: Long = 0,
+    val unread: Long = 0,
     val state: String,
     val wait: BotWait? = null,
     val closed: String? = null,
