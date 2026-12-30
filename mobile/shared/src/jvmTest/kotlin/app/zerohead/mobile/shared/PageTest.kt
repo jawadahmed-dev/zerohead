@@ -10,6 +10,23 @@ import kotlin.test.assertTrue
 
 class PageTest {
     @Test
+    fun thePhoneCanLoadTheViewerButNotAnOutsideResource() {
+        assertTrue(localPageResource("data"))
+        assertTrue(localPageResource("about"))
+        for (scheme in listOf(null, "", "content", "file", "http", "https", "intent", "blob", "javascript")) {
+            assertFalse(localPageResource(scheme))
+        }
+    }
+
+    @Test
+    fun losingTheRendererIsHandledAndOnlyEndsThatView() {
+        val renderer = PageRenderer()
+        assertTrue(renderer.stopped())
+        assertTrue(renderer.gone)
+        assertFalse(PageRenderer().gone)
+    }
+
+    @Test
     fun aPageCannotWriteIntoTheViewer() {
         val source = "</script><base href='https://example.org'><script>location='file:///secret'</script>".encodeToByteArray()
         for (dark in listOf(false, true)) for (printed in listOf(false, true)) {

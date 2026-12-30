@@ -130,4 +130,17 @@ internal fun offlinePage(bytes: ByteArray, dark: Boolean, printed: Boolean): Str
 internal expect fun PageView(html: String, modifier: Modifier)
 internal expect suspend fun browsePage(html: String)
 
+// loadData itself is a data URL. Android also asks the client about internal frames.
+internal fun localPageResource(scheme: String?) = scheme == "data" || scheme == "about"
+
+internal class PageRenderer {
+    var gone by mutableStateOf(false)
+        private set
+
+    fun stopped(): Boolean {
+        gone = true
+        return true // Android must not terminate the app with the renderer.
+    }
+}
+
 private fun ByteArray.dimension(start: Int) = (start until start + 4).fold(0) { n, i -> n * 256 + (this[i].toInt() and 255) }
