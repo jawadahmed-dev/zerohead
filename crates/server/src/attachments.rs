@@ -420,21 +420,11 @@ pub(crate) fn check_directories(path: &Path, depth: usize) -> std::io::Result<()
         check_directories(parent, depth - 1)?;
     }
     match path.symlink_metadata() {
-        Ok(meta) if meta.is_dir() && !is_reparse_point(&meta) => Ok(()),
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
         _ => Err(std::io::Error::other("unsafe attachment directory")),
     }
-}
-
-fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x0400 != 0
-    }
-    #[cfg(not(windows))]
-    meta.is_symlink()
 }
 
 fn media_folder(kind: AttachmentKind) -> &'static str {
@@ -470,7 +460,7 @@ pub(crate) fn stored_path(dir: &Path, kind: AttachmentKind, name: &str) -> Optio
     let path = dir.join(name);
     check_directories(path.parent()?, if leaf == name { 3 } else { 4 }).ok()?;
     match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() && !is_reparse_point(&meta) => Some(path),
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => Some(path),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(path),
         _ => None,
     }
@@ -723,16 +713,27 @@ fn local_path(path: &Path) -> bool {
     true
 }
 
-// The owner may have picked a share as the run folder. Only that root is trusted;
-// resolve each directory link below it before inspecting the next component.
+// Company attachments may be anywhere outside the denied folders. On Windows inspect
+// each directory link before descent: only the owner's chosen root may name a share.
+// Pages and old chats additionally confine every link to that root on all systems.
 fn checked_parent(input: &Path, root: Option<&Path>, confined: bool) -> Result<PathBuf, String> {
     let outside = "A directory link must stay inside the run folder.";
     let missing = "file directory does not exist";
+    let parent = input.parent().ok_or("path must have a parent directory")?;
+    #[cfg(not(windows))]
+    if !confined {
+        let dir = if parent.is_absolute() {
+            parent.to_owned()
+        } else {
+            root.ok_or("relative path requires an active run working directory")?
+                .join(parent)
+        };
+        return dir.canonicalize().map_err(|_| missing.into());
+    }
     let canonical = root
         .map(std::fs::canonicalize)
         .transpose()
         .map_err(|_| missing)?;
-    let parent = input.parent().ok_or("path must have a parent directory")?;
     let mut base = PathBuf::new();
     let relative = if !parent.is_absolute() {
         base = canonical
@@ -747,6 +748,8 @@ fn checked_parent(input: &Path, root: Option<&Path>, confined: bool) -> Result<P
     {
         base = real.to_owned();
         rest
+    } else if confined {
+        return Err(outside.into());
     } else {
         // An absolute company attachment may be outside the project. Do not use
         // canonicalize on an agent's full path: it would follow intermediate links.
@@ -762,7 +765,7 @@ fn checked_parent(input: &Path, root: Option<&Path>, confined: bool) -> Result<P
             continue;
         }
         if piece == ".." {
-            if (confined || links > 0) && canonical.as_ref() == Some(&base) {
+            if confined && canonical.as_ref() == Some(&base) {
                 return Err(outside.into());
             }
             if !base.pop() {
@@ -782,28 +785,21 @@ fn checked_parent(input: &Path, root: Option<&Path>, confined: bool) -> Result<P
         }
         let next = base.join(&piece);
         let meta = next.symlink_metadata().map_err(|_| missing)?;
-        if !is_reparse_point(&meta) {
+        // OneDrive placeholders are reparse points too, but do not redirect names.
+        if !meta.file_type().is_symlink() {
             if !meta.is_dir() {
                 return Err(missing.into());
             }
             base = next;
             continue;
         }
-        #[cfg(target_os = "macos")]
-        if next == Path::new("/var") || next == Path::new("/tmp") {
-            base = next.canonicalize().map_err(|_| missing)?;
-            continue;
-        }
         links += 1;
         if links > 32 {
             return Err(outside.into());
         }
-        let real = canonical.as_deref().ok_or(outside)?;
-        if !base.starts_with(real) {
-            return Err(outside.into());
-        }
         let dest = std::fs::read_link(&next).map_err(|_| outside)?;
-        let dest = if dest.is_absolute() {
+        let dest = if confined && dest.is_absolute() {
+            let real = canonical.as_deref().ok_or(outside)?;
             let rest = dest
                 .strip_prefix(real)
                 .ok()
@@ -813,7 +809,11 @@ fn checked_parent(input: &Path, root: Option<&Path>, confined: bool) -> Result<P
             rest
         } else {
             if !local_path(&dest) {
-                return Err(outside.into());
+                return Err("Expected a link to a local folder.".into());
+            }
+            // Start an absolute local target from its drive and inspect its links too.
+            if dest.is_absolute() {
+                base.clear();
             }
             &dest
         };
@@ -822,7 +822,7 @@ fn checked_parent(input: &Path, root: Option<&Path>, confined: bool) -> Result<P
         }
     }
     let resolved = base.canonicalize().map_err(|_| missing)?;
-    if (confined || links > 0) && !canonical.is_some_and(|r| resolved.starts_with(r)) {
+    if confined && !canonical.is_some_and(|r| resolved.starts_with(r)) {
         return Err(outside.into());
     }
     Ok(resolved)
@@ -915,7 +915,7 @@ fn sensitive_denied_dirs() -> Vec<PathBuf> {
 pub(crate) fn open_checked(path: &Path) -> Result<File, String> {
     let changed = "The file changed while it was opening.";
     let meta = path.symlink_metadata().map_err(|_| changed)?;
-    if !meta.is_file() || is_reparse_point(&meta) {
+    if !meta.is_file() || meta.file_type().is_symlink() {
         return Err(changed.into());
     }
     #[cfg(windows)]
@@ -961,12 +961,10 @@ fn open_regular_nofollow(path: &Path) -> Result<File, String> {
         .map_err(|e| format!("could not open file: {e}"))?;
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
         let meta = file
             .metadata()
             .map_err(|e| format!("could not inspect file: {e}"))?;
-        // FILE_ATTRIBUTE_REPARSE_POINT (0x0400) rejects symlinks and junctions on Windows.
-        if meta.file_attributes() & 0x0400 != 0 {
+        if meta.file_type().is_symlink() {
             return Err("symlinks cannot be attached".to_owned());
         }
     }
@@ -1840,7 +1838,7 @@ impl UploadPath {
         let parent = source.parent().expect("staging directory");
         check_upload_parent(parent)?;
         let meta = source.symlink_metadata()?;
-        if !meta.is_file() || is_reparse_point(&meta) || meta.len() != upload.bytes {
+        if !meta.is_file() || meta.file_type().is_symlink() || meta.len() != upload.bytes {
             return Err(zerohead_store::StoreError::Invalid(
                 "invalid staged file".into(),
             ));
@@ -2705,20 +2703,24 @@ mod tests {
     }
 
     #[test]
-    fn review3_directory_links_stay_under_the_chosen_root() {
+    fn review3_company_attachments_follow_local_links_but_pages_and_old_chats_stay_inside() {
         #[cfg(unix)]
         use std::os::unix::fs::symlink as link;
         #[cfg(windows)]
         use std::os::windows::fs::symlink_dir as link;
         let data = tempfile::tempdir().unwrap();
         let run = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
+        std::fs::write(downloads.path().join("file.png"), png).unwrap();
         let path = run.path();
         let inside = path.join("inside");
         std::fs::create_dir(&inside).unwrap();
         std::fs::write(inside.join("file"), "test").unwrap();
         link(&inside, path.join("direct")).unwrap();
         link("direct", path.join("indirect")).unwrap();
-        link(data.path().join("missing"), path.join("outside")).unwrap();
+        link(downloads.path(), path.join("outside")).unwrap();
+        link(data.path(), path.join("denied")).unwrap();
         link("../outside", inside.join("nested")).unwrap();
         for policy in [
             company(data.path(), path),
@@ -2729,14 +2731,32 @@ mod tests {
                 assert_eq!(checked, inside.canonicalize().unwrap().join("file"));
                 assert!(open_checked(&checked).is_ok());
             }
-            for bad in ["outside/file", "indirect/nested/file"] {
-                assert!(
-                    resolve_and_check_path(bad, &policy)
-                        .unwrap_err()
-                        .contains("inside the run folder")
-                );
-            }
         }
+        let company = company(data.path(), path);
+        let confined = PathPolicy::Confined { root_dir: path };
+        let absolute = path.join("outside/file.png");
+        for file in [
+            "outside/file.png",
+            "indirect/nested/file.png",
+            absolute.to_str().unwrap(),
+        ] {
+            let saved = ingest_media_file(AttachmentKind::Image, file, &company, data.path(), 1024)
+                .unwrap();
+            assert_eq!(
+                std::fs::read(data.path().join(saved.file_name)).unwrap(),
+                png
+            );
+            assert!(
+                resolve_and_check_path(file, &confined)
+                    .unwrap_err()
+                    .contains("inside the run folder")
+            );
+        }
+        assert!(
+            resolve_and_check_path("denied/file.png", &company)
+                .unwrap_err()
+                .contains("internal zerohead")
+        );
     }
 
     // PAGE3-B1: Windows and macOS find `Chart.png` under the name `chart.png` too. The check of the
@@ -2752,6 +2772,35 @@ mod tests {
         let checked = resolve_and_check_path("chart.png", &company(data.path(), run.path()));
         let opened = open_checked(&checked.unwrap());
         assert!(opened.is_ok(), "{:?}", opened.err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn review3_a_local_junction_works_for_company_files_only() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        std::fs::write(downloads.path().join("file"), "sample").unwrap();
+        let made = std::process::Command::new("cmd.exe")
+            .args(["/c", "mklink", "/J"])
+            .arg(run.path().join("downloads"))
+            .arg(downloads.path())
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let file =
+            resolve_and_check_path("downloads/file", &company(data.path(), run.path())).unwrap();
+        assert_eq!(file, downloads.path().canonicalize().unwrap().join("file"));
+        assert!(open_checked(&file).is_ok());
+        assert!(
+            resolve_and_check_path(
+                "downloads/file",
+                &PathPolicy::Confined {
+                    root_dir: run.path()
+                }
+            )
+            .is_err()
+        );
     }
 
     // PAGE3-2: the words of the path are checked, and not where a link in the run folder leads. The
