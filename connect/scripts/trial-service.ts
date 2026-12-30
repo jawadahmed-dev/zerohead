@@ -1,5 +1,6 @@
 /** The disposable account service for the two device trials. Never load the normal Wrangler project. */
 import { spawn } from "node:child_process";
+import { strict as check } from "node:assert";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -43,6 +44,40 @@ function save(state: Saved) {
 
 const worker = () => api<{ id: string; default_environment: { script: { tag: string } } } | null>(`workers/services/${name}`, "GET", undefined, true);
 
+// Publishing may have created the script before failing to enable workers.dev.
+// Take its immutable tag even on that path. A later removal still compares it.
+async function publish(state: Saved, upload: () => Promise<string>, look = worker, record = save) {
+  assert(!await look(), "Another trial appeared");
+  let recorded = false;
+  try {
+    await upload();
+  } finally {
+    const created = await look();
+    if (created?.id === name && created.default_environment?.script?.tag) {
+      record({ ...state, tag: created.default_environment.script.tag });
+      recorded = true;
+    }
+  }
+  assert(recorded, "Cannot identify the trial Worker");
+}
+
+async function interruptedUpload() {
+  const state = { account: "local", name, database: randomUUID() };
+  const tag = randomUUID();
+  const written: Saved[] = [];
+  let created = false;
+  await check.rejects(publish(state, async () => {
+    created = true;
+    throw new Error("interrupted after upload");
+  }, async () => created ? { id: name, default_environment: { script: { tag } } } : null,
+  saved => written.push(saved)), /interrupted after upload/);
+  check.deepEqual(written, [{ ...state, tag }]);
+  await check.rejects(publish(state, async () => { throw new Error("must not upload"); },
+    async () => ({ id: name, default_environment: { script: { tag } } }), saved => written.push(saved)), /Another trial/);
+  check.equal(written.length, 1);
+  console.log("An interrupted upload kept its tag. An existing Worker was refused.");
+}
+
 async function verify(state: Saved) {
   assert(state.account === account && state.name === name, "Not the saved trial account");
   const db = await api<{ uuid: string; name: string }>(`d1/database/${checked(state.database)}`);
@@ -80,6 +115,7 @@ async function prepare(dir: string) {
   const config = {
     name, main: "src/index.ts", compatibility_date: "2026-11-28", compatibility_flags: ["nodejs_compat"],
     workers_dev: true, preview_urls: false,
+    triggers: { crons: ["*/5 * * * *"] },
     assets: { directory: "public", binding: "ASSETS", run_worker_first: true },
     d1_databases: [{ binding: "DB", database_name: name, database_id: state?.database ?? randomUUID(), migrations_dir: "migrations" }],
     durable_objects: { bindings: [{ name: "COMPUTER_RELAY", class_name: "ComputerRelay" }] },
@@ -105,6 +141,7 @@ async function prepare(dir: string) {
   const wrangler = (...words: string[]) => run(process.execPath, [...args, ...words], { cwd: dir, env });
   await wrangler("d1", "migrations", "apply", name, remote ? "--remote" : "--local");
   if (test) {
+    await interruptedUpload();
     const child = spawn(process.execPath, [...args, "dev", "--local", "--ip", "127.0.0.1", "--port", "47936", "--env-file", "local.env", "--show-interactive-dev-session=false"],
       { cwd: dir, env, detached: true, stdio: "ignore" });
     try {
@@ -132,15 +169,12 @@ async function prepare(dir: string) {
   }
   if (state) {
     await verify(state);
-    assert(!await worker(), "Another trial appeared");
-  }
-  await wrangler("deploy", "--secrets-file", "keys.json", ...(dry ? ["--dry-run"] : []));
-  if (state) {
-    const created = await worker();
-    assert(created?.id === name && created.default_environment.script.tag, "Cannot identify the trial Worker");
-    save({ ...state, tag: created.default_environment.script.tag });
+    await publish(state, () => wrangler("deploy", "--secrets-file", "keys.json"));
     console.log(`Use this exact address for both apps: ${address}`);
-  } else console.log("Trial package checked locally.");
+  } else {
+    await wrangler("deploy", "--secrets-file", "keys.json", "--dry-run");
+    console.log("Trial package checked locally.");
+  }
 }
 
 assert((action === "deploy" && (!flag || dry) && !extra.length) || (action === "remove" && !flag) ||
