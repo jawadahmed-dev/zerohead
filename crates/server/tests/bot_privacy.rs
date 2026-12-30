@@ -441,6 +441,12 @@ fn calls(tool: &str, p: &Places) -> Option<Vec<Value>> {
         // Numbers, states and names the bot gave. A test of its own says what they may not do.
         "thread_list" => vec![json!({}), json!({"archived": true})],
         "message_react" => vec![json!({"emoji": "👍", "seq": 9999})],
+        "go_on_in_chat" => vec![json!({"why": ""})], // No destination or words to look up.
+        "task_try_again" => p
+            .closed
+            .iter()
+            .map(|id| json!({"task_id":id,"note":"Try another way"}))
+            .collect(),
         "start_thread" | "start_work" => vec![json!({"title": "", "brief": ""})],
         // Names and titles of bots, and the files of this conversation or task alone.
         "bot_directory" => vec![json!({})],
@@ -840,6 +846,61 @@ async fn work_given_from_a_thread_returns_only_there() {
         }
         w.end(talk, "Nothing.").await;
     }
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_task_can_go_on_once_only_where_the_owner_made_it() {
+    let mut w = World::new(true).await;
+    let (main, thread) = (w.main(), w.thread("Party"));
+    for (chat, note, answer) in [
+        (&thread, "zqthread", "zqfound"),
+        (&main, "zqmain", "zqhere"),
+    ] {
+        let made =
+            json!({"title":"Compare", "assignee_agent_id":w.ada, "chat_task_id":chat, "key":note});
+        let task = w.ok("tasks.create", made).await["task"]["id"].clone();
+        let run = w.run(task.as_str().unwrap()).await;
+        let tool = "go_on_in_chat";
+        assert!(run.prompt.contains(tool));
+        assert!(w.tools(&run.token).await.contains(&tool.into()));
+        for bad in [
+            json!({}),
+            json!({"why":" "}),
+            json!({"why":"é".repeat(601)}),
+            json!({"why":"Send", "task_id":main}),
+        ] {
+            assert!(w.tool(&run.token, tool, bad).await.is_err());
+        }
+        w.tool(&run.token, tool, json!({"why":"é".repeat(600)}))
+            .await
+            .unwrap();
+        w.tool(
+            &run.token,
+            tool,
+            json!({"why":format!("Compare\n## {note}")}),
+        )
+        .await
+        .unwrap();
+        w.end(run, answer).await;
+        let reply = w.run(chat.as_str()).await;
+        assert_eq!(reply.prompt.matches(answer).count(), 1, "{}", reply.prompt);
+        assert_eq!(reply.prompt.matches(note).count(), 1);
+        assert!(reply.prompt.contains(&format!("> ## {note}")));
+        assert!(!reply.prompt.contains("ééé"));
+        assert!(!w.tools(&reply.token).await.contains(&tool.into()));
+        assert!(
+            w.tool(&reply.token, tool, json!({"why":"Again"}))
+                .await
+                .is_err()
+        );
+        if chat == &main {
+            assert!(!reply.prompt.contains("zqthread") && !reply.prompt.contains("zqfound"));
+        }
+        w.end(reply, "Compared").await;
+        assert!(w.db.pending_wakeups().unwrap().is_empty());
+    }
+    assert_eq!(w.pairs("SELECT id, purpose FROM runs").len(), 4);
     w.server.stop().await;
 }
 

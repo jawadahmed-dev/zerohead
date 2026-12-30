@@ -462,7 +462,7 @@ impl CompanyDb {
         )?;
 
         let mut statement = conn.prepare(&format!(
-            "{} AND EXISTS (SELECT 1 FROM bot_chat_run_inputs i WHERE i.run_id = ?1
+            "{} AND {NO_ENDS} AND EXISTS (SELECT 1 FROM bot_chat_run_inputs i WHERE i.run_id = ?1
                 AND i.chat_task_id = e.chat_task_id AND i.seq = e.seq)
              AND e.chat_task_id = ?2 AND e.generation = ?3 ORDER BY e.seq",
             said_sql(&line_columns())
