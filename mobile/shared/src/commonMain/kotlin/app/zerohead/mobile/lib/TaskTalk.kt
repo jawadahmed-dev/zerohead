@@ -38,6 +38,9 @@ data class Ended(override val key: String, override val at: Long, val run: Run) 
 /** What one agent did between two messages, for the closed line under its answer. */
 data class Did(override val key: String, override val at: Long, val agent: String, val runs: List<Run>) : TalkPart
 
+/** A part of the task that was handed on. */
+data class Handed(override val key: String, override val at: Long, val task: Task) : TalkPart
+
 val Run.isOver: Boolean get() = status != "queued" && status != "running"
 
 private val Run.end: Long get() = finishedAt ?: updatedAt.takeIf { it > 0 } ?: createdAt
@@ -69,7 +72,7 @@ fun lastSpoken(task: Task, comments: List<TaskComment>, approvals: List<Approval
 /** [stories] are of the runs whose log was read. An answer that only stands there is found with them. */
 fun taskTalk(
     task: Task, comments: List<TaskComment>, approvals: List<Approval>, runs: List<Run>, files: List<TaskFile>, blocks: List<UiBlock>,
-    stories: Map<String, RunStory> = emptyMap(),
+    stories: Map<String, RunStory> = emptyMap(), handed: List<Task> = emptyList(),
 ): List<TalkPart> {
     val parts = mutableListOf<TalkPart>()
     val over = runs.filter { it.isOver }.sortedBy { it.createdAt }
@@ -89,6 +92,7 @@ fun taskTalk(
         else if (!RUN_COMMENT.containsMatchIn(comment.body)) parts += Noted("comment/${comment.id}", comment.createdAt, comment.body.trim())
     }
     parts += approvals.mapNotNull(::decided)
+    parts += handed.map { Handed("part/${it.id}", it.createdAt, it) }
     for (run in over) {
         val own = loose.filter { it.runId == run.id }
         val shown = cards.filter { it.runId == run.id }
@@ -120,12 +124,26 @@ fun taskTalk(
     }
     fun rank(part: TalkPart) = when (part) {
         is Said -> if (part.key == "asked") 0 else 1
-        is Shown, is Noted -> 2
+        is Shown, is Noted, is Handed -> 2
         is Ended -> 3
         is Did -> 4
     }
     return parts.sortedWith(compareBy({ if (rank(it) == 0) 0 else 1 }, { it.at }, { rank(it) }))
 }
+
+/** The tasks that [task] is a part of, the nearest first. */
+fun partOf(task: Task, all: List<Task>): List<Task> {
+    val byId = all.associateBy { it.id }
+    val seen = mutableSetOf(task.id)
+    return generateSequence(byId[task.parentTaskId]) { byId[it.parentTaskId] }.takeWhile { it.kind != "chat" && seen.add(it.id) }.toList()
+}
+
+/** "2 of 5 done". Null without parts. */
+fun partsWords(parts: List<Task>): String? = if (parts.isEmpty()) null else "${parts.count { it.status == "done" }} of ${parts.size} done"
+
+/** "Ada gave Milo", over the title of the part. [to] is an agent or a team. */
+fun handedWords(part: Task, to: String?, nameOf: (String) -> String): String =
+    actorWords(part.createdBy, nameOf).let { by -> if (to == null) "$by added a part" else "$by gave $to" }
 
 /** What to press so that somebody starts on a task. */
 enum class TaskPress(val word: String) { REOPEN("Reopen"), GIVE("Choose an agent") }

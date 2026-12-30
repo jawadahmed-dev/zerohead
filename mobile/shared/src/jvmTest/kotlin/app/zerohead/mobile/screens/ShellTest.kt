@@ -96,16 +96,14 @@ class ShellTest {
         press("Library")
         press("Paper for the notebook")
         see("Use cream stock.")
-        see("Back")
-        val task = left("Back")
+        val page = left("Use cream stock.")
         main { swipe.backStarted(NavigationEvent(NavigationEvent.EDGE_RIGHT, 0f)); swipe.backProgressed(NavigationEvent(NavigationEvent.EDGE_RIGHT, 0.5f)) }
         see("Paper for the notebook")
         picture("swipe-page")
         // From the right edge it goes to the left. The list has no way back of its own.
-        assertEquals(-195f, left("Back") - task, 2f)
-        assertEquals(1, count("Back"))
+        assertEquals(-195f, left("Use cream stock.") - page, 2f)
         main { swipe.backCompleted() }
-        gone("Back")
+        gone("Use cream stock.")
         see("Paper for the notebook")
         check("after a swipe back from a page")
     }

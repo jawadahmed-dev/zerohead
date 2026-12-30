@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,12 +32,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.character.AgentFace
+import app.zerohead.mobile.character.Ring
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.TaskChanges
@@ -61,6 +65,7 @@ import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.AnswerAsks
 import app.zerohead.mobile.lib.Did
 import app.zerohead.mobile.lib.Ended
+import app.zerohead.mobile.lib.Handed
 import app.zerohead.mobile.lib.Noted
 import app.zerohead.mobile.lib.Need
 import app.zerohead.mobile.lib.RunStory
@@ -68,6 +73,7 @@ import app.zerohead.mobile.lib.Said
 import app.zerohead.mobile.lib.Shown
 import app.zerohead.mobile.lib.TalkPart
 import app.zerohead.mobile.lib.TaskPress
+import app.zerohead.mobile.lib.TaskState
 import app.zerohead.mobile.lib.TaskWait
 import app.zerohead.mobile.lib.actorWords
 import app.zerohead.mobile.lib.adapterLabel
@@ -76,9 +82,13 @@ import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.commentHint
 import app.zerohead.mobile.lib.describeRun
 import app.zerohead.mobile.lib.errorFirst
+import app.zerohead.mobile.lib.handedWords
 import app.zerohead.mobile.lib.isOver
 import app.zerohead.mobile.lib.lastSpoken
+import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.lib.needsFromYou
+import app.zerohead.mobile.lib.partOf
+import app.zerohead.mobile.lib.partsWords
 import app.zerohead.mobile.lib.roundCost
 import app.zerohead.mobile.lib.roundTime
 import app.zerohead.mobile.lib.saysSignedOut
@@ -94,11 +104,14 @@ import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.fell
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
+import app.zerohead.mobile.parts.CardShape
+import app.zerohead.mobile.parts.Chevron
 import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.IconButton
+import app.zerohead.mobile.parts.Loaded
 import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
@@ -110,13 +123,17 @@ import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Sheet
+import app.zerohead.mobile.parts.SheetTone
+import app.zerohead.mobile.parts.StateWords
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.Work
 import app.zerohead.mobile.parts.live
+import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.screens.browser.BrowserNow
 import app.zerohead.mobile.screens.browser.rememberBrowser
 import app.zerohead.mobile.screens.chats.ChatApproval
@@ -203,24 +220,29 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
         val context = storyContext(here, last)
         remember(log, context) { if (log.isNullOrEmpty()) null else describeRun(log, context, leaveApprovalOut = true) }
     }
-    val parts = remember(task, comments.value, decisions, runList, attachments.value, blocks.value, story) {
-        taskTalk(task, said, decisions, runList, attachments.value.orEmpty(), blocks.value.orEmpty(), if (last != null && story != null) mapOf(last.id to story) else emptyMap()).asReversed()
+    val all = here.all.tasks.value.orEmpty().filterNot { it.id == id } + task
+    val handed = all.filter { it.parentTaskId == id && it.kind != "chat" && it.id != id }
+    val below = taskDescendants(all, id)
+    val parts = remember(task, comments.value, decisions, runList, attachments.value, blocks.value, story, handed) {
+        taskTalk(task, said, decisions, runList, attachments.value.orEmpty(), blocks.value.orEmpty(), if (last != null && story != null) mapOf(last.id to story) else emptyMap(), handed).asReversed()
     }
 
-    val all = here.all.tasks.value.orEmpty().filterNot { it.id == id } + task
     val assignee = here.all.agentList.firstOrNull { it.id == task.assigneeAgentId }
     val known = here.all.known(task.assigneeAgentId)
     val who = task.assigneeAgentId?.let(here.all::nameOf)
     val asks = here.all.inbox.value?.items.orEmpty().filter { it.taskId == id && it.needsYou && it.approvalId == null }
+    // What a part of it needs, or a part of a part, also stands here.
+    val partRequests = here.all.approvals.value.orEmpty().filter { it.taskId in below && it.status == "pending" }
+    val partAsks = here.all.inbox.value?.items.orEmpty().filter { it.taskId in below && it.needsYou && it.approvalId == null }
     val outOfTime = asks.firstOrNull { it.kind == "time_limit" }
     val questions = asks.filter { it.kind != "time_limit" }
-    val stuck = task.status == "blocked" && going == null && runList.none { !it.isOver } && all.none { it.parentTaskId == id && it.kind != "chat" && it.open } &&
+    val stuck = task.status == "blocked" && going == null && runList.none { !it.isOver } && handed.none { it.open } &&
         task.blockedBy.none { blocker -> all.firstOrNull { it.id == blocker }?.open != false }
     // Only while nothing was said after it.
     val answer = parts.filterIsInstance<Said>().firstOrNull()?.takeIf { it.by.startsWith("agent:") && it.key != "asked" }
     val wants: AnswerAsks? = answer?.takeIf { task.status == "in_review" || stuck }?.takeIf { sent.isEmpty() }?.let { needsFromYou(it.text) }
     val browser = rememberBrowser(here).value?.firstOrNull()?.takeIf { it.asked && it.taskId == id }
-    val needsHim = browser != null || pending.isNotEmpty() || asks.isNotEmpty() || wants != null
+    val needsHim = browser != null || pending.isNotEmpty() || asks.isNotEmpty() || partRequests.isNotEmpty() || partAsks.isNotEmpty() || wants != null
     val spoken = lastSpoken(task, said, decisions)
     val wait = if (needsHim || !comments.settled || !runs.settled || sent.any { it.state != OutState.FAILED }) null else taskWait(
         task, spoken, runList, known, here.all.teams.value.orEmpty().firstOrNull { it.id == task.assigneeTeamId }?.name,
@@ -243,7 +265,8 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     val edit = rememberTaskEdit(id)
     var notice by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var confirming by remember(id) { mutableStateOf<Pair<String, String>?>(null) }
-    var stopping by remember(id) { mutableStateOf<Run?>(null) }
+    var stopping by remember(id) { mutableStateOf(false) }
+    val partRuns = here.all.runs.value.orEmpty().filter { it.taskId in below && it.status == "running" }
     var details by rememberSaveable(id) { mutableStateOf(false) }
     var editing by rememberSaveable(id) { mutableStateOf(false) }
     val written = draft.text.toString()
@@ -356,13 +379,13 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
             if (!bare) {
                 val state = rememberTaskStates(here)(task)
                 val (tone, words) = when {
-                    pending.isNotEmpty() -> Tone.YOU to "Waiting on you"
+                    pending.isNotEmpty() || partRequests.isNotEmpty() || partAsks.isNotEmpty() -> Tone.YOU to "Waiting on you"
                     going == null && task.status == "in_review" -> Tone.YOU to "In review, waiting on you"
                     going == null && stuck -> Tone.YOU to "Blocked, waiting on you"
                     else -> state.tone to state.text
                 }
-                TaskHead(here, task, tone, words, who) {
-                    if (going != null) OutlineButton("Stop", icon = Lucide.Square) { stopping = going }
+                TaskHead(here, task, tone, listOfNotNull(words, partsWords(handed)).joinToString(" · "), who, partOf(task, all)) {
+                    if (going != null || partRuns.isNotEmpty()) OutlineButton("Stop", icon = Lucide.Square) { stopping = true }
                     if (task.open) OutlineButton("Mark as done", enabled = !work.busy, icon = Lucide.Check) { complete() }
                     val open = desk?.panel == true
                     OutlineButton(if (open) "Hide details" else "Details", icon = Lucide.PanelRight) { if (desk?.fits == true) desk.turnPanel() else details = true }
@@ -383,15 +406,26 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                             }
                             runList.any { !it.isOver } -> Note("${here.all.nameOf(runList.first { !it.isOver }.agentId)} starts in a moment.")
                             wait != null -> WaitLine(here, task, wait, assignee?.id, { refresh() }) { editing = true; showDetails() }
+                            assignee?.status == "active" && task.open && handed.any { it.open } -> Note("${assignee.name} goes on by itself when all parts are over.")
                         }
                         if (browser != null) BrowserNow(here, who)
                         if (outOfTime != null) {
-                            Note("The run ran out of time. What it did so far is kept. Continue lets it go on from there.")
+                            Note(OUT_OF_TIME)
                             InboxAnswer(here, outOfTime)
                         }
                         if (wants != null) NeedsCard("What ${answer.by.let { actorWords(it, here.all::nameOf) }} needs from you") {
                             wants.question?.let { MarkdownText(it) }
                             wants.asks.forEach { MarkdownText("• $it") }
+                        }
+                        for (ask in partAsks) key(ask.id) {
+                            val part = all.firstOrNull { it.id == ask.taskId }
+                            PartName(here, part)
+                            if (ask.kind == "time_limit") { Note(OUT_OF_TIME); InboxAnswer(here, ask) }
+                            else ChatQuestion(here, ask, (ask.agentId ?: part?.assigneeAgentId)?.let(here.all::nameOf) ?: "The agent") { here.all.inbox.refresh(); refresh() }
+                        }
+                        for (request in partRequests) key(request.id) {
+                            PartName(here, all.firstOrNull { it.id == request.taskId })
+                            ChatApproval(here, request.id, "${here.all.nameOf(request.agentId)} asks you") { here.all.approvals.refresh(); refresh() }
                         }
                         for (ask in questions) ChatQuestion(here, ask, ask.agentId?.let(here.all::nameOf) ?: who ?: "The agent") { here.all.inbox.refresh(); refresh() }
                         for (request in pending) key(request.id) {
@@ -431,12 +465,81 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
         }
     }
     if (details && desk?.fits != true) Sheet("Details", { details = false }, lead = task.title, large = true, out = { PlainButton("Close") { details = false } }) { about() }
-    stopping?.let { run ->
-        ConfirmSheet("Stop ${here.all.nameOf(run.agentId)}’s run?", "It ends now. What it changed so far stays.", "Stop the run", { stopping = null }, calm = true) {
-            api.runs.cancel(run.id)
-            stopping = null
-            runs.refresh()
+    if (stopping) StopTask(here, going, partRuns, handed.any { it.open }, { stopping = false }) { runs.refresh(); here.all.runs.refresh() }
+}
+
+private const val OUT_OF_TIME = "The run ran out of time. What it did so far is kept. Continue lets it go on from there."
+
+/**
+ * Stop, for what works on the task itself and for its parts. It ends runs and closes nothing: a part that
+ * is closed would wake the one who handed it on.
+ */
+@Composable
+private fun StopTask(here: Here, own: Run?, parts: List<Run>, open: Boolean, close: () -> Unit, stopped: () -> Unit) {
+    val name = own?.let { here.all.nameOf(it.agentId) }
+    val later = if (open) " A part that has not started yet still starts." else ""
+    suspend fun stop(runs: List<Run>) {
+        for (run in runs) try {
+            here.api.runs.cancel(run.id)
+        } catch (over: ApiError) {
+            // It ended by itself meanwhile.
+            if (over.code != "conflict") throw over
         }
+        stopped()
+        close()
+    }
+    if (parts.isEmpty()) return ConfirmSheet("Stop $name’s run?", "It ends now. What it changed so far stays.$later", "Stop the run", close, calm = true) { stop(listOfNotNull(own)) }
+    val others = nameList(parts.map { here.all.nameOf(it.agentId) }.distinct())
+    if (own == null) return ConfirmSheet("Stop the parts?", "$others ${if (parts.size == 1) "stops" else "stop"} now. What was changed so far stays.$later", "Stop", close, calm = true) { stop(parts) }
+    val work = rememberWork()
+    Sheet("Stop the parts too?", close, "$others ${if (parts.size == 1) "works" else "work"} on parts of this.", tone = SheetTone.CALM, busy = work.busy, error = work.error,
+        out = { PlainButton("Go back", enabled = !work.busy, onClick = close) },
+        main = {
+            Column {
+                OutlineButton("Stop $name only", enabled = !work.busy) { work.run { stop(listOf(own)) } }
+                OutlineButton("Stop all of them", enabled = !work.busy) { work.run { stop(listOf(own) + parts) } }
+            }
+        },
+    ) { Note("What was changed so far stays.$later") }
+}
+
+/** Which part it is that needs him. */
+@Composable
+private fun PartName(here: Here, part: Task?) {
+    if (part != null) TextLink("${part.assigneeAgentId?.let(here.all::nameOf) ?: "A part"}, for “${part.title}”") { here.go(TaskRoute(part.id)) }
+}
+
+/** One part that was handed on: who has it, how it stands now, and its result when there is one. */
+@Composable
+private fun HandedPart(here: Here, part: Task) = Column(Modifier.fillMaxWidth().background(Zh.colors.raised, CardShape)) {
+    val to = part.assigneeAgentId?.let(here.all::nameOf) ?: here.all.teams.value.orEmpty().firstOrNull { it.id == part.assigneeTeamId }?.name
+    val below = here.all.tasks.value.orEmpty().filter { it.parentTaskId == part.id && it.kind != "chat" }
+    val asks = here.all.inbox.value?.items.orEmpty().any { it.taskId == part.id && it.needsYou }
+    val state = rememberTaskStates(here)(part).let { if (asks) TaskState("Waiting on you", Tone.YOU) else it }
+    var open by rememberSaveable(part.id) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().press { here.go(TaskRoute(part.id)) }.padding(horizontal = 13.dp, vertical = 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        AgentFace(part.assigneeAgentId, to ?: "Nobody", ring = if (state.tone == Tone.YOU) Ring.YOU else if (state.tone == Tone.ALIVE) Ring.WORKING else null, size = 32.dp)
+        Column(Modifier.weight(1f)) {
+            Note(handedWords(part, to, here.all::nameOf))
+            Text(part.title, style = Zh.type.strong)
+            StateWords(state.tone, listOfNotNull(state.text, partsWords(below)).joinToString(" · "))
+        }
+        Chevron()
+    }
+    if (!part.open || part.status == "in_review") Column(Modifier.padding(start = 4.dp, end = 13.dp, bottom = 6.dp)) {
+        PlainButton("Its result", Modifier.semantics { contentDescription = "The result of ${part.title}" }, icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
+        if (open) Column(Modifier.padding(start = 9.dp)) { PartResult(here, part) }
+    }
+}
+
+@Composable
+private fun PartResult(here: Here, part: Task) {
+    val comments = rememberLive(here.computer, here.key("comments/${part.id}"), TaskChanges::comments) { here.api.tasks.comments(part.id) }
+    val runs = rememberLive(here.computer, here.key("runs/${part.id}"), RunChanges::list) { here.api.runs.list(part.id) }
+    Loaded(runs, "Loading the result…") { list ->
+        val said = taskTalk(part, comments.value.orEmpty(), emptyList(), list, emptyList(), emptyList()).filterIsInstance<Said>()
+        val result = said.lastOrNull { it.by.startsWith("agent:") && it.key != "asked" }
+        if (result == null) Note("It ended without words.") else MarkdownText(result.text)
     }
 }
 
@@ -452,7 +555,7 @@ private fun DetailsPanel(close: () -> Unit, content: @Composable () -> Unit) = C
 
 /** The title, the state in words and what can be done with the task. In a narrow one the buttons have a line of their own. */
 @Composable
-private fun TaskHead(here: Here, task: Task, tone: Tone, state: String, who: String?, actions: @Composable () -> Unit) = Column {
+private fun TaskHead(here: Here, task: Task, tone: Tone, state: String, who: String?, above: List<Task>, actions: @Composable () -> Unit) = Column {
     BoxWithConstraints(Modifier.fillMaxWidth().background(Zh.colors.page)) {
         val wide = maxWidth >= 720.dp
         val pane = LocalPane.current
@@ -467,6 +570,13 @@ private fun TaskHead(here: Here, task: Task, tone: Tone, state: String, who: Str
                         Dot(tone, size = 6.dp)
                         Text(state, style = Zh.type.small, color = if (tone == Tone.YOU) Zh.colors.light else Zh.colors.textSecondary)
                         if (who != null) Text("· $who", style = Zh.type.small, color = Zh.colors.textMuted, maxLines = 1)
+                    }
+                    // The way up, through every level.
+                    if (above.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        above.forEachIndexed { level, one ->
+                            val whose = one.assigneeAgentId?.let(here.all::nameOf)?.let { ", for $it" }.orEmpty()
+                            TextLink(if (level == 0) "Part of ${one.title}$whose" else "in ${one.title}$whose") { here.go(TaskRoute(one.id)) }
+                        }
                     }
                 }
                 if (wide) Actions { actions() }
@@ -505,6 +615,7 @@ private fun Part(here: Here, task: Task, part: TalkPart, who: String?, rest: Str
         UiBlocks(here, part.blocks)
     }
     is Noted -> Note(part.text)
+    is Handed -> HandedPart(here, part.task)
     is Ended -> EndedRun(here, part.run, story, who, newest)
     is Did -> DidLine(here, task, part)
 }

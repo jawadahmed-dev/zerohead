@@ -80,6 +80,28 @@ class TaskTalkTest {
         assertEquals(1_000, lastSpoken(task, emptyList(), listOf(yes.copy(status = "pending", decidedAt = null))))
     }
 
+    @Test
+    fun aPartStandsWhereItWasHandedOn() {
+        val part = Task("p", 5, "Write the text", status = "in_progress", assigneeAgentId = "milo", createdAt = 2_000, createdBy = "agent:ada", parentTaskId = "t")
+        assertEquals(listOf("asked", "part/p", "answer/r1", "did/r1"), taskTalk(task, emptyList(), emptyList(), listOf(run("r1", 1_500, 4_000, "Handed on.")), emptyList(), emptyList(), handed = listOf(part)).map { it.key })
+        val names = mapOf("ada" to "Ada", "milo" to "Milo")
+        assertEquals("Ada gave Milo", handedWords(part, "Milo", names::getValue))
+        assertEquals("You added a part", handedWords(part.copy(createdBy = "user"), null, names::getValue))
+        assertEquals("1 of 2 done", partsWords(listOf(part, part.copy(status = "done"))))
+        assertNull(partsWords(emptyList()))
+    }
+
+    @Test
+    fun theWayUpGoesThroughEveryLevelAndEnds() {
+        val top = Task("a", 1, "Website", status = "todo")
+        val middle = Task("b", 2, "Launch page", status = "todo", parentTaskId = "a")
+        val part = Task("c", 3, "Text", status = "todo", parentTaskId = "b")
+        assertEquals(listOf("b", "a"), partOf(part, listOf(part, middle, top)).map { it.id })
+        assertEquals(emptyList(), partOf(part.copy(parentTaskId = "gone"), listOf(part, top)))
+        // Two that name each other.
+        assertEquals(listOf("b"), partOf(part, listOf(part, middle.copy(parentTaskId = "c"))).map { it.id })
+    }
+
     private val ada = Agent("ada", "Ada", adapter = "claude_code")
     private fun wait(task: Task = this.task.copy(status = "todo"), agent: Agent? = ada, runs: List<Run> = emptyList(), spoken: Long = 5_000, team: String? = null, project: Project? = null,
         unconnected: Boolean = false, elsewhere: Boolean = false, now: Long = 6_000) = taskWait(task, spoken, runs, agent, team, project, unconnected, false, elsewhere, now)

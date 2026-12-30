@@ -129,3 +129,23 @@ val FINISHED: Map<String, String> = aTask("done", "", BEFORE)
 /** One he and Ada wrote [count] messages in. */
 fun longTask(count: Int): Map<String, String> = aTask("in_review", (1..count).joinToString(",") { wrote("m$it", if (it % 2 == 1) "user" else "agent:a1", (count - it) * MINUTE / 5 + 1_000, "Message $it") },
     "${priced("r9", 12_500, 12_000, 400_000, "Message $count")},$BEFORE")
+
+private fun part(id: String, number: Int, title: String, status: String, agent: String, by: String, ago: Long, parent: String = "t2") =
+    taskJson(id, number, title, status, agent, ""","parent_task_id":"$parent","created_by":"$by","created_at":${NOW - ago * MINUTE}""")
+
+/** A part of a larger task that Ada handed on in three parts: one is over, one works, and one of Kit's waits for him. */
+val PARTS: Map<String, String> = aTask("in_progress", "", BEFORE).let { answers ->
+    val self = taskJson("t2", 2, T2, "in_progress", "a1", ""","parent_task_id":"t20","created_by":"user","created_at":${NOW - 90 * MINUTE}""")
+    answers + mapOf(
+        "tasks.get" to """{"task":$self}""",
+        "tasks.list" to """{"tasks":[$self,${taskJson("t20", 20, "Launch page", "in_progress", "a3")},${part("t21", 21, "Ask Nordic for samples", "done", "a2", "agent:a1", 78)},
+            ${part("t22", 22, "Write down what shipping costs", "in_progress", "a2", "agent:a1", 77)},${part("t23", 23, "Test the housing", "in_progress", "a3", "agent:a1", 76)},
+            ${part("t24", 24, "Buy one of each", "blocked", "a2", "agent:a3", 40, parent = "t23")}]}""",
+        "runs.list" to """{"runs":[{"id":"r5","agent_id":"a1","task_id":"t2","status":"running","started_at":${NOW - 3 * MINUTE},"created_at":${NOW - 3 * MINUTE}},
+            {"id":"r6","agent_id":"a2","task_id":"t22","status":"running","started_at":${NOW - 2 * MINUTE},"created_at":${NOW - 2 * MINUTE}},$BEFORE]}""",
+        "runs.list task_id=t2" to """{"runs":[{"id":"r5","agent_id":"a1","task_id":"t2","status":"running","started_at":${NOW - 3 * MINUTE},"created_at":${NOW - 3 * MINUTE}},$BEFORE]}""",
+        "runs.list task_id=t21" to """{"runs":[{"id":"r7","agent_id":"a2","task_id":"t21","status":"succeeded","result_text":"They send **two** samples on Monday.","started_at":${NOW - 70 * MINUTE},"finished_at":${NOW - 60 * MINUTE},"created_at":${NOW - 70 * MINUTE}}]}""",
+        "runs.cancel" to "{}",
+        "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"i7","kind":"question","title":"May I spend 40 euros on samples?","agent_id":"a2","task_id":"t24","created_at":${NOW - 30 * MINUTE}}]}""",
+    )
+}

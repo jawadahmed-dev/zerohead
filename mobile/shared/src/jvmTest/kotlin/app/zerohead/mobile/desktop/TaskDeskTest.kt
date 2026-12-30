@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onFirst
 import app.zerohead.mobile.screens.AT_WORK
 import app.zerohead.mobile.screens.FINISHED
 import app.zerohead.mobile.screens.NOW
+import app.zerohead.mobile.screens.PARTS
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.WAITS
@@ -45,7 +46,7 @@ class TaskDeskTest {
     fun inEveryLook() {
         for ((name, answers, words) in listOf(
             Triple("working", AT_WORK, "Ada is working"), Triple("waits", WAITS, "Which colour should the housing be?"),
-            Triple("finished", FINISHED, "What Ada did · 9 min · $0.32"), Triple("long", longTask(300), "Message 300"),
+            Triple("finished", FINISHED, "What Ada did · 9 min · $0.32"), Triple("long", longTask(300), "Message 300"), Triple("parts", PARTS, "May I spend 40 euros on samples?"),
         )) for (look in TestLook.entries) openDesk(answers, look, 1500, 1000) {
             openTask()
             see(words)

@@ -134,6 +134,16 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
                     }
                 }
             }
+            // Who works for a manager, and what they do now.
+            val team = here.all.inOrder.filter { it.reportsTo == agent }
+            if (team.isNotEmpty()) item { Label("Works for $name") }
+            items(team, { "team/${it.id}" }) { one ->
+                val line = here.all.lines[one.id]
+                ListRow(one.name, line?.text, {
+                    val chat = here.all.bots.value?.bots?.firstOrNull { it.agentId == one.id }?.taskId
+                    if (chat != null) here.openChat(chat, one.name) else here.go(AgentRoute(one.id))
+                }, noteLines = 2, line = false, leading = { AgentFace(one.id, one.name, ring = line?.ring) })
+            }
             val threads = orderedThreads(bot?.threads.orEmpty().filter { isListed(it, drafts?.holds(here.key("chat/${it.taskId}")) == true, null) })
             if (threads.isEmpty()) item { Note("No threads yet.") }
             items(threads, { "thread/${it.taskId}" }) { thread ->

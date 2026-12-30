@@ -147,6 +147,43 @@ class TasksTest {
     }
 
     @Test
+    fun whoWorksForWhomInEveryLook() = everyLook("task-parts", PARTS) {
+        open()
+        see("Part of Launch page, for Kit")
+        see("1 of 3 done")
+        // What a part of a part needs stands above the box, with whose it is.
+        see("Bo, for “Buy one of each”")
+        see("May I spend 40 euros on samples?")
+        scrollTo("Ask Nordic for samples")
+        see("Ada gave Bo")
+    }
+
+    @Test
+    fun theResultOfAPartFoldsOutInItsLine() = openApp(PARTS) {
+        open()
+        scrollTo("Ask Nordic for samples")
+        assertFalse(has("samples on Monday"))
+        press("The result of Ask Nordic for samples")
+        see("They send two samples on Monday.")
+        picture("task-part-result")
+    }
+
+    @Test
+    fun stopAsksAboutThePartsAndClosesNothing() = openApp(PARTS) {
+        open()
+        press("Stop")
+        see("Stop the parts too?")
+        see("Bo works on parts of this.")
+        picture("task-stop-parts")
+        check("stop with parts")
+        press("Stop all of them")
+        waitFor("both to stop") { computer.params("runs.cancel").size == 2 }
+        assertEquals(listOf("r5", "r6"), computer.params("runs.cancel").map { it.word("run_id") })
+        // A part that is closed would wake the one who handed it on.
+        assertTrue(computer.params("tasks.update").isEmpty())
+    }
+
+    @Test
     fun itsDetailsAreASheetOnAPhone() = openApp(FINISHED) {
         open()
         press("Details")
