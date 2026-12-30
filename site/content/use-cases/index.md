@@ -5,14 +5,14 @@ seo:
   title: Use cases for local AI agent companies · zerohead
 ---
 
-zerohead runs as a single local server on your computer (Linux `x86_64`, Apple Silicon macOS, or Windows 10/11 `x64`) and drives the agent CLIs you already use. Each guide below walks through a concrete setup using shipped `v0.30.0` features, along with its real boundaries and limits.
+Run agents on your computer and check on them from your desk or phone. Pick a guide for the work you have in mind.
 
 ## Guides
 
-- **[Solo founders](/use-cases/solo-founders)** — Run a small team of agents for engineering, research, and operations from one computer, with git-backed memory, reusable Company Skills, and starter templates.
-- **[Coding teams with Git worktrees](/use-cases/coding-teams-with-git-worktrees)** — Isolate parallel coding tasks on per-task branches and folders, review unified diffs before merging, and add optional Docker or SSH sandboxes when you need stronger isolation.
-- **[Phone and Telegram approvals](/use-cases/phone-and-telegram-approvals)** — Check running agents, approve risky actions, answer questions, and drop quick tasks from your phone, with the zerohead app or in Telegram, Slack or WhatsApp.
-- **[Budget-safe agent runs](/use-cases/budget-safe-agent-runs)** — Keep subscription windows and API spend strictly bounded with finite non-retrying runs, fail-closed monthly budgets, per-call connector approvals, and automatic fallback models.
+- [Solo founders](/use-cases/solo-founders): start with a small team and give the lead a task in chat.
+- [Coding teams with Git worktrees](/use-cases/coding-teams-with-git-worktrees): give each task a branch and review the changes before merging.
+- [Phone and Telegram approvals](/use-cases/phone-and-telegram-approvals): answer a question from Android, Telegram, Slack or WhatsApp.
+- [Budget-safe agent runs](/use-cases/budget-safe-agent-runs): set limits and see when an agent can try again.
 
 ## Comparing architectures
 

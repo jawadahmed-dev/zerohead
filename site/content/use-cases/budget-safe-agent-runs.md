@@ -1,23 +1,20 @@
 ---
 title: Budget-safe agent runs
-description: Keep AI agent subscriptions and API bills predictable with finite non-retrying runs, fail-closed monthly budgets, per-call tool approvals, and automatic fallback models.
+description: Choose monthly budgets, run limits and approvals. See when an agent can retry and which costs count.
 seo:
   title: Budget-safe AI agent runs and spend limits · zerohead
 ---
 
-Every autonomous agent run spends your subscription window or your API balance. A retry bug, a runaway loop, or a noisy webhook can burn through a month of usage before you notice.
-
-zerohead enforces spend safety at the scheduler and tool layers across every company, team, agent, assistant, and routine.
+Suppose Ada checks your orders every two hours and asks Bo to investigate late deliveries. Each check, each part Bo takes and each follow-up can use your subscription. Start by setting limits for the whole company.
 
 ## 1. Finite runs that cannot loop on their own
 
-Every agent works in bounded runs under hard scheduler limits ([Tasks and runs](/docs/using-zerohead/tasks-and-runs)):
+Open **Settings → General**. The defaults allow two runs at once, 12 automatic runs per agent in a rolling hour and 30 minutes per task run. Your [chat messages](/docs/using-zerohead/chats#limits) have a separate hourly limit and one extra place to run.
 
-- **No automatic retries:** A failed or timed-out run stays failed and posts a comment explaining why. Nothing retries it automatically.
-- **No self-waking:** A finished run never wakes its own agent, and an agent's own comments or status changes never wake it.
-- **Notifications and reports never wake agents:** Only your explicit decision on an approval wakes an agent once (plus Composio triggers you explicitly enable, capped at one open task per trigger and default limits of 6 tasks/hour and 30/day, max 60/day).
-- **Hard runtime and frequency caps:** By default, zerohead runs at most `2` runs at once across the server (`ZEROHEAD_MAX_RUNS`), at most `12` runs per agent per rolling hour (`ZEROHEAD_RUNS_PER_HOUR`), and kills any run after `30` minutes (`ZEROHEAD_RUN_TIMEOUT_S`).
-- **Routines never pile up:** Scheduled [Routines](/docs/using-zerohead/routines) skip a due time if the previous routine task is still open or if your computer was off — they never run a backlog burst when your laptop wakes.
+- **Timeouts:** a task can continue once by itself. Turn off **Continue by itself when time runs out** to stop that.
+- **Failures:** the agent can explain a failure in chat and try again. After three failures in a row it needs your help. If Bo’s part fails, Ada can try it again or give it to someone else. [How retries work](/docs/using-zerohead/tasks-and-runs#when-work-fails).
+- **Follow-ups:** a task can request one reply when its result comes back. Automatic follow-ups share a limit of 12 runs. Check the Inbox before choosing **Continue**.
+- **Routines:** if Ada’s previous check is still open, the [routine](/docs/using-zerohead/routines) skips the next time.
 
 ## 2. Fail-closed monthly budgets and honest cost accounting
 
@@ -42,7 +39,7 @@ If you run agents on subscription CLIs such as Claude Code (5-hour and 7-day usa
 
 ## 4. Per-call approvals and per-tool connector gates
 
-Spend is not only model tokens — external side effects matter too.
+Decide which actions need your approval before agents use connected apps.
 
 - **Risky step approvals:** Any agent can call `approval_request` to pause its task and wait for your decision before taking a consequential step. Every approval decision is logged to `decisions/` in git-backed company memory.
 - **Connector approval gates ([Connectors](/docs/using-zerohead/connectors)):** Outside MCP servers and Composio apps start with **Ask me before outside tool calls** enabled. When an agent invokes a gated tool, nothing is sent until you approve the exact stored arguments; each approval covers one call and expires after 24 hours.

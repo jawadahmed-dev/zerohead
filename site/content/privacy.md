@@ -74,7 +74,7 @@ This is about the website only. The zerohead you install, the phone app and zero
 
 When the background service is newer, the desktop app asks our download server for a matching update. This can happen after a manual update too. The request carries no account or install ID.
 
-The app keeps its sign-in, device keys, settings and unsent drafts on your computer. Signing out clears those drafts. If you let it install Git on Windows, your computer downloads Git for Windows, which is not ours.
+The desktop app has its own local settings. It keeps its sign-in, device keys and unsent drafts on your computer. Signing out clears those drafts. If you let it install Git on Windows, your computer downloads Git for Windows, which is not ours.
 
 Downloads of the desktop app and of the Android app are counted like the other downloads, as described under "This website".
 
@@ -87,7 +87,7 @@ zerohead needs an account. Our service for it is **zerohead Connect**, at connec
 
 - **Your account:** its ID, email address, whether you confirmed it, name, plan and limits, and when the account was created or changed. For email sign-up the name comes from your email address. We keep a hash of your password and counters for password changes and ended sign-ins. We never keep the password itself.
 ::if-google
-- **If you sign in with Google:** Google tells us your name, your email address and an ID for you, and learns that you signed in to zerohead. We keep those three. We do not keep your picture, and nothing that would let us into your Google account.
+- **If you sign in with Google:** Google tells us your name, email address and Google ID and learns that you signed in to zerohead. We keep those three details. We also keep temporary details to return you to the right app, including a hash of a one-use code valid for two minutes. We do not keep your picture or access to your Google account.
 ::end-if
 - **Your sign-ins:** the session ID and secret, when it started and expires, whether you signed in directly, the browser or app, and which device joined with that session. Signing in from a computer without a screen also uses temporary codes. We keep the codes, who approved the sign-in, its status and times.
 - **Your devices and computers:** names, systems, IDs, public keys, hashes of sign-in secrets, when they were added and last connected, and which app belongs to which computer. We record which computers are waiting to join, who asked to add them and which were linked before device approval began.
