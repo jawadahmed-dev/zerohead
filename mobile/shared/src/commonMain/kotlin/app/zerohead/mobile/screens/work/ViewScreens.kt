@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.desktop.Tiles
 import app.zerohead.mobile.desktop.throughRows
 import app.zerohead.mobile.icons.Lucide
@@ -172,6 +173,7 @@ private fun ViewEditor(here: Here, lens: SavedLens?, cancel: () -> Unit, saved: 
     var description by rememberSaveable { mutableStateOf(lens?.description.orEmpty()) }
     var sections by remember { mutableStateOf(lens?.sections?.takeIf { it.isNotEmpty() } ?: listOf(LensPart("filtered_tasks"))) }
     val work = rememberWork()
+    HoldRestart { title != lens?.title.orEmpty() || description != lens?.description.orEmpty() || (lens?.sections?.isNotEmpty() == true && sections != lens.sections) }
     Say(if (lens == null) "New view" else "Edit view")
     Field("Title") { Input(title, { title = it }, "Title", enabled = !work.busy) }
     Field("Description (optional)") { Input(description, { description = it }, "Description (optional)", enabled = !work.busy) }

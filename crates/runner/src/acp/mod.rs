@@ -102,7 +102,7 @@ fn spawn(command: Command) -> Result<Child, RunnerError> {
 
 /// zerohead's tools for a tool that cannot use an address: the zerohead program itself, which
 /// reads the run's private file. The file's path is in its environment, and the token in neither.
-fn bridge(command: &Command) -> Option<Value> {
+fn bridge(command: &Command, name: &str) -> Option<Value> {
     let of = |name: &str| {
         command
             .as_std()
@@ -112,7 +112,7 @@ fn bridge(command: &Command) -> Option<Value> {
             .map(|value| value.to_string_lossy().into_owned())
     };
     Some(json!({
-        "name": stream::SERVER,
+        "name": name,
         "command": of(BIN_VAR)?,
         "args": ["agent", "mcp-stdio"],
         "env": [{"name": SESSION_VAR, "value": of(SESSION_VAR)?}],
@@ -190,8 +190,9 @@ impl AgentAdapter for Acp {
             .envs(spec.env.iter().map(|(name, value)| (name, value)));
         let secrets = in_other_ways(for_run(&spec, &config.secrets));
         let file = agent_session::add(&mut command, &spec)?;
+        let server = spec.mcp.as_ref().map(given::server_name);
         let work = Work {
-            bridge: bridge(&command),
+            bridge: server.and_then(|name| bridge(&command, &name)),
             kind: self.0,
             answers,
             effort,
@@ -258,7 +259,7 @@ async fn drive(session: &mut Session, work: &Work) -> Result<session::Ended, Tro
             .map_err(|error| error.to_string())
             .and_then(|found| found)
         {
-            Ok(tools) => session.is_given(&tools),
+            Ok(tools) => session.is_given(tools),
             Err(why) => {
                 let line = format!(
                     "zerohead could not list its own tools ({why}), so you are asked about each \
@@ -379,6 +380,10 @@ async fn supervise(
         answer = Some(waiting_words(&label, answer, cut));
     }
     let (outcome, error) = match ended {
+        // What it said last can be what nobody had allowed.
+        End::Done(Ok(_) | Err(Trouble::Waits { .. })) if !session.did.is_empty() => {
+            verdict(&label, Err(session::before_you_answered()))
+        }
         End::Done(done) => verdict(&label, done),
         End::Cancelled => (RunOutcome::Cancelled, Some("cancelled".to_owned())),
         End::TimedOut => (
@@ -386,6 +391,17 @@ async fn supervise(
             Some(format!("timed out after {} s", work.spec.timeout.as_secs())),
         ),
     };
+    if !session.did.is_empty() {
+        // Only here, and never in the error, which decides whether another tool is tried.
+        let did = format!(
+            "{label} did this before you answered: {}. Look at it before you allow it.",
+            session.did.join("; ")
+        );
+        answer = Some(match answer {
+            Some(answer) => format!("{answer}\n\n{did}"),
+            None => did,
+        });
+    }
     // Also for a run that did not end well: what it cost, it cost.
     if let Some(cost) = session.stream.cost() {
         let _ = events.send(cost).await;

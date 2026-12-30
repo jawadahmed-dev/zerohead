@@ -359,6 +359,14 @@ impl Tool {
         None
     }
 
+    fn server(&self) -> String {
+        let name = self
+            .servers
+            .first()
+            .and_then(|server| server["name"].as_str());
+        name.unwrap_or("zerohead").to_owned()
+    }
+
     fn end(&self, id: &Value) {
         let reason = if self.cancelled {
             "cancelled".to_owned()
@@ -406,7 +414,7 @@ impl Tool {
             "ask" => self.ask_and_do(),
             "ask_ours" => {
                 let got = self.ask(json!({"toolCallId": "o1", "title": "Read a page",
-                    "kind": "other", "name": "mcp__zerohead__memory_read",
+                    "kind": "other", "name": format!("mcp__{}__memory_read", self.server()),
                     "rawInput": {"path": "knowledge/a.md"}}));
                 say(
                     &format!("The answer was {}.", got.as_deref().unwrap_or("none")),
@@ -499,8 +507,11 @@ impl Tool {
     /// - `fault`: the prompt ends with this error.
     /// - `pause`: milliseconds.
     /// - `end`: it is done with the prompt. The steps after it still happen.
+    ///
+    /// `{server}` anywhere is the name of the first server it was given.
     fn script(&mut self, prompt: &Value, words: &str) {
         let steps = self.var("ZEROHEAD_FAKE_SCRIPT").unwrap_or_default();
+        let steps = steps.replace("{server}", &self.server());
         let steps: Vec<Value> = serde_json::from_str(&steps).unwrap_or_default();
         let mut told: Vec<String> = Vec::new();
         let mut ended = false;

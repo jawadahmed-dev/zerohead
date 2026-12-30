@@ -276,6 +276,10 @@ pub enum Behaviour {
     CutShort,
     /// No content length: send the body until it ends, however big.
     NoLength,
+    /// Promise a body of this length, send the file, and close.
+    Promise(u64),
+    /// Promise the whole body, send half of it, and then nothing for this long.
+    Silent(Duration),
 }
 
 pub struct Server {
@@ -401,6 +405,22 @@ fn serve(
                 body.len()
             );
             let _ = stream.write_all(&body[..body.len() / 2]);
+        }
+        Some(Behaviour::Promise(length)) => {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(&body);
+        }
+        Some(Behaviour::Silent(wait)) => {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(&body[..body.len() / 2]);
+            std::thread::sleep(wait);
         }
         Some(Behaviour::NoLength) => {
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n");

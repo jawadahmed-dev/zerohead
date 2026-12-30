@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.TaskChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.Task
@@ -67,6 +68,7 @@ internal fun TaskWorktreePanel(here: Here, task: Task, refresh: () -> Unit) {
     val canMutate = tree.status == "active" && here.levels.hasRemoteSettings
     val summary = diff.value?.get("diff") as? JsonObject
     fun updated() { diff.refresh(); refresh() }
+    HoldRestart { merging && message != "Task #${task.number}: ${task.title}" }
     Raised {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Label("Worktree changes")

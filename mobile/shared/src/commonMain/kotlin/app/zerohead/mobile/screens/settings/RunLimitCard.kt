@@ -14,6 +14,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import app.zerohead.mobile.data.InstallChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.settings
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.lib.runLimitValue
 import app.zerohead.mobile.model.InstanceSettings
 import app.zerohead.mobile.parts.*
@@ -44,6 +45,7 @@ internal fun RunLimitCard(
         val limit = read(current)
         var draft by rememberSaveable(limit.value, limit.source) { mutableStateOf(limit.value.toString()) }
         var problem by remember(limit) { mutableStateOf<String?>(null) }
+        HoldRestart { open && draft.trim() != limit.value.toString() }
         val override = when (limit.source) {
             "flag" -> "$flag flag"
             "env" -> "$variable environment variable"

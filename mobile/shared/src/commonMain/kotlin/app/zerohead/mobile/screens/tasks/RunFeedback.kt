@@ -13,6 +13,7 @@ import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Field
@@ -54,6 +55,7 @@ fun RunFeedback(here: Here, run: String, agent: String?, title: String?, excerpt
     var whenToUse by remember(run, title) { mutableStateOf(title?.let { "When working on tasks like “$it”" }.orEmpty()) }
     var body by remember(run, title, excerpt) { mutableStateOf("# ${title ?: "Skill"}\n\n${excerpt?.trim() ?: "1. "}\n") }
     var correction by remember(run) { mutableStateOf("") }
+    HoldRestart { mode == "save" || correction.isNotBlank() }
     val skill = skills.firstOrNull { it.text("id") == selected } ?: skills.firstOrNull()
     val path = skill?.text("skill_path")
     val fix = path != null && !path.startsWith("external/")

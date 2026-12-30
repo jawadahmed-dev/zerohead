@@ -55,6 +55,7 @@ internal class MemoryPlatform(
         override fun set(name: String, value: String?) {
             if (value == null) values.remove(name) else values[name] = value
         }
+        override fun forget(prefix: String) = values.keys.filter { it.startsWith(prefix) }.forEach { values -= it }
     }
 
     override fun httpClient(configure: HttpClientConfig<*>.() -> Unit) = if (service != null) HttpClient(service) { configure() } else HttpClient(OkHttp) { configure() }

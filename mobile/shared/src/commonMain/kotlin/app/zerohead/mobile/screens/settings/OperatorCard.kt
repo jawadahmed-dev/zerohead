@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.KeyboardType
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.parts.*
@@ -45,6 +46,7 @@ internal fun OperatorCard(here: Here) {
                 var model by remember(config) { mutableStateOf(config.word("model").orEmpty()) }
                 var effort by remember(config) { mutableStateOf(config.word("effort").orEmpty()) }
                 var turns by remember(config) { mutableStateOf(savedLimit.toString()) }
+                HoldRestart { model != config.word("model").orEmpty() || turns != savedLimit.toString() }
                 val tools = here.all.tools.value
                 val pi = tools?.firstOrNull { it.harness == "pi" }
                 val router = rememberLive(here.computer, "settings-openrouter", InstallChanges::openRouter) { here.computer.install.openRouter() }
