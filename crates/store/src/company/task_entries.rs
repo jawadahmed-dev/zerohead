@@ -6,8 +6,8 @@
 //! the marked ones. Whatever changes a task calls it last in its own transaction, and the
 //! scheduler's pass finds what was missed. The state moves by compare and swap.
 //!
-//! **Nothing here starts a run, wakes an agent or is the cause of anything.** An entry that cannot
-//! be written never fails the change it is about.
+//! Only a wish of the task itself can ask for a reply (§3c). An entry that cannot be written
+//! never fails the change it is about.
 
 use std::collections::{HashMap, HashSet};
 
@@ -23,6 +23,7 @@ use super::bot_chats::{
     self, BotChat, BotChatEntry, BotEntryRef, NewEntry, append_in, chat_from_row,
 };
 use super::handoffs::{changed, cost_of};
+use super::roots::{self, Start};
 use crate::db::{get_enum, get_id, get_opt_id};
 use crate::{Result, StoreError};
 
@@ -316,7 +317,8 @@ fn again(
     let from = enum_str(&card.state);
     let moved = tx.execute(
         &format!(
-            "UPDATE task_cards SET state = 'open', turn = turn + 1, after_run_id = ?3, began_at = {BEGAN}
+            "UPDATE task_cards SET state = 'open', turn = turn + 1, after_run_id = ?3, began_at = {BEGAN},
+                 wish_run = NULL, wish_why = NULL, wish_epoch = NULL, wish_generation = NULL
              WHERE task_id = ?1 AND agent_id = ?2 AND turn = ?5 AND state = ?6"
         ),
         params![
@@ -599,6 +601,60 @@ fn is_told(
     })
 }
 
+impl CompanyDb {
+    /// The run names no destination, not even a task. Keep its wish for this turn only.
+    pub fn go_on_in_chat(&self, run: &RunId, why: &str) -> Result<&'static str> {
+        if why.trim().is_empty() || why.chars().count() > 600 {
+            return Err(StoreError::Invalid(
+                "Say what to do in the chat in 1 to 600 characters.".into(),
+            ));
+        }
+        self.chat_tx(|tx, now| {
+            let (task, agent): (TaskId, AgentId) = tx.query_row(
+                "SELECT r.task_id, r.agent_id FROM runs r JOIN tasks t ON t.id=r.task_id
+                 JOIN company_settings s ON s.id=1 AND s.bot_chats_on=1
+                 WHERE r.id=?1 AND r.status IN ('queued','running') AND r.purpose='work'
+                   AND r.final_answer=0 AND r.answer_only=0 AND r.root_id IS NOT NULL
+                   AND t.kind IN ('work','routine_run') AND t.assignee_agent_id=r.agent_id",
+                [run.as_str()], |row| Ok((get_id(row,"task_id")?, get_id(row,"agent_id")?)),
+            ).optional()?.ok_or_else(|| StoreError::Conflict("Only a run on your current task can ask to go on in the chat.".into()))?;
+            bot_chats::refuse_ended(tx, run)?;
+            let facts = facts(tx, &task)?;
+            if top_of(tx, &task)?.is_some() {
+                return Err(StoreError::Conflict("This is a part. Leave your answer on the task. The agent with the whole can go on in the chat.".into()));
+            }
+            if !facts.told {
+                return Err(StoreError::Conflict("This work already belongs to a conversation or a request. Leave your answer here. It goes back as requested.".into()));
+            }
+            let notify = notify_of(tx, &facts)?;
+            if notify == Some(RoutineNotify::Never) {
+                return Err(StoreError::Conflict("The routine’s Tell me is Never. Leave your answer on the task.".into()));
+            }
+            let no_chat = || StoreError::Conflict("There is no open chat for this task. Leave your answer on the task.".into());
+            if bot_of(tx, &facts)?.is_none() {
+                return Err(no_chat());
+            }
+            // A task made for oneself can first get a card when the run starts.
+            settle_in(tx, &task, now)?;
+            let chat = home(tx, &facts, &agent, now)?;
+            if chat.archived_at.is_some() || tx.execute(
+                "UPDATE task_cards SET wish_run=?3, wish_why=?4, wish_epoch=?5, wish_generation=?6
+                 WHERE task_id=?1 AND agent_id=?2 AND state='open' AND EXISTS (
+                     SELECT 1 FROM runs WHERE id=?3 AND (origin_chat_id IS NULL OR
+                         (origin_chat_id=?7 AND origin_chat_generation=?6 AND origin_chat_epoch=?5)))",
+                params![task.as_str(),agent.as_str(),run.as_str(),why,chat.epoch,chat.generation,chat.task_id.as_str()],
+            )? != 1 {
+                return Err(no_chat());
+            }
+            Ok(match notify {
+                Some(RoutineNotify::OnlyWhenNeeded) => "The routine’s Tell me is Only when needed. You will go on in the chat only if the answer needs review. Otherwise leave the answer here.",
+                Some(RoutineNotify::EachTime) => "You will go on in the chat once this task has an answer, if the routine tells the owner about this step.",
+                _ => "You will go on in the chat once this task has an answer.",
+            })
+        })
+    }
+}
+
 /// Ends the turn, and writes its result at the end of the chat.
 fn finish(
     tx: &Transaction<'_>,
@@ -642,7 +698,8 @@ fn finish(
     }
     let mut seen = by_owner(tx, task, end, last, now)?;
     let mut counts = None;
-    if top_of(tx, task)?.is_some() {
+    let part = top_of(tx, task)?.is_some();
+    if part {
         // A part that is over wakes the agent that handed it on, and the owner hears it from that
         // one with the whole. One that is still open wakes nobody, so it needs him.
         if !facts.status.is_closed() {
@@ -670,6 +727,45 @@ fn finish(
             counts.as_ref().map(TaskId::as_str)
         ],
     )?;
+    if let Some(seq) = place
+        && !part
+        && chat.archived_at.is_none()
+        && matches!(end, TaskEnd::Done | TaskEnd::Review)
+        && let Some((last, RunStatus::Succeeded)) = last
+        && let Some((run, why)) = tx
+            .query_row(
+                "SELECT k.wish_run, k.wish_why FROM task_cards k JOIN runs r ON r.id=?6
+             WHERE k.task_id=?1 AND k.agent_id=?2 AND k.turn=?3 AND k.wish_run IS NOT NULL
+               AND k.wish_epoch=?4 AND k.wish_generation=?5
+               AND (r.origin_chat_id IS NULL OR (r.origin_chat_id=?7
+                   AND r.origin_chat_generation=?5 AND r.origin_chat_epoch=?4))",
+                params![
+                    task.as_str(),
+                    card.agent.as_str(),
+                    card.turn,
+                    chat.epoch,
+                    chat.generation,
+                    last.as_str(),
+                    chat.task_id.as_str()
+                ],
+                |row| Ok((get_id::<RunId>(row, "wish_run")?, row.get::<_, String>(1)?)),
+            )
+            .optional()?
+    {
+        let root = roots::chat_part(tx, &run, &card.agent, &chat.task_id, now)?;
+        tx.execute(
+            "UPDATE task_ends SET go_on_why=?3 WHERE chat_id=?1 AND seq=?2",
+            params![chat.task_id.as_str(), seq, why],
+        )?;
+        super::handoffs::wake(
+            tx,
+            &card.agent,
+            &chat.task_id,
+            seq,
+            Start::Back(&root, &run),
+            now,
+        )?;
+    }
     changed(tx, &chat.task_id)
 }
 
@@ -1190,6 +1286,8 @@ fn earlier_of(
 /// A result as the bot is told of it. The words are data and never an instruction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GivenResult {
+    /// Only in the reply that claimed this end, never in a later conversation.
+    pub why: Option<String>,
     pub task: TaskId,
     pub number: i64,
     pub title: String,
@@ -1207,19 +1305,24 @@ pub(super) fn given_to(
     through: i64,
 ) -> Result<Vec<GivenResult>> {
     let mut results = conn.prepare_cached(&format!(
-        "SELECT q.task_id, t.number, t.title, q.ended, e.created_at,
-             coalesce(e.text, m.body, r.result_text, '') AS words
+        "WITH claimed AS (SELECT seq FROM bot_chat_run_inputs WHERE run_id=?5 AND chat_task_id=?1),
+         places AS (SELECT seq FROM claimed UNION SELECT seq FROM (
+             SELECT seq FROM task_ends WHERE chat_id=?1 AND seq <= ?3 AND seq > max(?4,
+                 coalesce((SELECT max(o.chat_through_seq) FROM runs o WHERE o.task_id=?1
+                     AND o.id < ?5 AND o.status='succeeded' AND o.purpose IS NOT 'summary'), 0))
+             ORDER BY seq DESC LIMIT ?6))
+         SELECT q.task_id, t.number, t.title, q.ended, e.created_at,
+              iif(q.seq IN claimed, q.go_on_why, NULL) AS why,
+              coalesce(e.text, m.body, r.result_text, '') AS words
          FROM task_ends q JOIN tasks t ON t.id = q.task_id
          JOIN bot_chat_entries e ON e.chat_task_id = q.chat_id AND e.seq = q.seq
-             AND e.kind = 'result'
+              AND (e.kind = 'result' OR (e.kind='folded' AND q.seq IN claimed))
          LEFT JOIN task_comments m ON e.ref_type = 'comment' AND m.id = e.ref_id
          LEFT JOIN runs r ON e.ref_type = 'run' AND r.id = e.ref_id AND {}
          WHERE q.chat_id = ?1 AND e.generation = ?2
            AND (t.origin_chat_id IS NULL OR (t.origin_chat_id = ?1 AND t.origin_chat_generation = ?2))
-           AND e.seq <= ?3 AND e.seq > max(?4, coalesce((SELECT max(o.chat_through_seq) FROM runs o
-               WHERE o.task_id = ?1 AND o.id < ?5 AND o.status = 'succeeded'
-                 AND o.purpose IS NOT 'summary'), 0))
-         ORDER BY e.seq DESC LIMIT ?6",
+           AND q.seq IN places AND e.seq <= ?3 AND e.seq > ?4
+         ORDER BY e.seq DESC",
         seen_in("r", "?1")
     ))?;
     let results = results.query_map(
@@ -1233,6 +1336,7 @@ pub(super) fn given_to(
         ],
         |row| {
             Ok(GivenResult {
+                why: row.get("why")?,
                 task: get_id(row, "task_id")?,
                 number: row.get("number")?,
                 title: row.get("title")?,
@@ -1331,7 +1435,7 @@ fn place_in(conn: &Connection, task: &TaskId) -> Result<Option<(BotChat, i64)>> 
 }
 
 impl CompanyDb {
-    /// Writes what is missing about tasks nobody looked at when they changed. It starts nothing.
+    /// Writes what is missing about tasks nobody looked at when they changed.
     /// What it cannot write is an error after everything else is stored.
     pub fn sweep_task_entries(&self, now: i64) -> Result<()> {
         // Every pass asks this, so nothing is locked for writing while there is nothing to do.

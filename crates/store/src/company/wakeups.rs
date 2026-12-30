@@ -228,6 +228,14 @@ pub(super) fn claim_inputs(
     final_answer: bool,
     attempts: &str,
 ) -> Result<String> {
+    // Several tasks can have asked the same chat to go on while it was busy (§3c). Only those
+    // entries may cross bounded starts. The reply costs each start one run and inherits the
+    // tightest limit. An owner's message and the last, answer-only run keep their own rules.
+    let together = bounded && !final_answer && tx.prepare_cached(
+        "SELECT 1 FROM wakeups w JOIN wake_causes h ON h.id=w.cause_id
+         JOIN task_ends q ON q.chat_id=w.task_id AND q.seq=CAST(substr(h.source_id,length(w.task_id)+2) AS INTEGER)
+         WHERE w.id=? AND h.source_kind='entry' AND q.go_on_why IS NOT NULL",
+    )?.exists([wake])?;
     tx.execute(
         "UPDATE wake_causes AS c SET state='claimed',attempted_fallbacks=?2
          FROM wakeups w JOIN wake_causes h ON h.id=w.cause_id, roots r
@@ -238,14 +246,17 @@ pub(super) fn claim_inputs(
                 OR (r.bounded=?3 AND r.held=0 AND (
                 r.bounded=0 OR (r.used<r.allowed-1 AND (
                     (h.origin='owner' AND c.origin='owner') OR
-                    (h.origin!='owner' AND c.origin!='owner' AND c.root_id=h.root_id)
+                    (h.origin!='owner' AND c.origin!='owner' AND c.root_id=h.root_id) OR
+                    (?5 AND c.source_kind='entry' AND EXISTS (SELECT 1 FROM task_ends q
+                         WHERE q.chat_id=w.task_id AND q.go_on_why IS NOT NULL
+                           AND q.seq=CAST(substr(c.source_id,length(w.task_id)+2) AS INTEGER)))
                 ))
            )))",
-        params![wake, attempts, bounded, final_answer],
+        params![wake, attempts, bounded, final_answer, together],
     )?;
     // A bounded owner's newest message pays for the group. Ordinary inputs
     // share one launch, but none of their roots gets a free run.
-    if bounded {
+    if bounded && !together {
         tx.execute(
             "UPDATE roots SET used=used+1,revision=revision+1 WHERE id=?",
             [head_root],
@@ -255,7 +266,7 @@ pub(super) fn claim_inputs(
     let inherited = tx.query_row(
         "SELECT r.id FROM wake_causes c JOIN roots r ON r.id=c.root_id
          WHERE c.wakeup_id=? AND c.state='claimed'
-         ORDER BY r.used DESC,r.created_at,r.rowid LIMIT 1",
+         ORDER BY iif(r.bounded,r.used-r.allowed,r.used) DESC,r.created_at,r.rowid LIMIT 1",
         [wake],
         |r| r.get(0),
     )?;

@@ -1,7 +1,7 @@
 -- Every task of a bot in its main chat (plan 63 §3): one card for the task, and one result for each
 -- time it ends. `task_entries.rs` is the only writer besides the triggers below.
 --
--- A row here never starts a run. Nothing of this wakes an agent or is a cause.
+-- Only an explicit go_on_in_chat on this turn can ask for a reply when the result is written.
 
 -- One row for each task made from now on. A task from before has none, so it never gets a card.
 -- `due`: something about it changed and nobody has looked yet. Whatever changes a task looks in its
@@ -33,6 +33,10 @@ CREATE TABLE task_cards (
     turn         INTEGER NOT NULL DEFAULT 1,
     after_run_id TEXT,
     began_at     INTEGER NOT NULL,
+    wish_run     TEXT,
+    wish_why     TEXT,
+    wish_epoch   INTEGER,
+    wish_generation INTEGER,
     PRIMARY KEY (task_id, agent_id)
 ) WITHOUT ROWID;
 
@@ -56,11 +60,14 @@ CREATE TABLE task_ends (
     counts_in    TEXT,
     read_at      INTEGER,
     ended_at     INTEGER NOT NULL,
+    -- Frozen when the reply is queued: the card may go on before the chat does.
+    go_on_why    TEXT,
     PRIMARY KEY (task_id, agent_id, turn),
     FOREIGN KEY (task_id, agent_id) REFERENCES task_cards (task_id, agent_id) ON DELETE CASCADE
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX task_ends_place ON task_ends (chat_id, seq) WHERE seq IS NOT NULL;
 CREATE INDEX task_ends_run ON task_ends (run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX task_ends_replies ON task_ends (ended_at) WHERE go_on_why IS NOT NULL AND read_at IS NULL;
 CREATE INDEX task_ends_counts ON task_ends (counts_in) WHERE counts_in IS NOT NULL AND read_at IS NULL;
 -- The parts of a task are looked for by it.
 CREATE INDEX tasks_parent ON tasks (parent_task_id) WHERE parent_task_id IS NOT NULL;

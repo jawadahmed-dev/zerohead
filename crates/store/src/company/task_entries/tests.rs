@@ -241,7 +241,108 @@ impl World {
 
 use BotEntryKind::{Owner, Reply, Result as Answer, Work};
 
-// The money: nothing here starts a run, whatever happens to a task.
+#[test]
+fn only_the_newest_wish_of_a_turn_goes_with_its_answer() {
+    let w = world();
+    let task = w.give("Find it", &w.ada);
+    let run = start(&w.db, &task.id);
+    w.db.go_on_in_chat(&run, "Old note").unwrap();
+    w.db.go_on_in_chat(&run, "Compare them").unwrap();
+    assert!(w.db.pending_wakeups().unwrap().is_empty());
+    w.set(&task.id, TaskStatus::InReview, &Actor::Agent(w.ada.clone()));
+    w.end(&run, DONE, "The first answer");
+    w.sweep();
+    let reply = start(&w.db, &w.main(&w.ada));
+    let cause = w.db.run_cause(&reply).unwrap();
+    assert_eq!(cause.rate_class, "automatic");
+    let root = w.db.run_root(&cause.root_id).unwrap();
+    assert!(root.bounded && root.used == 1 && root.allowed == 12);
+    assert_eq!(root.kind, "owner_task");
+    let read = w.db.chat_for_run(&reply).unwrap();
+    assert!(read.inputs.is_empty());
+    assert_eq!(read.results.len(), 1);
+    assert_eq!(read.results[0].why.as_deref(), Some("Compare them"));
+    w.end(&reply, DONE, "Compared");
+    w.write(&task.id, "Try again");
+    w.run(&task.id, DONE, "The second answer");
+    assert_eq!(w.ends(&w.ada).len(), 2);
+    assert!(w.db.pending_wakeups().unwrap().is_empty());
+}
+
+#[test]
+fn tell_me_wins_at_the_end() {
+    for (notify, review, follows) in [
+        (RoutineNotify::EachTime, false, true),
+        (RoutineNotify::OnlyWhenNeeded, false, false),
+        (RoutineNotify::OnlyWhenNeeded, true, true),
+        (RoutineNotify::Never, true, false),
+    ] {
+        let w = world();
+        let task = w.fire(&w.routine(&w.ada, notify), 1);
+        let run = start(&w.db, &task.id);
+        let wish = w.db.go_on_in_chat(&run, "Compare the prices");
+        assert_eq!(wish.is_err(), notify == RoutineNotify::Never);
+        if review {
+            w.set(&task.id, TaskStatus::InReview, &Actor::Agent(w.ada.clone()));
+        }
+        w.end(&run, DONE, "A price");
+        assert_eq!(w.db.pending_wakeups().unwrap().len(), usize::from(follows));
+        if follows {
+            let reply = start(&w.db, &w.main(&w.ada));
+            let cause = w.db.run_cause(&reply).unwrap();
+            assert_eq!(w.db.run_root(&cause.root_id).unwrap().kind, "routine");
+        }
+    }
+}
+
+#[test]
+fn a_stop_a_failure_or_a_fresh_chat_ends_the_wish() {
+    for status in [RunStatus::Failed, RunStatus::Cancelled, DONE] {
+        let w = world();
+        let task = w.give("Find it", &w.ada);
+        let run = start(&w.db, &task.id);
+        w.db.go_on_in_chat(&run, "Compare").unwrap();
+        if status == DONE {
+            w.db.start_chat_fresh(&w.main(&w.ada), 1, "forget").unwrap();
+        }
+        w.end(&run, status, "Answer");
+        w.sweep();
+        assert!(w.db.pending_wakeups().unwrap().is_empty(), "{status:?}");
+    }
+}
+
+#[test]
+fn three_answers_while_talking_cost_each_start_one_shared_reply() {
+    let w = world();
+    let talk = w.say(&w.ada, "Hello", None);
+    for title in ["One", "Two", "Three"] {
+        let task = w.give(title, &w.ada);
+        let run = start(&w.db, &task.id);
+        w.db.go_on_in_chat(&run, title).unwrap();
+        w.end(&run, DONE, "Ready");
+    }
+    w.end(&talk, DONE, "Hello");
+    let reply = start(&w.db, &w.main(&w.ada));
+    let read = w.db.chat_for_run(&reply).unwrap();
+    assert_eq!(
+        read.results
+            .iter()
+            .filter_map(|r| r.why.as_deref())
+            .collect::<Vec<_>>(),
+        ["One", "Two", "Three"]
+    );
+    w.end(&reply, DONE, "Together");
+    assert!(w.db.pending_wakeups().unwrap().is_empty());
+    assert_eq!(
+        bill(&w)
+            .iter()
+            .filter(|s| *s == "start owner_task 1 0")
+            .count(),
+        6
+    );
+}
+
+// Without a wish nothing here starts a run, whatever happens to a task.
 
 #[test]
 fn work_that_begins_and_ends_costs_what_it_did_before() {

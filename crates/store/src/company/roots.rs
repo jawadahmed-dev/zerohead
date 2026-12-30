@@ -209,6 +209,41 @@ impl Start<'_> {
     }
 }
 
+/// The chat part of an ordinary start has its own twelve runs, shared by every turn, task and
+/// step of that start. Keep its real kind (in particular, a routine is still a routine).
+pub(super) fn chat_part(
+    db: &Connection,
+    run: &RunId,
+    agent: &AgentId,
+    chat: &TaskId,
+    now: i64,
+) -> Result<String> {
+    let id = root_of(db, Start::Run(run))?
+        .ok_or_else(|| StoreError::Conflict("The start of this work is unknown.".into()))?;
+    let root = root_view(db, &id)?;
+    if root.bounded {
+        return Ok(id);
+    }
+    let key = format!("task_reply:{id}");
+    db.execute(
+        "INSERT INTO roots(id,kind,source_key,owner_agent_id,return_task_id,created_at,bounded)
+         VALUES(?,?,?,?,?,?,1) ON CONFLICT(kind,source_key) DO NOTHING",
+        params![
+            WakeupId::new().as_str(),
+            root.kind,
+            key,
+            agent.as_str(),
+            chat.as_str(),
+            now
+        ],
+    )?;
+    Ok(db.query_row(
+        "SELECT id FROM roots WHERE kind=? AND source_key=?",
+        params![root.kind, key],
+        |r| r.get(0),
+    )?)
+}
+
 /// Whether something new can still be started from here: the run was not a final answer, its
 /// conversation was not stopped, and there are runs left.
 pub(super) fn can_go_on(db: &Connection, start: Start<'_>) -> Result<bool> {
