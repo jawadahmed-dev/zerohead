@@ -57,9 +57,9 @@ class NoticesTest {
         val older = TableComputer(answers)
         val system = object : DeskSystem by DeskSystem.None {
             override val followsUpdates = true
-            var heard: Pair<String, String>? = null
-            override fun service(version: String, automatic: Boolean, oldest: String): Boolean {
-                heard = version to oldest
+            var heard: Triple<String, String, String>? = null
+            override fun service(version: String, automatic: Boolean, oldest: String, oldestName: String): Boolean {
+                heard = Triple(version, oldest, oldestName)
                 return false
             }
         }
@@ -69,7 +69,7 @@ class NoticesTest {
         )
         val linux = Place("wsl/Ubuntu", "Ubuntu", "Linux on this computer") { older.again() }
         openDesk(newer, system = system, more = listOf(linux), chosen = mapOf("zerohead.computer" to "here")) {
-            waitFor("both versions") { system.heard == "0.43.0" to "0.41.0" }
+            waitFor("both versions") { system.heard == Triple("0.43.0", "0.41.0", "Ubuntu") }
         }
     }
 

@@ -303,6 +303,13 @@ internal class Outbox(
         if (uploads.isNotEmpty()) scope.launch { uploads.forEach { to.unstage(message, it) } }
     }
 
+    /** Who wrote them signed out. One that the computer has already stays there. */
+    fun forgetAll() {
+        uploading.values.toList().forEach { it.cancel() }
+        tries.clear()
+        change(emptyList())
+    }
+
     private fun forget(files: List<WaitingFile>) {
         if (files.isNotEmpty()) scope.launch { files.forEach { waiting.drop(it) } }
     }

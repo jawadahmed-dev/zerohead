@@ -3,6 +3,7 @@ package app.zerohead.mobile.screens.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -114,16 +115,27 @@ internal fun AppUpdateRow(settings: Boolean) {
                 QuietButton("Restart now", enabled = desk.canRestart) { if (desk.canRestart) update.restart() }
             }
             is AppUpdate.ByHand -> {
-                Text(byHandWords(update), Modifier.weight(1f), Zh.type.small)
+                Text(byHandWords(update, desk.keys.mac), Modifier.weight(1f), Zh.type.small)
                 PlainButton("Not now", onClick = update.later)
-                QuietButton("Download", onClick = update.download)
+                // To move the app is enough there.
+                if (update.why != AppUpdate.Why.READ_ONLY) QuietButton("Download", onClick = update.download)
             }
+            is AppUpdate.NoRoom -> Told("zerohead ${update.version} is out, and it could not be saved on the disk. Look whether the disk is full. The app tries it again tomorrow.", update.later)
+            is AppUpdate.NotPlaced -> Told("zerohead ${update.version} could not be put in place when the app was closed. It is tried again. Before you quit the app, close what you opened from it.", update.later)
+            is AppUpdate.HeldBack -> Told("The app waits for ${update.name}, where zerohead is still ${update.version}. Open it and update zerohead there, and the app follows.", update.later)
             is AppUpdate.Service -> Unit
         }
     }
 }
 
-private fun byHandWords(update: AppUpdate.ByHand) = when (update.why) {
+@Composable
+private fun RowScope.Told(words: String, later: () -> Unit) {
+    Text(words, Modifier.weight(1f), Zh.type.small)
+    PlainButton("OK", onClick = later)
+}
+
+private fun byHandWords(update: AppUpdate.ByHand, mac: Boolean) = when (update.why) {
+    AppUpdate.Why.READ_ONLY -> "zerohead ${update.version} is out. The app cannot update itself where it is, because nothing can be changed there. ${if (mac) "Move it to Applications" else "Move it to a folder of your own"} and open it there."
     AppUpdate.Why.FOLDER -> "zerohead ${update.version} is out. The app cannot update itself, because your account may not change the folder it is in. Download it, or ask whoever set up this computer."
     AppUpdate.Why.DISK -> "zerohead ${update.version} is out. The app cannot update itself on the disk it is on. Download it instead."
     AppUpdate.Why.COPY -> "zerohead ${update.version} is out. This copy of the app cannot update itself. Download it instead."

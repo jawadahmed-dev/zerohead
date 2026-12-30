@@ -12,7 +12,12 @@ data class TrustDevice(
     val addedBy: Hex?,
 )
 
-data class TrustHost(val record: HostRecord, val addedAt: Long)
+data class TrustHost(
+    val record: HostRecord,
+    val addedAt: Long,
+    /** The device that signed it in. */
+    val addedBy: Hex,
+)
 
 /**
  * The list that a chain of entries makes, and the rules for the next one (PROTOCOL.md §17.3).
@@ -36,6 +41,10 @@ data class TrustList private constructor(
     val removedHosts: Map<String, Boolean>,
     /** Set when the account was deleted: whether agents stop. */
     val closed: Boolean?,
+    /** Which device let which one in, also for those that are gone again. */
+    internal val letIn: Map<Hex, Hex>,
+    /** The device that made the recovery code of now. Null for the code from the start, and for one made on the way back in. */
+    val recoveryBy: Hex?,
 ) {
     /** The hash of the first entry. It names the list. */
     val id: Hex get() = hashes.first()
@@ -46,6 +55,9 @@ data class TrustList private constructor(
     val trusted: Int get() = devices.count { it.mayApprove }
 
     fun knows(hash: Hex): Boolean = hash in hashes
+
+    /** This key was in the list before, so no entry can bring it once more. */
+    internal fun wasUsed(key: Hex): Boolean = key in used
     fun device(id: Hex): TrustDevice? = devices.find { it.id == id }
     fun host(computerId: String): TrustHost? = hosts.find { it.record.computerId == computerId }
     fun hostOfServer(serverId: String): TrustHost? = hosts.find { it.record.serverId == serverId }
@@ -118,7 +130,7 @@ data class TrustList private constructor(
         is Body.Start -> refuse(Refusal.NotNext)
         is Body.Device ->
             (body.replaces?.let(::without) ?: this).with(body.device, body.mayApprove, entry.at, entry.signer)
-        is Body.Host -> with(body.host, entry.at)
+        is Body.Host -> with(body.host, entry.at, entry.signer)
         is Body.Right -> {
             val device = device(body.device) ?: refuse(Refusal.UnknownTarget)
             if (device.mayApprove == body.mayApprove) refuse(Refusal.NoChange)
@@ -129,9 +141,9 @@ data class TrustList private constructor(
             val host = host(body.computerId) ?: refuse(Refusal.UnknownTarget)
             copy(hosts = hosts - host, removedHosts = removedHosts + (body.computerId to body.stopAgents))
         }
-        is Body.Recovery -> using(body.recoveryKey).copy(recoveryKey = body.recoveryKey)
+        is Body.Recovery -> using(body.recoveryKey).copy(recoveryKey = body.recoveryKey, recoveryBy = entry.signer)
         is Body.Recover -> body.removes.fold(this) { list, id -> list.without(id) }
-            .using(body.recoveryKey).copy(recoveryKey = body.recoveryKey)
+            .using(body.recoveryKey).copy(recoveryKey = body.recoveryKey, recoveryBy = null)
             .with(body.device, mayApprove = true, entry.at, addedBy = null)
         is Body.Close -> copy(closed = body.stopAgents)
     }
@@ -143,13 +155,13 @@ data class TrustList private constructor(
 
     private suspend fun with(record: DeviceRecord, mayApprove: Boolean, addedAt: Long, addedBy: Hex?): TrustList {
         val device = TrustDevice(keyId(record.signKey.fromHex()), record, mayApprove, addedAt, addedBy)
-        return using(record.signKey).using(record.agreeKey).copy(devices = devices + device)
+        return using(record.signKey).using(record.agreeKey).copy(devices = devices + device, letIn = if (addedBy == null) letIn else letIn + (device.id to addedBy))
     }
 
     private fun without(id: Hex): TrustList = copy(devices = devices - (device(id) ?: refuse(Refusal.UnknownTarget)))
 
     /** A server that is here already moves: its new entry takes the place of the old one. */
-    private fun with(record: HostRecord, addedAt: Long): TrustList {
+    private fun with(record: HostRecord, addedAt: Long, addedBy: Hex): TrustList {
         if (record.app != null && device(record.app) == null) refuse(Refusal.UnknownTarget)
         val known = hostOfServer(record.serverId)
         if (known != null && known.record.copy(name = record.name, platform = record.platform, app = record.app) == record) {
@@ -164,7 +176,7 @@ data class TrustList private constructor(
         return next.copy(
             computers = computers + record.computerId,
             epochs = epochs + (record.serverId to record.epoch),
-            hosts = hosts.filter { it.record.serverId != record.serverId } + TrustHost(record, addedAt),
+            hosts = hosts.filter { it.record.serverId != record.serverId } + TrustHost(record, addedAt, addedBy),
         )
     }
 
@@ -200,6 +212,8 @@ data class TrustList private constructor(
                 epochs = emptyMap(),
                 removedHosts = emptyMap(),
                 closed = null,
+                letIn = emptyMap(),
+                recoveryBy = null,
             ).with(body.device, mayApprove = true, read.entry.at, addedBy = null)
         }
 
