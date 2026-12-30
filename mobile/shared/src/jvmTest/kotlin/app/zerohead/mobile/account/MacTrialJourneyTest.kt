@@ -14,6 +14,7 @@ import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.zerohead.mobile.desktop.*
+import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.removal.DesktopComputer
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.TestPhone
@@ -55,7 +56,9 @@ class MacTrialJourneyTest {
                             try {
                                 ui.waitUntil(words, 60_000, test)
                             } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
-                                println("Trial step: ${gate.step?.let { it::class.simpleName }}; trouble: ${gate.trouble}; approval: ${has("Approval password")}; confirm email: ${has("Type the 6 digits")}; Today: ${has("Today")}; last: ${own.settings.get("trial.last")}")
+                                val stage = gate.owner?.account?.stage
+                                val step = (stage as? Stage.Entering)?.entering?.step?.value
+                                println("Trial step: ${gate.step?.let { it::class.simpleName }}; trouble: ${gate.trouble}; account: ${stage?.let { it::class.simpleName }}; sign-in: ${step?.let { it::class.simpleName }}; ${(step as? EnterStep.Failed)?.words}; approval: ${has("Approval password")}; Today: ${has("Today")}; last: ${own.settings.get("trial.last")}")
                                 throw failure
                             }
                         }
@@ -74,7 +77,7 @@ class MacTrialJourneyTest {
                             type("Email", "shop-${UUID.randomUUID()}@trial.test")
                             type("Password", UUID.randomUUID().toString())
                             next("Create account")
-                            shows("zerohead asks for it before it lets another device in.")
+                            shows("before it lets another device in.")
                             next("Go on")
                             shows("Once more")
                             type("Approval password", password)

@@ -128,6 +128,8 @@ with tempfile.TemporaryDirectory() as tmp:
             assert jar.read('test-connect') == b'http://127.0.0.1:47936'
         for name in ('zerohead', 'zerohead-app-update', 'zerohead-presence'):
             run('codesign', '--verify', '--strict', resources / name)
+        status = run(resources / 'zerohead-presence', input='{"id":1,"command":"status"}\n', capture_output=True, text=True)
+        print('Approval methods:', json.loads(status.stdout)['ways'])
         (work / 'test-connect').write_text('http://127.0.0.1:47936')
         approval = secrets.token_urlsafe(24)
         for step in ('start', 'remove'):
