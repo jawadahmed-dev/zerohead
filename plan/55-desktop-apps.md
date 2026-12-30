@@ -1,5 +1,7 @@
 # 55 — Desktop apps for Windows, macOS and Linux
 
+> [Plan 61](61-three-apps-and-sign-in.md) replaces the Tauri window with the Kotlin desktop app. See [the update from 0.41.0](61-removal.md).
+
 > **Status (2026-12-28):** approved by the owner, with his answers in §11. Milestones 0 to 4 are built, and so are the release jobs and the website's words. No release has the app yet: that starts when the updater's key is set (§9), and the website's switch `desktop` goes on after the first release that has it. §13 has the interfaces between the parts. It replaces "Desktop app: deferred" in `plan/03`.
 
 A person downloads one file, opens it, and has zerohead in a window of its own, signed in, with the background service running. No terminal, no pairing code, no address to type.

@@ -1,5 +1,7 @@
 # 06 — Build Log
 
+> This is a historical record. [Plan 61](61-three-apps-and-sign-in.md) replaces the old apps and pairing codes.
+
 Status of the first build, the decisions made while building it, and what has and hasn't been verified. Updated at every layer boundary. Last updated 2026-11-30, when the first steps of the redesign, the Linux install and the Cursor agent were merged.
 
 ## Status by layer

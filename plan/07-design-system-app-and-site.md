@@ -1,5 +1,7 @@
 # 07: Design system, app redesign and website
 
+> The old screens and pictures are historical. See [plan 60](60-two-looks.md) for the looks and [plan 61](61-three-apps-and-sign-in.md) for the apps.
+
 This is the design for zerohead's new look, the app screens built on it, and the website with its docs. The owner chose the direction on 2026-11-30 after five rounds of mockups. Built so far: step 1 (the `design/` package), step 2 (the app shell, the agents' state and Home), step 3 (Tasks and one task) and step 6 (`site/`, deployed at `https://zerohead.app`) of §7; the rest is not built yet. Since 2026-11-30 the site's words say "install", never "build" (the owner: users "just have to install"): see §5.
 
 Three files work together:
