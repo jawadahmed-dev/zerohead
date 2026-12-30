@@ -47,6 +47,7 @@ test -s "$archive" || { cat "$work/log"; exit 1; }
 # With this it does not start at all when the archive does not fit, so it shows that this one is used.
 fits() { app -Xshare:on --check; }
 fits
+if [ -n "${ZEROHEAD_TRIAL_CLASS_LIST:-}" ]; then cp "$work/all.lst" "$ZEROHEAD_TRIAL_CLASS_LIST"; fi
 # Every other way the app has to start without it: when it is gone, cut short, or made for another Java
 # or other jars. A move keeps the times.
 starts_without() {

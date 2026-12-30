@@ -15,7 +15,8 @@ $exe = Join-Path $app 'zerohead trial.exe'
 $window = Join-Path $root 'choices\zerohead-trial\window.pid'
 
 function Check-Folder($Path) {
-    if ((Get-Item -Force -LiteralPath $Path).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    $item = Get-Item -Force -LiteralPath $Path
+    if ($item.Exists -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'The trial folder contains a link.'
     }
 }
@@ -47,11 +48,8 @@ function Place-Archive {
     $options = $env:JAVA_TOOL_OPTIONS
     $env:ZEROHEAD_APP_HOME = Join-Path $root 'warmup'
     try {
-        $env:JAVA_TOOL_OPTIONS = '-Xshare:off -XX:DumpLoadedClassList=window.lst'
-        $warm = Start-Process -FilePath $exe -WorkingDirectory $root -ArgumentList '--check','--offscreen' -PassThru -Wait
-        if ($warm.ExitCode -ne 0) { throw 'The trial could not open.' }
-        $env:JAVA_TOOL_OPTIONS = '-Xshare:dump -XX:SharedClassListFile=window.lst'
-        $dump = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru -Wait
+        $env:JAVA_TOOL_OPTIONS = '-Xshare:dump -XX:SharedClassListFile=start.lst'
+        $dump = Start-Process -FilePath $exe -WorkingDirectory $app -PassThru -Wait
         if ($dump.ExitCode -eq 0) { [IO.File]::WriteAllText("$root/cache-ready", $Marker) }
     } finally { $env:JAVA_TOOL_OPTIONS = $options }
 }
@@ -78,10 +76,6 @@ if ($Action -eq 'start') {
     if (!(Test-Path -LiteralPath $exe)) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $root)
-        $times = Get-Content -LiteralPath (Join-Path $app 'times.json') -Raw | ConvertFrom-Json
-        foreach ($jar in Get-ChildItem -LiteralPath (Join-Path $app 'app') -Filter '*.jar') {
-            $jar.LastWriteTimeUtc = [DateTimeOffset]::FromUnixTimeSeconds($times.($jar.Name)).UtcDateTime
-        }
     }
     $env:ZEROHEAD_TRIAL_PROGRAM = $Program
     $env:ZEROHEAD_TRIAL_DISTRO = $Distribution

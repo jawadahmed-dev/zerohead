@@ -219,10 +219,9 @@ jobs:
           jar=$(find "$image" -name 'desktopApp*.jar' -print -quit)
           python -c 'import sys,zipfile; assert zipfile.ZipFile(sys.argv[1]).read("test-connect")==b"http://127.0.0.1:47932"' "$jar"
           if [ "$RUNNER_OS" = Linux ]; then chmod 755 "$image"/lib/app/resources/zerohead*; fi
+          if [ "$RUNNER_OS" = Windows ]; then export ZEROHEAD_TRIAL_CLASS_LIST="$image/start.lst"; fi
           bash scripts/desktop-archive.sh "$image"
           if [ "$RUNNER_OS" = Windows ]; then
-            # A zip's local time rounded to even seconds loses the timestamps start.jsa requires.
-            python -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); (p/"times.json").write_text(json.dumps({f.name:int(f.stat().st_mtime) for f in (p/"app").glob("*.jar")}))' "$image"
             python -m zipfile -c trial/windows.zip "$image"
           else
             tar -C "$image" -czf trial/linux.tar.gz .
