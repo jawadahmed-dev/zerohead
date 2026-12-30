@@ -17,6 +17,9 @@ use tokio::{
 };
 use zerohead_core::PagePicture;
 
+mod lifetime;
+pub use lifetime::recover;
+
 static SLOT: Semaphore = Semaphore::const_new(1);
 const HEIGHT: u64 = 4000;
 const VIEWER: &str = "https://page.invalid/";
@@ -94,10 +97,38 @@ pub async fn pictures(
     html: &str,
     configured: Option<String>,
 ) -> std::result::Result<Vec<Picture>, &'static str> {
-    let _slot = timeout(Duration::from_secs(40), SLOT.acquire())
+    let _slot = turn().await?;
+    render(None, html, configured).await
+}
+
+pub struct Turn {
+    _permit: tokio::sync::SemaphorePermit<'static>,
+}
+
+pub async fn turn() -> std::result::Result<Turn, &'static str> {
+    timeout(Duration::from_secs(40), SLOT.acquire())
         .await
         .map_err(|_| "Waited 40 seconds for another page to finish drawing.")?
-        .map_err(|_| "The page renderer stopped.")?;
+        .map(|permit| Turn { _permit: permit })
+        .map_err(|_| "The page renderer stopped.")
+}
+
+impl Turn {
+    pub async fn pictures(
+        &self,
+        home: &std::path::Path,
+        html: &str,
+        configured: Option<String>,
+    ) -> std::result::Result<Vec<Picture>, &'static str> {
+        render(Some(home), html, configured).await
+    }
+}
+
+async fn render(
+    home: Option<&std::path::Path>,
+    html: &str,
+    configured: Option<String>,
+) -> std::result::Result<Vec<Picture>, &'static str> {
     timeout(Duration::from_secs(30), async {
         let binary =
             tokio::task::spawn_blocking(move || detect_browser_binary(configured.as_deref()))
@@ -106,7 +137,10 @@ pub async fn pictures(
                 .and_then(std::result::Result::ok)
                 .ok_or("No Chromium available.")?;
         check_platform(crate::discovery::is_wsl(), &binary.path)?;
-        launch(&binary.path, html).await.map_err(|e| match e {
+        launch(home, &binary.path, html).await.map_err(|e| match e {
+            BrowserError::PageProfile => {
+                "Chromium did not use the private folder for this picture."
+            }
             BrowserError::PageSandbox => "Chromium needs its sandbox to draw a page.",
             BrowserError::LaunchFailed(_) => "Chromium could not start.",
             BrowserError::PageMemoryLimit => "Chromium used too much memory.",
@@ -167,17 +201,13 @@ fn sandbox_switches(args: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
-    let profile = tempfile::Builder::new()
-        .prefix("zerohead-page-")
-        .tempdir()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(profile.path(), std::fs::Permissions::from_mode(0o700))?;
-    }
+async fn launch(home: Option<&std::path::Path>, binary: &str, html: &str) -> Result<Vec<Picture>> {
+    let work = lifetime::Workspace::new(home)?;
     let mut cmd = Command::new(binary);
-    cmd.args(launch_args(profile.path().to_str().ok_or_else(failed)?))
+    cmd.args(launch_args(work.profile.to_str().ok_or_else(failed)?))
+        .env("TMPDIR", &work.temp)
+        .env("TEMP", &work.temp)
+        .env("TMP", &work.temp)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -187,12 +217,19 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
     wrap.wrap(KillOnDrop);
     #[cfg(unix)]
     wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+    #[cfg(target_os = "linux")]
+    wrap.wrap(process_wrap::tokio::PropagateThreadDeath::default());
     #[cfg(windows)]
     wrap.wrap(process_wrap::tokio::JobObject);
-    let mut child = wrap.spawn()?;
+    let mut owned = lifetime::Child(wrap.spawn()?);
+    let child = &mut owned.0;
     let pid = child.id().ok_or_else(failed)?;
+    if home.is_some() {
+        work.track(pid)?;
+    }
     let stderr = child.inner_mut().stderr().take().ok_or_else(failed)?;
     let mut lines = BufReader::new(stderr).lines();
+    let mut connection = None;
     let capture = async {
         let url = loop {
             let line = lines.next_line().await?.ok_or_else(failed)?;
@@ -203,22 +240,36 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
                 break format!("ws://127.0.0.1:{url}");
             }
         };
+        if !work.matches(&url) {
+            return Err(BrowserError::PageProfile);
+        }
         // Keep the pipe flowing without collecting diagnostics from an untrusted page.
         let drain = async { while let Ok(Some(_)) = lines.next_line().await {} };
-        let cdp = CdpClient::connect(&url).await?;
-        let result = tokio::select! {
-            result = draw(&cdp,html) => result,
+        let cdp = connection.insert(CdpClient::connect(&url).await?);
+        tokio::select! {
+            result = draw(cdp,html) => result,
             () = drain => Err(failed()),
-        };
-        cdp.close().await;
-        result
+        }
     };
     let result = tokio::select! {
         result = timeout(Duration::from_secs(26),capture) => result.unwrap_or_else(|_| Err(BrowserError::CdpTimeout{method:"draw".into()})),
         result = watch_memory(pid) => result,
     };
-    let _ = child.start_kill();
-    let _ = child.wait().await;
+    if let Some(cdp) = connection {
+        let _ = timeout(
+            Duration::from_millis(500),
+            cdp.send("Browser.close", json!({})),
+        )
+        .await;
+        cdp.close().await;
+        if let Ok(Ok(_)) = timeout(Duration::from_millis(750), child.wait()).await {
+            return result;
+        }
+    }
+    if child.id().is_some() {
+        let _ = child.start_kill();
+    }
+    let _ = timeout(Duration::from_secs(1), child.wait()).await;
     result
 }
 

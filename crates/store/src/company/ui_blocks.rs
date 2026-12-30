@@ -32,6 +32,10 @@ pub(super) fn read(row: &Row<'_>) -> rusqlite::Result<UiBlockRecord> {
 }
 
 impl CompanyDb {
+    pub fn check_page_turn(&self, run: &RunId) -> Result<()> {
+        check_page(&self.conn(), run)
+    }
+
     pub fn insert_ui_block(
         &self,
         b: &mut UiBlockRecord,
@@ -41,6 +45,9 @@ impl CompanyDb {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::bot_chats::refuse_ended(&tx, &b.run_id)?;
+        if b.kind == UiBlockKind::Page {
+            check_page(&tx, &b.run_id)?;
+        }
         let count: i64 = tx.query_row(
             "SELECT count(*) FROM ui_blocks WHERE run_id=?",
             [b.run_id.as_str()],
@@ -187,6 +194,23 @@ impl CompanyDb {
         tx.commit()?;
         Ok(b)
     }
+}
+
+fn check_page(conn: &Connection, run: &RunId) -> Result<()> {
+    super::bot_chats::refuse_ended(conn, run)?;
+    let live:bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE id=? AND status IN ('queued','running') AND chat_cleared=0)",[run.as_str()],|row|row.get(0))?;
+    if !live {
+        return Err(StoreError::Conflict("This run has ended.".into()));
+    }
+    let count: i64 = conn.query_row(
+        "SELECT count(*) FROM ui_blocks WHERE run_id=?",
+        [run.as_str()],
+        |row| row.get(0),
+    )?;
+    if count >= MAX_UI_BLOCKS as i64 {
+        return Err(StoreError::Invalid("At most four cards per run.".into()));
+    }
+    Ok(())
 }
 
 pub(super) fn finish(conn: &Connection, b: &UiBlockRecord) -> Result<()> {

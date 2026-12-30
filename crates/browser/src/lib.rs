@@ -91,6 +91,9 @@ pub enum BrowserError {
     #[error("the page renderer requires Chromium's sandbox")]
     PageSandbox,
 
+    #[error("Chromium did not open the private page profile")]
+    PageProfile,
+
     #[error("tab `{tab_id}` not found")]
     TabNotFound { tab_id: String },
 

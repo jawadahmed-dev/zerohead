@@ -5,6 +5,10 @@ use crate::attachments::{self, PathPolicy};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+// One drawing plus at most three waiting. Keep the turn until the insert commits, so a
+// queued fifth card sees the previous four before it can launch another Chromium.
+static ADMISSIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
 fn source(
     state: &AppState,
     ctx: &RunContext,
@@ -176,7 +180,13 @@ pub(crate) fn present(
         return Err("A page cannot wait for an answer.".into());
     }
     validation::validate(&mut args.block).map_err(|e| e.0.message)?;
+    db.check_page_turn(&ctx.run_id).map_err(|e| e.to_string())?;
+    let _admission = ADMISSIONS
+        .try_acquire()
+        .map_err(|_| "Three pages are already waiting. Try again later.")?;
     let text = source(state, ctx, task, html, path)?;
+    let turn = tokio::runtime::Handle::current().block_on(zerohead_browser::page::turn());
+    db.check_page_turn(&ctx.run_id).map_err(|e| e.to_string())?;
     let id = UiBlockId::new();
     let dir = state.store.company_attachments_dir(&ctx.company_id);
     let dest = folder(&dir, id.as_str()).ok_or("Cannot save the page here.")?;
@@ -189,11 +199,13 @@ pub(crate) fn present(
         let UiBlockPayload::Page { pictures, .. } = &mut args.block else {
             return Err("Expected a page.".into());
         };
-        let rendered = match state.store.get_browser_config() {
-            Ok(config) => tokio::runtime::Handle::current()
-                .block_on(zerohead_browser::page::pictures(&text, config.binary_path)),
-            Err(_) => Err("Chromium settings are unavailable."),
-        };
+        let rendered =
+            match (&turn, state.store.get_browser_config()) {
+                (Ok(slot), Ok(config)) => tokio::runtime::Handle::current()
+                    .block_on(slot.pictures(state.store.root(), &text, config.binary_path)),
+                (Err(reason), _) => Err(*reason),
+                (_, Err(_)) => Err("Chromium settings are unavailable."),
+            };
         match rendered {
             Ok(shots) => {
                 let mut errors = Vec::new();

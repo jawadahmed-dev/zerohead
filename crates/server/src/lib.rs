@@ -563,6 +563,7 @@ impl Server {
         let engine = Engine::new(store.clone(), engine_config);
         store.recover_orphaned_operators()?;
         engine.recover()?;
+        zerohead_browser::page::recover(store.root());
         // Orphaned runs are failed by now, and nothing runs yet.
         engine.prepare_bot_chats()?;
         for company in store.list_companies()? {
