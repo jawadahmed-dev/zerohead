@@ -2,7 +2,7 @@
 param(
     [ValidateSet('start','stop','status','remove')] [string]$Action,
     [ValidatePattern('^[a-f0-9]{32}$')] [string]$Marker,
-    [string]$Archive, [string]$Program, [string]$Data, [string]$Distribution
+    [string]$Archive, [string]$Program, [string]$Data, [string]$Distribution, [int]$Port
 )
 $ErrorActionPreference = 'Stop'
 if (!$Marker -or !$env:LOCALAPPDATA) { throw 'Missing trial folder name.' }
@@ -45,6 +45,18 @@ if ($Action -eq 'status') {
 }
 if ($Action -eq 'start') {
     if ($running) { throw 'The window is open already.' }
+    if ($Port) {
+        if ($Port -le 1024 -or $Port -gt 65535 -or $Port -eq 4747 -or $Port -eq 47932) { throw 'Wrong address.' }
+        $client = New-Object Net.WebClient
+        $client.Proxy = $null
+        try {
+            $null = $client.DownloadString('http://127.0.0.1:47932/health')
+            $null = $client.DownloadString("http://127.0.0.1:$Port/api/health")
+        } finally { $client.Dispose() }
+        # Match the app's direct WSL invocation, without printing the answer.
+        $access = & wsl.exe -d $Distribution -e $Program --home $Data access --json | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $access.url -ne "http://127.0.0.1:$Port") { throw 'Cannot reach the trial in Linux.' }
+    }
     if (!(Test-Path -LiteralPath $exe)) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $root)
@@ -65,7 +77,8 @@ if ($Action -eq 'start') {
         Save-Process $child
         $deadline = [DateTime]::UtcNow.AddSeconds(90)
         do {
-            $number = if (Test-Path -LiteralPath $window) { [IO.File]::ReadAllText($window) }
+            # The creation notice can come before the JVM releases its handle.
+            $number = try { [IO.File]::ReadAllText($window) } catch [IO.IOException] { $null }
             if ($number) { break }
             if ($child.HasExited -or [DateTime]::UtcNow -gt $deadline) { throw 'No trial window.' }
             $null = $watch.WaitForChanged([IO.WatcherChangeTypes]::All, 1000)

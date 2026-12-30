@@ -82,10 +82,11 @@ def lock(action):
 def windows(action):
     def native(path):
         return run(['wslpath', '-w', path])
+    port = [(ROOT / 'port').read_text()] if action == 'start' else []
     return run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
                 native(REPO / 'scripts/trial/windows.ps1'), action, marker, native(ROOT / WINDOWS),
-                str(PROGRAM), str(DATA), DISTRO], timeout=135,
-               failure=f'Windows could not {action if action != "status" else "find"} the trial. Check that Windows can open this Linux folder and try again.')
+                str(PROGRAM), str(DATA), DISTRO, *port], timeout=135,
+               failure=f'Windows could not {action if action != "status" else "find"} the trial. Check mirrored networking and access to this Linux folder.')
 
 
 def artifacts(folder):
