@@ -45,8 +45,8 @@ class WholeStartTest {
                     window.press(window.labels().first { it.startsWith("Ada, ") })
                     window.see("And with shipping?")
                     // What people open first, so that its classes are in the archive too.
-                    window.press("New task")
-                    window.see("Create task")
+                    window.press("Search workspace")
+                    window.see("Type to find a screen")
                     window.escape()
                     window.press("Tasks")
                     window.see("Order the parts")

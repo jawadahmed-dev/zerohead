@@ -129,11 +129,6 @@ class LayoutTest {
         escape()
         gone("Type to find a screen")
         assertTrue(has("Order the parts"))
-        // Without a dialog the same key does.
-        key(at, Key.N, control = true)
-        see("Create task")
-        escape()
-        gone("Create task")
         key(at, Key.Slash, control = true)
         see("Find in this chat")
         picture("desk-keys")
