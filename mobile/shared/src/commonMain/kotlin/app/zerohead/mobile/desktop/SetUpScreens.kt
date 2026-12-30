@@ -345,7 +345,10 @@ private fun ApprovalPasswordChange(platform: Platform, spare: Boolean, onClose: 
             }
         }
     }
-    if (done) return Sheet("It is changed", onClose, out = { PlainButton("Close", onClick = onClose) }) { TicketText("From now on this computer asks for the new approval password.") }
+    if (done) return Sheet("It is changed", onClose, out = { PlainButton("Close", onClick = onClose) }) {
+        TicketText("This computer now asks for the new approval password.")
+        Note("Someone who copied this computer’s files before the change can still use the old password if they know it. To stop that, remove this computer from your account and add it again.")
+    }
     Sheet(
         "Change the approval password", onClose, busy = work.busy, error = work.error,
         out = { PlainButton("Go back", enabled = !work.busy, onClick = onClose) },
