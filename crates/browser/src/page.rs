@@ -344,6 +344,8 @@ async fn navigate(cdp: &CdpClient, session: &str, address: &str) -> Result<()> {
 async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<Picture> {
     let send = |method: &'static str, params| cdp.send_to_session(session, method, params);
     send("Page.enable", json!({})).await?;
+    #[cfg(test)]
+    tests::observe(cdp, session).await?;
     send("Network.enable", json!({})).await?;
     send("Network.setBypassServiceWorker", json!({"bypass":true})).await?;
     send(
@@ -372,6 +374,8 @@ async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<
     )
     .await?;
     let value = &ready["result"]["value"];
+    #[cfg(test)]
+    tests::press(cdp, session).await?;
     let height = value["height"]
         .as_u64()
         .ok_or_else(|| BrowserError::InvalidArgument("height".into()))?

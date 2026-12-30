@@ -1,7 +1,7 @@
 <!doctype html>
 <html data-theme="%THEME%" data-design="%LOOK%">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-pageHost'; style-src 'unsafe-inline'; font-src data:; worker-src blob:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-pageHost'; style-src 'unsafe-inline'; font-src data:; img-src data:; worker-src blob:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Page from an agent</title>
@@ -44,21 +44,70 @@ function draw(source) {
   // arbitrary JS nor event attributes run in a Window; even a sandbox permits self-navigation.
   const template = document.createElement('template');
   template.innerHTML = new TextDecoder().decode(Uint8Array.from(atob(source), c => c.charCodeAt(0)));
-  const html = new Set('article aside b blockquote br button caption code dd details div dl dt em fieldset figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i input label legend li main mark nav ol option output p pre section select small span strong sub summary sup table tbody td tfoot th thead time tr ul'.split(' '));
+  const html = new Set('article aside b blockquote br button caption code dd details div dl dt em fieldset figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i img input label legend li main mark nav ol option output p pre section select small span strong sub summary sup table tbody td tfoot th thead time tr ul'.split(' '));
   const svg = new Set('svg g title desc defs rect path text tspan line circle polygon polyline ellipse linearGradient radialGradient stop clipPath marker'.split(' '));
-  const attrs = new Set('id class style role aria-label aria-hidden title dir lang colspan rowspan open disabled selected checked value min max step placeholder width height viewBox preserveAspectRatio x y dx dy x1 y1 x2 y2 r rx ry cx cy d points fill fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-linecap stroke-linejoin opacity transform text-anchor dominant-baseline font-size font-family font-weight offset stop-color stop-opacity clip-path marker-start marker-end refX refY orient markerWidth markerHeight'.split(' '));
+  const attrs = new Set('id class style hidden src alt role aria-label aria-hidden aria-selected aria-expanded title dir lang colspan rowspan open disabled selected checked value min max step placeholder width height viewBox preserveAspectRatio x y dx dy x1 y1 x2 y2 r rx ry cx cy d points fill fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-linecap stroke-linejoin opacity transform text-anchor dominant-baseline font-size font-family font-weight offset stop-color stop-opacity clip-path marker-start marker-end refX refY orient markerWidth markerHeight'.split(' '));
   const scripts = [], ids = new Map();
-  let left = 12000;
+  // Check both the data URL and the signature. The CSP's data: alone would allow SVG.
+  function raster(url) {
+    const match = /^data:image\/(png|jpeg|webp|gif);base64,([a-z0-9+/]+={0,2})$/i.exec(url);
+    if (!match || match[2].length > 524288) return false;
+    let bytes;
+    try { bytes = atob(match[2].slice(0,32)); } catch { return false; }
+    switch (match[1].toLowerCase()) {
+      case 'png': return bytes.startsWith('\x89PNG\r\n\x1a\n');
+      case 'jpeg': return bytes.startsWith('\xff\xd8\xff');
+      case 'gif': return /^GIF8[79]a/.test(bytes);
+      case 'webp': return bytes.startsWith('RIFF') && bytes.slice(8,12)==='WEBP';
+    }
+    return false;
+  }
+  // Only literal raster URLs. Reject escapes, imports, alternative image functions and
+  // agent font faces. Apply this also to inline styles and SVG presentation attributes.
+  function css(text) {
+    const rest = text.replace(/url\(\s*(['"]?)(data:image\/[a-z]+;base64,[a-z0-9+/=]+)\1\s*\)/gi,
+      (token, quote, url) => raster(url) ? ' ' : token);
+    if (/\\|\/\*|@(?:import|font-face|namespace|property|function)|(?:url|src|image|image-set|paint|attr)\s*\(|data:/i.test(rest)) {
+      problem('Use only base64 PNG, JPEG, WebP or GIF images in styles');
+      return '';
+    }
+    return text;
+  }
+  function attribute(el, name, value) {
+    if (!attrs.has(name)) { problem('Unsupported attribute: ' + name); return; }
+    if (name === 'src') {
+      if (el.localName !== 'img' || !raster(value)) { problem('Use a base64 PNG, JPEG, WebP or GIF'); return; }
+    } else if (name === 'style' || el.namespaceURI === 'http://www.w3.org/2000/svg') {
+      value = css(value);
+    }
+    if (name === 'id' && (value.length > 256 || ids.has(value))) return;
+    el.setAttribute(name, value);
+  }
+  let left = 12000, initial = true;
+  let worker;
+  function register(el) {
+    if (!el.id || ids.size >= 512) return;
+    ids.set(el.id, el);
+    for (const type of ['click','input','change']) el.addEventListener(type,e => {
+      if (!worker || !e.isTrusted || ids.get(el.id) !== el) return;
+      reset(); deadline();
+      worker.postMessage({id:el.id,type,value:el.value,checked:el.checked});
+    });
+  }
   function copy(node, into, depth) {
     if (--left < 0 || depth > 80) return;
     if (node.nodeType === 3) { into.append(node.data); return; }
     if (node.nodeType !== 1) return;
     const tag = node.localName;
-    if (tag === 'script') { if (!node.hasAttribute('src')) scripts.push(node.textContent); return; }
+    if (tag === 'script') {
+      if (initial && !node.hasAttribute('src')) scripts.push(node.textContent);
+      else problem('Use inline scripts in the original page only');
+      return;
+    }
     if (tag === 'style') {
       const sheet = document.createElement('style');
-      sheet.textContent = node.textContent;
-      document.head.append(sheet);
+      sheet.textContent = css(node.textContent);
+      into.append(sheet);
       return;
     }
     let el;
@@ -73,39 +122,145 @@ function draw(source) {
       el.type = ['number','range','checkbox','radio','button'].includes(node.type) ? node.type : 'text';
       el.autocomplete = 'off';
     }
-    for (const attr of node.attributes) if (attrs.has(attr.name)) el.setAttribute(attr.name, attr.value);
-    if (el.id && ids.size < 512) ids.set(el.id, el);
+    for (const attr of node.attributes) {
+      if (attrs.has(attr.name)) attribute(el, attr.name, attr.value);
+      else if (attr.name.startsWith('on')) problem('Use addEventListener in an inline script');
+    }
+    register(el);
     into.append(el);
     for (const child of node.childNodes) copy(child, el, depth+1);
   }
   for (const node of template.content.childNodes) copy(node, document.body, 0);
+  initial = false;
   if (left < 0) problem('Too many elements');
 
-  // The worker has an opaque origin, inherits connect-src none and gets only plain data.
-  // Its output can change text and control values, never markup, CSS, URLs or attributes.
-  function controls(values) {
+  // This mirror is for synchronous reads by scripts. It has no authority: every worker
+  // message, including raw postMessage calls, is independently checked in the frame.
+  function controls(values, names, properties) {
     const items = new Map();
-    for (const [id,value,checked,text] of values) {
-      const item = {id, addEventListener(type, fn) { item['on'+type] = fn; }};
-      for (const [key,start] of Object.entries({value,checked,textContent:text,innerText:text})) {
-        let current = start;
-        Object.defineProperty(item,key,{get:()=>current,set:v=>{ current=v; postMessage({id,key,value:String(v)}); }});
-      }
-      items.set(id,item);
+    function unsupported(name) {
+      throw Error(String(name).slice(0,55) + ' is unavailable. Use getElementById, innerHTML, textContent, classList, style or click/input/change events.');
     }
-    self.document = { getElementById:id=>items.get(id), querySelector:q=>items.get(q.slice(1)) };
+    function strict(object) {
+      return new Proxy(object, {
+        get:(target,k) => k in target ? target[k] : unsupported(k),
+        set:(target,k,v) => { if (!(k in target)) unsupported(k); target[k]=v; return true; }
+      });
+    }
+    function control(id, value, checked, text, attributes) {
+      if (items.size >= 512 && !items.has(id)) throw Error('Use at most 512 IDs');
+      const fields = new Map(attributes), listeners = new Map(), styles = new Map();
+      let markup = '', children = [];
+      function change(key, v, name) { postMessage({id,key,value:String(v),name}); }
+      function forget() {
+        for (const child of children) {
+          items.get(child)?.forget();
+          items.delete(child);
+        }
+        children = [];
+      }
+      function get(name) {
+        if (!names.includes(name)) unsupported(name);
+        return fields.get(name) ?? null;
+      }
+      function set(name, v) {
+        if (!names.includes(name)) unsupported(name);
+        const word = String(v);
+        change('attribute', word, name);
+        if (name === 'id' && word !== id) {
+          const entry = items.get(id);
+          items.delete(id); id = word; items.set(id,entry);
+        }
+        if (name === 'hidden' && word === 'false') fields.delete(name);
+        else fields.set(name,word);
+      }
+      const classes = () => new Set((get('class') || '').split(/\s+/).filter(Boolean));
+      function editClasses(fn) {
+        const list = classes(); fn(list); set('class',Array.from(list).join(' '));
+      }
+      const item = strict({
+        get id() { return id; }, set id(v) { set('id',v); },
+        get value() { return value; }, set value(v) { value=String(v); change('value',value); },
+        get checked() { return checked; }, set checked(v) { checked=!!v; change('checked',checked); },
+        get textContent() { return text; }, set textContent(v) {
+          forget(); text=String(v); markup=''; change('textContent',text);
+        },
+        get innerText() { return text; }, set innerText(v) { this.textContent=v; },
+        get innerHTML() { return markup; }, set innerHTML(v) {
+          forget(); markup=String(v); change('innerHTML',markup);
+          if (markup.length > 65536) throw Error('Use less than 64 KiB per update');
+          // Index literal IDs immediately so the following line can bind a handler. Only
+          // the inert parser and copy() in the frame decide which nodes actually exist.
+          for (const tag of markup.matchAll(/<[a-z][^<>]*>/gi)) {
+            const pairs = [];
+            for (const match of tag[0].matchAll(/\s([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+              if (names.includes(match[1])) pairs.push([match[1], match[2] ?? match[3] ?? match[4] ?? '']);
+            }
+            const info = new Map(pairs), next = info.get('id');
+            if (!next || items.has(next)) continue;
+            children.push(next);
+            const start = tag.index+tag[0].length;
+            const end = markup.indexOf('<',start);
+            control(next,info.get('value') || '',info.has('checked'),markup.slice(start,end<0 ? undefined : end),pairs);
+          }
+        },
+        get className() { return get('class') || ''; }, set className(v) { set('class',v); },
+        get hidden() { return fields.has('hidden'); }, set hidden(v) { set('hidden',!!v); },
+        classList: strict({
+          contains:word=>classes().has(word),
+          add:(...words)=>editClasses(list=>words.forEach(word=>list.add(word))),
+          remove:(...words)=>editClasses(list=>words.forEach(word=>list.delete(word))),
+          toggle(word,force) {
+            const on = force === undefined ? !classes().has(word) : !!force;
+            editClasses(list=>on ? list.add(word) : list.delete(word)); return on;
+          },
+          replace(old,next) {
+            if (!classes().has(old)) return false;
+            editClasses(list=>{list.delete(old);list.add(next);}); return true;
+          }
+        }),
+        style: new Proxy({}, {
+          get:(_,k)=>properties.includes(k) ? styles.get(k) || '' : unsupported(k),
+          set:(_,k,v)=>{
+            if (!properties.includes(k)) unsupported(k);
+            styles.set(k,String(v)); change('style',v,k); return true;
+          }
+        }),
+        setAttribute:set, getAttribute:get,
+        onclick:null, oninput:null, onchange:null,
+        addEventListener(type, fn) {
+          if (!['click','input','change'].includes(type)) unsupported(type);
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        }
+      });
+      items.set(id,{item,forget,dispatch(data) {
+        value=data.value; checked=data.checked;
+        const event = {type:data.type,target:item,currentTarget:item};
+        item['on'+data.type]?.(event);
+        for (const fn of listeners.get(data.type) || []) fn.call(item,event);
+      }});
+    }
+    for (const args of values) control(...args);
+    function byId(id) { return items.get(id)?.item ?? null; }
+    function select(q) {
+      if (!/^#[^\s,>]+$/.test(q)) throw Error('Use an ID selector such as #total');
+      return byId(q.slice(1));
+    }
+    self.document = strict({getElementById:byId,querySelector:select,querySelectorAll(q) {
+      const item = select(q); return item ? [item] : [];
+    }});
     self.console.error = (...args) => postMessage({error:args.join(' ')});
     self.onmessage = ({data}) => {
-      const item = items.get(data.id);
-      item.value=data.value; item.checked=data.checked;
-      item['on'+data.type]?.({target:item,currentTarget:item});
-      postMessage({ready:true});
+      try { items.get(data.id)?.dispatch(data); }
+      finally { postMessage({ready:true}); }
     };
   }
   let reported = false;
   async function ready() {
     if (reported) return;
     reported = true;
+    await Promise.allSettled([document.fonts.load('15px Figtree'), ...Array.from(document.images,img=>img.decode())]);
     await document.fonts.ready;
     if (!document.fonts.check('15px Figtree')) problem('Figtree unavailable');
     requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage({
@@ -113,36 +268,60 @@ function draw(source) {
     }, '*')));
   }
   if (!scripts.length) { ready(); return; }
-  const values = Array.from(ids, ([id,el])=>[id,el.value,el.checked,el.firstChild?.nodeValue?.slice(0,2048)]);
-  const blob = new Blob(['(',controls.toString(),')(',JSON.stringify(values),');\n',scripts.join('\n;\n'),'\n;postMessage({ready:true})'],{type:'text/javascript'});
+  const values = Array.from(ids, ([id,el])=>[id,el.value,el.checked,el.firstChild?.nodeValue?.slice(0,2048) ?? '',
+    Array.from(el.attributes,a=>[a.name,a.value])]);
+  const properties = [];
+  for (const name in document.body.style) {
+    if (/^[a-z][a-zA-Z]*$/.test(name) && name !== 'cssText' && typeof document.body.style[name] === 'string') properties.push(name);
+  }
+  const blob = new Blob(['(',controls.toString(),')(...',JSON.stringify([values,Array.from(attrs),properties]),');\n',scripts.join('\n;\n'),'\n;postMessage({ready:true})'],{type:'text/javascript'});
   const src = URL.createObjectURL(blob);
-  let worker;
   try { worker = new Worker(src); } catch { problem('Script unavailable'); ready(); return; }
   finally { URL.revokeObjectURL(src); }
-  let remaining = 65536, ticks = 1024, timer;
-  function stop(reason) { clearTimeout(timer); worker.terminate(); problem(reason); ready(); }
+  let remaining, ticks, timer, until;
+  function reset() { remaining = 65536; ticks = 1024; until = performance.now() + 1000; }
+  reset();
+  function stop(reason) { clearTimeout(timer); worker?.terminate(); worker = null; problem(reason); ready(); }
   function deadline() { clearTimeout(timer); timer = setTimeout(()=>stop('Script took too long'),1200); }
   deadline();
   worker.onerror = e => stop(e.message);
   worker.onmessage = ({data}) => {
+    if (!worker) return;
+    if (performance.now() >= until) reset();
     if (--ticks < 0) { stop('Too many updates'); return; }
-    if (!data) return;
+    if (!data || typeof data !== 'object') return;
     if (typeof data.error === 'string') problem(data.error);
     if (data.ready) { clearTimeout(timer); ready(); }
     const el = ids.get(data.id);
     if (!el || typeof data.value !== 'string') return;
-    remaining -= data.value.length;
+    if (data.name !== undefined && (typeof data.name !== 'string' || data.name.length > 128)) return;
+    remaining -= data.value.length + (data.name?.length || 0);
     if (remaining < 0) { stop('Too much output'); return; }
-    if (data.key === 'textContent' || data.key === 'innerText') el.textContent = data.value;
+    if (data.key === 'textContent' || data.key === 'innerHTML') {
+      for (const child of el.querySelectorAll('[id]')) ids.delete(child.id);
+      if (data.key === 'textContent') el.textContent = data.value;
+      else {
+        template.innerHTML = data.value;
+        el.replaceChildren();
+        let depth = 0;
+        for (let node = el; node; node = node.parentElement) depth++;
+        for (const node of template.content.childNodes) copy(node,el,depth);
+        if (left < 0) stop('Too many elements');
+      }
+    }
+    if (data.key === 'attribute' && typeof data.name === 'string') {
+      const old = el.id;
+      if (data.name === 'hidden' && data.value === 'false') el.removeAttribute('hidden');
+      else attribute(el,data.name,data.value);
+      if (old !== el.id) { ids.delete(old); if (el.id) ids.set(el.id,el); }
+    }
+    if (data.key === 'style' && typeof data.name === 'string' && /^[a-z][a-zA-Z]*$/.test(data.name)
+        && data.name !== 'cssText' && typeof el.style[data.name] === 'string') {
+      el.style[data.name] = css(data.value);
+    }
     if (data.key === 'value' && 'value' in el) el.value = data.value;
     if (data.key === 'checked' && el.localName === 'input') el.checked = data.value === 'true';
   };
-  for (const [id,el] of ids) for (const type of ['click','input','change']) {
-    el.addEventListener(type,e => {
-      if (!e.isTrusted) return;
-      deadline(); worker.postMessage({id,type,value:el.value,checked:el.checked});
-    });
-  }
 }
 frame.srcdoc = '<!doctype html><html data-theme="%THEME%" data-design="%LOOK%"><head><style>' + document.querySelector('style').textContent +
   ':root{--background:var(--raised);--foreground:var(--text);--muted:var(--text-muted);--radius:var(--rounded-card);--font-sans:var(--font-body);--font-mono:var(--font-code)} *{box-sizing:border-box;max-height:4000px!important}body{display:flow-root;overflow-wrap:anywhere}button,input,select{font:inherit;color:inherit;background:var(--raised);border:1px solid var(--field-line);border-radius:var(--radius)}svg{max-width:100%}code,pre{font-family:var(--font-code)}h1,h2,h3{font-family:var(--font-title)}' +

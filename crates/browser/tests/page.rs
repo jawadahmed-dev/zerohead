@@ -61,7 +61,8 @@ async fn offline_diagram_and_hostile_pages() {
       <text x="42" y="68">Order</text><text x="160" y="68">Pack</text><text x="278" y="68">Deliver</text>
     </svg></section><script>
     if (['window','parent','open','print','localStorage','sessionStorage','webkit','Android','showOpenFilePicker'].some(k=>k in self)
-        || navigator.clipboard || document.cookie || document.createElement || location.assign) throw Error('unexpected capability');
+        || navigator.clipboard || 'cookie' in document || 'createElement' in document || location.assign) throw Error('unexpected capability');
+    try {document.createElement('div');throw Error('missing guidance')} catch (e) {if(!e.message.includes('innerHTML'))throw e;}
     document.getElementById('x').textContent='Three days';console.error('checked')</script>"#;
     let shots = pictures(diagram, None).await.unwrap();
     assert_eq!(shots.len(), 4);

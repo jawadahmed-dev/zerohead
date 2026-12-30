@@ -1,5 +1,103 @@
 use super::*;
 
+// A test-only observer in the browser. The shipped viewer exposes no DOM bridge.
+tokio::task_local! { static TABS: (); }
+
+pub(super) async fn observe(cdp: &CdpClient, session: &str) -> Result<()> {
+    if TABS.try_with(|_| ()).is_err() {
+        return Ok(());
+    }
+    let code = r#"
+    if (window === top) {
+      window.checked = new Promise(resolve => addEventListener('message',e => {
+        if (e.data?.checked) resolve(e.data.checked);
+      }));
+    } else {
+      const check = () => {
+        const list = document.querySelector('#items');
+        if (list?.classList.contains('delivered')) {
+          const result = [list.children.length, list.firstElementChild.textContent, list.style.color,
+            list.getAttribute('aria-label'), document.querySelector('#before').hidden,
+            document.querySelector('#bad').hasAttribute('src'),document.querySelector('#ok').naturalWidth,
+            document.querySelector('#bad').style.backgroundImage,document.querySelector('#ok').style.backgroundImage.startsWith('url('),
+            document.querySelector('#items script') === null,Array.from(document.fonts).some(f=>f.family.includes('Figtree') && f.status==='loaded')];
+          parent.postMessage({checked:result}, '*');
+        }
+      };
+      new MutationObserver(check).observe(document,{attributes:true,childList:true,subtree:true});
+    }"#;
+    cdp.send_to_session(
+        session,
+        "Page.addScriptToEvaluateOnNewDocument",
+        json!({"source":code}),
+    )
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn press(cdp: &CdpClient, session: &str) -> Result<()> {
+    if TABS.try_with(|_| ()).is_err() {
+        return Ok(());
+    }
+    for kind in ["mousePressed", "mouseReleased"] {
+        cdp.send_to_session(
+            session,
+            "Input.dispatchMouseEvent",
+            json!({"type":kind,"button":"left","clickCount":1,"x":178,"y":98}),
+        )
+        .await?;
+    }
+    let read = cdp
+        .send_to_session(
+            session,
+            "Runtime.evaluate",
+            json!({"expression":"window.checked","awaitPromise":true,"returnByValue":true}),
+        )
+        .await?;
+    assert_eq!(
+        read["result"]["value"],
+        json!([
+            3,
+            "Print the labels",
+            "var(--text)",
+            "Packed orders",
+            true,
+            false,
+            1,
+            "",
+            true,
+            true
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tabs_built_by_a_worker_respond_to_a_real_press() {
+    if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    let page = include_str!("../../tests/page-tabs.html");
+    let result = TABS.scope((), pictures(page, None)).await.unwrap();
+    for p in result {
+        assert!(
+            p.errors
+                .iter()
+                .all(|e| e.contains("base64") || e.contains("original page")),
+            "{:?}",
+            p.errors
+        );
+        for (i, line) in STANDARD.encode(&p.png).as_bytes().chunks(6000).enumerate() {
+            println!(
+                "TABS-{}-{}-{i}:{}",
+                p.size.width,
+                if p.size.dark { "dark" } else { "light" },
+                std::str::from_utf8(line).unwrap()
+            );
+        }
+    }
+}
+
 #[test]
 fn only_a_local_sandboxed_browser() {
     assert!(
