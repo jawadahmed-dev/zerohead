@@ -176,6 +176,11 @@ tasks.withType<Test>().configureEach {
         filter { place.filter { '.' in it.key && it.value != part }.keys.forEach { excludeTestsMatching("*.$it") } }
     }
     // scripts/desktop-archive.sh wants to know which classes were used.
+    // Only the Mac trial journey gets the packed app's local sign-in resource.
+    providers.environmentVariable("ZEROHEAD_MAC_JOURNEY").orNull?.let { folder ->
+        require(System.getenv("GITHUB_ACTIONS") == "true")
+        classpath += files(folder)
+    }
     System.getenv("ZEROHEAD_CLASS_LIST")?.let { jvmArgs("-XX:DumpLoadedClassList=$it") }
     inputs.dir(repo.resolve("connect/protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(repo.resolve("contract")).withPathSensitivity(PathSensitivity.RELATIVE)
