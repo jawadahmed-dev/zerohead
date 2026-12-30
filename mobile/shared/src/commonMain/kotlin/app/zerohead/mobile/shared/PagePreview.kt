@@ -53,6 +53,8 @@ internal fun interface PagePainter {
 @Composable
 internal expect fun pagePainter(): PagePainter?
 
+internal val LocalPagePainter = compositionLocalOf<PagePainter?> { null }
+
 // The helper has no authority over the allocation. Check the PNG header before decoding.
 internal fun checkedPicture(bytes: ByteArray, size: PageSize): ImageBitmap {
     fun number(start: Int) = (start until start + 4).fold(0) { n, i -> n * 256 + (bytes[i].toInt() and 255) }
@@ -112,7 +114,7 @@ internal fun PageConversation(list: LazyListState, content: @Composable () -> Un
 
 @Composable
 internal fun PagePreview(id: String, dark: Boolean, printed: Boolean, text: Int, source: suspend () -> ByteArray) {
-    val painter = pagePainter() ?: return
+    val painter = LocalPagePainter.current ?: pagePainter() ?: return
     val opening = localOpening.current ?: rememberOpening(null)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val density = LocalDensity.current
@@ -134,7 +136,7 @@ internal fun PagePreview(id: String, dark: Boolean, printed: Boolean, text: Int,
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 val picture = opening.picture(id, size, painter, source)
                 val next = picture?.height ?: 0
-                val delta = next - with(density) { space.roundToPx() }
+                val delta = next - (height ?: with(density) { 1.dp.roundToPx() })
                 val list = opening.list
                 // A reversed list pins its bottom row. If this preview grows below the
                 // reader, add its growth to the offset in the very same remeasure.

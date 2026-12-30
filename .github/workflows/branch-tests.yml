@@ -436,6 +436,15 @@ jobs:
           cargo build -p zerohead-presence
           echo "ZEROHEAD_PRESENCE=$PWD/target/debug/zerohead-presence" >> "$GITHUB_ENV"
 
+      - name: Draw real pages in the chat
+        if: contains(matrix.lists, 'PagePreviewTest')
+        run: |
+          bash scripts/page-sdk.sh
+          ZEROHEAD_BUILD_PAGE=1 cargo build --release -p zerohead-page
+          echo "ZEROHEAD_PAGE_TEST=$PWD/target/release/zerohead-page" >> "$GITHUB_ENV"
+          Xvfb :96 -screen 0 1280x1024x24 &
+          echo 'DISPLAY=:96' >> "$GITHUB_ENV"
+
       # As for Rust: the words are split at spaces and never read as a command or a file name.
       - name: Test
         working-directory: mobile
