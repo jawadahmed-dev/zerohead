@@ -30,7 +30,8 @@ import kotlin.concurrent.thread
  * Linux desktops) closing the window ends the app, because nobody could find it again.
  */
 internal class SystemDesk(private val openWindow: () -> Unit, private val quit: () -> Unit, platform: app.zerohead.mobile.desktop.DesktopPlatform) : DeskSystem {
-    val updates = AppUpdates(platform, quit)
+    private val updates = AppUpdates(platform, quit)
+    override fun cancelAppUpdate() = updates.cancel()
     override val followsUpdates get() = DesktopProduct.shipping
     override val appUpdate get() = updates.notice
     override val repairApp get() = updates.repair

@@ -136,7 +136,7 @@ class RemovalTest {
     fun forgettingUnsentFilesNeverEntersAnotherFolder() = runBlocking {
         DesktopPlatform(folder, "0.42.0").use { platform ->
             val other = Files.createDirectory(folder.resolve("other"))
-            val mine = Files.writeString(other.resolve("mine"), "keep")
+            val mine = Files.writeString(other.resolve(app.zerohead.mobile.data.newKey()), "keep")
             Files.createDirectory(platform.waiting)
             Files.createSymbolicLink(platform.waiting.resolve("link"), other)
             platform.forget(keys = false)

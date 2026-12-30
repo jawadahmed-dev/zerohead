@@ -138,7 +138,9 @@ class DesktopPlatform(private val folder: Path, override val appVersion: String)
     /** Choices and unsent words, and with [keys] also who this app is. For who deletes zerohead's data too. */
     fun forget(keys: Boolean) {
         kept.forget()
-        waiting.toFile().deleteRecursively()
+        val files = OnDisk(waiting)
+        files.clearFiles()
+        if (files.ownFolder()) runCatching { Files.deleteIfExists(waiting) }
         val names = if (keys) listOf("settings.json", "secrets.json", "device-key.json", "account-key.json", "approval-key.json", "account-key-2.json", "approval-key-2.json") else listOf("settings.json")
         for (name in names) Files.deleteIfExists(folder.resolve(name))
     }

@@ -144,6 +144,7 @@ impl Updater {
             None => self.make_folder(app)?,
         };
         let part = work.join(begun);
+        let mut keep_part = true;
         let fetched = fs::File::options()
             .read(true)
             .write(true)
@@ -154,17 +155,20 @@ impl Updater {
                 self.fetch_into(release, file).map_err(|failure| {
                     let kind = match failure {
                         Failure::CouldNotReach { .. } => io::ErrorKind::ConnectionAborted,
-                        Failure::Disk { .. } => io::ErrorKind::StorageFull,
-                        _ => io::ErrorKind::Other,
+                        Failure::Disk { kind, .. } => kind,
+                        _ => {
+                            keep_part = false;
+                            io::ErrorKind::Other
+                        }
                     };
                     io::Error::new(kind, failure.to_string())
                 })
             })
             .and_then(|()| fs::rename(&part, work.join(&release.file)));
         if let Err(error) = fetched {
-            // Only a line that was cut has something to go on with. A full disk needs the room.
-            let goes_on = error.kind() == io::ErrorKind::ConnectionAborted
-                && part.metadata().is_ok_and(|part| part.len() > 0);
+            // A cut line or a file in use can go on later. A full disk needs the room.
+            let goes_on =
+                keep_part && !no_room(&error) && part.metadata().is_ok_and(|part| part.len() > 0);
             if !goes_on {
                 let _ = fs::remove_dir_all(work);
             }
@@ -326,6 +330,10 @@ fn staging(app: &Path) -> io::Result<Vec<PathBuf>> {
     if app.is_symlink() || !launcher(app).is_file() {
         return Err(io::Error::other("missing app"));
     }
+    marked_folders(app)
+}
+
+fn marked_folders(app: &Path) -> io::Result<Vec<PathBuf>> {
     let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
     let all = fs::read_dir(parent)?.flatten().map(|entry| entry.path());
     Ok(all.filter(|path| belongs(path, app)).collect())
@@ -395,6 +403,14 @@ pub fn clean_elsewhere(notes: &Path, all: bool) -> io::Result<()> {
 
 /// Takes away all of it.
 pub fn discard(app: &Path) -> io::Result<()> {
+    // The helper already checked this AppImage before fetching. It can be gone by the time it hears
+    // 'remove'. A Windows folder, on the other hand, could contain the only copy waiting for repair.
+    #[cfg(target_os = "linux")]
+    if app.is_absolute() && !app.try_exists()? {
+        return marked_folders(app)?
+            .into_iter()
+            .try_for_each(fs::remove_dir_all);
+    }
     staging(app)?.into_iter().try_for_each(fs::remove_dir_all)
 }
 
