@@ -129,7 +129,114 @@ fn rig() -> Rig {
 }
 
 fn daily(at: &str) -> RoutineSchedule {
-    RoutineSchedule::Daily { at: at.into() }
+    RoutineSchedule::Daily {
+        at: at.into(),
+        also: vec![],
+    }
+}
+
+fn office_hours() -> RoutineSchedule {
+    RoutineSchedule::Daily {
+        at: "09:00".into(),
+        also: ["11:00", "13:00", "15:00", "17:00"]
+            .map(String::from)
+            .into(),
+    }
+}
+
+#[tokio::test]
+async fn every_two_hours_from_nine_to_six_makes_five_tasks_and_runs_per_day() {
+    let monday = at("2026-12-07T01:00:00Z"); // 09:00 Kuala Lumpur
+    for days in [7, 5] {
+        let rig = rig_with(|config| config.max_runs = 1);
+        let mut schedule = office_hours();
+        if days == 5
+            && let RoutineSchedule::Daily { at, also } = schedule
+        {
+            schedule = RoutineSchedule::Weekdays {
+                days: Weekday::ALL[..5].to_vec(),
+                at,
+                also,
+            };
+        }
+        let routine = rig.routine(schedule, "Asia/Kuala_Lumpur", monday - HOUR);
+        for day in 0..7 {
+            for hour in 0..=9 {
+                rig.pass(monday + DAY * day + hour * HOUR).await;
+                rig.engine.idle().await;
+            }
+        }
+        let tasks = rig.tasks_of(&routine);
+        assert_eq!(tasks.len(), days * 5);
+        assert_eq!(*rig.stub.starts.lock().unwrap() as usize, days * 5);
+        assert_eq!(tasks[0].title, "Morning check — 7 Dec 2026 09:00");
+        assert_eq!(tasks[4].title, "Morning check — 7 Dec 2026 17:00");
+        assert_eq!(rig.get(&routine).next_due_at, Some(monday + 7 * DAY));
+    }
+}
+
+#[tokio::test]
+async fn clock_changes_merge_a_missing_hour_and_never_repeat_one() {
+    for (zone, midnight, hours) in [
+        ("America/New_York", "2027-03-14T05:00:00Z", 23),
+        ("America/New_York", "2027-11-07T04:00:00Z", 25),
+        ("Europe/Berlin", "2027-03-27T23:00:00Z", 23),
+        ("Europe/Berlin", "2027-10-30T22:00:00Z", 25),
+    ] {
+        let rig = rig();
+        let start = at(midnight);
+        let routine = rig.routine(
+            RoutineSchedule::Daily {
+                at: "00:00".into(),
+                also: (1..24).map(|h| format!("{h:02}:00")).collect(),
+            },
+            zone,
+            start - DAY - MINUTE,
+        );
+        // Fill the whole rolling window first, then include the next midnight.
+        for hour in -24..=hours {
+            rig.pass(start + hour * HOUR).await;
+            if let Some(id) = rig.get(&routine).open_task_id {
+                rig.close(&rig.db.get_task(&id).unwrap());
+            }
+        }
+        let tasks = rig.tasks_of(&routine);
+        assert_eq!(
+            tasks.len(),
+            24 + if hours == 23 { 23 } else { 24 } + 1,
+            "{zone} {midnight}"
+        );
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|t| &t.title)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            tasks.len()
+        );
+        assert_eq!(rig.activity("routine.skipped"), 0);
+    }
+}
+
+#[tokio::test]
+async fn open_work_sleep_and_a_midday_edit_never_make_up_a_time() {
+    let rig = rig();
+    let nine = at("2026-12-07T09:00:00Z");
+    let r = rig.routine(office_hours(), "Europe/London", nine - HOUR);
+    rig.pass(nine).await;
+    rig.pass(nine + 2 * HOUR).await;
+    assert_eq!(
+        rig.get(&r).last_note.as_deref(),
+        Some("Skipped: the last one is still open.")
+    );
+    rig.close(&rig.tasks_of(&r)[0]);
+    rig.pass(nine + 7 * HOUR).await;
+    assert_eq!(rig.get(&r).next_due_at, Some(nine + 8 * HOUR));
+    let patch = serde_json::from_value(json!({"company_id": rig.company.id, "routine_id":r.id, "schedule":{"kind":"daily","at":"15:00","also":["18:00"]}})).unwrap();
+    let changed = rig.engine.update_routine(patch, nine + 7 * HOUR).unwrap();
+    assert_eq!(changed.next_due_at, Some(nine + 9 * HOUR));
+    rig.pass(nine + 9 * HOUR).await;
+    assert_eq!(rig.tasks_of(&r).len(), 2);
 }
 
 impl Rig {
@@ -734,6 +841,7 @@ async fn weekdays_make_tasks_only_on_the_days_chosen() {
         RoutineSchedule::Weekdays {
             days: vec![Weekday::Mon, Weekday::Wed],
             at: "09:00".into(),
+            also: vec![],
         },
         "Europe/London",
         // Monday 7 December 2026.
@@ -802,6 +910,7 @@ async fn bad_settings_are_refused_in_plain_words() {
         create(
             RoutineSchedule::Weekdays {
                 days: vec![],
+                also: vec![],
                 at: "09:00".into()
             },
             "UTC",

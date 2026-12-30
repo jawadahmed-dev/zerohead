@@ -875,7 +875,7 @@ async fn saved_views_are_scoped_bounded_and_transient() {
             "routines.create",
             json!({
                 "company_id":c,"title":"Morning","agent_id":agent,"instructions":"Check work",
-                "schedule":{"kind":"daily","at":"09:00"},"time_zone":"UTC","paused":true
+                "schedule":{"kind":"daily","at":"09:00","also":["11:00","16:30"]},"time_zone":"UTC","paused":true
             }),
         )
         .await;
@@ -887,7 +887,12 @@ async fn saved_views_are_scoped_bounded_and_transient() {
     assert_eq!(rows[1]["refs"], json!([{"kind":"agent","id":agent}]));
     assert_eq!(
         rows[2]["rows"][0],
-        json!(["Morning", "Daily at 09:00", "UTC", "Paused"])
+        json!([
+            "Morning",
+            "Every day at 09:00, 11:00, 16:30",
+            "UTC",
+            "Paused"
+        ])
     );
     assert_eq!(rows[3]["rows"], json!([]));
     client.ok("lenses.delete", key.clone()).await;

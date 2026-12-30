@@ -39,6 +39,45 @@ fn every_day(company_id: &str, agent_id: &str) -> Value {
 }
 
 #[tokio::test]
+async fn clock_times_are_checked_and_survive_an_unrelated_edit() {
+    let server = TestServer::start().await;
+    let mut client = server.client().await;
+    let (company, agent) = setup(&mut client).await;
+    let mut p = every_day(&company, &agent);
+    p["paused"] = json!(true);
+    p["schedule"] =
+        json!({"kind":"weekdays", "days":["mon","fri"], "at":"00:15", "also":["11:00","23:15"]});
+    let created = client.ok("routines.create", p.clone()).await;
+    let id = &created["routine"]["id"];
+    let mut edit = json!({"company_id":company,"routine_id":id,"title":"Check again"});
+    for also in [
+        json!(["00:15"]),
+        json!(["01:14"]),
+        json!(["23:16"]),
+        json!(["12:00", "10:00"]),
+        json!(["9am"]),
+        json!(vec!["09:00"; 24]),
+    ] {
+        edit["schedule"] = json!({"kind":"daily","at":"00:15","also":also});
+        client
+            .call("routines.update", edit.clone())
+            .await
+            .unwrap_err();
+    }
+    edit.as_object_mut().unwrap().remove("schedule");
+    assert_eq!(
+        client.ok("routines.update", edit.clone()).await["routine"]["schedule"],
+        p["schedule"]
+    );
+    edit["schedule"] = json!({"kind":"daily","at":"08:00","also":[]});
+    assert_eq!(
+        client.ok("routines.update", edit).await["routine"]["schedule"],
+        json!({"kind":"daily","at":"08:00"})
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn the_api_level_has_routines() {
     const { assert!(API_LEVEL >= 17) };
     for method in [

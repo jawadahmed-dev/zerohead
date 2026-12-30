@@ -189,7 +189,10 @@ impl Rig {
             title: "Evening post".into(),
             instructions: "Make the post.".into(),
             agent_id: self.cy.id.clone(),
-            schedule: RoutineSchedule::Daily { at: "22:00".into() },
+            schedule: RoutineSchedule::Daily {
+                at: "22:00".into(),
+                also: vec![],
+            },
             time_zone: "UTC".into(),
             paused: None,
             notify: None,

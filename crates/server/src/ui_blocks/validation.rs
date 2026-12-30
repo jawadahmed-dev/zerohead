@@ -102,14 +102,10 @@ fn operation(op: &mut ProposedAction) -> Outcome<()> {
         } => {
             required(name, 80)?;
             clean(prompt, 600, true)?;
-            match schedule {
-                RoutineSchedule::Weekdays { days, at } => {
-                    bounded(days.len(), 7)?;
-                    required(at, 5)?;
-                }
-                RoutineSchedule::Daily { at } => required(at, 5)?,
-                RoutineSchedule::EveryHours { .. } => {}
+            if let RoutineSchedule::Weekdays { days, .. } = schedule {
+                bounded(days.len(), 7)?;
             }
+            schedule.check().map_err(RpcError::invalid)?;
         }
         SetBudget {
             monthly_limit_cents,

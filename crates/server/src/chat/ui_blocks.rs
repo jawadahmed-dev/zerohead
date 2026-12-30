@@ -17,7 +17,7 @@ use zerohead_core::{
     DecisionField, EntityRef, InboxItemId, ProposedAction, ProposedActionStepStatus,
     RoutineSchedule, RunId, TaskId, TaskStatus, UiBlockAction, UiBlockId, UiBlockKind,
     UiBlockPayload, UiBlockRecord, UiBlockResolution, UiBlockStatus, UiBlocksListParams,
-    UiBlocksResolveParams, Weekday, now_ms,
+    UiBlocksResolveParams, now_ms,
 };
 use zerohead_store::{
     CHAT_CALLBACK_RETENTION_MS, CompanyDb, NewChatCallback, StoredChatBridge, StoredChatCallback,
@@ -230,31 +230,7 @@ fn format_money_e7(e7: i64) -> String {
 fn format_schedule(schedule: &RoutineSchedule, time_zone: &str) -> String {
     let tz = time_zone.trim();
     let tz = if tz.is_empty() { "UTC" } else { tz };
-    match schedule {
-        RoutineSchedule::Daily { at } => format!("daily at {at} {tz}"),
-        RoutineSchedule::Weekdays { days, at } => {
-            let names: Vec<&str> = days
-                .iter()
-                .map(|d| match d {
-                    Weekday::Mon => "Mon",
-                    Weekday::Tue => "Tue",
-                    Weekday::Wed => "Wed",
-                    Weekday::Thu => "Thu",
-                    Weekday::Fri => "Fri",
-                    Weekday::Sat => "Sat",
-                    Weekday::Sun => "Sun",
-                })
-                .collect();
-            format!("{} at {at} {tz}", names.join(", "))
-        }
-        RoutineSchedule::EveryHours { hours } => {
-            if *hours == 1 {
-                "every hour".into()
-            } else {
-                format!("every {hours}h")
-            }
-        }
-    }
+    format!("{} {tz}", schedule.words())
 }
 
 fn task_status_label(status: TaskStatus) -> &'static str {
@@ -1842,17 +1818,22 @@ mod tests {
 
     #[test]
     fn formats_schedule_with_timezone_and_money_without_truncating_cents() {
+        use zerohead_core::Weekday;
         assert_eq!(
             format_schedule(
-                &RoutineSchedule::Daily { at: "09:00".into() },
+                &RoutineSchedule::Daily {
+                    at: "09:00".into(),
+                    also: vec!["11:00".into()]
+                },
                 "Asia/Kuala_Lumpur"
             ),
-            "daily at 09:00 Asia/Kuala_Lumpur"
+            "Every day at 09:00, 11:00 Asia/Kuala_Lumpur"
         );
         assert_eq!(
             format_schedule(
                 &RoutineSchedule::Weekdays {
                     days: vec![Weekday::Mon, Weekday::Fri],
+                    also: vec![],
                     at: "08:30".into()
                 },
                 "Asia/Kuala_Lumpur"

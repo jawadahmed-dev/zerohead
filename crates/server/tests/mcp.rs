@@ -1793,7 +1793,7 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
             json!({
                 "title": "Morning brief",
                 "instructions": "Check priorities.",
-                "schedule": {"kind": "daily", "at": "09:00"},
+                "schedule": {"kind": "daily", "at": "09:00", "also":["11:00", "13:00"]},
                 "time_zone": "UTC",
                 "notify": "only_when_needed",
             }),
@@ -1803,11 +1803,15 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
     )
     .unwrap();
     let boss_self = approve(&mut org, boss_self, "Morning brief").await;
+    assert_eq!(
+        boss_self["routine"]["schedule"]["also"],
+        json!(["11:00", "13:00"])
+    );
     let boss_routine_id = boss_self["routine"]["id"].as_str().unwrap().to_owned();
     assert_eq!(boss_self["routine"]["agent_id"], boss_id);
     assert_eq!(boss_self["routine"]["notify"], "only_when_needed");
     assert_eq!(boss_self["routine"]["paused"], false);
-    let change = |zone: &str| json!({"routine_id":boss_routine_id,"time_zone":zone});
+    let change = |zone: &str| json!({"routine_id":boss_routine_id,"time_zone":zone,"schedule":{"kind":"daily","at":"09:00","also":["10:30","15:45"]}});
     let first: Value = serde_json::from_str(
         &org.tool("Boss", "routine_update", change("Asia/Tokyo"))
             .await
@@ -1833,6 +1837,10 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
     let approved = org.client.approve_automation(&c, &first).await;
     let words = approved["approval"]["details"].as_str().unwrap();
     assert!(words.contains("Asia/Tokyo") && words.contains("UTC"));
+    assert!(
+        words.contains("09:00, 11:00, 13:00") && words.contains("09:00, 10:30, 15:45"),
+        "{words}"
+    );
     let stale = org
         .client
         .ok(

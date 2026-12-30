@@ -164,18 +164,7 @@ fn steps_words(tx: &Transaction<'_>, steps: &[NextStep]) -> Result<String> {
 }
 
 fn routine_words(r: &NewRoutine, name: &str) -> String {
-    let when = match &r.schedule {
-        RoutineSchedule::Daily { at } => format!("Every day at {at}"),
-        RoutineSchedule::Weekdays { days, at } => format!(
-            "{} at {at}",
-            days.iter()
-                .map(|d| format!("{d:?}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        RoutineSchedule::EveryHours { hours: 1 } => "Every hour".to_string(),
-        RoutineSchedule::EveryHours { hours } => format!("Every {hours} hours"),
-    };
+    let when = r.schedule.words();
     let notify = match r.notify {
         RoutineNotify::EachTime => "Tell me each time",
         RoutineNotify::Never => "No alerts",
