@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,10 +14,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,7 +107,7 @@ internal fun Chart(payload: JsonObject) {
             val name = if (data.ring) data.labels[i] else series.name
             val value = series.words[if (data.ring) i else point]
             val colors = Zh.colors
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.widthIn(max = 440.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Canvas(Modifier.size(16.dp)) { mark(i, center, 5.dp.toPx(), colors) }
                 Text(name, Modifier.weight(1f), style = Zh.type.small)
                 Text(value, Modifier.weight(1f), style = Zh.type.small, align = TextAlign.End)
@@ -118,17 +121,20 @@ internal fun Chart(payload: JsonObject) {
 @Composable
 private fun ChartTable(data: ChartData, axis: String?) {
     // A single scroll for all columns. Each accessible row includes the column names too.
-    val width = (128 * (1 + data.series.size)).dp
-    Column(Modifier.horizontalScroll(rememberScrollState()).widthIn(min = width, max = width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth()) {
-            Text(axis ?: "Label", Modifier.weight(1f))
-            data.series.forEach { Text(it.name, Modifier.weight(1f), align = TextAlign.End) }
-        }
-        Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            data.labels.forEachIndexed { i, label ->
-                Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = data.row(i) }) {
-                    Text(label, Modifier.weight(1f), style = Zh.type.small)
-                    for (line in data.series) Text(line.words[i], Modifier.weight(1f).padding(start = 8.dp), style = Zh.type.small, align = TextAlign.End)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = data.series.size + 1
+        val width = maxWidth.coerceAtLeast((84 * LocalDensity.current.fontScale * columns).dp)
+        Column(Modifier.horizontalScroll(rememberScrollState()).width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth()) {
+                Text(axis ?: "Label", Modifier.weight(1f))
+                data.series.forEach { Text(it.name, Modifier.weight(1f).padding(start = 8.dp), align = TextAlign.End) }
+            }
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                data.labels.forEachIndexed { i, label ->
+                    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = data.row(i) }) {
+                        Text(label, Modifier.weight(1f), style = Zh.type.small)
+                        for (line in data.series) Text(line.words[i], Modifier.weight(1f).padding(start = 8.dp), style = Zh.type.small, align = TextAlign.End)
+                    }
                 }
             }
         }
@@ -138,7 +144,7 @@ private fun ChartTable(data: ChartData, axis: String?) {
 /** Shared by drawing and hit testing. Each label owns a band, including a lone point. */
 private class PlotBox(size: Size, val data: ChartData, inset: Float, val top: Float) {
     val left = min(inset, size.width / 2)
-    val bottom = size.height - top * 3
+    val bottom = size.height - top * 1.8f
     val pitch = (size.width - left) / data.labels.size
     fun x(i: Int) = left + (i + .5f) * pitch
     fun y(n: Double) = bottom - data.axis.fraction(n) * (bottom - top)
@@ -170,8 +176,22 @@ private fun Plot(data: ChartData, title: String, point: Int, select: (Int) -> Un
     val keys = LocalDesk.current?.keys ?: remember { Keys(false) }
     val last = data.labels.lastIndex
     val height = if (data.ring) 188.dp else with(density) { (margin * 12).toDp().coerceAtLeast(200.dp) }
+    val scroll = rememberScrollState()
+    val perBand = if (data.shape == "bar") data.series.size else 1
+    val minWidth = if (data.bars) with(density) { inset.toDp() + (14 * perBand * data.labels.size).dp } else 0.dp
+    // Only dense groups need more than the card's width. Keep arrow-key selections in view.
+    LaunchedEffect(point, scroll.viewportSize, scroll.maxValue) {
+        if (scroll.viewportSize > 0 && scroll.maxValue in 1 until Int.MAX_VALUE) {
+            val pitch = (scroll.viewportSize + scroll.maxValue - inset) / data.labels.size
+            val right = (inset + (point + 1) * pitch).roundToInt()
+            val left = (inset + point * pitch).roundToInt()
+            if (left < scroll.value) scroll.scrollTo(left)
+            else if (right > scroll.value + scroll.viewportSize) scroll.scrollTo(right - scroll.viewportSize)
+        }
+    }
     Box(
         Modifier.fillMaxWidth().height(height)
+            .then(if (data.bars) Modifier.horizontalScroll(scroll).widthIn(min = minWidth) else Modifier)
             .pointerInput(data, inset, margin) {
                 detectTapGestures { pos ->
                     val _ = focus.requestFocus()
@@ -341,7 +361,7 @@ private fun DrawScope.ring(box: PlotBox, colors: Colors) {
         val sweep = box.sweep(i)
         if (sweep <= 0f) continue
         slice(box, i, colors.chart[i % 6], radius, radius * .42f)
-        if (sweep < 13) continue
+        if (sweep * PI / 180 * radius < 12.dp.toPx()) continue
         val angle = (box.start(i) * 360 + sweep / 2 - 90) * PI / 180
         val at = box.center + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * radius
         mark(i, at, 5.dp.toPx(), colors, reverse = true)

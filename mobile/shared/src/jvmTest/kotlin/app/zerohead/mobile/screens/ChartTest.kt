@@ -84,11 +84,36 @@ class ChartTest {
         plot.performTouchInput { click(Offset(2f, center.y)) }
         assertEquals("Mon. Store: $15.00, Online: $9.00", spoken())
         press("Show as a table")
+        assertTrue(left("Online") in 0f..280f)
         see("Wed. Store: —, Online: $14.00")
         see("Sun. Store: $38.00, Online: $8.00")
         picture("chart-table")
         press("Show chart")
         see("Mon")
+    }
+
+    @Test
+    fun denseBarsCanBeReachedOnAPhone() = onPhone(width = 320, content = {
+        Themed(TestLook.DARK) {
+            val sample = sample("bar")
+            val series = sample.getValue("series").toString().removeSurrounding("[", "]")
+            val payload = Json.parseToJsonElement("""{"shape":"bar","labels":${sample["labels"]},"unit":"number","series":[$series,$series,$series]}""").jsonObject
+            Raised { Chart(payload) }
+        }
+    }) {
+        val plot = ui.onNode(hasContentDescription("Chart. Use the arrow", substring = true))
+        plot.performTouchInput { click(Offset(5f, center.y)) }
+        see("Mon")
+        val root = checkNotNull(plot.fetchSemanticsNode().root)
+        repeat(6) {
+            main {
+                assertTrue(root.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown)))
+                val _ = root.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyUp))
+            }
+            ui.waitForIdle()
+        }
+        see("Sun")
+        picture("chart-dense-bars")
     }
 
     @Test
