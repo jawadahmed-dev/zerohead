@@ -70,8 +70,8 @@ internal const val OLDER_AT_ONCE = 200
 
 /** What stands beside a chat in a window, and whether the owner looks for something in it. */
 @Stable
-internal class DeskChat(private val desk: Desk) {
-    private var wanted by mutableStateOf(desk.settings.get(PANEL) != "closed")
+internal class DeskChat(private val desk: Desk, /** What it is remembered under whether the panel is open. */ private val kept: String) {
+    private var wanted by mutableStateOf(desk.settings.get(kept) != "closed")
 
     /** There is room for it beside the messages. */
     var fits by mutableStateOf(false)
@@ -79,7 +79,7 @@ internal class DeskChat(private val desk: Desk) {
 
     fun turnPanel() {
         wanted = !wanted
-        desk.settings.set(PANEL, if (wanted) null else "closed")
+        desk.settings.set(kept, if (wanted) null else "closed")
     }
 
     /** Work one bot asked another for, in the place of the panel. */
@@ -94,47 +94,49 @@ internal class DeskChat(private val desk: Desk) {
         finding = true
         asked++
     }
-
-    private companion object {
-        const val PANEL = "zerohead.bot_panel"
-    }
 }
 
 /** The window of the chat a card is in. Null on a phone. */
 internal val LocalDeskChat = compositionLocalOf<DeskChat?> { null }
 
 @Composable
-internal fun rememberDeskChat(): DeskChat? {
+internal fun rememberDeskChat(kept: String = "zerohead.bot_panel"): DeskChat? {
     val desk = LocalDesk.current ?: return null
-    return remember(desk) { DeskChat(desk) }
+    return remember(desk, kept) { DeskChat(desk, kept) }
 }
 
 /**
- * On a phone only the [chat] with the usual sides. In a window its column stands in the middle, and
- * the bot's panel beside it where there is room.
+ * On a phone only the [talk] with the usual sides. In a window its column stands in the middle, and
+ * the [panel] beside it while it is [open] and there is room.
  */
 @Composable
-internal fun ChatFrame(here: Here, desk: DeskChat?, agent: String?, name: String, chat: @Composable (sides: Dp) -> Unit) {
-    if (desk == null) return chat(Sides)
+internal fun TalkFrame(desk: DeskChat?, open: Boolean, panel: @Composable () -> Unit, talk: @Composable (sides: Dp) -> Unit) {
+    if (desk == null) return talk(Sides)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = maxWidth
         val width = rememberWidth(CHAT_PANEL)
         val fits = room >= CHAT_PANEL.least + CHAT_PANEL.rest
         LaunchedEffect(fits) { desk.fits = fits }
-        val work = desk.work?.takeIf { fits }
-        val beside = agent != null && fits && (desk.panel || work != null)
+        val beside = fits && open
         val left = if (beside) room - width.now(room) else room
         Row(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxHeight()) { CompositionLocalProvider(LocalDeskChat provides desk) { chat(maxOf(if (left < 520.dp) Sides else 28.dp, (left - COLUMN) / 2)) } }
+            Box(Modifier.weight(1f).fillMaxHeight()) { CompositionLocalProvider(LocalDeskChat provides desk) { talk(maxOf(if (left < 520.dp) Sides else 28.dp, (left - COLUMN) / 2)) } }
             if (beside) {
                 Edge(CHAT_PANEL, width, room, wider = -1, line = true)
-                Box(Modifier.width(width.now(room)).fillMaxHeight()) {
-                    if (work != null) AskedPane(here, work) { desk.work = null } else BotPanel(here, agent, name, { desk.turnPanel() })
-                }
+                Box(Modifier.width(width.now(room)).fillMaxHeight()) { panel() }
             }
         }
     }
 }
+
+/** A chat with the bot's panel, or with work one bot asked another for. */
+@Composable
+internal fun ChatFrame(here: Here, desk: DeskChat?, agent: String?, name: String, chat: @Composable (sides: Dp) -> Unit) =
+    TalkFrame(desk, agent != null && (desk?.panel == true || desk?.work != null), {
+        val work = desk?.work
+        if (work != null) AskedPane(here, work) { desk.work = null }
+        else if (agent != null) BotPanel(here, agent, name, { desk?.turnPanel() })
+    }, chat)
 
 /** Finds words in this chat (`Ctrl+F`): the newest first, and Enter goes on to the one before it. */
 @Composable

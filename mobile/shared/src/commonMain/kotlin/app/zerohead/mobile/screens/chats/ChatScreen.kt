@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -37,7 +35,6 @@ import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.field
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
-import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.OutState
 import app.zerohead.mobile.desktop.Outgoing
@@ -54,13 +51,10 @@ import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.lib.orderedThreads
 import app.zerohead.mobile.lib.stillAtWork
 import app.zerohead.mobile.lib.threadState
-import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.model.BotEntry
 import app.zerohead.mobile.model.BotPage
 import app.zerohead.mobile.model.BotWork
 import app.zerohead.mobile.parts.CardShape
-import app.zerohead.mobile.parts.ControlShape
-import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Menu
@@ -71,11 +65,9 @@ import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.RoleTag
 import app.zerohead.mobile.parts.Sides
 import app.zerohead.mobile.parts.Text
-import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
-import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.shell.Here
@@ -126,7 +118,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     var unreadAt by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var bringing by remember(scope) { mutableStateOf<BringTarget?>(null) }
     var actionSeq by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
-    val atBottom by remember(list) { derivedStateOf { list.firstVisibleItemIndex <= 1 && list.firstVisibleItemScrollOffset < 80 } }
+    val atBottom by remember(list) { derivedStateOf { list.atNewest } }
     val reading = !atBottom || center != null
     val newest = live?.entries?.lastOrNull()?.seq
     val archive = chat?.archivedAt != null
@@ -419,12 +411,11 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 }
             }
         }
-        Box(Modifier.weight(1f)) {
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(sides, 12.dp),
-            reverseLayout = true, verticalArrangement = Arrangement.spacedBy(9.dp, Alignment.Top)) {
+        val news = (newest ?: 0) > (through ?: chat?.lastReadSeq ?: newest ?: 0)
+        TalkList(list, sides, reading, news, over, { latest() }) {
             if (page == null || chat == null) {
                 live(livePage, "Loading the chat…") {}
-                return@LazyColumn
+                return@TalkList
             }
             item("now") {
                 if (center != null && page.hasAfter) {
@@ -440,11 +431,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     val finished = remember(page.entries) { page.entries.filter { it.kind in setOf("reply", "failure") }.mapNotNull { it.run?.id }.toSet() }
                     ChatLiveWords(here, task, chat.generation, chat.reply?.id, finished)
                     when {
-                        chat.reply != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Dot(Tone.ALIVE)
-                            Note("$name is working on an answer.", Modifier.weight(1f, fill = false))
-                            if (desk != null) PlainButton("Stop") { dialog = "stop" }
-                        }
+                        chat.reply != null -> WorkingLine("$name is working on an answer.", if (desk != null) ({ dialog = "stop" }) else null)
                         chat.wait != null -> HoldLine(here, holdOf(chat.wait, name, here.all.now), chat.agentId, chat.wait.root) { refresh() }
                         row?.state != "paused" -> stillAtWork(entries).takeIf { it.isNotEmpty() }?.let { StillWorking(here, it) { dialog = "stop" } }
                     }
@@ -477,15 +464,11 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     val prior = drawn.getOrNull(index + 1)?.entry
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     if (prior == null || chatDay(prior.at, now) != day) {
-                        Note(day, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp))
+                        DayLine(day)
                     }
                     val unread = unreadAt ?: chat.lastReadSeq
                     if (prior != null && prior.seq <= unread && entry.seq > unread) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Hairline(Modifier.weight(1f))
-                            Note("New")
-                            Hairline(Modifier.weight(1f))
-                        }
+                        NewLine()
                     }
                     ChatEntry(here, chat, entry, one.group, name, writable, work, { refresh() }, onJump = { jump = it },
                         onReply = {
@@ -527,20 +510,8 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 ThreadStart(here, chat, name, writable, { refresh() })
             }
         }
-        if (desk != null) {
-            Bar(list, reversed = true)
-            if (over) DropHint()
-            if (reading) OutlineButton(
-                if ((newest ?: 0) > (through ?: chat?.lastReadSeq ?: newest ?: 0)) "New messages" else "Back to latest",
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).background(Zh.colors.page, ControlShape), icon = Lucide.ArrowDown,
-            ) { latest() }
-        }
-        }
         if (reading && desk == null) {
-            val new = (newest ?: 0) > (through ?: chat?.lastReadSeq ?: newest ?: 0)
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = sides)) {
-                PlainButton(if (new) "New messages" else "Back to latest", modifier = Modifier.fillMaxWidth(), icon = Lucide.ArrowDown) { latest() }
-            }
+            LatestLine(sides, news) { latest() }
         } else if (archive || chat?.closed != null || row?.closed != null) {
             Note(if (archive) "This thread is archived." else "You can read this chat, but not write in it.",
                 Modifier.navigationBarsPadding().padding(horizontal = sides, vertical = Sides))
