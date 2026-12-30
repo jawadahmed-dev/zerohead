@@ -19,8 +19,15 @@ struct Stage(mpsc::UnboundedSender<Held>);
 
 struct Held {
     task: String,
+    prompt: String,
     token: String,
     end: oneshot::Sender<Option<String>>,
+}
+
+impl Held {
+    fn answer(self, text: &str) {
+        self.end.send(Some(text.into())).unwrap();
+    }
 }
 
 #[async_trait]
@@ -33,6 +40,7 @@ impl AgentAdapter for Stage {
         let (end, ended) = oneshot::channel();
         let _ = self.0.send(Held {
             task: spec.task_id.unwrap_or_default(),
+            prompt: spec.prompt,
             token: spec.mcp.map(|mcp| mcp.token).unwrap_or_default(),
             end,
         });
@@ -142,17 +150,33 @@ impl World {
         }
     }
 
-    /// A part an agent hands on with its own tool.
-    async fn hand(&self, held: &Held, title: &str, to: &str) -> String {
-        let part = json!({"title": title, "description": title, "assignee_agent_id": to,
-                          "parent_task_id": held.task});
+    async fn tool(&self, held: &Held, name: &str, args: Value) -> String {
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                          "params": {"name": "task_create", "arguments": part}});
+                          "params": {"name": name, "arguments": args}});
         let answer = post(&self.server.url("/mcp"), Some(&held.token), body)
             .await
             .1;
         let text = answer["result"]["content"][0]["text"].as_str().unwrap();
-        let made: Value = serde_json::from_str(text).unwrap_or_else(|_| panic!("{text}"));
+        assert_ne!(answer["result"]["isError"], true, "{text}");
+        text.to_owned()
+    }
+
+    async fn create(&self, held: &Held, args: Value) -> Value {
+        let text = self.tool(held, "task_create", args).await;
+        serde_json::from_str(&text).unwrap_or_else(|_| panic!("{text}"))
+    }
+
+    /// Leave the parent out, also when handing on a part of a part.
+    async fn hand(&self, held: &Held, title: &str, to: &str) -> String {
+        let part = json!({"title": title, "description": title, "assignee_agent_id": to});
+        let made = self.create(held, part).await;
+        assert_eq!(made["parent_task_id"], held.task);
+        assert!(
+            made["note"]
+                .as_str()
+                .unwrap()
+                .ends_with("you go on when all its parts are closed.")
+        );
         made["id"].as_str().unwrap().to_owned()
     }
 
@@ -199,6 +223,10 @@ async fn a_task_from_a_chat_is_handed_on_and_its_result_comes_back_once() {
     assert_eq!(card["task"]["id"], json!(task));
 
     let run = w.run(&task).await;
+    assert!(
+        run.prompt
+            .contains("parent_task_id: null for separate work")
+    );
     let text = w.hand(&run, "Text", &milo).await;
     let pictures = w.hand(&run, "Pictures", &nia).await;
     run.end.send(Some("Handed on.".into())).unwrap();
@@ -236,7 +264,8 @@ async fn a_task_from_a_chat_is_handed_on_and_its_result_comes_back_once() {
         6,
         "everybody once, Ada and Nia twice"
     );
-    for (agent, from) in [(&milo, &ada), (&tom, &nia)] {
+    assert_eq!(w.unread(&ada).await, 1);
+    for (agent, from) in [(&milo, &ada), (&nia, &ada), (&tom, &nia)] {
         let own = w.chat(agent).await;
         let entries = w.entries(&own).await;
         let told = results(&entries);
@@ -244,6 +273,221 @@ async fn a_task_from_a_chat_is_handed_on_and_its_result_comes_back_once() {
         assert_eq!(told[0]["task_card"]["from_agent_id"], json!(from));
         assert_eq!(w.unread(agent).await, 0, "he hears it from Ada");
     }
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn null_keeps_work_separate_and_an_id_names_the_task_that_goes_on() {
+    let mut w = World::new().await;
+    let ada = w.agent("Ada", None).await;
+    let milo = w.agent("Milo", Some(&ada)).await;
+    let chat = w.chat(&ada).await;
+    let other = w.chat(&milo).await;
+    let before = w.runs().await;
+    let task = w
+        .ok(
+            "tasks.create",
+            json!({"title":"First", "assignee_agent_id":ada}),
+        )
+        .await;
+    let run = w.run(task["task"]["id"].as_str().unwrap()).await;
+    let own = w.create(&run, json!({"title":"Second"})).await;
+    assert!(own["parent_task_id"].is_null());
+    let separate = w
+        .create(
+            &run,
+            json!({"title":"Separate", "assignee_agent_id":milo, "parent_task_id":null}),
+        )
+        .await;
+    assert!(separate["parent_task_id"].is_null());
+    assert_eq!(
+        separate["note"],
+        "It is separate: its result does not come back to you."
+    );
+    w.run(separate["id"].as_str().unwrap())
+        .await
+        .answer("Done.");
+    let part = w
+        .create(
+            &run,
+            json!({"title":"Part", "assignee_agent_id":milo, "parent_task_id":own["id"]}),
+        )
+        .await;
+    assert_eq!(part["parent_task_id"], own["id"]);
+    assert_eq!(
+        part["note"],
+        format!(
+            "It is a part of #{}, and you go on when all its parts are closed.",
+            own["number"]
+        )
+    );
+    run.answer("First is done.");
+    w.until(&chat, "first ends before the part of the second", |e| {
+        results(e).len() == 1
+    })
+    .await;
+    w.run(part["id"].as_str().unwrap()).await.answer("Done.");
+    w.run(own["id"].as_str().unwrap())
+        .await
+        .answer("Second is done.");
+    w.until(&chat, "second ends", |e| results(e).len() == 2)
+        .await;
+    assert_eq!(results(&w.entries(&other).await).len(), 2);
+    assert_eq!(w.unread(&milo).await, 1, "only the separate result");
+    assert_eq!(w.runs().await - before, 4);
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_routine_waits_for_a_team_and_the_part_its_member_hands_on() {
+    let mut w = World::new().await;
+    let ada = w.agent("Ada", None).await;
+    let nia = w.agent("Nia", Some(&ada)).await;
+    let tom = w.agent("Tom", Some(&nia)).await;
+    let lin = w.agent("Lin", Some(&tom)).await;
+    let chat = w.chat(&ada).await;
+    let team = w
+        .ok(
+            "teams.create",
+            json!({"name":"Art", "place":{"agent_id":nia}}),
+        )
+        .await["team"]["id"]
+        .clone();
+    w.ok("agents.update", json!({"agent_id":tom, "team_id":team}))
+        .await;
+    let daily = json!({"title": "Daily", "instructions": "Draw.", "agent_id": ada,
+                       "schedule": {"kind": "every_hours", "hours": 24},
+                       "time_zone": "UTC", "notify": "each_time"});
+    let routine = w.ok("routines.create", daily).await;
+    let params = json!({"routine_id":routine["routine"]["id"]});
+    let before = w.runs().await;
+    let made = w.ok("routines.run_now", params.clone()).await;
+    let task = made["task"]["id"].as_str().unwrap();
+    let run = w.run(task).await;
+    let part = w
+        .create(&run, json!({"title":"Art", "assignee_team_id":team}))
+        .await;
+    assert_eq!(part["parent_task_id"], task);
+    run.answer("Art has it.");
+    let art = part["id"].as_str().unwrap();
+    let pick = w.run(art).await;
+    let said = w
+        .tool(&pick, "task_assign", json!({"task_id":art, "agent_id":tom}))
+        .await;
+    assert!(said.contains("Tom"));
+    pick.answer("Tom has it.");
+    let tom_run = w.run(art).await;
+    let photo = w.hand(&tom_run, "Photo", &lin).await;
+    tom_run.answer("Lin has it.");
+    let lin_run = w.run(&photo).await;
+    assert_eq!(w.fails("routines.run_now", params).await, "conflict");
+    lin_run.answer("Here it is.");
+    w.run(art).await.answer("Art is done.");
+    w.run(task).await.answer("All done.");
+    w.until(&chat, "routine result", |e| results(e).len() == 1)
+        .await;
+    assert_eq!(
+        w.runs().await - before,
+        6,
+        "Ada twice, Nia picks, Tom twice, Lin once"
+    );
+    assert_eq!(w.unread(&tom).await, 0);
+    assert_eq!(w.unread(&lin).await, 0);
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_chat_is_not_a_parent_but_a_task_in_a_thread_is() {
+    let mut w = World::new().await;
+    let ada = w.agent("Ada", None).await;
+    let milo = w.agent("Milo", Some(&ada)).await;
+    let chat = w.chat(&ada).await;
+    let other = w.chat(&milo).await;
+    let before = w.runs().await;
+    w.ok(
+        "bot_chats.send",
+        json!({"task_id":chat, "generation":1, "key":"say", "body":"Ask Milo."}),
+    )
+    .await;
+    let talk = w.run(&chat).await;
+    let separate = w
+        .create(&talk, json!({"title":"Separate", "assignee_agent_id":milo}))
+        .await;
+    assert!(separate["parent_task_id"].is_null());
+    talk.answer("Asked.");
+    w.run(separate["id"].as_str().unwrap())
+        .await
+        .answer("Done.");
+    let made = w
+        .ok(
+            "bot_chats.create_thread",
+            json!({"agent_id":ada, "key":"thread", "from":{"at":"nothing"}}),
+        )
+        .await;
+    let thread = made["chat"]["task_id"].as_str().unwrap();
+    let press = json!({"title": "Private task", "assignee_agent_id": ada,
+                       "key": "press", "chat_task_id": thread});
+    let made = w.ok("tasks.create", press).await;
+    let task = made["task"]["id"].as_str().unwrap();
+    let run = w.run(task).await;
+    let part = w.hand(&run, "Private part", &milo).await;
+    run.answer("Handed on.");
+    w.run(&part).await.answer("Private answer.");
+    w.run(task).await.answer("Private result.");
+    w.until(thread, "thread result", |e| results(e).len() == 1)
+        .await;
+    assert_eq!(
+        results(&w.entries(thread).await)[0]["task_card"]["parts_done"],
+        1
+    );
+    for main in [&chat, &other] {
+        assert!(!json!(w.entries(main).await).to_string().contains("Private"));
+    }
+    assert_eq!(w.runs().await - before, 5);
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_part_for_oneself_needs_the_owner_only_after_the_run() {
+    let mut w = World::new().await;
+    let ada = w.agent("Ada", None).await;
+    let chat = w.chat(&ada).await;
+    let before = w.runs().await;
+    let task = w
+        .ok(
+            "tasks.create",
+            json!({"title":"Launch", "assignee_agent_id":ada}),
+        )
+        .await;
+    let run = w.run(task["task"]["id"].as_str().unwrap()).await;
+    for title in ["Check links", "Check spelling"] {
+        let part = w
+            .create(&run, json!({"title":title, "parent_task_id":run.task}))
+            .await;
+        assert!(
+            part["note"]
+                .as_str()
+                .unwrap()
+                .contains("do it in this run and close it, or give it to somebody else")
+        );
+    }
+    assert_eq!(w.entries(&chat).await[0]["task_card"]["state"], "working");
+    run.answer("Left open.");
+    w.until(&chat, "the whole needs the owner", |e| {
+        e[0]["task_card"]["state"] == "needs"
+    })
+    .await;
+    let card = &w.entries(&chat).await[0]["task_card"];
+    assert_eq!(card["parts_need"], 2);
+    assert_eq!(card["asks"][0]["title"], "Ada left this open: Check links");
+    assert_eq!(
+        w.ok("inbox.list", json!({"include_earlier":false})).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(w.runs().await - before, 1);
     w.server.stop().await;
 }
 
