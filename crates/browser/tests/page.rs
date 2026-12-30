@@ -46,6 +46,9 @@ async fn offline_diagram_and_hostile_pages() {
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+    // Verify that the code that actually runs has no Window or native bridge and cannot
+    // drive navigation or consume the viewer's activation. The diagram also exercises the
+    // supported control interface and provides inspectable light and dark samples.
     let diagram = r#"<style>
       section{padding:14px;background:var(--raised);border-radius:var(--radius)}
       header{display:flex;justify-content:space-between;font-weight:bold}output{color:var(--muted)}
@@ -56,7 +59,10 @@ async fn offline_diagram_and_hostile_pages() {
       <g fill="var(--foreground)"><circle cx="42" cy="36" r="7"/><circle cx="160" cy="36" r="7"/>
       <circle cx="278" cy="36" r="7"/></g>
       <text x="42" y="68">Order</text><text x="160" y="68">Pack</text><text x="278" y="68">Deliver</text>
-    </svg></section><script>document.getElementById('x').textContent='Three days';console.error('checked')</script>"#;
+    </svg></section><script>
+    if (['window','parent','open','print','localStorage','sessionStorage','webkit','Android','showOpenFilePicker'].some(k=>k in self)
+        || navigator.clipboard || document.cookie || document.createElement || location.assign) throw Error('unexpected capability');
+    document.getElementById('x').textContent='Three days';console.error('checked')</script>"#;
     let shots = pictures(diagram, None).await.unwrap();
     assert_eq!(shots.len(), 4);
     for (i, shot) in shots.iter().enumerate() {

@@ -38,6 +38,8 @@ model_override?: string | null,
 effort_override?: string | null, 
 /**
  * When `true` alongside `status: "done"`, atomically marks all open non-chat descendant
- * subtasks `done` in the same transaction (API level 48). Defaults to `false`.
+ * subtasks `done` in the same transaction (API level 48). Defaults to `false`. Alongside
+ * `status: "cancelled"` it stops the task with all its parts: their runs end, what they wait
+ * for is closed, and nobody is woken for it (API level 90, only for the owner).
  */
 include_subtasks?: boolean, kind?: TaskKind, };

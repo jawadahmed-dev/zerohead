@@ -1537,6 +1537,16 @@ mod tests {
             assert!(!plain.trim().is_empty());
         }
 
+        let page = sample_block(UiBlockPayload::Page {
+            title: "Order timeline".into(),
+            about: "Three days".into(),
+            pictures: vec![],
+        });
+        assert_eq!(format_ui_block_plain(None, &page, true), "Order timeline");
+        assert_eq!(
+            format_ui_block_plain(None, &page, false),
+            "Order timeline\nThree days"
+        );
         let proposal = format_ui_block_plain(None, &blocks[1], false);
         assert!(proposal.contains("Create team QA"));
         assert!(proposal.contains("Set company budget to $30/mo"));
