@@ -24,10 +24,11 @@ open class AccountProblem(message: String) : Exception(message)
 class ListChanged(val list: TrustList) : AccountProblem("The list of your devices changed while you looked at it, so nothing was changed. Look at it again. What is new is marked.")
 
 /**
- * A way back in that was signed before goes out again first, and it takes more away than what is ticked now.
- * Nothing was sent. The person says yes by ticking [devices], [computers] and [stopsAgents] again.
+ * A way back in that was signed before goes out again first, and it takes more away than what is ticked now, or
+ * [leavesAgents] at work that should stop now. Nothing was sent. The person says yes with [devices], [computers] and
+ * [stopsAgents] ticked again, and the stopping of agents not ticked for [leavesAgents].
  */
-class TakesMore(val devices: Set<Hex>, val computers: Boolean, val stopsAgents: Boolean, message: String) : AccountProblem(message)
+class TakesMore(val devices: Set<Hex>, val computers: Boolean, val stopsAgents: Boolean, val leavesAgents: Boolean, message: String) : AccountProblem(message)
 
 internal class FreshCode(val words: String, val key: Hex)
 

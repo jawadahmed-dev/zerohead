@@ -132,13 +132,10 @@ class CarriedServer internal constructor(
             val version = old ?: runs.version.takeIf { isOlder(it, mine) } ?: return null
             return Already.Older(version, runs.path, said.home.orEmpty(), said.address.orEmpty())
         }
+        if (said.answers == null && said.service == "installed" && !said.running) return Already.Stopped(older = runs?.let { isOlder(it.version, mine) } == true)
         // Windows reaches what runs in there at the same address.
         if (os == Os.WINDOWS) inLinux(mine, said)?.let { return it }
-        return when {
-            old != null -> Already.ByHand(old)
-            said.answers == null && said.service == "installed" && !said.running -> Already.Stopped(older = runs?.let { isOlder(it.version, mine) } == true)
-            else -> null
-        }
+        return old?.let { Already.ByHand(it) }
     }
 
     private suspend fun inLinux(mine: String, said: ServiceStatus): Already.InLinux? {

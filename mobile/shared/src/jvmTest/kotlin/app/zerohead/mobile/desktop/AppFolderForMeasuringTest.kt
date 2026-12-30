@@ -17,6 +17,12 @@ import app.zerohead.mobile.platform.AccountKeys
 import app.zerohead.mobile.platform.Platform
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertNotNull
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,12 +33,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withTimeout
-import java.nio.file.Files
-import java.nio.file.Path
-import kotlin.test.Test
-import kotlin.test.assertNotNull
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 /** Where nobody answers, for an app that asks Connect at an address of this computer. */
 internal const val NO_CONNECT = "https://127.0.0.1:9"
@@ -71,7 +71,7 @@ internal fun signedInFolder(folder: Path, address: String, server: String) {
             phone.start()
             phone.signUp("jo@acme.example", "correct horse")
             phone.entering().confirmEmail("123456")
-            phone.newCode = null
+            phone.putCodeAway()
             app.start()
             app.signIn("jo@acme.example", "correct horse")
         }

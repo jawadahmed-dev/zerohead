@@ -201,6 +201,7 @@ class SignedIn(
         LaunchedEffect(this) {
             scope = here
             val account = make(platform, here)
+            account.signedOut = { here.launch { desk.forgetUnsent() } }
             account.bringsComputer = { servers.value?.account?.value?.let { it.belongsTo == null && it.state == "none" } == true }
             owner = Owner(account, platform)
             data = Data(account, AccountData(account, Beside(platform)))
@@ -214,7 +215,6 @@ class SignedIn(
             server?.run()
         }
         val account = account ?: return
-        LaunchedEffect(account.stage) { if (account.stage == Stage.SignedOut) desk.settings.forgetUnsent() }
         val server by servers.collectAsState()
         LaunchedEffect(server) { server?.let { noticeRemoval(it, desk) } }
         val said = server?.account?.collectAsState()?.value
@@ -230,6 +230,7 @@ class SignedIn(
             if (member == null) hosts = emptyList() else member.state.collect { hosts = it.list.hosts }
         }
         if (member == null) return
+        LaunchedEffect(member) { desk.wordsBelongTo(member.state.value.saved.accountId) }
         LaunchedEffect(member) { account.watch(member) }
         LaunchedEffect(member, said) { member.runsOn(said?.takeIf { it.isIn(member.state.value.saved.accountId, member.state.value.list.id) }?.computerId) }
         val inList = said != null && member.state.collectAsState().value.let { said.isIn(it.saved.accountId, it.list.id) }
@@ -327,7 +328,7 @@ class SignedIn(
                     // What it is linked to is the proof that the sign-in waited for.
                     entering.withComputer = checkNotNull(account).bringsComputer()
                     checkNotNull(account).stay { entering.begin() }
-                } else if (there == null && said.belongsTo == null && said.state == "none") {
+                } else if ((there == null || there is Already.InLinux) && said.belongsTo == null && said.state == "none") {
                     // One that was here before is only added after its own question.
                     step = SetUpStep.Working("Adding this computer to your account…")
                     addNow()
@@ -498,7 +499,7 @@ class SignedIn(
                 val there = already
                 when {
                     canSetUp && !lookedHere -> Opening("Looking for zerohead on this computer…")
-                    there != null -> AlreadyScreen(this, there, now.saved.email, others) { PlainButton("Account and devices", icon = Lucide.Shield) { account.showing = true } }
+                    there != null -> AlreadyScreen(this, there, now.saved.email, others, setsUp = true) { PlainButton("Account and devices", icon = Lucide.Shield) { account.showing = true } }
                     else -> WhereScreen(this, account, now, others)
                 }
             }

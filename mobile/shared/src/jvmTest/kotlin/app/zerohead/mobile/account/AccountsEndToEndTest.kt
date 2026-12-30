@@ -12,8 +12,8 @@ import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
-import app.zerohead.mobile.screens.data.AccountData
 import app.zerohead.mobile.rpc.start
+import app.zerohead.mobile.screens.data.AccountData
 import app.zerohead.mobile.trust.keyId
 import java.nio.file.Files
 import java.util.UUID
@@ -315,6 +315,39 @@ class AccountsEndToEndTest {
             val state = withTimeout(30.seconds) { assertIs<Stage.Open>(office.account.stage).api.rpc.state.first { it !is ConnectionState.Connecting } }
             assertFalse(state is ConnectionState.Connected, "$place: $state")
         }
+    }
+
+    /** Both were linked to accounts of their own before there were lists. They get a place and a key of their own here. */
+    @Test
+    fun step03cComputersFromBeforeChangeTheirAccount() = world("3c. Two computers that were linked before there were lists move to another account") {
+        val plain = email
+        email = "one-$plain"
+        val pc = linkedBefore("Office PC")
+        val company = pc.company("Acme")
+        email = "two-$plain"
+        val laptop = linkedBefore("Laptop")
+        val side = laptop.company("Side business")
+
+        email = plain
+        val mine = device("New app", "linux", pc)
+        signUp(mine)
+        assertEquals("none", pc.state())
+        assertNull(mine.account.addThisComputer(accepted = true))
+        assertEquals("attached" to mine.state.list.id, pc.state() to pc.account().text("list_id"))
+        works(mine.opens(pc).company(company.id), company.give("Ada", "After the move"))
+
+        // Here the other device says yes as well.
+        val app = device("Laptop app", "linux", laptop)
+        approve(mine, app)
+        val adding = checkNotNull(app.account.addThisComputer(accepted = true))
+        app.life.launch { adding.run() }
+        adding.until(JoinStep.WAITING)
+        open(mine, adding)
+        match(mine, adding)
+        later("the laptop to be in") { laptop.account().text("list_id") == mine.state.list.id }
+        agree(mine, app, laptop, pc)
+        assertEquals(listOf("Side business"), mine.opens(laptop).companies().map { it.name })
+        works(mine.opens(laptop).company(side.id), side.give("Ada", "After the move"))
     }
 
     /** The old way to link a computer: the server signs up and keeps a link without a list. */
@@ -1048,7 +1081,7 @@ class AccountsEndToEndTest {
         // Nobody saw its recovery code, so the app asks for a new one at once.
         assertNull(office.account.newCode)
         assertTrue(office.state.remindOfRecovery(System.currentTimeMillis()))
-        secret(office.member.newRecoveryCode())
+        secret(office.member.newRecoveryCode().words)
 
         for (arrives in listOf(true, false)) {
             val before = pc.state()

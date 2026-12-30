@@ -4,6 +4,9 @@
 ; Then zerohead-app-update moves the one away and the other in (`windows_step` in
 ; crates/update/desktop/main.rs). Whenever the computer is switched off, it has an app that starts, or
 ; its next login (RunOnce) or the next setup repairs it.
+;
+; It ends with 0, or with 4 when there is no room on the disk, which the updater asks for (`NO_ROOM` in
+; crates/update/src/desktop.rs), or with 5 when another setup runs. Any other is a setup that failed.
 Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -23,6 +26,7 @@ Name "zerohead"
 OutFile "${OUTPUT}"
 InstallDir "${DIR}"
 Icon "..\..\..\desktop\icons\icon.ico"
+Var Lock
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "${EXE}"
 !insertmacro MUI_PAGE_FINISH
@@ -49,8 +53,36 @@ Icon "..\..\..\desktop\icons\icon.ico"
   SetOutPath "$PROFILE"
   CreateShortCut "$SMPROGRAMS\zerohead.lnk" "${EXE}"
   CreateShortCut "$DESKTOP\zerohead.lnk" "${EXE}"
+  !insertmacro ForgetRepair
+!macroend
+
+; An earlier version wrote it without the mark that has Windows keep it until it has run.
+!macro ForgetRepair
+  DeleteRegValue HKCU "${ONCE}" "!zerohead-repair"
   DeleteRegValue HKCU "${ONCE}" "zerohead-repair"
 !macroend
+
+; This file is held open until the setup ends, however it ends. So a second setup sees that one is running,
+; and the app that is opened meanwhile leaves alone what is being unpacked (`setup_runs` in
+; crates/update/desktop/main.rs), which looks at the file for a moment itself.
+!macro OneAtATime UN
+Function ${UN}OneAtATime
+  CreateDirectory "${HELPERS}"
+  ${For} $2 1 10
+    ClearErrors
+    FileOpen $Lock "${HELPERS}\setup.lock" a
+    ${IfNot} ${Errors}
+      Return
+    ${EndIf}
+    Sleep 100
+  ${Next}
+  MessageBox MB_OK|MB_ICONINFORMATION "zerohead is being installed already. Wait until that is finished, which takes a minute or two." /SD IDOK
+  SetErrorLevel 5
+  Abort
+FunctionEnd
+!macroend
+!insertmacro OneAtATime ""
+!insertmacro OneAtATime "un."
 
 ; A program that runs cannot be opened to be written.
 !macro Look NAME
@@ -83,7 +115,24 @@ Function WaitUntilClosed
     Sleep 500
   ${Next}
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "zerohead is open. Quit it from the tray, and then press Retry." /SD IDCANCEL IDRETRY again
+  Call Undo
   Abort
+FunctionEnd
+
+; Nothing of a setup that failed stays beside the app. It must not stand in the folder that goes.
+Function Undo
+  SetOutPath "$PROFILE"
+  ${If} ${FileExists} "${HELPERS}\${HELPER}"
+    nsExec::Exec '"${HELPERS}\${HELPER}" --setup-undo'
+    Pop $9
+  ${EndIf}
+FunctionEnd
+
+; Also when a file could not be written, which ends the setup without another word of this script.
+Function .onInstFailed
+  ${If} $8 != ""
+    Call Undo
+  ${EndIf}
 FunctionEnd
 
 ; With /R the app is opened, also the one from before when it stays.
@@ -101,6 +150,7 @@ Function OpenApp
 FunctionEnd
 
 !macro Fail TEXT
+  Call Undo
   MessageBox MB_OK|MB_ICONEXCLAMATION "${TEXT}" /SD IDOK
   Call OpenApp
   Abort
@@ -112,9 +162,14 @@ Function .onInit
   ${GetOptions} $0 "/P" $1
   IfErrors +2
   SetSilent silent
+  ClearErrors
+  ${GetOptions} $0 "/STAGE" $1
+  ${If} ${Errors}
+    Call OneAtATime
+  ${EndIf}
 FunctionEnd
 
-Section
+Section "" APP
   SetRegView 64
   ${GetParameters} $0
   ClearErrors
@@ -141,6 +196,22 @@ Section
     ${EndIf}
   ${EndIf}
 
+  ; A disk that fills up while it unpacks would leave the person nothing to work with either.
+  SectionGetSize ${APP} $1
+  IntOp $1 $1 / 1024
+  IntOp $1 $1 + 50
+  ${GetRoot} "$INSTDIR" $2
+  ClearErrors
+  ${DriveSpace} "$2\" "/D=F /S=M" $3
+  ${IfNot} ${Errors}
+  ${AndIf} $3 < $1
+    SetErrorLevel 4
+    ${If} $8 == ""
+      Abort
+    ${EndIf}
+    !insertmacro Fail "There is not enough room on the disk, and nothing was changed. zerohead needs $1 MB to install. Make some room and try again."
+  ${EndIf}
+
   ClearErrors
   SetOutPath "$INSTDIR"
   File /r "${IMAGE}\*"
@@ -156,6 +227,8 @@ Section
     DetailPrint "Looking whether the new version opens on this computer"
     ; This setup must not stand in the folder that is moved.
     SetOutPath "$PROFILE"
+    ; The app can have been opened while this unpacked.
+    Call WaitUntilClosed
     nsExec::Exec '"${HELPERS}\${HELPER}" --setup ${VERSION}'
     Pop $1
     StrCpy $INSTDIR "${DIR}"
@@ -183,6 +256,25 @@ SectionEnd
   ${EndIf}
 !macroend
 
+; Takes the service of zerohead away, and with it the agents that run. The companies stay. $1 is 0 when no
+; agent goes on without the app.
+Function un.StopZerohead
+  nsExec::Exec '"$INSTDIR\app\resources\zerohead.exe" service uninstall --from-app --json'
+  Pop $1
+  ${If} $1 == "error"
+    ; That program is gone from the app. The one that the service runs can do it as well, but for its own file.
+    StrCpy $1 0
+    ${If} ${FileExists} "$LOCALAPPDATA\Programs\zerohead\zerohead.exe"
+      nsExec::Exec '"$LOCALAPPDATA\Programs\zerohead\zerohead.exe" service uninstall --json'
+      Pop $1
+      ${If} $1 == 0
+        Delete "$LOCALAPPDATA\Programs\zerohead\zerohead.exe"
+        RMDir "$LOCALAPPDATA\Programs\zerohead"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 Section Uninstall
   SetRegView 64
   StrCmp $INSTDIR "${DIR}" +2
@@ -197,12 +289,13 @@ Section Uninstall
   ClearErrors
   ${GetOptions} $0 "/UPDATE" $1
   ${If} ${Errors}
+    Call un.OneAtATime
+    ; Only to look. The helper below works on the same folder.
+    FileClose $Lock
     ClearErrors
     ${If} ${Silent}
-      ; The companies stay. When the program is gone there is nobody left to ask.
-      ExecWait '"$INSTDIR\app\resources\zerohead.exe" service uninstall --from-app --json' $1
-      ${IfNot} ${Errors}
-      ${AndIf} $1 != 0
+      Call un.StopZerohead
+      ${If} $1 != 0
         Abort
       ${EndIf}
     ${Else}
@@ -216,8 +309,11 @@ Section Uninstall
       ${ElseIf} $1 != 0
         MessageBox MB_YESNO|MB_ICONEXCLAMATION "zerohead does not open any more, so it cannot ask you what to keep.$\r$\n$\r$\nRemove the app all the same? Your companies and their files stay on this computer." IDYES +2
         Abort
-        nsExec::Exec '"$INSTDIR\app\resources\zerohead.exe" service uninstall --from-app --json'
-        Pop $1
+        Call un.StopZerohead
+        ${If} $1 != 0
+          MessageBox MB_OK|MB_ICONEXCLAMATION "zerohead could not be stopped, so the app stays. Your agents would go on working without it, and you could not see them. Restart the computer and uninstall zerohead again." /SD IDOK
+          Abort
+        ${EndIf}
       ${EndIf}
     ${EndIf}
     ; Downloads and what an update left beside the app. The helper only works from its own folder.
@@ -238,7 +334,7 @@ Section Uninstall
       Abort
     ${EndIf}
     ; Or the next login would bring back the app that an update moved away.
-    DeleteRegValue HKCU "${ONCE}" "zerohead-repair"
+    !insertmacro ForgetRepair
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "zerohead"
     DeleteRegKey HKCU "${LINK}"
     DeleteRegKey HKCU "${KEY}"
@@ -247,6 +343,8 @@ Section Uninstall
     Delete "$SMPROGRAMS\zerohead.lnk"
     Delete "$DESKTOP\zerohead.lnk"
     Delete "${HELPERS}\*-zerohead-app-update.exe"
+    Delete "${HELPERS}\app-update.*"
+    Delete "${HELPERS}\setup.lock"
     ; What the app of before kept for itself. zerohead's own data is in another folder.
     !insertmacro RemoveFolder "$LOCALAPPDATA\app.zerohead.desktop"
     !insertmacro RemoveFolder "$APPDATA\app.zerohead.desktop"

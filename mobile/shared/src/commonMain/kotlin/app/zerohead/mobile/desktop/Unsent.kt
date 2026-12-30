@@ -82,11 +82,11 @@ internal class UnsentForm(private val key: String, private val desk: Desk?) {
 
 @Composable
 private fun kept(drafts: Drafts?, key: String, saved: String, differs: (Boolean) -> Unit): MutableState<String> {
-    val words = rememberSaveable(key) { mutableStateOf(drafts?.get(key)?.ifEmpty { null } ?: saved) }
+    val words = rememberSaveable(key) { mutableStateOf(drafts?.changed(key) ?: saved) }
     LaunchedEffect(words, saved) {
         snapshotFlow { words.value }.collect {
             differs(it != saved)
-            drafts?.set(key, if (it == saved) "" else it)
+            drafts?.setChanged(key, it.takeIf { it != saved && (it.isNotBlank() || saved.isNotBlank()) })
         }
     }
     return words
@@ -95,7 +95,10 @@ private fun kept(drafts: Drafts?, key: String, saved: String, differs: (Boolean)
 /** As [Drafts] and the outbox of a chat name what they keep. */
 private const val DRAFTS = "zerohead.draft"
 
-/** What was written belongs to who was signed in. After a sign-out nothing of it is on this computer. */
+/** The account whose words they are. */
+internal const val WORDS_OF = "zerohead.words_of"
+
+/** Only what is in the settings. `Desk.forgetUnsent` takes all of it. */
 internal fun SettingsStore.forgetUnsent() {
     forget(DRAFTS)
     forget("zerohead.outbox")
