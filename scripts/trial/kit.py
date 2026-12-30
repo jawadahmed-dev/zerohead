@@ -52,6 +52,9 @@ def lock(action):
     # even broken symlinks. A directory lock serializes simultaneous starts.
     require(HOME.is_absolute() and ROOT.resolve() == ROOT and re.fullmatch(r'/[a-zA-Z0-9/._-]+', str(ROOT)),
             'Use your own Linux home folder, without spaces or links.')
+    for protected in (HOME / '.local/share/zerohead', HOME / '.local/bin'):
+        require(not protected.resolve().is_relative_to(ROOT) and not ROOT.is_relative_to(protected.resolve()),
+                'The trial folder overlaps your installation. Choose a separate Linux home.')
     require(not os.getenv('ZEROHEAD_AGENT_SESSION'), 'Open the trial yourself from Linux.')
     if not ROOT.exists():
         if action != 'start':
@@ -125,7 +128,7 @@ def service_files():
             for name in ('src', 'migrations', 'test/app-fixture'):
                 shutil.copytree(REPO / 'connect' / name, work / name)
             (work / 'scripts').mkdir()
-            for name in ('package.json', 'pnpm-lock.yaml', 'wrangler.jsonc', 'scripts/trial.ts',
+            for name in ('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'wrangler.jsonc', 'scripts/trial.ts',
                          'scripts/interop-proxy.ts', 'scripts/interop-support.ts'):
                 shutil.copyfile(REPO / 'connect' / name, work / name)
             run(['pnpm', 'install', '--frozen-lockfile'], cwd=work, timeout=600)
@@ -249,7 +252,6 @@ def browser(offer=False):
 
 
 def start(args):
-    require(not any(running(name) for name in LABELS), 'The trial is still running. Use status or stop first.')
     require(not args.copy or not DATA.exists(), 'This trial already has data. Remove it first to make a new copy.')
     require(shutil.which('node') and shutil.which('pnpm') and shutil.which('git') and
             int(run(['node', '-p', 'process.versions.node.split(".")[0]'])) >= 22,
@@ -276,7 +278,11 @@ def start(args):
     run(wrangler + ['d1', 'migrations', 'apply', 'zerohead-connect'] + local, cwd=CONNECT, env=runtime, timeout=120)
     MAIL.unlink(missing_ok=True)
     launch('mail', ['node', '--import', 'tsx', 'scripts/trial.ts', 'mail'], CONNECT, runtime, lambda _: codes())
-    launch('service', wrangler + ['dev'] + local + ['--ip', '127.0.0.1', '--port', '47932', '--inspector-port', '0',
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        inspector = str(probe.getsockname()[1])
+    require(inspector not in ('4747', '47932'), 'Try start again to get another address.')
+    launch('service', wrangler + ['dev'] + local + ['--ip', '127.0.0.1', '--port', '47932', '--inspector-port', inspector,
            '--assets', 'test/app-fixture', '--env-file', ROOT / 'service.env', '--show-interactive-dev-session=false',
            '--log-level', 'warn'], CONNECT, runtime, lambda _: bool(get(ORIGIN + '/health')))
     print('Opening your trial computer…')

@@ -44,6 +44,32 @@ It is called "zerohead trial" while it stands beside today's app, with a folder 
 - **Programs beside the app** (such as one for Windows Hello) go into `desktopApp/helpers/` before packing (its README). `DesktopHelpers.find` gives the path and `DesktopWindow.handle()` the native window.
 - **Links:** `--open /tasks/<id>` opens a place in the app, also in one that runs already. On a Mac `zerohead-trial://tasks/<id>` does too.
 
+## Try everything beside your own zerohead
+
+On Windows 11, open Ubuntu in WSL with mirrored networking. From the top of this checkout, type
+`scripts/trial.sh start`. The first time takes a few minutes. It gets the latest portable trial from
+GitHub, starts sign-in on this computer and opens **zerohead trial**. Your everyday app can stay open.
+
+**To try your own companies**, use `scripts/trial.sh start --copy` for the first start instead.
+It reads the usual Linux folder and prints just the counts. Make room for several copies. Your work
+stays on hold in the trial. The copy leaves out project folders and disconnects outside apps, message
+services and AI tools. Agents and routines start paused. **Leave “Start here” alone while your usual
+zerohead is working.** Starting work in both places can cost you twice.
+
+Create a separate account, for example with `trial@example.com` and a new password. The six digits
+appear in Ubuntu and on the page it gives you. No email goes out. Follow the steps to approve this
+device, save your trial recovery code and add this computer. If asked about Chromium, choose yes to
+use it for pictures of pages.
+
+- `scripts/trial.sh status` shows what is running and where to see your code.
+- `scripts/trial.sh stop` closes the trial. `scripts/trial.sh start` opens it again with the same data.
+- `scripts/trial.sh remove` asks before deleting the trial, including its account and both trial folders.
+
+The first start needs Python 3.10+, Git, Node 24, pnpm and GitHub CLI signed in in Ubuntu. If you
+already have the two downloads from **Desktop build → trial**, unpack both into one folder and add
+`--from /path/to/folder` to the first start instead of using GitHub CLI. Keep `windows.zip` inside it
+packed. The trial lives in `~/zerohead-trial` and its own folder under `%LOCALAPPDATA%` on Windows.
+
 ## Checks
 
 | Do | Command |
