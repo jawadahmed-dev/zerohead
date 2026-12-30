@@ -111,19 +111,25 @@ tasks.withType<Test>().configureEach {
     // `-Pwithout=*KeyboardTest` leaves tests out. The keyboard walk takes half an hour.
     providers.gradleProperty("without").orNull?.let { filter { excludeTestsMatching(it) } }
     // `-Ppart=2/5` is the share of one of five machines (`gradle=all` of branch-tests.yml). test-times.txt says how
-    // long each class took, or each test of a long one. The longest goes first to whoever has least. What is not
-    // in the list is never left out: a class goes to one machine by its name, a test of a listed class to all.
+    // long each class took, or each test of a long one. The longest goes first to whoever would be done first:
+    // three classes run at once, but the tests of one class run one after the other. What is not in the list
+    // is never left out: a class goes to one machine by its name, a test of a listed class to all.
     providers.gradleProperty("part").orNull?.let { wanted ->
         val (part, parts) = wanted.split('/').map(String::toInt)
         val load = IntArray(parts)
+        val ofClass = Array(parts) { HashMap<String, Int>() }
         val place = HashMap<String, Int>()
         providers.fileContents(layout.projectDirectory.file("test-times.txt")).asText.get().lines()
             .filter { it.isNotBlank() && !it.startsWith("#") }
             .map { line -> line.split(' ').let { it[0] to it[1].toInt() } }
             .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
             .forEach { (name, seconds) ->
-                val least = load.indices.minBy { load[it] }
+                val group = name.substringBefore('.')
+                val least = load.indices.minWith(
+                    compareBy({ maxOf((load[it] + seconds) / 3, (ofClass[it][group] ?: 0) + seconds) }, { load[it] }),
+                )
                 load[least] += seconds
+                ofClass[least].merge(group, seconds, Int::plus)
                 place[name] = least + 1
             }
         val divided = place.keys.filter { '.' in it }.mapTo(HashSet()) { it.substringBefore('.') }

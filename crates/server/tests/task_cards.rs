@@ -491,14 +491,35 @@ async fn a_chat_is_not_a_parent_but_a_task_in_a_thread_is() {
     )
     .await;
     let talk = w.run(&chat).await;
-    let separate = w
-        .create(&talk, json!({"title":"Separate", "assignee_agent_id":milo}))
+    let note = w.create(&talk, json!({"title":"Remember"})).await;
+    assert!(note["note"].as_str().unwrap().contains("start_work"));
+    let handed = w
+        .create(
+            &talk,
+            json!({"title":"Check prices", "assignee_agent_id":milo, "parent_task_id":null}),
+        )
         .await;
-    assert!(separate["parent_task_id"].is_null());
+    assert!(handed["parent_task_id"].is_null());
+    assert!(handed["note"].as_str().unwrap().contains("comes back here"));
     talk.answer("Asked.");
-    w.run(separate["id"].as_str().unwrap())
-        .await
-        .answer("Done.");
+    let worker = w.run(handed["id"].as_str().unwrap()).await;
+    let entries = w.entries(&chat).await;
+    let card = entries
+        .iter()
+        .find(|entry| entry["kind"] == "work")
+        .unwrap();
+    assert_eq!(card["work"][0]["agent_id"], milo);
+    assert_eq!(card["work"][0]["task"]["id"], handed["id"]);
+    worker.answer("The price is 42.");
+    let reply = w.run(&chat).await;
+    assert!(reply.prompt.contains("The price is 42."));
+    reply.answer("Here is the price.");
+    let entries = w.entries(&other).await;
+    assert_eq!(entries[0]["task_card"]["from_agent_id"], ada);
+    assert_eq!(entries[0]["task"]["title"], "Check prices");
+    assert_eq!(results(&entries).len(), 1);
+    assert_eq!(results(&entries)[0]["text"], "The price is 42.");
+    assert_eq!(w.unread(&milo).await, 0);
     let made = w
         .ok(
             "bot_chats.create_thread",
@@ -524,7 +545,7 @@ async fn a_chat_is_not_a_parent_but_a_task_in_a_thread_is() {
     for main in [&chat, &other] {
         assert!(!json!(w.entries(main).await).to_string().contains("Private"));
     }
-    assert_eq!(w.runs().await - before, 5);
+    assert_eq!(w.runs().await - before, 6);
     w.server.stop().await;
 }
 

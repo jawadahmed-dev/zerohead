@@ -2,8 +2,33 @@
 //! giving that agent one turn. The end of the last fallback, not the first failure, gets a row.
 
 use super::*;
-use crate::company::{guard, inbox, run_lanes, tasks, wakeups::Input};
+use crate::company::{guard, handoffs, inbox, run_lanes, tasks, wakeups::Input};
 use zerohead_core::{InboxItemKind, RunStatus, WakeReason};
+
+/// A delegated task in a thread has no card in its worker's chat. Its agent
+/// still handles failed parts, in the conversation that asked for the whole.
+fn manager(conn: &Connection, parent: &TaskId, above: &Facts) -> Result<Option<AgentId>> {
+    if !above.told && handoffs::delegation_chat(conn, parent)?.is_some() {
+        return Ok(above.agent.clone());
+    }
+    bot_of(conn, above)
+}
+
+pub(super) fn owner_chat(
+    tx: &Transaction<'_>,
+    parent: &TaskId,
+    above: &Facts,
+    agent: &AgentId,
+    now: i64,
+) -> Result<BotChat> {
+    if let Some(chat) = handoffs::delegation_chat(tx, parent)? {
+        return Ok(chat);
+    }
+    match top_of(tx, parent)? {
+        Some((_, top, bot)) => home(tx, &top, &bot, now),
+        None => home(tx, above, agent, now),
+    }
+}
 
 fn ask(tx: &Transaction<'_>, parent: &TaskId, now: i64) -> Result<()> {
     let (task, facts, agent) = match top_of(tx, parent)? {
@@ -19,7 +44,7 @@ fn ask(tx: &Transaction<'_>, parent: &TaskId, now: i64) -> Result<()> {
     if facts.status.is_closed() || facts.asks || facts.left_open {
         return Ok(());
     }
-    let chat = home(tx, &facts, &agent, now)?;
+    let chat = owner_chat(tx, &task, &facts, &agent, now)?;
     tx.execute("UPDATE part_failures SET asked_on=?2 WHERE parent_id=?1 AND state='owner' AND asked_on IS NULL",
         [parent.as_str(),task.as_str()])?;
     // One unread result for the question, even when several parts failed together.
@@ -77,7 +102,8 @@ pub(in crate::company) fn give_back(tx: &Transaction<'_>, run: &Run, now: i64) -
            AND t.origin_chat_id IS p.origin_chat_id AND p.kind IN ('work','routine_run')
            AND t.status NOT IN ('done','cancelled','in_review','blocked')
            AND p.status NOT IN ('done','cancelled','blocked')
-           AND NOT EXISTS(SELECT 1 FROM handoffs h WHERE h.task_id IN (p.id,t.id))",
+           AND NOT EXISTS(SELECT 1 FROM handoffs h WHERE h.task_id=t.id OR
+             (h.task_id=p.id AND NOT (h.kind='self_work' AND h.id=h.task_id)))",
             [id.as_str(), run.agent_id.as_str()],
             |r| get_id(r, "id"),
         )
@@ -87,13 +113,13 @@ pub(in crate::company) fn give_back(tx: &Transaction<'_>, run: &Run, now: i64) -
     };
     let part = facts(tx, id)?;
     let above = facts(tx, &parent)?;
-    let Some(agent) = bot_of(tx, &above)? else {
+    let Some(agent) = manager(tx, &parent, &above)? else {
         return Ok(false);
     };
     if part.waits || part.asks || above.asks || !guard::same_request(tx, &run.id, &parent)? {
         return Ok(false);
     }
-    let chat = home(tx, &above, &agent, now)?;
+    let chat = owner_chat(tx, &parent, &above, &agent, now)?;
     if !failure::failed(tx, &run.id, &chat)? {
         return Ok(false);
     }
@@ -174,7 +200,7 @@ fn reconcile(tx: &Transaction<'_>, now: i64) -> Result<()> {
             "closed"
         } else if state == "owner" {
             continue;
-        } else if !same || bot_of(tx, &above)?.is_none() {
+        } else if !same || manager(tx, &parent, &above)?.is_none() {
             // Losing the manager must not lose the part. Restore the ordinary failure once.
             let bad = crate::company::runs::get_run(tx, &run)?;
             inbox::tell_failed_run(tx, &bad, now)?;
@@ -240,17 +266,13 @@ pub(super) fn send(tx: &Transaction<'_>, now: i64) -> Result<()> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for parent in parents {
         let above = facts(tx, &parent)?;
-        let Some(agent) = bot_of(tx, &above)? else {
+        let Some(agent) = manager(tx, &parent, &above)? else {
             continue;
         };
         if above.asks || above.status == TaskStatus::Blocked {
             continue;
         }
-        let chat = home(tx, &above, &agent, now)?;
-        let owner_chat = match top_of(tx, &parent)? {
-            Some((_, top, bot)) => home(tx, &top, &bot, now)?.task_id,
-            None => chat.task_id.clone(),
-        };
+        let owner_chat = owner_chat(tx, &parent, &above, &agent, now)?.task_id;
         let mut query=tx.prepare_cached("SELECT task_id,run_id FROM part_failures WHERE parent_id=? AND state='waiting' ORDER BY run_id")?;
         let parts = query
             .query_map([parent.as_str()], |row| {
@@ -301,7 +323,7 @@ pub(super) fn send(tx: &Transaction<'_>, now: i64) -> Result<()> {
                 Input::new(Start::Back(&root, run), "failed_parts", run.as_str()),
             )?;
         }
-        changed(tx, &chat.task_id)?;
+        changed(tx, &owner_chat)?;
     }
     Ok(())
 }

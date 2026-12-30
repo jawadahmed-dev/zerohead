@@ -39,7 +39,7 @@ pub struct ChatLine {
     pub reply: Option<HandoffReply>,
     /// The `/` command the owner sent it with.
     pub invocation: Option<SlashInvocation>,
-    /// The task whose end it tells, when a message replies to one.
+    /// The task a message replies to, or a failed delegation this reply is handling.
     pub task: Option<AboutTask>,
     /// The emojis on it. Only [`CompanyDb::chat_for_run`] fills them in.
     pub reactions: Vec<BotReaction>,
@@ -153,7 +153,7 @@ fn said_sql(columns: &str) -> String {
 
 /// Of another bot with low trust only that it has finished. Otherwise the bot that asked would wait
 /// for an answer that is there.
-const WORDS: &str = "iif(e.kind = 'result' AND e.low_trust AND r.agent_id IS NOT c.agent_id,
+const WORDS: &str = "iif(e.kind = 'result' AND e.low_trust AND e.ref_type IS NOT 'handoff' AND r.agent_id IS NOT c.agent_id,
     'It is done. The answer is not given to you, because that bot has low trust. The owner sees it in this chat.',
     coalesce(e.text, m.body, r.result_text, ''))";
 /// A message a bot sent into its thread has only the run it was sent from.
@@ -474,6 +474,26 @@ impl CompanyDb {
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(statement);
+
+        // Only the reply that claimed a failed hand-off gets the worker's diagnostics.
+        // Never include those in history, summaries or another conversation.
+        for line in &mut inputs {
+            if let Some(bad) = &line.entry.run_id
+                && line.entry.kind == zerohead_core::BotEntryKind::Result
+                && !line.entry.low_trust
+            {
+                line.task = conn.prepare_cached(
+                    "SELECT t.id,t.number,t.title FROM runs r JOIN agents a ON a.id=r.agent_id
+                     JOIN tasks t ON t.id=r.task_id JOIN handoffs h ON h.task_id=t.id AND h.result_run_id=r.id
+                     WHERE r.id=?1 AND h.id=t.id AND h.kind='self_work' AND h.ended='failed'
+                       AND h.state='released' AND h.source_chat_id=?2 AND h.source_generation=?3
+                       AND r.origin_chat_id=?2 AND r.origin_chat_generation=?3 AND r.origin_chat_epoch=?4
+                       AND r.status='failed' AND a.trust!='low' AND h.target_agent_id=r.agent_id"
+                )?.query_row(params![bad.as_str(),id.as_str(),chat.generation,chat.epoch], |row| Ok(AboutTask {
+                    id:get_id(row,"id")?, number:row.get("number")?, title:row.get("title")?,
+                })).optional()?;
+            }
+        }
 
         let now = Stretch {
             chat: &id,

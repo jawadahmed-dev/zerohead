@@ -816,6 +816,40 @@ async fn the_words_of_a_low_trust_bot_stay_where_it_said_them() {
 }
 
 #[tokio::test]
+async fn work_given_from_a_thread_returns_only_there() {
+    let mut w = World::new(true).await;
+    let (main, thread, other) = (w.main(), w.thread("Party"), w.max_chat());
+    w.join_team();
+    let talk = w.talk(&thread, "Look into zqparty.").await;
+    let args = json!({"title":"zqroom", "assignee_agent_id":w.max});
+    let task = w.json(&talk.token, "task_create", args).await;
+    w.end(talk, "On it.").await;
+    let work = w.run(task["id"].as_str().unwrap()).await;
+    assert!(!work.prompt.contains("zqparty"));
+    let bots = w.ok("bot_chats.list", json!({})).await;
+    assert!(!bots.to_string().contains("zqroom"), "{bots}");
+    w.end(work, "Booked zqhotel.").await;
+    let reply = w.run(thread.as_str()).await;
+    assert!(reply.prompt.contains("zqhotel"));
+    w.end(reply, "Booked it.").await;
+    let page = w.ok("bot_chats.entries", json!({"task_id":thread})).await;
+    let entries = page["entries"].as_array().unwrap();
+    assert_eq!(entries.iter().filter(|e| e["kind"] == "result").count(), 1);
+    assert!(entries.iter().any(|e| e["work"][0]["agent_id"] == w.max));
+    assert_eq!(w.pairs("SELECT id, status FROM runs").len(), 3);
+    for chat in [&main, &other] {
+        let page = w.ok("bot_chats.entries", json!({"task_id":chat})).await;
+        let talk = w.talk(chat, "What is new?").await;
+        for word in ["zqparty", "zqroom", "zqhotel"] {
+            assert!(!page.to_string().contains(word), "{page}");
+            assert!(!talk.prompt.contains(word), "{}", talk.prompt);
+        }
+        w.end(talk, "Nothing.").await;
+    }
+    w.server.stop().await;
+}
+
+#[tokio::test]
 async fn a_task_can_go_on_once_only_where_the_owner_made_it() {
     let mut w = World::new(true).await;
     let (main, thread) = (w.main(), w.thread("Party"));

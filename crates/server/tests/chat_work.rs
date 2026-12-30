@@ -52,6 +52,7 @@ impl AgentAdapter for Stage {
         let cancel = CancelHandle::new();
         let cancelled = cancel.clone();
         tokio::spawn(async move {
+            let _ = events.send(RunEvent::Started { pid: 1 }).await;
             let text = SAID.to_owned();
             let _ = events.send(RunEvent::Text { text }).await;
             let (outcome, text) = tokio::select! {
@@ -218,6 +219,24 @@ impl World {
         self.ok("bot_chats.send", params).await;
     }
 
+    async fn report(&mut self, name: &str) -> String {
+        let agent =
+            json!({"name":name,"title":"Helper","adapter":"claude_code","reports_to":self.ada});
+        text(&self.ok("agents.create", agent).await["agent"]["id"])
+    }
+
+    async fn give(&self, talk: &Held, to: &str, title: &str) -> String {
+        let args = json!({"title":title,"assignee_agent_id":to});
+        text(&self.tool(&talk.token, "task_create", args).await.unwrap()["id"])
+    }
+
+    fn runs(&self) -> usize {
+        self.db
+            .list_runs(&zerohead_store::RunFilter::default(), 100)
+            .unwrap()
+            .len()
+    }
+
     async fn run(&mut self, task: &str) -> Held {
         loop {
             if let Some(at) = self.waiting.iter().position(|held| held.task == task) {
@@ -337,6 +356,371 @@ fn text(value: &Value) -> String {
 
 const GOOD: RunOutcome = RunOutcome::Succeeded;
 const BAD: RunOutcome = RunOutcome::Failed;
+
+#[tokio::test]
+async fn only_the_asking_chat_can_retry_its_delegation_twice() {
+    for thread in [false, true] {
+        let mut w = World::new().await;
+        let bo = w.report("Bo").await;
+        let other = text(&w.ok("bot_chats.open", json!({"agent_id":bo})).await["chat"]["task_id"]);
+        let chat = if thread {
+            let new = json!({"agent_id":w.ada,"from":{"at":"nothing"},"key":"thread"});
+            text(&w.ok("bot_chats.create_thread", new).await["chat"]["task_id"])
+        } else {
+            w.main.clone()
+        };
+        let before = w.runs();
+        w.say(&chat, "Check.").await;
+        let talk = w.run(&chat).await;
+        let root = w.db.run_cause(&talk.run).unwrap().root_id;
+        let args = json!({"title":"Prices","assignee_agent_id":bo,"model_override":"opus"});
+        let id = text(&w.tool(&talk.token, "task_create", args).await.unwrap()["id"]);
+        w.end(talk, GOOD, "Asked.").await;
+        for attempt in 1..=3 {
+            let worker = w.run(&id).await;
+            let refused = w
+                .tool(&worker.token, "go_on_in_chat", json!({"why":"Again"}))
+                .await
+                .unwrap_err();
+            assert!(refused.contains("It goes back as requested"), "{refused}");
+            if attempt > 1 {
+                assert!(worker.prompt.contains("> Read yesterday"));
+            }
+            w.end(worker, BAD, "").await;
+            let reply = w.run(&chat).await;
+            assert_eq!(
+                reply.prompt.matches("> it broke").count(),
+                1,
+                "{}",
+                reply.prompt
+            );
+            assert!(reply.prompt.contains("Set up for this agent:") && reply.prompt.contains(&id));
+            assert!(
+                reply
+                    .prompt
+                    .contains(if attempt == 1 { "opus" } else { "sonnet" }),
+                "{}",
+                reply.prompt
+            );
+            let args = json!({"task_id":id,"note":"Read yesterday","model":"sonnet"});
+            let retry = w.tool(&reply.token, "task_try_again", args.clone()).await;
+            if attempt < 3 {
+                retry.unwrap();
+                assert!(w.tool(&reply.token, "task_try_again", args).await.is_err());
+            } else {
+                assert!(retry.unwrap_err().contains("three times"));
+            }
+            w.end(reply, GOOD, "Checked.").await;
+        }
+        let entries = w.entries(&chat).await;
+        assert_eq!(entries.iter().filter(|e| e["kind"] == "result").count(), 3);
+        let cards: Vec<_> = entries.iter().filter(|e| e["kind"] == "work").collect();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["work"][0]["id"], format!("{id}:3"));
+        let copy = w.entries(&other).await;
+        assert_eq!(
+            copy.iter().filter(|e| e["kind"] == "result").count(),
+            if thread { 0 } else { 3 }
+        );
+        assert_eq!(w.db.chat_view(&TaskId::from(other)).unwrap().unread, 0);
+        assert!(
+            w.db.work_alerts(zerohead_core::now_ms())
+                .unwrap()
+                .iter()
+                .all(|a| a.chat.as_str() == chat)
+        );
+        assert!(w.db.task_reply_alerts(0).unwrap().is_empty());
+        assert_eq!(w.db.run_root(&root).unwrap().used, 7);
+        assert_eq!(w.runs() - before, 7);
+        assert!(w.db.pending_wakeups().unwrap().is_empty());
+        w.server.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_low_trust_workers_error_is_never_given_to_the_manager() {
+    let mut w = World::new().await;
+    let main = w.main.clone();
+    let bo = w.report("Bo").await;
+    w.ok("agents.update", json!({"agent_id":bo,"trust":"low"}))
+        .await;
+    w.say(&main, "Check.").await;
+    let talk = w.run(&main).await;
+    let id = w.give(&talk, &bo, "Prices").await;
+    w.end(talk, GOOD, "Asked.").await;
+    let worker = w.run(&id).await;
+    w.end(worker, BAD, "").await;
+    let reply = w.run(&main).await;
+    assert!(reply.prompt.contains("failed. It has no result."));
+    assert!(!reply.prompt.contains("it broke") && !reply.prompt.contains("Set up for this agent:"));
+    w.end(reply, GOOD, "Could not finish.").await;
+    assert_eq!(w.runs(), 3);
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn two_retries_and_a_failed_part_use_one_messages_twelve_runs() {
+    for thread in [false, true] {
+        let mut w = World::new().await;
+        let bo = w.report("Bo").await;
+        let agent = json!({"name":"Kit","title":"Helper","adapter":"claude_code","reports_to":bo});
+        let kit = text(&w.ok("agents.create", agent).await["agent"]["id"]);
+        let chat = if thread {
+            let new = json!({"agent_id":w.ada,"from":{"at":"nothing"},"key":"thread"});
+            text(&w.ok("bot_chats.create_thread", new).await["chat"]["task_id"])
+        } else {
+            w.main.clone()
+        };
+        w.say(&chat, "Check.").await;
+        let talk = w.run(&chat).await;
+        let root = w.db.run_cause(&talk.run).unwrap().root_id;
+        let id = w.give(&talk, &bo, "Prices").await;
+        w.end(talk, GOOD, "Asked.").await;
+        for _ in 0..2 {
+            let worker = w.run(&id).await;
+            w.end(worker, BAD, "").await;
+            let reply = w.run(&chat).await;
+            w.tool(
+                &reply.token,
+                "task_try_again",
+                json!({"task_id":id,"note":"Check again"}),
+            )
+            .await
+            .unwrap();
+            w.end(reply, GOOD, "Trying.").await;
+        }
+        let worker = w.run(&id).await;
+        let part = w.give(&worker, &kit, "Postage").await;
+        let extra = w.give(&worker, &kit, "Tax").await;
+        w.end(worker, GOOD, "Asked Kit.").await;
+        let failed = w.run(&part).await;
+        w.end(failed, BAD, "").await;
+        let other = w.run(&extra).await;
+        w.end(other, GOOD, "Tax found.").await;
+        let worker = w.run(&id).await;
+        assert!(
+            worker.prompt.contains("## Parts that failed") && worker.prompt.contains("> it broke")
+        );
+        w.tool(
+            &worker.token,
+            "task_try_again",
+            json!({"task_id":part,"note":"Try surface mail"}),
+        )
+        .await
+        .unwrap();
+        w.end(worker, GOOD, "Trying.").await;
+        let retry = w.run(&part).await;
+        w.end(retry, GOOD, "Postage found.").await;
+        let worker = w.run(&id).await;
+        w.end(worker, GOOD, "Total price 42.").await;
+        let answer = w.run(&chat).await;
+        assert!(
+            answer.prompt.contains("Total price 42.") && !answer.prompt.contains("Postage found.")
+        );
+        assert!(w.db.run_cause(&answer.run).unwrap().final_answer);
+        w.end(answer, GOOD, "Done.").await;
+        assert_eq!(w.runs(), 12);
+        assert_eq!(w.db.run_root(&root).unwrap().used, 12);
+        assert_eq!(
+            w.entries(&chat)
+                .await
+                .iter()
+                .filter(|e| e["kind"] == "result")
+                .count(),
+            3
+        );
+        assert!(w.db.pending_wakeups().unwrap().is_empty());
+        w.server.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn three_tasks_in_a_reply_come_back_together_even_if_one_failed() {
+    for failed in [false, true] {
+        let mut w = World::new().await;
+        let main = w.main.clone();
+        let before = w.runs();
+        let (bo, kit, lea) = (
+            w.report("Bo").await,
+            w.report("Kit").await,
+            w.report("Lea").await,
+        );
+        w.say(&main, "Check the launch.").await;
+        let talk = w.run(&main).await;
+        let root = w.db.run_cause(&talk.run).unwrap().root_id;
+        let one = w.give(&talk, &bo, "Prices").await;
+        let two = w.give(&talk, &kit, "Pictures").await;
+        let three = w.give(&talk, &lea, "Text").await;
+        w.end(talk, GOOD, "Checking.").await;
+        assert_eq!(w.card().await.as_array().unwrap().len(), 3);
+        for (id, outcome, words) in [
+            (&one, GOOD, "Price 42"),
+            (&two, if failed { BAD } else { GOOD }, "Photo 23"),
+        ] {
+            let run = w.run(id).await;
+            w.end(run, outcome, words).await;
+            assert!(!w.entries(&main).await.iter().any(|e| e["kind"] == "result"));
+        }
+        let last = w.run(&three).await;
+        w.end(last, GOOD, "Page 14").await;
+        let reply = w.run(&main).await;
+        assert!(
+            reply.prompt.contains("Price 42") && reply.prompt.contains("Page 14"),
+            "{}",
+            reply.prompt
+        );
+        assert!(
+            reply
+                .prompt
+                .contains(if failed { "failed" } else { "Photo 23" }),
+            "{}",
+            reply.prompt
+        );
+        w.end(reply, GOOD, "Here it is.").await;
+        assert_eq!(
+            w.entries(&main)
+                .await
+                .iter()
+                .filter(|e| e["kind"] == "result")
+                .count(),
+            3
+        );
+        assert_eq!(w.db.run_root(&root).unwrap().used, 5);
+        assert_eq!(w.runs() - before, 5);
+        assert!(w.db.pending_wakeups().unwrap().is_empty());
+        w.server.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn giving_work_to_ones_own_team_does_not_ask_oneself_twice() {
+    let mut w = World::new().await;
+    let main = w.main.clone();
+    let team = w
+        .ok(
+            "teams.create",
+            json!({"name":"Art","place":{"agent_id":w.ada}}),
+        )
+        .await["team"]["id"]
+        .clone();
+    let bo = w.report("Bo").await;
+    w.ok("agents.update", json!({"agent_id":bo,"team_id":team}))
+        .await;
+    let before = w.runs();
+    w.say(&main, "Ask Art.").await;
+    let talk = w.run(&main).await;
+    let made = w
+        .tool(
+            &talk.token,
+            "task_create",
+            json!({"title":"Pictures","assignee_team_id":team}),
+        )
+        .await
+        .unwrap();
+    assert!(text(&made["note"]).contains("task_assign"));
+    w.end(talk, GOOD, "Asked.").await;
+    assert_eq!(w.card().await[0]["state"], "needs");
+    assert_eq!(w.runs() - before, 1);
+    w.ok(
+        "tasks.update",
+        json!({"task_id":made["id"],"assignee_agent_id":bo}),
+    )
+    .await;
+    let worker = w.run(&text(&made["id"])).await;
+    w.end(worker, GOOD, "Two pictures.").await;
+    let answer = w.run(&main).await;
+    assert!(answer.prompt.contains("Two pictures."));
+    w.end(answer, GOOD, "Done.").await;
+    assert_eq!(w.runs() - before, 3);
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_team_and_its_member_return_to_the_chat_after_all_the_parts() {
+    let mut w = World::new().await;
+    let main = w.main.clone();
+    let nia = w.report("Nia").await;
+    let team = w
+        .ok(
+            "teams.create",
+            json!({"name":"Art","place":{"agent_id":nia}}),
+        )
+        .await["team"]["id"]
+        .clone();
+    let tom = w.report("Tom").await;
+    w.ok("agents.update", json!({"agent_id":tom,"team_id":team}))
+        .await;
+    let lin = text(
+        &w.ok(
+            "agents.create",
+            json!({"name":"Lin","title":"Helper","adapter":"claude_code","reports_to":tom}),
+        )
+        .await["agent"]["id"],
+    );
+    let before = w.runs();
+    w.say(&main, "Make the pictures.").await;
+    let talk = w.run(&main).await;
+    let args = json!({"title":"Pictures","assignee_team_id":team});
+    let art = text(&w.tool(&talk.token, "task_create", args).await.unwrap()["id"]);
+    w.end(talk, GOOD, "Asked Art.").await;
+    let pick = w.run(&art).await;
+    assert!(w.card().await[0]["agent_id"].is_null());
+    w.tool(
+        &pick.token,
+        "task_assign",
+        json!({"task_id":art,"agent_id":tom}),
+    )
+    .await
+    .unwrap();
+    w.end(pick, GOOD, "Tom has it.").await;
+    let worker = w.run(&art).await;
+    assert_eq!(w.card().await[0]["agent_id"], tom);
+    let photo = w.give(&worker, &lin, "Photo").await;
+    w.end(worker, GOOD, "Asked Lin.").await;
+    let run = w.run(&photo).await;
+    assert_eq!(w.card().await[0]["state"], "waiting");
+    w.end(run, GOOD, "A photo.").await;
+    let worker = w.run(&art).await;
+    w.end(worker, GOOD, "Two pictures.").await;
+    let answer = w.run(&main).await;
+    assert!(answer.prompt.contains("Two pictures."));
+    w.end(answer, GOOD, "All done.").await;
+    assert_eq!(w.runs() - before, 6);
+    assert!(w.db.pending_wakeups().unwrap().is_empty());
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn stop_and_a_fresh_start_do_not_call_the_manager_back() {
+    for stop in [false, true] {
+        let mut w = World::new().await;
+        let main = w.main.clone();
+        let bo = w.report("Bo").await;
+        let before = w.runs();
+        w.say(&main, "Look.").await;
+        let talk = w.run(&main).await;
+        let task = w.give(&talk, &bo, "Look").await;
+        w.end(talk, GOOD, "Asked.").await;
+        let worker = w.run(&task).await;
+        if stop {
+            let id = w.card().await[0]["id"].clone();
+            w.ok("bot_chats.stop_work", json!({"work_id":id})).await;
+            w.ended(&worker.run).await;
+            assert_eq!(w.card().await[0]["state"], "stopped");
+        } else {
+            w.ok(
+                "bot_chats.start_fresh",
+                json!({"task_id":main,"generation":1,"key":"fresh"}),
+            )
+            .await;
+            w.end(worker, GOOD, "Old answer.").await;
+            assert!(!w.entries(&main).await.iter().any(|e| e["kind"] == "result"));
+        }
+        assert_eq!(w.runs() - before, 2);
+        assert!(w.db.pending_wakeups().unwrap().is_empty());
+        w.server.stop().await;
+    }
+}
 
 #[tokio::test]
 async fn a_card_says_what_each_thread_does_and_the_owner_brings_a_result_over() {

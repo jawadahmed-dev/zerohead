@@ -51,6 +51,7 @@ import app.zerohead.mobile.lib.saysSignedOut
 import app.zerohead.mobile.lib.threadState
 import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.model.BotEntry
+import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.model.BotWork
 import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.parts.Beside
@@ -62,6 +63,7 @@ import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Input
+import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Loaded
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.MarkdownText
@@ -156,7 +158,8 @@ internal fun ChatEntry(
                 if (!message) Note(when (entry.kind) {
                     "brought" -> entry.source?.title?.let { "Brought over from $it" } ?: "Brought over from a thread"
                     "message" -> "Sent here by an agent"
-                    else -> entry.task?.takeIf { entry.taskCard != null }?.let { "The result of ${it.title}" } ?: "A result"
+                    else -> entry.task?.takeIf { entry.taskCard != null }?.let { "The result of ${it.title}" }
+                        ?: entry.fromAgentId?.let { "Result from ${here.all.nameOf(it)}" } ?: "A result"
                 })
                 if (text.isNullOrBlank() && entry.attachments.isEmpty()) Text(when (entry.taskCard?.ended) {
                     "failed" -> "It failed, and there is no result."
@@ -231,7 +234,12 @@ internal fun ChatEntry(
         "request" -> entry.approvalId?.let { ChatApproval(here, it, "A request for you", refresh) }
         "card" -> entry.card?.let { UiBlocks(here, listOf(it)) }
         "work", "handoff" -> if (entry.work.isEmpty() && entry.handoff == null) {
-            Note(entry.task?.title ?: if (entry.kind == "work") "$bot started work" else "$bot asked another bot")
+            val from = entry.fromAgentId
+            val task = entry.task
+            if (from != null && task != null) {
+                ListRow("From ${here.all.nameOf(from)}: ${task.title}", note = null, onClick = { here.go(TaskRoute(task.id)) },
+                    leading = { AgentFace(from, here.all.nameOf(from), size = 30.dp) })
+            } else Note(task?.title ?: if (entry.kind == "work") "$bot started work" else "$bot asked another bot")
         }
         "summary" -> Note("Older messages were summarised up to here")
         "reset" -> Note("$bot started fresh here")
@@ -297,7 +305,8 @@ internal fun ChatWork(here: Here, items: List<BotWork>, bot: String, refresh: ()
     val shown = items.filter { it.thread != null || it.task != null }
     if (shown.size < 2) return shown.forEach { ChatWorkCard(here, it, bot, false, refresh, bring) }
     val going = shown.any { it.state in setOf("working", "waiting", "needs") }
-    Parts(if (going) "$bot is on ${shown.size} things" else "What $bot did", shown.count { it.state == "done" }, shown.size) {
+    val heading = if (shown.any { it.agentId != null }) "Work $bot started" else if (going) "$bot is on ${shown.size} things" else "What $bot did"
+    Parts(heading, shown.count { it.state == "done" }, shown.size) {
         for (item in shown) key(item.id ?: item.thread?.taskId ?: item.task?.id) { ChatWorkCard(here, item, bot, true, refresh, bring) }
     }
 }
@@ -311,7 +320,7 @@ private fun ChatWorkCard(here: Here, item: BotWork, bot: String, together: Boole
     var more by remember { mutableStateOf(false) }
     val retryKey = rememberSaveable(title, item.id) { newKey() }
     val open = { if (item.thread != null) here.go(ChatRoute(item.thread.taskId, bot)) else item.task?.let { here.go(TaskRoute(it.id)) } ?: Unit }
-    val canStop = item.id != null && item.state in setOf("working", "waiting")
+    val canStop = item.id != null && item.state in setOf("working", "waiting", "needs")
     val canDismiss = item.id != null && item.held && item.state in setOf("done", "failed", "stopped")
     val main: @Composable () -> Unit = {
         if (item.id != null && item.canRetry) PlainButton("Retry", enabled = !work.busy) { work.run { api.retryWork(item.id, retryKey); refresh() } }
@@ -322,12 +331,13 @@ private fun ChatWorkCard(here: Here, item: BotWork, bot: String, together: Boole
     val box = if (together) Modifier else Modifier.background(Zh.colors.raised, CardShape).padding(horizontal = 14.dp, vertical = 6.dp)
     Column(Modifier.fillMaxWidth().then(box)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            PartMark(item.state, together)
+            val agent = item.agentId
+            if (agent != null) AgentFace(agent, here.all.nameOf(agent), size = 30.dp) else PartMark(item.state, together)
             Column(
                 (if (together) Modifier.press(onClick = open).semantics(mergeDescendants = true) { contentDescription = "Open $title" } else Modifier).weight(1f).heightIn(min = 44.dp),
                 Arrangement.Center,
             ) {
-                Text(title, style = if (together) Zh.type.button else Zh.type.body)
+                Text(if (agent == null) title else "${here.all.nameOf(agent)}: $title", style = if (together) Zh.type.button else Zh.type.body)
                 Note(listOfNotNull(
                     threadState(item.state) + when {
                         item.answer == "brought" -> ". Brought over"
