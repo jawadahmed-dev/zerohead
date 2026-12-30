@@ -54,6 +54,22 @@ fn interrupted_move_is_repaired_once_and_never_over_an_installed_app() {
     repair(&app, &work).unwrap();
     assert_eq!(fs::read_to_string(launcher(&app)).unwrap(), "old");
     assert!(!work.exists());
+
+    // A setup before the next login must recover a self-update too. Even a setup that then fails.
+    fs::create_dir(&work).unwrap();
+    fs::write(
+        work.join("zerohead-staging-v1"),
+        app.as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    fs::rename(&app, &previous).unwrap();
+    let notes = root.path().join("notes");
+    fs::write(&notes, work.to_str().unwrap()).unwrap();
+    zerohead_update::desktop::clean_elsewhere(&notes, true).unwrap();
+    zerohead_update::desktop::setup::begin(&app).unwrap();
+    zerohead_update::desktop::setup::undo(&app).unwrap();
+    assert_eq!(fs::read_to_string(launcher(&app)).unwrap(), "old");
+    assert!(!work.exists());
 }
 
 /// The setup unpacks beside the app, so what was there starts until the very end, and also when the
@@ -121,6 +137,8 @@ fn setup_leaves_an_unrelated_installation_folder_alone() {
     let app = root.path().join("zerohead-desktop");
     fs::create_dir(&app).unwrap();
     fs::write(app.join("mine"), "keep").unwrap();
+    assert!(zerohead_update::desktop::setup::begin(&app).is_err());
+    fs::write(zerohead_update::desktop::launcher(&app), "old").unwrap();
     assert!(zerohead_update::desktop::setup::begin(&app).is_err());
     assert_eq!(fs::read_to_string(app.join("mine")).unwrap(), "keep");
 }
@@ -550,6 +568,7 @@ fn what_was_fetched_before_is_used_only_when_it_fits() {
         held.lock().unwrap();
         let error = updater.fetch_app(&found, &app).unwrap_err();
         assert!(!zerohead_update::desktop::no_room(&error), "{error}");
+        assert!(cut_off(&error), "a locked download is not a failed release");
         drop(held);
         assert_eq!(fs::read(part().unwrap()).unwrap(), &payload[..50_000]);
     }
