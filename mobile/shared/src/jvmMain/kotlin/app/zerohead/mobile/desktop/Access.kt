@@ -78,6 +78,7 @@ internal class FileAccess(private val folder: Path) : AccessSource {
 
 /** The folder where zerohead keeps its data, by the same rule as `crates/cli`. */
 internal fun dataFolder(env: (String) -> String? = System::getenv, os: Os = Os.now, home: Path = Path.of(System.getProperty("user.home"))): Path? {
+    MacTrial.here?.let { it.checkFolders(); return it.data }
     env("ZEROHEAD_HOME")?.takeIf { it.isNotBlank() }?.let { return Path.of(it) }
     return when (os) {
         Os.WINDOWS -> env("LOCALAPPDATA")?.takeIf { it.isNotBlank() }?.let { Path.of(it, "zerohead") }

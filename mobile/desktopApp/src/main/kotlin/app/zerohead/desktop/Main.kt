@@ -65,9 +65,11 @@ fun main(args: Array<String>) {
     // What the system calls the window, before the first one is made.
     System.setProperty("apple.awt.application.name", DesktopProduct.NAME)
     writeHeld()
-    val trial = DesktopProduct.portable
+    val trial = DesktopProduct.portable && !DesktopProduct.macTrial
     if (trial && (System.getenv("ZEROHEAD_APP_HOME").isNullOrBlank() || System.getenv("ZEROHEAD_HOME").isNullOrBlank() || RemoveCall.ARGUMENT in args)) exitProcess(1)
-    val folder = DesktopProduct.folder()
+    val folder = if (DesktopProduct.macTrial && "--check" in args) {
+        Files.createDirectories(Path.of(checkNotNull(System.getenv("ZEROHEAD_APP_HOME")), "check"))
+    } else DesktopProduct.folder()
     if ("--check" in args) exitProcess(check(folder, "--offscreen" in args))
     val removes = RemoveCall.ARGUMENT in args
     if (!removes && startedElsewhere(args)) return
@@ -82,7 +84,7 @@ fun main(args: Array<String>) {
     val system = SystemDesk({ shown = true; called++ }, { over = true }, platform)
     val computer = if (trial) ThisComputer.None else DesktopComputer(platform) { over = true }
     val desk = desktopDesk(platform.settings, system = system, computer = computer, waiting = platform.waiting)
-    if (!trial) AppRecord.atStart(platform.settings)
+    if (!DesktopProduct.portable) AppRecord.atStart(platform.settings)
     var removed = false
     system.leads = { desk.leads() }
     fun leave() {
@@ -104,7 +106,7 @@ fun main(args: Array<String>) {
     }
     if (removes) ask() else if (link != null) desk.pressed.value = Pressed(link)
     val state = DesktopState(LocalFinder(), platform.settings)
-    val gate = SignedIn(platform, state, CarriedServer.find(), onSetUp = { AppRecord.setUpHere(platform.settings) })
+    val gate = SignedIn(platform, state, CarriedServer.find(), onSetUp = { if (!DesktopProduct.portable) AppRecord.setUpHere(platform.settings) })
     val icon = BitmapPainter(Image.makeFromEncoded(checkNotNull(Keys::class.java.getResource("/icon.png")).readBytes()).toComposeImageBitmap())
 
     // Without this it ends the process by itself, with "removed" as its answer, and nothing below is ever done.

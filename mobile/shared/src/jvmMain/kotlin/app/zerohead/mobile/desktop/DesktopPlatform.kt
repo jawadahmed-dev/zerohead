@@ -13,6 +13,7 @@ import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.SecretStore
 import app.zerohead.mobile.platform.SettingsStore
 import app.zerohead.mobile.platform.SigningKeyStore
+import app.zerohead.mobile.platform.TrialNumbers
 import app.zerohead.mobile.presence.DesktopSigningKeys
 import app.zerohead.mobile.presence.PresenceHelper
 import io.ktor.client.HttpClient
@@ -39,6 +40,7 @@ import kotlinx.serialization.json.Json
 object DesktopProduct {
     val shipping = java.lang.Boolean.getBoolean("zerohead.shipping")
     val portable = !shipping && DesktopPlatform::class.java.getResource("/test-connect") != null
+    val macTrial get() = portable && Os.now == Os.MAC
     val NAME = if (shipping) "zerohead" else "zerohead trial"
     val ID = if (shipping) "app.zerohead.desktop" else "app.zerohead.trial"
 
@@ -48,6 +50,11 @@ object DesktopProduct {
 
     /** Where the app keeps its own choices. zerohead's data is somewhere else and is never opened. */
     fun folder(os: Os = Os.now, env: (String) -> String? = System::getenv): Path {
+        MacTrial.here?.let { trial ->
+            trial.checkFolders()
+            privateFolder(trial.root)
+            return privateFolder(trial.choices)
+        }
         val home = Path.of(System.getProperty("user.home"))
         val parent = env("ZEROHEAD_APP_HOME")?.let(Path::of) ?: when (os) {
             Os.WINDOWS -> env("LOCALAPPDATA")?.let(Path::of) ?: home.resolve("AppData/Local")
@@ -97,8 +104,10 @@ internal class WordsFile(private val path: Path) {
  * Zerohead Connect. A package that is made to be tried or measured carries a file with the address of a
  * service on this computer instead (`-PdesktopTestConnect`). No release has it: `scripts/desktop-common.sh` looks.
  */
-private val CONNECT: String = DesktopPlatform::class.java.getResource("/test-connect")?.readText()?.trim()
-    ?.also { require(Regex("https?://127\\.0\\.0\\.1:\\d+").matches(it)) { "Only a service on this computer." } } ?: "https://connect.zerohead.app"
+internal val CONNECT: String = DesktopPlatform::class.java.getResource("/test-connect")?.readText()?.trim()
+    ?.also { require(Regex("https?://127\\.0\\.0\\.1:\\d+").matches(it) ||
+        (DesktopProduct.macTrial && Regex("https://[a-z0-9.-]+").matches(it) && !it.endsWith("zerohead.app"))) }
+    ?: "https://connect.zerohead.app"
 
 /** The computer the desktop app runs on. [folder] is the app's own. */
 class DesktopPlatform(private val folder: Path, override val appVersion: String) : Platform, AutoCloseable {
@@ -107,6 +116,16 @@ class DesktopPlatform(private val folder: Path, override val appVersion: String)
 
     private val kept = KeptSettings(WordsFile(folder.resolve("settings.json")))
     override val settings: SettingsStore get() = kept
+    override val trialNumbers = if (DesktopProduct.macTrial) TrialNumbers(settings, {
+        java.lang.management.ManagementFactory.getRuntimeMXBean().uptime
+    }) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val memory = ProcessBuilder("/bin/ps", "-o", "rss=", "-p", ProcessHandle.current().pid().toString()).start()
+                memory.inputStream.bufferedReader().use { "${it.readText().trim().toLong() / 1024} MiB (RSS)" }
+            }.getOrDefault("unavailable")
+        }
+    } else null
 
     /** The files of messages that were not sent yet. */
     val waiting: Path = folder.resolve("waiting")

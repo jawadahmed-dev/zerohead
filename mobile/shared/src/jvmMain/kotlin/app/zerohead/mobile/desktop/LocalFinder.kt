@@ -10,7 +10,13 @@ class LocalFinder internal constructor(private val folder: Path?, private val os
     constructor() : this(if (DesktopProduct.portable && Os.now == Os.WINDOWS) null else dataFolder(), Os.now, Programs.Real)
 
     private val http by lazy(::localHttp)
-    private val own = folder?.let { FileAccess(it) }
+    private val own = folder?.let { path ->
+        val file = FileAccess(path)
+        if (!DesktopProduct.macTrial) file else AccessSource {
+            MacTrial.here?.checkFolders()
+            file.read()?.takeIf { it.url == "http://127.0.0.1:${MacTrial.PORT}" }
+        }
+    }
 
     override fun remembered(id: String): Place? = when {
         id == THIS_SYSTEM -> own?.let(::here)

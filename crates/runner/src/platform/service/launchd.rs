@@ -42,7 +42,13 @@ pub(super) fn plist_text(
             env.push(("HOME".into(), home.to_owned()));
         }
     }
-    if command.from_app {
+    if service.runtime && service.name == "zerohead-trial-devices" {
+        // A trial in its own HOME never watches or removes an installed app.
+        let origin = std::env::var("ZEROHEAD_CONNECT_URL")
+            .map_err(|_| io::Error::other("missing trial address"))?;
+        env.push(("ZEROHEAD_CONNECT_URL".into(), origin));
+        env.push(("ZEROHEAD_TELEMETRY".into(), "0".into()));
+    } else if command.from_app {
         env.push((FROM_APP.into(), "1".into()));
     }
     let mut out = head(&label(service), command.program.as_os_str(), &command.args)?;

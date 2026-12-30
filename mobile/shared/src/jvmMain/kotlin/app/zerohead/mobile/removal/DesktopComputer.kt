@@ -5,6 +5,7 @@ import app.zerohead.mobile.desktop.DesktopPlatform
 import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.Os
+import app.zerohead.mobile.desktop.MacTrial
 import app.zerohead.mobile.desktop.THIS_SYSTEM
 import app.zerohead.mobile.desktop.dataFolder
 import app.zerohead.mobile.screens.data.ChosenFile
@@ -73,6 +74,7 @@ class DesktopComputer internal constructor(
     }
 
     override suspend fun remove(place: String, data: Boolean, home: String?): Removed {
+        MacTrial.here?.let { if (home != null && home != it.data.toString()) throw RemoveFailed("Only the trial can be removed here.") }
         val distribution = distribution(place)
         // The program of Windows knows nothing of a service in Linux, so there its own is used.
         val service = if (distribution != null) Service(emptyList(), distribution, runner) else {
@@ -88,7 +90,7 @@ class DesktopComputer internal constructor(
     /** The one packed with the app. On a Mac and Linux an installed one can remove itself too, and Windows deletes no program that runs. */
     private fun program(): Path? = Service.program(
         DesktopHelpers.find("zerohead"),
-        Path.of(System.getProperty("user.home"), ".local", "bin", "zerohead").takeIf { os != Os.WINDOWS },
+        MacTrial.here?.bin?.resolve("zerohead") ?: Path.of(System.getProperty("user.home"), ".local", "bin", "zerohead").takeIf { os != Os.WINDOWS },
     )
 
     override suspend fun stillThere(home: String, names: List<String>): List<String>? = withContext(Dispatchers.IO) {
@@ -119,6 +121,7 @@ class DesktopComputer internal constructor(
     }
 
     override val lastStep: String? by lazy {
+        if (MacTrial.here != null) return@lazy "Quit zerohead trial and move zerohead trial from Applications to the Bin."
         when (AppRecord.find(os)?.kind) {
             "mac_app" -> "To remove this app too, quit it and move zerohead from Applications to the Bin."
             "appimage" -> "To remove this app too, quit it and delete its file, ${AppRecord.find(os)?.path}."
@@ -135,6 +138,7 @@ class DesktopComputer internal constructor(
      */
     private fun distribution(place: String): String? {
         if (place == THIS_SYSTEM) return null
+        require(MacTrial.here == null) { "Only the trial can be removed here." }
         require(place.startsWith(WSL)) { "Do this in zerohead on that computer." }
         return place.removePrefix(WSL)
     }

@@ -37,6 +37,7 @@ internal fun interface Commands {
 
         private fun start(command: List<String>, errors: ProcessBuilder.Redirect): Process? {
             val builder = ProcessBuilder(command).redirectError(errors)
+            MacTrial.here?.prepare(builder)
             for (name in ours) builder.environment().remove(name)
             return try {
                 builder.start().also { process -> val _ = runCatching { process.outputStream.close() } }
@@ -120,9 +121,10 @@ class CarriedServer internal constructor(
     private val programs: Programs = Programs.Real,
     private val browse: (String) -> Unit,
 ) : ServerSetUp {
-    private suspend fun status() = if (DesktopProduct.portable) null else commands.run(listOf(program.toString(), "service", "status", "--json"), 30.seconds)?.let(ServiceStatus::of)
+    private suspend fun status() = if (DesktopProduct.portable && !DesktopProduct.macTrial) null else commands.run(listOf(program.toString(), "service", "status", "--json"), 30.seconds)?.let(ServiceStatus::of)
 
     override suspend fun look(): Already? {
+        if (DesktopProduct.macTrial) return Already.Stopped(false).takeIf { status()?.service == "installed" }
         if (DesktopProduct.portable) return WslTrial.here?.let { inLinux(null, listOf(it.distribution)) }
         val said = status()?.takeIf { it.ok } ?: return null
         val mine = said.version ?: return null
@@ -153,6 +155,7 @@ class CarriedServer internal constructor(
      * A mode of "off" is about what it does by itself, and not about this.
      */
     override suspend fun update(older: Already.Older, said: (UpdateStep) -> Unit) {
+        if (DesktopProduct.portable) throw SetUpFailed("The trial does not update itself.")
         said(UpdateStep.ASKING)
         var none = false
         val done = commands.follow(listOf(older.program) + (if (older.home.isEmpty()) emptyList() else listOf("--home", older.home)) + "update") { line ->
@@ -182,7 +185,8 @@ class CarriedServer internal constructor(
     override fun browse(address: String) = browse.invoke(address)
 
     override suspend fun install(): SetUp {
-        if (DesktopProduct.portable) throw SetUpFailed("Start the trial again from Linux.")
+        if (DesktopProduct.portable && !DesktopProduct.macTrial) throw SetUpFailed("Start the trial again from Linux.")
+        MacTrial.here?.let { withContext(Dispatchers.IO) { it.sample() } }
         val printed = commands.run(listOf(program.toString(), "service", "install", "--from-app", "--json"), 3.minutes)
             ?: throw SetUpFailed("zerohead did not say whether it was set up. Try again.")
         val said = ServiceStatus.of(printed) ?: throw SetUpFailed("zerohead could not be set up. Try again, or install the app again.")

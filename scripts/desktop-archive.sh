@@ -15,7 +15,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
-for launcher in "$image/zerohead trial.exe" "$image/bin/zerohead trial" "$image/zerohead-desktop.exe" "$image/Contents/MacOS/zerohead" "$image/bin/zerohead"; do [ ! -e "$launcher" ] || break; done
+for launcher in "$image/zerohead trial.exe" "$image/bin/zerohead trial" "$image/Contents/MacOS/zerohead trial" "$image/zerohead-desktop.exe" "$image/Contents/MacOS/zerohead" "$image/bin/zerohead"; do [ ! -e "$launcher" ] || break; done
 folder=$(dirname "$(find "$image" -name '*.cfg' -not -path '*/runtime/*' | head -n 1)")
 archive=$folder/start.jsa
 app() {

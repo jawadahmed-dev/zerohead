@@ -1,5 +1,7 @@
 package app.zerohead.mobile.removal
 
+import app.zerohead.mobile.desktop.MacTrial
+
 import app.zerohead.mobile.screens.data.RemoveFailed
 import app.zerohead.mobile.screens.data.Removed
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,7 @@ internal fun interface Runner {
 
         override suspend fun run(command: List<String>, limit: Duration): Said? = withContext(Dispatchers.IO) {
             val builder = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD)
+            MacTrial.here?.prepare(builder)
             for (name in ours) builder.environment().remove(name)
             val process = try {
                 builder.start()
