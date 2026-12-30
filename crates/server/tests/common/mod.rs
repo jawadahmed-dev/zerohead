@@ -22,7 +22,7 @@ use zerohead_core::{
 };
 use zerohead_engine::EngineConfig;
 use zerohead_runner::{AgentAdapter, CancelHandle, RunHandle, RunSpec, RunnerError};
-use zerohead_server::{Config, PAIRING_CODE_LIFETIME, PushMessage, PushTransport, Server};
+use zerohead_server::{Config, PushMessage, PushTransport, Server};
 use zerohead_store::{CompanyDb, RunFinish};
 
 /// The push sender every test server starts with, so no test can reach a real push service.
@@ -159,17 +159,10 @@ impl TestServer {
         run
     }
 
-    /// Pairs a new device the way the web app does and returns its token.
+    /// An ordinary device, with its own revocable row. Never use access.json here:
+    /// that would give every test the privileges of the owner at this computer.
     pub async fn pair(&self, device_name: &str) -> String {
-        let code = self
-            .server
-            .store()
-            .create_pairing_code(PAIRING_CODE_LIFETIME)
-            .unwrap();
-        let body = json!({"code": code, "device_name": device_name});
-        let (status, body) = post(&self.url("/api/pair"), None, body).await;
-        assert_eq!(status, 200, "{body}");
-        body["token"].as_str().unwrap().to_owned()
+        self.server.store().add_device(device_name).unwrap().1
     }
 
     /// A socket that has not logged in.

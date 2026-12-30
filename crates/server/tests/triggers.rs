@@ -116,21 +116,12 @@ async fn start(
             .await
             .unwrap();
     }
-    let code = server
-        .store()
-        .create_pairing_code(Duration::from_secs(60))
-        .unwrap();
-    let url = format!("http://{}/api/pair", server.address());
-    let (status, body) =
-        common::post(&url, None, json!({"code": code, "device_name": "Test"})).await;
-    assert_eq!(status, 200, "{body}");
+    let (_, token) = server.store().add_device("Test").unwrap();
     let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws", server.address()))
         .await
         .unwrap();
     let mut client = Client::from_socket(socket);
-    client
-        .ok("auth.login", json!({"token": body["token"]}))
-        .await;
+    client.ok("auth.login", json!({"token": token})).await;
     (server, client, specs)
 }
 
