@@ -3624,6 +3624,9 @@ async fn full_subagent_control_reaches_only_agents_below_the_caller() {
             .is_ok(),
         "your own run is in scope"
     );
+    org.client
+        .ok("events.subscribe", json!({"company_id": c}))
+        .await;
     let cancelled = org
         .tool("Boss", "run_cancel", json!({"run_id": worker_run["id"]}))
         .await
