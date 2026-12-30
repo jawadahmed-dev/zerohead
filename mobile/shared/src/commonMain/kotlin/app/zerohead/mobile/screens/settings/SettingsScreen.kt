@@ -212,16 +212,11 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     // Without a company there is no bar at the bottom to leave by.
     val back = here.onBack ?: if (here.company.id.isEmpty()) ({ here.sections.open(Section.TODAY) }) else null
     val backRow = if (back == null) 0 else 1
-    // A return from sign-in restores the list where it was. Only a new destination moves it.
-    var positioned by rememberSaveable(section, anchor, anchoredIndex, backRow) { mutableStateOf(false) }
     LaunchedEffect(section, anchor, anchoredIndex, backRow) {
-        if (!positioned) {
-            if (anchoredIndex >= 0) {
-                snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
-                state.scrollToItem(anchoredIndex + if (rail) 1 else 2 + backRow)
-            } else state.scrollToItem(0)
-            positioned = true
-        }
+        if (anchoredIndex >= 0) {
+            snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
+            state.scrollToItem(anchoredIndex + if (rail) 1 else 2 + backRow)
+        } else state.scrollToItem(0)
     }
     val label: (String, String) -> String = { card, name -> if (desk && card == "notifications") "Notifications on this computer" else name }
     val choose: (SettingsSection) -> Unit = { next -> open = next.id; anchor = null; search = "" }

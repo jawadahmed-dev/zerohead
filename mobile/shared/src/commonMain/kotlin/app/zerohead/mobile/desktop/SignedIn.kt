@@ -523,7 +523,7 @@ class SignedIn(
         val waiting = here != null && status == null && server?.old?.collectAsState()?.value != true
         val busy = step
         if (busy != null) return SettingUpScreen(this, busy)
-        if (access != DesktopAccess.Local || form || locked) {
+        if (access != DesktopAccess.Local || locked || (form && here == null)) {
             var resume by remember(server) { mutableStateOf<String?>(null) }
             fun skip() {
                 if (locked) return
@@ -531,10 +531,8 @@ class SignedIn(
                 if (state.elsewhere) state.lookAgain()
             }
             val returning = access == DesktopAccess.Out || access == DesktopAccess.Member || locked || status?.state == "closed"
-            val back = access == DesktopAccess.Local && here != null
-            WelcomeScreen(account, platform, returning, back, if (locked || state.looking) null else ({
-                if (back) form = false
-                else if (status?.agentsHeld == true && server != null) go {
+            WelcomeScreen(account, platform, returning, skip = if (locked || state.looking) null else ({
+                if (status?.agentsHeld == true && server != null) go {
                     val holds = Computer(server.rpc).yourData.holds()
                     resume = holds.firstOrNull { it.reason == "signed_out" || it.reason == "closed" }?.reason
                     if (resume == null) skip()
@@ -564,6 +562,7 @@ class SignedIn(
                 }
             }
         }
+        if (form) WelcomeScreen(account, platform, back = true) { form = false }
     }
 
     @Composable

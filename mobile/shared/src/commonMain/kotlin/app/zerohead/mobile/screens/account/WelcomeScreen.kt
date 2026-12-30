@@ -1,5 +1,8 @@
 package app.zerohead.mobile.screens.account
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
@@ -15,12 +18,14 @@ import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.noun
 import app.zerohead.mobile.connect.SignInOptions
 import app.zerohead.mobile.data.Account
-import app.zerohead.mobile.desktop.OnKey
-import app.zerohead.mobile.desktop.Shortcut
+import app.zerohead.mobile.desktop.MainKey
+import app.zerohead.mobile.desktop.OverTheDesk
+import app.zerohead.mobile.desktop.dialogKeys
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.Alert
 import app.zerohead.mobile.parts.AlertTone
@@ -35,11 +40,15 @@ import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.PasswordInput
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.TextLink
+import app.zerohead.mobile.parts.Work
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.platform.OverTheApp
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.overTheApp
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.screens.start.PairScreen
 import app.zerohead.mobile.shell.Back
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 
 private const val NEW = "new"
@@ -52,6 +61,7 @@ private const val PAIR = "pair"
 fun WelcomeScreen(account: Account, platform: Platform, returning: Boolean = false, back: Boolean = false, skip: (() -> Unit)? = null) {
     var place by rememberSaveable { mutableStateOf(if (returning) KNOWN else NEW) }
     var email by rememberSaveable { mutableStateOf("") }
+    val work = rememberWork { it.accountTrouble() }
     LaunchedEffect(account) {
         val known = account.knownEmail()
         if (known != null && email.isEmpty()) {
@@ -59,25 +69,38 @@ fun WelcomeScreen(account: Account, platform: Platform, returning: Boolean = fal
             place = KNOWN
         }
     }
-    Back(place == FORGOT || place == PAIR) { place = KNOWN }
-    when (place) {
-        FORGOT -> Frame("zerohead", "A new password") {
-            Card(pad = 20.dp) {
-                PasswordByEmail(account, email, { email = it }) { cleared ->
-                    account.notice = "Your password is changed. Sign in with the new one." + if (cleared) " $CLEARED" else ""
-                    place = KNOWN
-                }
-            }
-            PlainButton("Back to sign in", icon = Lucide.ArrowLeft) { place = KNOWN }
-        }
-        PAIR -> PairScreen(account, platform.deviceName) { place = KNOWN }
-        else -> SignInPage(account, platform, email, { email = it }, place == NEW, { place = it }, back, skip)
+    fun goBack() {
+        if (place == FORGOT || place == PAIR) place = KNOWN
+        else if (back && !work.busy) skip?.invoke()
     }
+    Back(place == FORGOT || place == PAIR || back) { goBack() }
+    val page: @Composable () -> Unit = {
+        when (place) {
+            FORGOT -> Frame("zerohead", "A new password") {
+                Card(pad = 20.dp) {
+                    PasswordByEmail(account, email, { email = it }) { cleared ->
+                        account.notice = "Your password is changed. Sign in with the new one." + if (cleared) " $CLEARED" else ""
+                        place = KNOWN
+                    }
+                }
+                PlainButton("Back to sign in", icon = Lucide.ArrowLeft) { place = KNOWN }
+            }
+            PAIR -> PairScreen(account, platform.deviceName) { place = KNOWN }
+            else -> SignInPage(account, platform, email, { email = it }, place == NEW, { place = it }, back, skip, work)
+        }
+    }
+    if (back) {
+        // The page beneath keeps its fields, selection and scroll position while the owner considers signing in.
+        OverTheDesk()
+        Dialog({ goBack() }, overTheApp()) {
+            OverTheApp()
+            Box(Modifier.fillMaxSize().background(Zh.colors.page).dialogKeys(remember { MainKey() })) { page() }
+        }
+    } else page()
 }
 
 @Composable
-private fun SignInPage(account: Account, platform: Platform, email: String, onEmail: (String) -> Unit, new: Boolean, go: (String) -> Unit, back: Boolean, skip: (() -> Unit)?) = Frame("zerohead", "One account for all your devices") {
-    val work = rememberWork { it.accountTrouble() }
+private fun SignInPage(account: Account, platform: Platform, email: String, onEmail: (String) -> Unit, new: Boolean, go: (String) -> Unit, back: Boolean, skip: (() -> Unit)?, work: Work) = Frame("zerohead", "One account for all your devices") {
     var options by remember { mutableStateOf(SignInOptions()) }
     var checked by remember { mutableStateOf(false) }
     var hasOld by remember { mutableStateOf(false) }
@@ -152,10 +175,6 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
         if (!new && options.emailCodes) TextLink("I forgot my password") { go(FORGOT) }
     }
     if (skip != null && checked && !hasOld && unfinished == null) {
-        if (back) {
-            Back(!work.busy) { skip() }
-            OnKey(Shortcut.CLOSE, !work.busy) { skip(); true }
-        }
         PlainButton(if (back) "Back" else if (new) "Skip sign-up" else "Skip sign-in", enabled = !work.busy, onClick = skip)
     }
     Note("A password alone opens none of your computers. A new device also has to be approved on one you already have. What your devices say to each other is encrypted, and zerohead cannot read it.")
