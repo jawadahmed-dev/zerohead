@@ -12,8 +12,9 @@ Written on 2026-12-30. **Nothing here is approved by being written down: the own
 | The phone app on a real Android phone: sign in, approve a device, open a page of an agent once | Owner, on his phone, which has today's app. With "zerohead trial" beside it | |
 | An account only for other devices (`plan/61` §3, "Without an account"), in the app, on the website and in the release notes | `feature/account-optional` | Merged on 2026-12-30. All tests of the apps, the accounts and the journeys were green |
 | The trial copy of Connect for these two, `zerohead-connect-trial` in the owner's Cloudflare account, deployed and deleted with `connect/scripts/trial-service.ts` of that branch | He said yes on 2026-12-30 | |
-| The removal of the old apps in `feature/three-apps`, with everything tested on the result | `feature/remove-old-apps` | |
-| The desktop app of 0.41.0 finds the new one after the server was updated, and replaces itself (`plan/61-removal.md`, "The installed desktop app") | Tested on GitHub | |
+| The removal of the old apps in `feature/three-apps`, with everything tested on the result | `feature/remove-old-apps` | Merged in the night of 2026-12-30 |
+| The desktop app of 0.41.0 finds the new one after the server was updated, and replaces itself (`plan/61-removal.md`, "The installed desktop app") | Tested on GitHub | 2026-12-30: 15 of 15, five situations on each of the three systems, with the real 0.41.0 app |
+| Pictures of pages drawn by the app with the system's web view, without a hidden Chromium (`plan/64` §2). On Android only a real phone can show whether it works, so it is in the test apps | `feature/page-webview` | |
 | The rules for the list of devices read by somebody who knows encryption (`PROTOCOL.md` §17, §18) | If possible | |
 | Google sign-in | Owner, can come later | Off until its two settings are there (`connect/README.md`), then `google: true` in `site/content/connect.yml` |
 
@@ -23,7 +24,7 @@ The iPhone app is not published, so nothing of it holds up this release, and it 
 
 ## On the day
 
-1. **The owner's account to `unlimited`**, by hand in the live database (`connect/README.md`, migration 0004). First, because from the deploy on a list counts devices.
+1. ~~The owner's account to `unlimited`~~ It is already. Checked on 2026-12-31, only by reading and counting: migrations 0001 to 0008 are applied, no row is without its account, no account has two passwords, and the settings for sending email are there. So migration 0009 meets nothing it was not made for.
 2. **One pull request from `feature/three-apps` to `main`** with, in a commit of its own:
    - `version` in `Cargo.toml`, then `cargo update --workspace`. `NEXT` in `connect/scripts/interop-homes.ts` is the version after it.
    - `zerohead.version` and `zerohead.build` in `mobile/gradle.properties`. This publishes the Android app.
