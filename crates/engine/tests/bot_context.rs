@@ -218,7 +218,7 @@ async fn a_chat_task_and_routine_share_the_owners_clock() {
                 title: "Evening".into(),
                 instructions: "Read the news".into(),
                 time_zone: "UTC".into(),
-                schedule: zerohead_core::RoutineSchedule::Daily { at: "18:00".into() },
+                schedule: serde_json::from_value(json!({"kind":"daily", "at":"18:00"})).unwrap(),
                 paused: None,
                 notify: None,
                 steps: None,
