@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalTestApi::class)
+@file:OptIn(ExperimentalTestApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 
 package app.zerohead.mobile.screens
 
@@ -6,17 +6,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.lib.chartData
@@ -48,14 +51,14 @@ class ChartTest {
         for (width in listOf(320, 1100)) for (look in LookChoice.entries) for (dark in listOf(false, true)) {
             for (shape in listOf("line", "area", "bar", "stacked_bar", "ring")) {
                 val name = "chart-$shape-$look-${if (dark) "dark" else "light"}-$width"
-                onPhone(width = width, height = if (shape == "ring") 640 else 520, density = 1f, content = {
+                onPhone(width = width, height = if (shape == "ring") 740 else 620, density = 1f, content = {
                     ZeroheadTheme(dark, look, still = true, desk = width > 600) {
-                        Column(Modifier.fillMaxSize().background(Zh.colors.page).padding(12.dp)) { Raised { Chart(sample(shape)) } }
+                        Column(Modifier.fillMaxSize().background(Zh.colors.page).verticalScroll(rememberScrollState()).padding(12.dp)) { Raised { Chart(sample(shape)) } }
                     }
                 }) {
                     see("Show as a table")
-                    if (width == 320) check(name)
                     picture(name)
+                    if (width == 320) check(name)
                 }
             }
         }
@@ -70,7 +73,13 @@ class ChartTest {
         plot.performMouseInput { moveTo(Offset(width - 2f, center.y)) }
         assertEquals("Sun. Store: $38.00, Online: $8.00", spoken())
         plot.requestFocus()
-        plot.performKeyInput { pressKey(Key.DirectionLeft) }
+        plot.assertIsFocused()
+        val root = plot.fetchSemanticsNode().root
+        main {
+            assertTrue(root.sendKeyEvent(KeyEvent(Key.DirectionLeft, KeyEventType.KeyDown)))
+            val _ = root.sendKeyEvent(KeyEvent(Key.DirectionLeft, KeyEventType.KeyUp))
+        }
+        ui.waitForIdle()
         assertEquals("Sat. Store: $25.00, Online: $22.00", spoken())
         plot.performTouchInput { click(Offset(2f, center.y)) }
         assertEquals("Mon. Store: $15.00, Online: $9.00", spoken())
@@ -80,6 +89,23 @@ class ChartTest {
         picture("chart-table")
         press("Show chart")
         see("Mon")
+    }
+
+    @Test
+    fun sixLongNamesAndTwoHundredLabelsFit() {
+        val labels = (1..200).joinToString(",") { "\"Week $it of the year\"" }
+        val values = (1..200).joinToString(",")
+        val lines = (1..6).joinToString(",") { """{"name":"All new orders from store number $it","values":[$values]}""" }
+        val payload = Json.parseToJsonElement("""{"shape":"line","labels":[$labels],"unit":"number","series":[$lines]}""").jsonObject
+        onPhone(width = 320, height = 950, fontScale = 1.6f, content = {
+            Themed(TestLook.DARK) { Column(Modifier.verticalScroll(rememberScrollState())) { Raised { Chart(payload) } } }
+        }) {
+            see("All new orders from store number 6")
+            check("six long names")
+            press("Show as a table")
+            see("Week 200 of the year")
+            see("All new orders from store number 6: 200")
+        }
     }
 
     @Test

@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -122,10 +124,12 @@ private fun ChartTable(data: ChartData, axis: String?) {
             Text(axis ?: "Label", Modifier.weight(1f))
             data.series.forEach { Text(it.name, Modifier.weight(1f), align = TextAlign.End) }
         }
-        data.labels.forEachIndexed { i, label ->
-            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = data.row(i) }) {
-                Text(label, Modifier.weight(1f), style = Zh.type.small)
-                for (line in data.series) Text(line.words[i], Modifier.weight(1f).padding(start = 8.dp), style = Zh.type.small, align = TextAlign.End)
+        Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            data.labels.forEachIndexed { i, label ->
+                Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = data.row(i) }) {
+                    Text(label, Modifier.weight(1f), style = Zh.type.small)
+                    for (line in data.series) Text(line.words[i], Modifier.weight(1f).padding(start = 8.dp), style = Zh.type.small, align = TextAlign.End)
+                }
             }
         }
     }
@@ -176,10 +180,15 @@ private fun Plot(data: ChartData, title: String, point: Int, select: (Int) -> Un
             }
             .pointerInput(data, inset, margin) {
                 awaitPointerEventScope {
+                    var previous: Offset? = null
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.first()
-                        if (change.type == PointerType.Mouse && (event.type == PointerEventType.Move || event.type == PointerEventType.Enter)) {
+                        // A layout change can deliver the same mouse position after a key press.
+                        if (event.type == PointerEventType.Exit) previous = null
+                        if (change.type == PointerType.Mouse && change.position != previous &&
+                            (event.type == PointerEventType.Move || event.type == PointerEventType.Enter)) {
+                            previous = change.position
                             select(PlotBox(size.toSize(), data, inset, margin).nearest(change.position))
                         }
                     }
@@ -199,7 +208,6 @@ private fun Plot(data: ChartData, title: String, point: Int, select: (Int) -> Un
                 stateDescription = data.row(point)
             }
             .drawWithContent {
-                drawContent()
                 val box = PlotBox(size, data, inset, margin)
                 if (focused) drawRect(colors.text, style = Stroke(2.dp.toPx()))
                 if (data.ring) {
@@ -208,17 +216,26 @@ private fun Plot(data: ChartData, title: String, point: Int, select: (Int) -> Un
                     val x = box.x(point)
                     drawLine(colors.textMuted, Offset(x, box.top), Offset(x, box.bottom), 1.dp.toPx())
                 }
+                drawContent()
             },
     ) {
         // Keep the static drawing in its own layer. Moving the cursor only changes the overlay and legend.
-        Canvas(Modifier.matchParentSize().graphicsLayer { }) {
-            val box = PlotBox(size, data, inset, margin)
-            if (data.ring) ring(box, colors) else {
-                axes(box, ticks, colors) { label, width ->
-                    text.measure(label, style, overflow = TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = width))
-                }
-                if (data.bars) bars(box, colors) else traces(box, colors)
+        Drawing(data, ticks, inset, margin, Modifier.matchParentSize())
+    }
+}
+
+@Composable
+private fun Drawing(data: ChartData, ticks: List<TextLayoutResult>, inset: Float, margin: Float, modifier: Modifier) {
+    val colors = Zh.colors
+    val style = Zh.type.small
+    val text = rememberTextMeasurer()
+    Canvas(modifier.graphicsLayer { }) {
+        val box = PlotBox(size, data, inset, margin)
+        if (data.ring) ring(box, colors) else {
+            axes(box, ticks, colors) { label, width ->
+                text.measure(label, style, overflow = TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = width))
             }
+            if (data.bars) bars(box, colors) else traces(box, colors)
         }
     }
 }
