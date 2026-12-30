@@ -41,6 +41,18 @@ internal val MAIL = SETTINGS_DESK + mapOf(
 
 class SettingsDeskTest {
     @Test
+    fun portableTrialDoesNotOfferUpdates() {
+        val system = object : DeskSystem by DeskSystem.None { override val portableTrial = true }
+        openDesk(SETTINGS_DESK, system = system) {
+            settings()
+            see("Runs at once")
+            assertFalse(has("zerohead 0.36.0 is available."))
+            assertFalse(presses("Check now"))
+            assertFalse(presses("Update now"))
+        }
+    }
+
+    @Test
     fun onlyAutomaticMayBringTheServiceAlong() {
         for (mode in listOf("off", "notify", "auto")) {
             val system = object : DeskSystem by DeskSystem.None {

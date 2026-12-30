@@ -48,6 +48,7 @@ interface DeskSystem {
      */
     fun service(version: String, automatic: Boolean, oldest: String = version, oldestName: String = ""): Boolean = false
     val followsUpdates: Boolean get() = false
+    val portableTrial: Boolean get() = false
     val appUpdate: AppUpdate? get() = null
     fun cancelAppUpdate() = Unit
 

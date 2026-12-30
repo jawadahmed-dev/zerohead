@@ -124,7 +124,7 @@ export async function startResendStandIn(apiKey: string, cleanups: Array<() => P
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls };
 }
 
-async function es256PrivateJwk(kid?: string): Promise<string> {
+export async function es256PrivateJwk(kid?: string): Promise<string> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
     "sign",
     "verify",

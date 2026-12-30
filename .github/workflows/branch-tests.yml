@@ -70,6 +70,10 @@ on:
         description: Move a synthetic installation from Linux to Windows and macOS
         type: boolean
         default: false
+      trial:
+        description: 'Run ID of a portable Desktop build to try beside a 0.41.0 home (optional linux: or windows: prefix for one system)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -79,6 +83,60 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  trial:
+    if: inputs.trial != ''
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(startsWith(inputs.trial, 'windows:') && '["windows-latest"]' || startsWith(inputs.trial, 'linux:') && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: build
+        shell: bash
+        env:
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          [[ "$TRIAL" =~ ^((windows|linux):)?[0-9]+$ ]]
+          echo "run=${TRIAL##*:}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          name: trial-${{ runner.os == 'Windows' && 'windows' || 'linux' }}-x86_64
+          path: packed
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: scripts/trial/test-windows.ps1
+      - uses: pnpm/action-setup@v4
+        if: runner.os == 'Linux'
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'Linux'
+      - if: runner.os == 'Linux'
+        run: |
+          shellcheck scripts/trial.sh
+          sudo apt-get update -qq
+          sudo apt-get install -y -q xvfb xauth libasound2t64 libgl1
+          xvfb-run -a python3 -Bu scripts/trial/test.py
+
   lint:
     name: Lint
     if: inputs.lint
