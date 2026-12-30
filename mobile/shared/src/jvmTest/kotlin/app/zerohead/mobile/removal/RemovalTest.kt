@@ -133,6 +133,27 @@ class RemovalTest {
     }
 
     @Test
+    fun forgettingUnsentFilesNeverEntersAnotherFolder() = runBlocking {
+        DesktopPlatform(folder, "0.42.0").use { platform ->
+            val other = Files.createDirectory(folder.resolve("other"))
+            val mine = Files.writeString(other.resolve("mine"), "keep")
+            Files.createDirectory(platform.waiting)
+            Files.createSymbolicLink(platform.waiting.resolve("link"), other)
+            platform.forget(keys = false)
+            assertEquals("keep", Files.readString(mine))
+            Files.deleteIfExists(platform.waiting.resolve("link"))
+            Files.deleteIfExists(platform.waiting)
+            Files.createSymbolicLink(platform.waiting, other)
+            try {
+                app.zerohead.mobile.desktop.OnDisk(platform.waiting).clear()
+                assertEquals("keep", Files.readString(mine))
+            } finally {
+                Files.deleteIfExists(platform.waiting)
+            }
+        }
+    }
+
+    @Test
     fun deletingTheDataForgetsWhatWasWritten() = runBlocking {
         DesktopPlatform(folder, "0.42.0").use { platform ->
             platform.settings.set("zerohead.draft.c1/chat", "Half a thought")

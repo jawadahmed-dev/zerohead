@@ -103,12 +103,26 @@ fn a_setup_that_was_cut_short_leaves_the_app_that_was_there() {
     assert!(old() && !work.exists());
     // A folder that this setup did not make is none of its business.
     fs::create_dir_all(work.join("new")).unwrap();
+    fs::write(work.join("mine"), "keep").unwrap();
     assert!(setup::finish(&app, "1.2.3", |_| Ok(())).is_err());
+    assert!(setup::begin(&app).is_err());
+    assert_eq!(fs::read_to_string(work.join("mine")).unwrap(), "keep");
     assert!(old() && work.exists());
     // The app since then is told apart by where its updater is.
     fs::create_dir_all(app.join("app/resources")).unwrap();
     fs::write(app.join("app/resources/zerohead-app-update.exe"), "").unwrap();
     assert!(registers(&app));
+}
+
+#[cfg(windows)]
+#[test]
+fn setup_leaves_an_unrelated_installation_folder_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead-desktop");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("mine"), "keep").unwrap();
+    assert!(zerohead_update::desktop::setup::begin(&app).is_err());
+    assert_eq!(fs::read_to_string(app.join("mine")).unwrap(), "keep");
 }
 
 fn publish(bucket: &Bucket, system: &str, version: &str, payload: &[u8]) -> PathBuf {
@@ -526,6 +540,19 @@ fn what_was_fetched_before_is_used_only_when_it_fits() {
     // Answered with the first half again, and not put behind the one that is there.
     cut();
     clean(&app, "1.2.2").unwrap();
+    #[cfg(windows)]
+    {
+        // Windows denies reads of locked bytes, even through another handle in this process.
+        let held = fs::File::options()
+            .write(true)
+            .open(part().unwrap())
+            .unwrap();
+        held.lock().unwrap();
+        let error = updater.fetch_app(&found, &app).unwrap_err();
+        assert!(!zerohead_update::desktop::no_room(&error), "{error}");
+        drop(held);
+        assert_eq!(fs::read(part().unwrap()).unwrap(), &payload[..50_000]);
+    }
     fs::write(part().unwrap(), [0; 50_000]).unwrap();
     server.behave(&path, Behaviour::Slowly(Duration::ZERO));
     let work = updater.fetch_app(&found, &app).unwrap();
@@ -650,4 +677,24 @@ fn nothing_stays_where_the_appimage_was_before() {
     fs::write(&notes, foreign.to_str().unwrap()).unwrap();
     clean_elsewhere(&notes, true).unwrap();
     assert!(foreign.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn removing_an_appimage_before_the_helper_hears_about_it_still_discards_the_download() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("gone.AppImage");
+    let work = root.path().join(".zerohead-abc123");
+    fs::create_dir(&work).unwrap();
+    fs::write(
+        work.join("zerohead-staging-v1"),
+        app.as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    fs::write(work.join("download"), "ours").unwrap();
+    let foreign = root.path().join(".zerohead-abc124");
+    fs::create_dir(&foreign).unwrap();
+    fs::write(foreign.join("zerohead-staging-v1"), "other").unwrap();
+    zerohead_update::desktop::discard(&app).unwrap();
+    assert!(!work.exists() && foreign.exists());
 }
