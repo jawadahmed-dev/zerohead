@@ -298,7 +298,9 @@ def start(args):
     user = ROOT / 'user'
     user.mkdir(exist_ok=True)
     # Only Linux tools, signed in separately. Keep the trial's own installers local too.
-    paths = [p for p in os.get_exec_path() if os.path.isabs(p) and not Path(p).resolve().is_relative_to('/mnt')]
+    paths = [p for p in os.get_exec_path() if os.path.isabs(p) and not Path(p).is_relative_to('/mnt')
+             and not Path(p).resolve().is_relative_to('/mnt')]
+    paths.insert(0, str(user / '.local/bin'))
     env = dict(HOME=str(user), PATH=os.pathsep.join(paths), LANG='C.UTF-8', ZEROHEAD_CONNECT_URL=ORIGIN,
                npm_config_prefix=str(user / '.local'), DISABLE_AUTOUPDATER='1', OPENCODE_DISABLE_AUTOUPDATE='1',
                ZEROHEAD_TELEMETRY='0', ZEROHEAD_SERVICE_NAME='zerohead-trial-' + marker)

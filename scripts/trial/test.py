@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory() as folder:
     trial = home / 'zerohead-trial'
     real = home / '.local/share/zerohead'
     env = dict(os.environ, HOME=folder, ZEROHEAD_TELEMETRY='0', ZEROHEAD_PORT='47935', ZEROHEAD_CONNECT_URL='http://127.0.0.1:47932')
+    env['PATH'] = f"{home}/tools:/mnt/c/windows-tools:{env['PATH']}"
     archive = home / 'released.tar.gz'
     release = 'zerohead-0.41.0-linux-x86_64'
     subprocess.run(['curl', '-fsSL', '--retry', '3', '-A', 'zerohead-tests', '-o', archive,
@@ -117,6 +118,10 @@ with tempfile.TemporaryDirectory() as folder:
             kit('start', '--from', packed, fails=True)
         kit('start', '--from', packed)
         assert kit('status').count(': running') == 4
+        pid = json.loads((trial / 'team.pid').read_text())[1]
+        team = dict(item.split('=', 1) for item in Path(f'/proc/{pid}/environ').read_bytes().decode().split('\0') if item)
+        assert team['HOME'] == str(trial / 'user')
+        assert f'{home}/tools' in team['PATH'].split(':') and '/mnt/c/windows-tools' not in team['PATH'].split(':')
         kit('start', fails=True)
         join()
         first = saved()
@@ -139,7 +144,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert not trial.exists()
         print('Fresh trial, sign-up, restart, removal and the everyday checksums passed.')
         copied_counts = kit('start', '--copy', '--from', packed)
-        assert '1 links, 1 special files, 1 generated folders' in copied_counts
+        assert 'links: 1, special files: 1, generated folders: 1' in copied_counts
         data = trial / 'data'
         copied_workspace = data / workspace.relative_to(real)
         assert (copied_workspace / 'keep').read_text() == 'kept'

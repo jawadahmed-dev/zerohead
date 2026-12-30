@@ -129,7 +129,7 @@ def snapshot(source, target, scratch, inventory):
                             files(parent, target / folder / name, (name,), skipped)
         finally:
             os.close(parent)
-    print('Left out: {links} links, {special} special files, {generated} generated folders and {gone} files that disappeared.'.format(**skipped))
+    print('Left out: links: {links}, special files: {special}, generated folders: {generated}, files that disappeared: {gone}.'.format(**skipped))
     return ids
 
 

@@ -84,6 +84,7 @@ function Unpack {
 function Forget-Key($File) {
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $app 'app\resources\zerohead-presence.exe'
+    $info.WorkingDirectory = $root
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardInput = $true
@@ -93,7 +94,7 @@ function Forget-Key($File) {
         $line = @{ id=1; command='forget'; file=$File } | ConvertTo-Json -Compress
         $bytes = [Text.Encoding]::UTF8.GetBytes("$line`n")
         $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-        $process.StandardInput.Close()
+        $process.StandardInput.BaseStream.Close()
         if (!$process.WaitForExit(20000)) { $process.Kill(); throw 'No answer.' }
         $reply = $process.StandardOutput.ReadToEnd() | ConvertFrom-Json
         if ($process.ExitCode -ne 0 -or $reply.outcome -ne 'ok') { throw 'Could not forget.' }
