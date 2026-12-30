@@ -19,7 +19,8 @@ use zerohead_core::PagePicture;
 
 static SLOT: Semaphore = Semaphore::const_new(1);
 const HEIGHT: u64 = 4000;
-const MAX_RSS: u64 = 1024 * 1024 * 1024;
+// Summing RSS counts shared libraries once for each Chrome process.
+const MAX_RSS: u64 = 2 * 1024 * 1024 * 1024;
 
 pub struct Picture {
     pub size: PagePicture,
@@ -75,7 +76,7 @@ async fn watch_memory(pid: u32) -> Result<Vec<Picture>> {
             .sum::<u64>()
             > MAX_RSS
         {
-            return Err(BrowserError::PageLimitReached { limit: 1024 });
+            return Err(BrowserError::PageMemoryLimit);
         }
     }
 }
@@ -96,7 +97,7 @@ pub async fn pictures(
                 .ok_or("No Chromium available.")?;
         launch(&binary.path, html).await.map_err(|e| match e {
                 BrowserError::LaunchFailed(_) => "Chromium could not start.",
-                BrowserError::PageLimitReached { .. } => "Chromium used too much memory.",
+                BrowserError::PageMemoryLimit => "Chromium used too much memory.",
             BrowserError::InvalidArgument(_) => "Chromium did not measure the page.",
             BrowserError::CdpProtocol { .. } => "Chromium refused the offline viewer settings.",
             BrowserError::ConnectionClosed { .. } => "Chromium stopped before it finished drawing.",

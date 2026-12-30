@@ -85,6 +85,9 @@ pub enum BrowserError {
     #[error("concurrent browser page limit reached ({limit})")]
     PageLimitReached { limit: u32 },
 
+    #[error("the page renderer exceeded its memory limit")]
+    PageMemoryLimit,
+
     #[error("tab `{tab_id}` not found")]
     TabNotFound { tab_id: String },
 
