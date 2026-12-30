@@ -401,6 +401,37 @@ where
 }
 
 #[tokio::test]
+async fn only_the_whole_gets_a_reply_when_the_parts_are_done() {
+    let w = World::new(Way::InChat);
+    let task = w.give("Launch");
+    let mut refused = 0;
+    w.until_quiet(|w, run| {
+        if run.purpose == Some(zerohead_core::Purpose::Chat) {
+            return RunOutcome::Succeeded;
+        }
+        if run.task_id.as_ref() == Some(&task.id) && w.first(run) {
+            w.db.go_on_in_chat(&run.id, "Compare").unwrap();
+        } else if run.purpose == Some(zerohead_core::Purpose::Work)
+            && run.task_id.as_ref() != Some(&task.id)
+        {
+            assert!(
+                w.db.go_on_in_chat(&run.id, "Again")
+                    .unwrap_err()
+                    .to_string()
+                    .contains("part")
+            );
+            refused += 1;
+        }
+        w.play(run)
+    })
+    .await;
+    assert_eq!(refused, 4);
+    assert_eq!(w.results(&w.ada), 1);
+    assert_eq!(w.count(&w.ada, BotEntryKind::Reply), 1);
+    assert_eq!(w.runs().len(), 7);
+}
+
+#[tokio::test]
 async fn everybody_runs_once_and_goes_on_once_after_their_parts() {
     let runs = in_every_way(|way| async move {
         let w = World::new(way);
@@ -526,7 +557,7 @@ async fn a_part_that_ends_after_the_whole_does_not_start_it_again() {
 }
 
 #[tokio::test]
-async fn a_part_that_failed_waits_for_the_owner_and_then_all_goes_on() {
+async fn a_failed_part_goes_back_once_when_all_the_others_have_ended() {
     let runs = in_every_way(|way| async move {
         let w = World::new(way);
         w.give("Launch");
@@ -539,11 +570,14 @@ async fn a_part_that_failed_waits_for_the_owner_and_then_all_goes_on() {
             outcome
         })
         .await;
-        // As before, a part whose run failed is still open, so nobody goes on by itself.
-        assert_eq!(w.runs().len(), 5, "{:?}", w.history());
+        assert_eq!(w.runs().len(), 6, "{:?}", w.history());
+        let last = w.runs().pop().unwrap();
+        assert_eq!(w.name(&last), "Ada");
+        assert_eq!(w.db.failed_parts_of(&last.id).unwrap().len(), 1);
+        assert_eq!(w.asking(), ["Ada"]);
         if w.cards() {
             assert_eq!(w.results(&w.ada), 0);
-            assert_eq!(w.unread(), [1, 0, 0, 0], "it counts once, at Ada");
+            assert_eq!(w.unread(), [1, 0, 0, 0]);
             let card = w.card(&w.ada);
             assert_eq!((card.parts.done, card.parts.need), (1, 1));
             assert_eq!(card.parts.lines[0].state, ThreadState::Failed);
@@ -554,6 +588,7 @@ async fn a_part_that_failed_waits_for_the_owner_and_then_all_goes_on() {
             );
         }
         w.write(&w.part("Text"), "Try again.");
+        assert!(w.asking().is_empty());
         w.until_quiet(World::play).await;
         if w.cards() {
             assert_eq!((w.results(&w.ada), w.results(&w.milo)), (1, 2));
@@ -563,9 +598,109 @@ async fn a_part_that_failed_waits_for_the_owner_and_then_all_goes_on() {
     })
     .await;
     assert_eq!(
-        runs[5..],
+        runs[6..],
         ["Milo: Text, succeeded", "Ada: Launch, succeeded"]
     );
+}
+
+#[tokio::test]
+async fn a_failed_part_still_reaches_the_owner_when_the_whole_changes_hands() {
+    for archive in [false, true] {
+        let w = World::new(Way::InChat);
+        let whole = w.give("Launch");
+        let ada = w.tick().await.remove(0);
+        let text = w.hand(&ada, "Text", &w.milo);
+        w.hand(&ada, "Pictures", &w.nia);
+        w.end(&ada, RunOutcome::Succeeded).await;
+        let mut parts = w.tick().await;
+        let milo = parts.remove(parts.iter().position(|r| r.agent_id == w.milo.id).unwrap());
+        w.end(&milo, RunOutcome::Failed).await;
+        assert!(
+            w.db.list_inbox_items(false, now_ms())
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        if archive {
+            w.engine.archive_agent(&w.company.id, &w.ada.id).unwrap();
+        } else {
+            w.hand_over(&whole, &w.tom);
+        }
+        w.end(&parts[0], RunOutcome::Succeeded).await;
+        w.until_quiet(|_, _| RunOutcome::Succeeded).await;
+        w.db.sweep_task_entries(now_ms()).unwrap();
+        let items = w.db.list_inbox_items(false, now_ms()).unwrap().items;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].task_id.as_ref(), Some(&text.id));
+        assert_eq!(items[0].run_id.as_ref(), Some(&milo.id));
+        assert_eq!(w.runs().len(), if archive { 3 } else { 4 });
+    }
+}
+
+#[tokio::test]
+async fn two_failed_parts_make_one_run_and_one_question_if_it_fails() {
+    in_every_way(|way| async move {
+        let w = World::new(way);
+        let task = w.give("Launch");
+        w.until_quiet(|w, run| {
+            if w.name(run) == "Ada" && w.first(run) {
+                return w.play(run);
+            }
+            if w.name(run) == "Ada" {
+                assert_eq!(w.db.failed_parts_of(&run.id).unwrap().len(), 2);
+            }
+            RunOutcome::Failed
+        })
+        .await;
+        assert_eq!(w.runs().len(), 4, "{:?}", w.history());
+        let items = w.db.list_inbox_items(false, now_ms()).unwrap().items;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].task_id.as_ref(), Some(&task.id));
+        assert!(items[0].kind.needs_answer());
+        w.history()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_third_failure_of_one_part_asks_the_owner_once() {
+    for by_tool in [false, true] {
+        let w = World::new(Way::InChat);
+        let whole = w.give("Launch");
+        w.until_quiet(|w, run| {
+            if w.name(run) == "Milo" {
+                return RunOutcome::Failed;
+            }
+            if w.first(run) {
+                w.hand(run, "Text", &w.milo);
+            } else {
+                let task = w.part("Text");
+                if by_tool {
+                    let agent = w.db.get_working_agent(&w.milo.id).unwrap();
+                    w.db.try_failed_task(&run.id, &task, &agent, "Try a new source", None, None)
+                        .unwrap();
+                } else {
+                    w.db.add_comment_with_tool_activity(
+                        &task.id,
+                        &Actor::Agent(w.ada.id.clone()),
+                        "Try another source",
+                        &run.id,
+                    )
+                    .unwrap();
+                }
+            }
+            RunOutcome::Succeeded
+        })
+        .await;
+        assert_eq!(w.runs().len(), 6, "{:?}", w.history());
+        let items = w.db.list_inbox_items(false, now_ms()).unwrap().items;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert!(items[0].kind.needs_answer());
+        assert_eq!(items[0].task_id.as_ref(), Some(&whole.id));
+        assert_eq!(w.asking(), ["Ada"]);
+        assert_eq!(w.card(&w.ada).parts.need, 1);
+        assert_eq!(w.unread(), [1, 0, 0, 0]);
+    }
 }
 
 #[tokio::test]

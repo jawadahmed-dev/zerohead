@@ -28,7 +28,7 @@ const PRESSED: &str = "go_on";
 /// Whether the input `c` (with its start `r`) is the owner's own word or press, as SQL. What another
 /// task or another bot leads to is not, also when he started that.
 pub(super) const OWNERS_WORD: &str = "((c.parent_run_id IS NULL
-        AND c.source_kind NOT IN ('unblocked', 'children_done')
+        AND c.source_kind NOT IN ('unblocked', 'children_done', 'entry')
         AND coalesce(r.kind, '') IN ('owner_message', 'owner_task', 'owner_instruction'))
     OR c.source_kind IN ('approval', 'retry', 'go_on')
     OR (c.source_kind = 'comment' AND EXISTS (SELECT 1 FROM task_comments m

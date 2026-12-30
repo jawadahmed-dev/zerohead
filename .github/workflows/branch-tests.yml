@@ -43,7 +43,7 @@ on:
         type: string
         default: ""
       gradle:
-        description: 'Arguments of gradlew in mobile/, several lists apart with ";" (example: :shared:jvmTest --tests *AccountTest; :shared:compileKotlinIosArm64)'
+        description: 'Arguments of gradlew in mobile/, several lists apart with ";" (example: :shared:jvmTest --tests *AccountTest; :shared:compileKotlinIosArm64), or "all": everything, divided over several machines'
         type: string
         default: ""
       update:
@@ -277,11 +277,21 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+  # Chosen tests stay on one machine, because every other one compiles the app again (two minutes). A run
+  # of everything is divided by how long the tests took (`-Ppart`, mobile/shared/test-times.txt).
   gradle:
     name: Phone and desktop apps
     if: inputs.gradle != ''
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        lists: >-
+          ${{ fromJSON(inputs.gradle != 'all' && format('[{0}]', toJSON(inputs.gradle)) || '[
+            ":shared:jvmTest -Ppart=1/5", ":shared:jvmTest -Ppart=2/5", ":shared:jvmTest -Ppart=3/5", ":shared:jvmTest -Ppart=4/5", ":shared:jvmTest -Ppart=5/5",
+            ":desktopApp:test :androidApp:assembleDebug :shared:compileKotlinIosArm64; :shared:jvmTest --tests *presence*"
+          ]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -295,19 +305,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - uses: actions/cache@v4
-        if: contains(inputs.gradle, 'Ios')
+        if: contains(matrix.lists, 'Ios')
         with:
           path: ~/.konan
           key: konan-linux-${{ hashFiles('mobile/gradle/libs.versions.toml') }}
 
       # The approval key's own program, which its tests start.
       - uses: dtolnay/rust-toolchain@master
-        if: contains(inputs.gradle, 'presence')
+        if: contains(matrix.lists, 'presence')
         with:
           toolchain: 1.98.1
 
       - name: The approval key's program
-        if: contains(inputs.gradle, 'presence')
+        if: contains(matrix.lists, 'presence')
         run: |
           cargo build -p zerohead-presence
           echo "ZEROHEAD_PRESENCE=$PWD/target/debug/zerohead-presence" >> "$GITHUB_ENV"
@@ -316,7 +326,7 @@ jobs:
       - name: Test
         working-directory: mobile
         env:
-          LISTS: ${{ inputs.gradle }}
+          LISTS: ${{ matrix.lists }}
           ZEROHEAD_SCREENSHOTS: ${{ runner.temp }}/pictures
           ZEROHEAD_LOOKS: all
         run: |
@@ -353,13 +363,32 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
         with:
-          name: apps
+          name: ${{ inputs.gradle == 'all' && format('apps-{0}', strategy.job-index) || 'apps' }}
           path: |
             ${{ runner.temp }}/pictures
             mobile/shared/build/reports/tests
             mobile/shared/build/test-results
           retention-days: 3
           if-no-files-found: ignore
+
+  # A test that no machine ran would be missed by nobody else.
+  gradle_all_ran:
+    name: Every test of the apps ran
+    if: inputs.gradle == 'all' && !cancelled()
+    needs: gradle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: apps-*
+          path: reports
+
+      - run: python3 scripts/test-parts.py reports
 
   connect:
     name: Connect service

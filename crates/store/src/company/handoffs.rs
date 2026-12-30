@@ -967,7 +967,7 @@ fn show_result(tx: &Transaction<'_>, work: &Handoff, now: i64) -> Result<i64> {
 }
 
 /// Asks the bot for one reply about an entry of its chat, under the start of the request.
-fn wake(
+pub(super) fn wake(
     tx: &Transaction<'_>,
     agent: &AgentId,
     chat: &TaskId,
