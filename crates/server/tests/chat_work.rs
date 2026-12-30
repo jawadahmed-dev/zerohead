@@ -218,6 +218,24 @@ impl World {
         self.ok("bot_chats.send", params).await;
     }
 
+    async fn report(&mut self, name: &str) -> String {
+        let agent =
+            json!({"name":name,"title":"Helper","adapter":"claude_code","reports_to":self.ada});
+        text(&self.ok("agents.create", agent).await["agent"]["id"])
+    }
+
+    async fn give(&self, talk: &Held, to: &str, title: &str) -> String {
+        let args = json!({"title":title,"assignee_agent_id":to});
+        text(&self.tool(&talk.token, "task_create", args).await.unwrap()["id"])
+    }
+
+    fn runs(&self) -> usize {
+        self.db
+            .list_runs(&zerohead_store::RunFilter::default(), 100)
+            .unwrap()
+            .len()
+    }
+
     async fn run(&mut self, task: &str) -> Held {
         loop {
             if let Some(at) = self.waiting.iter().position(|held| held.task == task) {
@@ -337,6 +355,151 @@ fn text(value: &Value) -> String {
 
 const GOOD: RunOutcome = RunOutcome::Succeeded;
 const BAD: RunOutcome = RunOutcome::Failed;
+
+#[tokio::test]
+async fn three_tasks_in_a_reply_come_back_together_even_if_one_failed() {
+    for failed in [false, true] {
+        let mut w = World::new().await;
+        let main = w.main.clone();
+        let before = w.runs();
+        let (bo, kit, lea) = (
+            w.report("Bo").await,
+            w.report("Kit").await,
+            w.report("Lea").await,
+        );
+        w.say(&main, "Check the launch.").await;
+        let talk = w.run(&main).await;
+        let root = w.db.run_cause(&talk.run).unwrap().root_id;
+        let one = w.give(&talk, &bo, "Prices").await;
+        let two = w.give(&talk, &kit, "Pictures").await;
+        let three = w.give(&talk, &lea, "Text").await;
+        w.end(talk, GOOD, "Checking.").await;
+        assert_eq!(w.card().await.as_array().unwrap().len(), 3);
+        for (id, outcome, words) in [
+            (&one, GOOD, "Price 42"),
+            (&two, if failed { BAD } else { GOOD }, "Photo 23"),
+        ] {
+            let run = w.run(id).await;
+            w.end(run, outcome, words).await;
+            assert!(!w.entries(&main).await.iter().any(|e| e["kind"] == "result"));
+        }
+        let last = w.run(&three).await;
+        w.end(last, GOOD, "Page 14").await;
+        let reply = w.run(&main).await;
+        assert!(
+            reply.prompt.contains("Price 42") && reply.prompt.contains("Page 14"),
+            "{}",
+            reply.prompt
+        );
+        assert!(
+            reply
+                .prompt
+                .contains(if failed { "failed" } else { "Photo 23" }),
+            "{}",
+            reply.prompt
+        );
+        w.end(reply, GOOD, "Here it is.").await;
+        assert_eq!(
+            w.entries(&main)
+                .await
+                .iter()
+                .filter(|e| e["kind"] == "result")
+                .count(),
+            3
+        );
+        assert_eq!(w.db.run_root(&root).unwrap().used, 5);
+        assert_eq!(w.runs() - before, 5);
+        assert!(w.db.pending_wakeups().unwrap().is_empty());
+        w.server.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_team_and_its_member_return_to_the_chat_after_all_the_parts() {
+    let mut w = World::new().await;
+    let main = w.main.clone();
+    let nia = w.report("Nia").await;
+    let team = w
+        .ok(
+            "teams.create",
+            json!({"name":"Art","place":{"agent_id":nia}}),
+        )
+        .await["team"]["id"]
+        .clone();
+    let tom = w.report("Tom").await;
+    w.ok("agents.update", json!({"agent_id":tom,"team_id":team}))
+        .await;
+    let lin = text(
+        &w.ok(
+            "agents.create",
+            json!({"name":"Lin","title":"Helper","adapter":"claude_code","reports_to":tom}),
+        )
+        .await["agent"]["id"],
+    );
+    let before = w.runs();
+    w.say(&main, "Make the pictures.").await;
+    let talk = w.run(&main).await;
+    let args = json!({"title":"Pictures","assignee_team_id":team});
+    let art = text(&w.tool(&talk.token, "task_create", args).await.unwrap()["id"]);
+    w.end(talk, GOOD, "Asked Art.").await;
+    let pick = w.run(&art).await;
+    assert!(w.card().await[0]["agent_id"].is_null());
+    w.tool(
+        &pick.token,
+        "task_assign",
+        json!({"task_id":art,"agent_id":tom}),
+    )
+    .await
+    .unwrap();
+    w.end(pick, GOOD, "Tom has it.").await;
+    let worker = w.run(&art).await;
+    assert_eq!(w.card().await[0]["agent_id"], tom);
+    let photo = w.give(&worker, &lin, "Photo").await;
+    w.end(worker, GOOD, "Asked Lin.").await;
+    let run = w.run(&photo).await;
+    assert_eq!(w.card().await[0]["state"], "waiting");
+    w.end(run, GOOD, "A photo.").await;
+    let worker = w.run(&art).await;
+    w.end(worker, GOOD, "Two pictures.").await;
+    let answer = w.run(&main).await;
+    assert!(answer.prompt.contains("Two pictures."));
+    w.end(answer, GOOD, "All done.").await;
+    assert_eq!(w.runs() - before, 6);
+    assert!(w.db.pending_wakeups().unwrap().is_empty());
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn stop_and_a_fresh_start_do_not_call_the_manager_back() {
+    for stop in [false, true] {
+        let mut w = World::new().await;
+        let main = w.main.clone();
+        let bo = w.report("Bo").await;
+        let before = w.runs();
+        w.say(&main, "Look.").await;
+        let talk = w.run(&main).await;
+        let task = w.give(&talk, &bo, "Look").await;
+        w.end(talk, GOOD, "Asked.").await;
+        let worker = w.run(&task).await;
+        if stop {
+            let id = w.card().await[0]["id"].clone();
+            w.ok("bot_chats.stop_work", json!({"work_id":id})).await;
+            w.ended(&worker.run).await;
+            assert_eq!(w.card().await[0]["state"], "stopped");
+        } else {
+            w.ok(
+                "bot_chats.start_fresh",
+                json!({"task_id":main,"generation":1,"key":"fresh"}),
+            )
+            .await;
+            w.end(worker, GOOD, "Old answer.").await;
+            assert!(!w.entries(&main).await.iter().any(|e| e["kind"] == "result"));
+        }
+        assert_eq!(w.runs() - before, 2);
+        assert!(w.db.pending_wakeups().unwrap().is_empty());
+        w.server.stop().await;
+    }
+}
 
 #[tokio::test]
 async fn a_card_says_what_each_thread_does_and_the_owner_brings_a_result_over() {
