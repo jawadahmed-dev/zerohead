@@ -17,6 +17,14 @@ class PlanWordsTest {
     private fun words(json: String) = assertNotNull(step(json), json).let { listOfNotNull(it.title, it.detail) }
 
     @Test
+    fun aRoutineNamesEveryTimeOrCannotBeApproved() {
+        val create = """{"op":"create_routine","name":"Check","schedule":{"kind":"daily","at":"09:00","also":["11:00","13:00"]},"prompt":"Check.","assignee_agent_id":"a1"}"""
+        assertEquals("daily at 09:00, 11:00, 13:00 UTC · Ada", words(create).last())
+        assertNull(step(create.replace("also", "later")))
+        assertNull(step(create.replace("11:00", "09:15")))
+    }
+
+    @Test
     fun eachStepSaysWhatItDoes() {
         assertEquals(listOf("Create team Ink", "inside Print · under Ada"), words("""{"op":"create_team","name":"Ink","parent_team_id":"t1","manager_agent_id":"a1"}"""))
         assertEquals(

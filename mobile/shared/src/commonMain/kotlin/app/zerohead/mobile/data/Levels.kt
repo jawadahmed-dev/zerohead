@@ -34,6 +34,7 @@ class Levels(val level: Int) {
 
     /** Steps that follow each other, on routines and triggers. */
     val hasSteps: Boolean get() = level >= STEPS_API_LEVEL
+    val hasRoutineTimes: Boolean get() = level >= ROUTINE_TIMES_API_LEVEL
 
     /** An app on the computer itself can turn its alerts on and off and ask for a test. */
     val hasNoticeControls: Boolean get() = level >= NOTICE_CONTROLS_API_LEVEL
@@ -52,6 +53,7 @@ class Levels(val level: Int) {
         const val TIME_LIMIT_API_LEVEL = 87
         const val DOCUMENT_ATTACHMENTS_API_LEVEL = 88
         const val STEPS_API_LEVEL = 89
+        const val ROUTINE_TIMES_API_LEVEL = 90
         const val ACCOUNT_API_LEVEL = 90
     }
 }
