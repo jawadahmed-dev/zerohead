@@ -231,7 +231,7 @@ async fn a_phone_lets_this_computer_in_and_it_signs_out_again() {
     let (ok, said) = Talk::start(&server, &["devices", "approve"]).end().await;
     assert!(!ok && said.contains("on your phone"), "{said}");
     let (ok, said) = Talk::start(&server, &["disconnect"]).end().await;
-    assert!(!ok && said.contains("zerohead sign-out"), "{said}");
+    assert!(!ok && said.contains("unrecognized subcommand"), "{said}");
 
     // The computer cannot sign the entry that takes it out: the phone has to.
     let out = ran(&server, &["sign-out", "--stop-agents"]).await;

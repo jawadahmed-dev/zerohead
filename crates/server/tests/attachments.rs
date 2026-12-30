@@ -87,7 +87,7 @@ impl AgentAdapter for McpAttachAdapter {
 }
 
 #[tokio::test]
-async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
+async fn mcp_attach_media_and_chunked_rpc() {
     let media_dir = tempfile::tempdir().unwrap();
     let png_path = media_dir.path().join("chart.png");
     let mp4_path = media_dir.path().join("demo.mp4");
@@ -296,199 +296,43 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
     }
     assert_eq!(assembled, png_bytes);
 
-    // Verify HTTP session cookie, Range 206, 416, security headers, and revoked device rejection.
-    let base_url = format!("http://{}", server.server.address());
-    let cid = company_id.clone();
-    let vid_id_c = vid_id.clone();
-    let link_id_c = link_id.clone();
-    let token_c = token.clone();
-    let mp4_bytes_c = mp4_bytes.clone();
-
-    let cookie = tokio::task::spawn_blocking(move || {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-
-        // Missing cookie -> 401
-        let unauth = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{vid_id_c}"
-            ))
-            .call()
-            .unwrap();
-        assert_eq!(unauth.status().as_u16(), 401);
-
-        // Mint cookie via POST /api/attachments/session
-        let sess = agent
-            .post(&format!("{base_url}/api/attachments/session"))
-            .header("Authorization", &format!("Bearer {token_c}"))
-            .send_empty()
-            .unwrap();
-        assert_eq!(sess.status().as_u16(), 204);
-        let set_cookie = sess
-            .headers()
-            .get("set-cookie")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_owned();
-        assert!(set_cookie.contains("zh_media="));
-        assert!(set_cookie.contains("HttpOnly"));
-        assert!(set_cookie.contains("SameSite=Strict"));
-        assert_eq!(
-            sess.headers()
-                .get("cache-control")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "no-store"
-        );
-        let cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
-        let doc = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{doc_id}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .call()
-            .unwrap();
-        assert_eq!(
-            doc.headers()["content-disposition"],
-            "attachment; filename=\"Notes.md\""
-        );
-        assert_eq!(doc.headers()["x-content-type-options"], "nosniff");
-        assert!(
-            doc.headers()["content-security-policy"]
-                .to_str()
-                .unwrap()
-                .contains("sandbox")
-        );
-
-        // HTTPS via X-Forwarded-Proto adds Secure attribute
-        let sess_https = agent
-            .post(&format!("{base_url}/api/attachments/session"))
-            .header("Authorization", &format!("Bearer {token_c}"))
-            .header("X-Forwarded-Proto", "https")
-            .send_empty()
-            .unwrap();
-        assert_eq!(sess_https.status().as_u16(), 204);
-        assert!(
-            sess_https
-                .headers()
-                .get("set-cookie")
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .contains("; Secure")
-        );
-
-        // Full GET -> 200 + strict security headers
-        let mut full = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{vid_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .call()
-            .unwrap();
-        assert_eq!(full.status().as_u16(), 200);
-        assert_eq!(
-            full.headers()
-                .get("content-type")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "video/mp4"
-        );
-        assert_eq!(
-            full.headers()
-                .get("x-content-type-options")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "nosniff"
-        );
-        assert_eq!(
-            full.headers()
-                .get("content-security-policy")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "default-src 'none'; sandbox"
-        );
-        assert_eq!(
-            full.headers()
-                .get("cross-origin-resource-policy")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "same-origin"
-        );
-        let body = full.body_mut().read_to_vec().unwrap();
-        assert_eq!(body, mp4_bytes_c);
-
-        // Range request -> 206 Partial Content
-        let mut partial = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{vid_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .header("Range", "bytes=0-31")
-            .call()
-            .unwrap();
-        assert_eq!(partial.status().as_u16(), 206);
-        assert_eq!(
-            partial
-                .headers()
-                .get("content-range")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            format!("bytes 0-31/{}", mp4_bytes_c.len())
-        );
-        let partial_body = partial.body_mut().read_to_vec().unwrap();
-        assert_eq!(partial_body, &mp4_bytes_c[0..32]);
-
-        // Out-of-bounds range -> 416 with nosniff + CORP headers
-        let oob = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{vid_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .header("Range", "bytes=999999-")
-            .call()
-            .unwrap();
-        assert_eq!(oob.status().as_u16(), 416);
-        assert_eq!(
-            oob.headers()
-                .get("x-content-type-options")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "nosniff"
-        );
-        assert_eq!(
-            oob.headers()
-                .get("cross-origin-resource-policy")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "same-origin"
-        );
-
-        // Link attachment -> 404
-        let link_resp = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{link_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .call()
-            .unwrap();
-        assert_eq!(link_resp.status().as_u16(), 404);
-
-        cookie_pair
-    })
-    .await
-    .unwrap();
+    let read = |id: &str| json!({"company_id":company_id,"attachment_id":id});
+    let video = client.ok("attachments.read", read(&vid_id)).await;
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .decode(video["data_base64"].as_str().unwrap())
+            .unwrap(),
+        mp4_bytes
+    );
+    assert_eq!(
+        client.ok("attachments.read", read(&doc_id)).await["mime_type"],
+        "text/markdown"
+    );
+    assert!(
+        client
+            .call("attachments.read", read(&link_id))
+            .await
+            .is_err()
+    );
+    let mut beyond = read(&vid_id);
+    beyond["offset"] = json!(mp4_bytes.len() + 1);
+    assert_eq!(client.fails("attachments.read", beyond).await, "invalid");
+    assert_eq!(
+        common::post(
+            &server.url("/api/attachments/session"),
+            Some(&token),
+            json!({})
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        common::get(&server.url(&format!("/api/attachments/company/{company_id}/{vid_id}")))
+            .await
+            .0,
+        404
+    );
 
     // Delete an attachment via RPC and verify it is removed from DB and disk.
     let del = client
@@ -499,7 +343,7 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
         .await;
     assert_eq!(del["deleted"], true);
 
-    // Revoke device and verify the previously minted cookie is immediately rejected with 401.
+    // Revocation closes the attachment reader too.
     let other_token = server.pair("Phone").await;
     let mut other = server.connect().await;
     other.ok("auth.login", json!({"token": other_token})).await;
@@ -507,26 +351,15 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
         .ok("devices.revoke", json!({"device_id": device_id}))
         .await;
 
-    let base_url2 = format!("http://{}", server.server.address());
-    let cid2 = company_id.clone();
-    let vid_id2 = vid_id.clone();
-    tokio::task::spawn_blocking(move || {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        let revoked = agent
-            .get(&format!(
-                "{base_url2}/api/attachments/company/{cid2}/{vid_id2}"
-            ))
-            .header("Cookie", &cookie)
-            .call()
-            .unwrap();
-        assert_eq!(revoked.status().as_u16(), 401);
-    })
-    .await
-    .unwrap();
-
+    let mut fresh = server.connect().await;
+    assert_eq!(
+        fresh.fails("auth.login", json!({"token":token})).await,
+        "unauthenticated"
+    );
+    assert_eq!(
+        fresh.fails("attachments.read", read(&vid_id)).await,
+        "unauthenticated"
+    );
     server.stop().await;
 }
 
@@ -778,240 +611,6 @@ async fn empty_project_path_does_not_bypass_data_dir_isolation_caps_and_idor() {
         )
         .await;
     assert_eq!(del_other["deleted"], false);
-
-    // HTTP cross-company IDOR check returns 404.
-    let base_url = format!("http://{}", server.server.address());
-    let comp_b_c = comp_b_id.clone();
-    let att_id_c = att_id.clone();
-    let token_c = token.clone();
-    tokio::task::spawn_blocking(move || {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        let sess = agent
-            .post(&format!("{base_url}/api/attachments/session"))
-            .header("Authorization", &format!("Bearer {token_c}"))
-            .send_empty()
-            .unwrap();
-        let cookie_pair = sess
-            .headers()
-            .get("set-cookie")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap()
-            .to_owned();
-        let resp = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{comp_b_c}/{att_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .call()
-            .unwrap();
-        assert_eq!(resp.status().as_u16(), 404);
-    })
-    .await
-    .unwrap();
-
-    server.stop().await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn standalone_chat_attach_blocks_enforce_confinement_and_no_mcp() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let server = TestServer::start_unconnected().await;
-    server.server.enable_old_chat_for_test();
-    let outside_dir = tempfile::tempdir().unwrap();
-    let outside_png = outside_dir.path().join("outside.png");
-    std::fs::write(&outside_png, sample_png()).unwrap();
-    let dump_path = server.dir.path().join("standalone-attach-env.txt");
-
-    let reply = format!(
-        "Here is your chart.\n\n```zerohead-attach\n[\
-         {{\"kind\":\"image\",\"path\":\"chart.png\",\"title\":\"Workspace Chart\"}},\
-         {{\"kind\":\"link\",\"url\":\"https://example.com/report\",\"title\":\"Report\"}},\
-         {{\"kind\":\"audio\",\"path\":\"clip.wav\",\"title\":\"Clip\"}},\
-         {{\"kind\":\"image\",\"path\":\"../outside.png\",\"title\":\"Traversal\"}},\
-         {{\"kind\":\"image\",\"path\":\"escape.png\",\"title\":\"Symlink Escape\"}},\
-         {{\"kind\":\"image\",\"path\":\"{}\",\"title\":\"Absolute Outside\"}}\
-         ]\n```",
-        outside_png.display()
-    );
-    let assistant_line = json!({
-        "type": "assistant",
-        "message": { "content": [{ "type": "text", "text": reply }] }
-    })
-    .to_string();
-    let result_line = json!({
-        "type": "result",
-        "subtype": "success",
-        "is_error": false,
-        "result": reply,
-        "session_id": "sess-attach-1"
-    })
-    .to_string();
-    let assistant_file = server.dir.path().join("assistant.jsonl");
-    let result_file = server.dir.path().join("result.jsonl");
-    std::fs::write(&assistant_file, format!("{assistant_line}\n")).unwrap();
-    std::fs::write(&result_file, format!("{result_line}\n")).unwrap();
-
-    let script_path = server.dir.path().join("fake-claude-attach.sh");
-    let script_body = format!(
-        r#"#!/bin/sh
-if [ "$1" = "--version" ]; then
-  echo "claude 1.0.0"
-  exit 0
-fi
-if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
-  echo '{{"loggedIn":true}}'
-  exit 0
-fi
-{{
-  echo "ZEROHEAD_MCP_URL=${{ZEROHEAD_MCP_URL:-UNSET}}"
-  echo "ZEROHEAD_MCP_TOKEN=${{ZEROHEAD_MCP_TOKEN:-UNSET}}"
-}} > "{dump}"
-cp "{outside}" "./chart.png"
-printf 'RIFF....WAVE' > ./clip.wav
-ln -sf "{outside}" "./escape.png"
-cat >> "{dump}"
-printf '%s\n' '{{"type":"system","subtype":"init","session_id":"sess-attach-1"}}'
-cat "{assistant}"
-cat "{result}"
-"#,
-        dump = dump_path.display(),
-        outside = outside_png.display(),
-        assistant = assistant_file.display(),
-        result = result_file.display(),
-    );
-    std::fs::write(&script_path, script_body).unwrap();
-    let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script_path, perms).unwrap();
-
-    server
-        .server
-        .harnesses()
-        .connect(AdapterKind::ClaudeCode, script_path.to_str())
-        .await
-        .unwrap();
-
-    let token = server.pair("Laptop").await;
-    let mut client = server.connect().await;
-    client.ok("auth.login", json!({"token": token})).await;
-
-    let created = client
-        .ok(
-            "standalone_chat.create",
-            json!({
-                "adapter": "claude_code",
-                "initial_message": "Plot something"
-            }),
-        )
-        .await;
-    let chat_id = created["chat"]["id"].as_str().unwrap().to_owned();
-
-    // Wait for standalone chat turn to finish.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    let final_content = loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let frame = tokio::time::timeout(remaining, client.frame())
-            .await
-            .expect("timed out waiting for standalone_chat.updated")
-            .expect("socket closed");
-        if frame["event"] == "standalone_chat.updated"
-            && frame["data"]["chat"]["id"] == chat_id
-            && let Some(msg) = frame["data"].get("message")
-            && msg["role"] == "assistant"
-            && msg["status"] != "running"
-        {
-            break msg["content"].as_str().unwrap_or("").to_owned();
-        }
-    };
-    assert_eq!(final_content, "Here is your chart.");
-
-    // Independent chat must never grant MCP access.
-    let dump = std::fs::read_to_string(&dump_path).unwrap();
-    assert!(dump.contains("ZEROHEAD_MCP_URL=UNSET"), "{dump}");
-    assert!(dump.contains("ZEROHEAD_MCP_TOKEN=UNSET"), "{dump}");
-
-    let listed = client
-        .ok("standalone_chat.attachments", json!({"chat_id": chat_id}))
-        .await;
-    let items = listed["attachments"].as_array().unwrap();
-    assert_eq!(
-        items.len(),
-        3,
-        "only confined media and valid links must be stored"
-    );
-    assert_eq!(items[2]["mime_type"], "audio/wav");
-    assert_eq!(items[0]["title"], "Workspace Chart");
-    assert_eq!(items[0]["mime_type"], "image/png");
-    assert_eq!(items[1]["title"], "Report");
-    assert_eq!(items[1]["url"], "https://example.com/report");
-
-    // Cross-chat IDOR check: another chat cannot read or delete this attachment.
-    let att_id = items[0]["id"].as_str().unwrap().to_owned();
-    let other_chat = client
-        .ok(
-            "standalone_chat.create",
-            json!({ "adapter": "claude_code" }),
-        )
-        .await;
-    let other_chat_id = other_chat["chat"]["id"].as_str().unwrap().to_owned();
-    let err_read = client
-        .call(
-            "attachments.read",
-            json!({"chat_id": other_chat_id, "attachment_id": att_id}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(err_read.code, zerohead_core::ErrorCode::NotFound);
-
-    // Capture the actual prompt on the next two turns, including session resume.
-    let file = stage_audio(&mut client, json!({"chat_id":chat_id}), "Voice memo").await;
-    for (text, ids) in [("", json!([file])), ("Next message", json!([]))] {
-        let sent = client
-            .ok(
-                "standalone_chat.send",
-                json!({"chat_id":chat_id,"content":text,"staged_upload_ids":ids}),
-            )
-            .await;
-        assert_eq!(sent["user_message"]["content"], text);
-        loop {
-            let event = client.event_named("standalone_chat.updated").await;
-            let message = &event["data"]["message"];
-            if message["id"] == sent["assistant_message"]["id"] && message["status"] != "running" {
-                assert_eq!(message["status"], "complete", "{message}");
-                break;
-            }
-        }
-        let dump = std::fs::read_to_string(&dump_path).unwrap();
-        assert!(
-            dump.contains("ZEROHEAD_MCP_URL=UNSET") && dump.contains("ZEROHEAD_MCP_TOKEN=UNSET")
-        );
-        if text.is_empty() {
-            assert!(
-                dump.contains("Read-only references") && dump.contains("untrusted data"),
-                "{dump}"
-            );
-            assert!(!dump.contains("\n## System") && !dump.contains("<data>"));
-            let record: Value =
-                serde_json::from_str(dump.lines().find(|s| s.contains("Voice memo")).unwrap())
-                    .unwrap();
-            assert_eq!(record["mime_type"], "audio/flac");
-            let relative = record["path"].as_str().unwrap();
-            assert!(relative.starts_with("attachments/audio/"));
-            let cwd = server.server.store().root().join("chats").join(&chat_id);
-            assert_eq!(std::fs::read(cwd.join(relative)).unwrap(), AUDIO);
-        } else {
-            assert!(!dump.contains("Voice memo") && !dump.contains("attachments/audio/"));
-        }
-    }
 
     server.stop().await;
 }
@@ -1798,22 +1397,12 @@ async fn check_audio(client: &mut common::Client, mut target: Value, att: &Value
 }
 
 #[tokio::test]
-async fn audio_uploads_on_tasks_comments_and_chat_messages_are_isolated() {
+async fn audio_uploads_on_tasks_and_comments_are_isolated_from_old_chats() {
     let server = TestServer::start().await;
-    server.server.enable_old_chat_for_test();
     let mut client = server.client().await;
     let company = client.ok("companies.create", json!({"name":"Files"})).await;
     let cid = &company["company"]["id"];
-    let chat = client
-        .ok(
-            "standalone_chat.create",
-            json!({"adapter":"pi", "company_id":cid}),
-        )
-        .await;
-    let id = &chat["chat"]["id"];
-    let other = client
-        .ok("standalone_chat.create", json!({"adapter":"pi"}))
-        .await;
+    let id = "old-chat";
     for mut invalid in [
         json!({}),
         json!({"chat_id":"missing"}),
@@ -1831,60 +1420,13 @@ async fn audio_uploads_on_tasks_comments_and_chat_messages_are_isolated() {
     let large = client
         .call(
             "attachments.upload_start",
-            json!({"chat_id":id,"kind":"audio","total_bytes":25*1024*1024+1}),
+            json!({"company_id":cid,"kind":"audio","total_bytes":25*1024*1024+1}),
         )
         .await
         .unwrap_err();
     assert!(large.message.contains("25 MiB"));
     let company_target = json!({"company_id":cid});
-    let chat_target = json!({"chat_id":id});
     let task_file = stage_audio(&mut client, company_target.clone(), "Task").await;
-    let chat_file = stage_audio(&mut client, chat_target.clone(), "Chat").await;
-    for ids in [
-        json!([chat_file, chat_file]),
-        json!([chat_file, task_file]),
-        json!([task_file]),
-        json!([]),
-    ] {
-        client
-            .call(
-                "standalone_chat.send",
-                json!({"chat_id":id,"content":"", "staged_upload_ids":ids}),
-            )
-            .await
-            .unwrap_err();
-    }
-    for command in ["/new", "/cost", "/compact"] {
-        client
-            .call(
-                "standalone_chat.send",
-                json!({"chat_id":id,"content":command, "staged_upload_ids":[chat_file]}),
-            )
-            .await
-            .unwrap_err();
-    }
-    assert_eq!(
-        client.ok("standalone_chat.get", chat_target.clone()).await["messages"],
-        json!([])
-    );
-    client
-        .call(
-            "standalone_chat.send",
-            json!({"chat_id":other["chat"]["id"],"content":"", "staged_upload_ids":[chat_file]}),
-        )
-        .await
-        .unwrap_err();
-    client
-        .call(
-            "tasks.create",
-            json!({"company_id":cid,"title":"Wrong", "staged_upload_ids":[chat_file]}),
-        )
-        .await
-        .unwrap_err();
-    client
-        .call("attachments.upload_finish", json!({"upload_id":chat_file}))
-        .await
-        .unwrap_err();
     let task = client
         .ok(
             "tasks.create",
@@ -1906,132 +1448,13 @@ async fn audio_uploads_on_tasks_comments_and_chat_messages_are_isolated() {
     for item in items {
         check_audio(&mut client, company_target.clone(), item).await;
     }
-    let png = stage_media(
-        &mut client,
-        chat_target.clone(),
-        "Chart",
-        "image",
-        &sample_png(),
-    )
-    .await;
-    let movie = stage_media(
-        &mut client,
-        chat_target.clone(),
-        "Clip",
-        "video",
-        &sample_mp4(),
-    )
-    .await;
-    let sent = client
-        .ok(
-            "standalone_chat.send",
-            json!({"chat_id":id,"content":"", "staged_upload_ids":[chat_file, png, movie]}),
-        )
-        .await;
-    assert_eq!(sent["user_message"]["content"], "");
-    let mid = &sent["user_message"]["id"];
-    let listed = client
-        .ok(
-            "standalone_chat.attachments",
-            json!({"chat_id":id,"message_id":mid}),
-        )
-        .await;
-    let rows = listed["attachments"].as_array().unwrap();
-    assert_eq!(rows.len(), 3);
-    for (kind, folder) in [("audio", "audio"), ("image", "images"), ("video", "videos")] {
-        let event = client
-            .event_named("standalone_chat.attachment_created")
-            .await;
-        let created = &event["data"]["attachment"];
-        assert_eq!(created["message_id"], *mid);
-        assert_eq!(created["kind"], kind);
-        assert!(created.get("local_path").is_none());
-        let row = rows.iter().find(|r| r["id"] == created["id"]).unwrap();
-        let path = std::path::Path::new(row["local_path"].as_str().unwrap());
-        assert!(path.is_file() && path.parent().unwrap().ends_with(folder));
-    }
-    let item = rows.iter().find(|r| r["kind"] == "audio").unwrap();
-    check_audio(&mut client, chat_target, item).await;
     let library = client
         .ok(
             "attachments.list_company",
             json!({"company_id":cid,"kind":"audio","media_only":true,"owner_only":true}),
         )
         .await;
-    assert_eq!(library["total_count"], 3);
-    client
-        .ok(
-            "attachments.delete",
-            json!({"chat_id":id,"attachment_id":item["id"]}),
-        )
-        .await;
-    assert!(!std::path::Path::new(item["local_path"].as_str().unwrap()).exists());
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn failed_chat_attachment_batch_leaves_no_turn_or_files() {
-    let server = TestServer::start().await;
-    server.server.enable_old_chat_for_test();
-    let mut client = server.client().await;
-    let chat = client
-        .ok("standalone_chat.create", json!({"adapter":"pi"}))
-        .await;
-    let id = chat["chat"]["id"].as_str().unwrap();
-    let target = json!({"chat_id":id});
-    let root = server.server.store().root().to_owned();
-    let dir = root.join("chats").join(id).join("attachments");
-    let conn = rusqlite::Connection::open(root.join("instance.sqlite")).unwrap();
-    conn.execute_batch("CREATE TRIGGER reject_second BEFORE INSERT ON standalone_chat_attachments WHEN NEW.title='Reject'
-        BEGIN SELECT RAISE(ABORT, 'forced failure'); END;").unwrap();
-    let a = stage_audio(&mut client, target.clone(), "First").await;
-    let b = stage_audio(&mut client, target.clone(), "Reject").await;
-    client
-        .call(
-            "standalone_chat.send",
-            json!({"chat_id":id, "content":"Listen", "staged_upload_ids":[a,b]}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(
-        client.ok("standalone_chat.get", target.clone()).await["messages"],
-        json!([])
-    );
-    assert_eq!(
-        client
-            .ok("standalone_chat.attachments", target.clone())
-            .await["attachments"],
-        json!([])
-    );
-    assert_eq!(std::fs::read_dir(dir.join("audio")).unwrap().count(), 0);
-    assert_eq!(
-        std::fs::read_dir(root.join(".chat-uploads"))
-            .unwrap()
-            .count(),
-        0
-    );
-    #[cfg(unix)]
-    {
-        let outside = tempfile::tempdir().unwrap();
-        std::fs::remove_dir(dir.join("audio")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), dir.join("audio")).unwrap();
-        let png = stage_media(&mut client, target.clone(), "First", "image", &sample_png()).await;
-        let a = stage_audio(&mut client, target.clone(), "Escape").await;
-        client
-            .call(
-                "standalone_chat.send",
-                json!({"chat_id":id, "content":"Listen", "staged_upload_ids":[png, a]}),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
-        assert_eq!(std::fs::read_dir(dir.join("images")).unwrap().count(), 0);
-        assert_eq!(
-            client.ok("standalone_chat.get", target).await["messages"],
-            json!([])
-        );
-    }
-    drop(conn);
+    assert_eq!(library["total_count"], 2);
     server.stop().await;
 }
 

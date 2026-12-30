@@ -22,18 +22,8 @@ use zerohead_core::{
 };
 use zerohead_engine::EngineConfig;
 use zerohead_runner::{AgentAdapter, CancelHandle, RunHandle, RunSpec, RunnerError};
-use zerohead_server::{Config, PAIRING_CODE_LIFETIME, PushMessage, PushTransport, Server};
+use zerohead_server::{Config, Server};
 use zerohead_store::{CompanyDb, RunFinish};
-
-/// The push sender every test server starts with, so no test can reach a real push service.
-/// A test that looks at pushes puts its own recorder in `Config::push`.
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
 
 /// No test should ever wait longer than this for anything.
 pub const PATIENCE: Duration = Duration::from_secs(30);
@@ -83,7 +73,6 @@ impl TestServer {
             home: dir.path().join("data"),
             bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
             port: 0,
-            web_dir: Some(dir.path().join("no-web-app")),
             allowed_hosts: Vec::new(),
             engine: EngineConfig {
                 tick: Duration::from_millis(20),
@@ -92,7 +81,6 @@ impl TestServer {
             max_runs_override: None,
             runs_per_hour_override: None,
             run_timeout_override: None,
-            push: Some(Arc::new(NoPush)),
             connect_url: None,
             update: Default::default(),
             harness: zerohead_server::harness::HarnessOptions {
@@ -159,17 +147,10 @@ impl TestServer {
         run
     }
 
-    /// Pairs a new device the way the web app does and returns its token.
+    /// An ordinary device, with its own revocable row. Never use access.json here:
+    /// that would give every test the privileges of the owner at this computer.
     pub async fn pair(&self, device_name: &str) -> String {
-        let code = self
-            .server
-            .store()
-            .create_pairing_code(PAIRING_CODE_LIFETIME)
-            .unwrap();
-        let body = json!({"code": code, "device_name": device_name});
-        let (status, body) = post(&self.url("/api/pair"), None, body).await;
-        assert_eq!(status, 200, "{body}");
-        body["token"].as_str().unwrap().to_owned()
+        self.server.test_device(device_name).unwrap()
     }
 
     /// A socket that has not logged in.
@@ -213,6 +194,19 @@ pub struct Client {
 }
 
 impl Client {
+    /// Start an empty thread, then send its first owner message through the same
+    /// two methods the apps use. Each press has its own key.
+    pub async fn thread(
+        &mut self,
+        company: impl serde::Serialize,
+        agent: impl serde::Serialize,
+        body: &str,
+    ) -> Value {
+        let made = self.ok("bot_chats.create_thread", json!({"company_id":company,"agent_id":agent,"key":zerohead_core::TaskId::new(),"from":{"at":"nothing"}})).await;
+        let chat = &made["chat"];
+        self.ok("bot_chats.send",json!({"company_id":company,"task_id":chat["task_id"],"generation":chat["generation"],"key":zerohead_core::CommentId::new(),"body":body})).await
+    }
+
     pub async fn approve_automation(&mut self, company: &str, ask: &Value) -> Value {
         let id = &ask["approval_id"];
         assert!(id.is_string(), "{ask}");

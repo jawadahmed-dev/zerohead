@@ -340,10 +340,7 @@ async fn online(
         };
         match client.call(method, &json!({"id":id})).await {
             Ok(next) => status = next,
-            Err(
-                zerohead_client::ClientError::ConnectionClosed
-                | zerohead_client::ClientError::Closed { .. },
-            ) if stop.is_none() => continue,
+            Err(zerohead_client::ClientError::ConnectionClosed) if stop.is_none() => continue,
             Err(error) => return Err(error.into()),
         }
     }

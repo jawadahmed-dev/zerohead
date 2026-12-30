@@ -6,9 +6,8 @@
 //! 0600 on Unix, and on Windows created with an access list for this user alone
 //! (`zerohead_runner::platform::private`), and replaced atomically through a temporary file in the
 //! same folder. On Windows each read checks that list again and narrows a wider one; on Unix the
-//! mode is set when the file is written and not read back. The CLI writes it (`zerohead connect`,
-//! `zerohead disconnect`); a running server re-reads it every half second, so linking and
-//! unlinking reach it without a message from the CLI.
+//! mode is set when the file is written and not read back. The account writes it and the
+//! running server re-reads it every half second.
 //!
 //! There are two shapes. A link from before trust lists is the object it always was. One that was
 //! made with a list has the same object under `link`, beside `list_id`: a program that knows

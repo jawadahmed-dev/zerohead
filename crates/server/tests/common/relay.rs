@@ -81,6 +81,9 @@ impl Relayed {
 }
 
 impl Remote {
+    pub async fn fails(&mut self, method: &str, params: Value) -> String {
+        zerohead_core::enum_str(&self.call(method, params).await.unwrap_err().code)
+    }
     pub fn new(channel: FakeChannel) -> Self {
         Self {
             channel,

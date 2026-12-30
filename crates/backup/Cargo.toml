@@ -34,4 +34,5 @@ zerohead-store.workspace = true
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
+zerohead-store = { workspace = true, features = ["test-support"] }
 zerohead-memory.workspace = true

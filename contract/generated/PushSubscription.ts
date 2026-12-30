@@ -2,6 +2,6 @@
 import type { PushSubscriptionKeys } from "./PushSubscriptionKeys";
 
 /**
- * A browser push subscription, as the Push API reports it.
+ * The subscription identifier and encryption keys of a phone.
  */
 export type PushSubscription = { endpoint: string, keys: PushSubscriptionKeys, };

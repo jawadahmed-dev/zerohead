@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -16,7 +16,6 @@ use zerohead_core::{AdapterKind, CompanyId, RunId, TaskId};
 use zerohead_runner::{
     AgentAdapter, CancelHandle, RunEvent, RunHandle, RunOutcome, RunSpec, RunnerError,
 };
-use zerohead_server::{PushMessage, PushTransport};
 use zerohead_store::CompanyDb;
 
 struct Stage(mpsc::UnboundedSender<Held>);
@@ -75,16 +74,6 @@ impl AgentAdapter for Stage {
     }
 }
 
-#[derive(Default)]
-struct Recorder(Mutex<Vec<PushMessage>>);
-
-impl PushTransport for Recorder {
-    fn send(&self, message: &PushMessage) -> Result<u16, String> {
-        self.0.lock().unwrap().push(message.clone());
-        Ok(201)
-    }
-}
-
 const AUTH: &[u8] = b"0123456789abcdef";
 
 fn phone() -> p256::SecretKey {
@@ -132,7 +121,7 @@ struct World {
     client: Client,
     started: mpsc::UnboundedReceiver<Held>,
     waiting: Vec<Held>,
-    pushes: Arc<Recorder>,
+    pushes: common::relay::Relayed,
     company: String,
     db: Arc<CompanyDb>,
     ada: String,
@@ -143,15 +132,12 @@ struct World {
 impl World {
     async fn new() -> Self {
         let mut started = None;
-        let pushes = Arc::new(Recorder::default());
-        let push = pushes.clone();
         let server = TestServer::start_with(|config| {
             let (sender, receiver) = mpsc::unbounded_channel();
             started = Some(receiver);
             let stage = Arc::new(Stage(sender));
             config.engine.adapters = Arc::new(move |_| Ok(stage.clone() as Arc<dyn AgentAdapter>));
             config.engine.max_runs = 8;
-            config.push = Some(push);
         })
         .await;
         let mut client = server.client().await;
@@ -168,7 +154,8 @@ impl World {
             "auth": Base64UrlSafeNoPadding::encode_to_string(AUTH).unwrap(),
         });
         let subscription = json!({"endpoint": "https://push.example.com/a", "keys": keys});
-        client
+        let mut pushes = common::relay::Relayed::open(&server).await;
+        pushes
             .ok("push.subscribe", json!({"subscription": subscription}))
             .await;
         let db = server
@@ -310,10 +297,10 @@ impl World {
     }
 
     fn told(&self) -> Vec<(String, String, String)> {
-        let sent = self.pushes.0.lock().unwrap();
+        let sent = self.pushes.service.pushes();
         sent.iter()
             .map(|message| {
-                let notice = read(&message.body)["notification"].clone();
+                let notice = read(&message.ciphertext)["notification"].clone();
                 (
                     text(&notice["title"]),
                     text(&notice["body"]),
@@ -1000,12 +987,12 @@ async fn work_that_takes_a_day_is_told_once() {
 #[tokio::test]
 async fn the_live_status_says_nothing_of_a_chat_and_leaves_out_a_muted_bot() {
     let mut w = World::new().await;
-    w.client.ok("push.set_live", json!({"live": true})).await;
+    w.pushes.ok("push.set_live", json!({"live": true})).await;
     let made = w.threads(&["Giraffes"]).await;
     let going = w.run(&made[0].0).await;
     let live = |w: &World| -> Vec<Value> {
-        let sent = w.pushes.0.lock().unwrap();
-        let read = sent.iter().map(|message| read(&message.body));
+        let sent = w.pushes.service.pushes();
+        let read = sent.iter().map(|message| read(&message.ciphertext));
         read.filter(|message| message["live"] == true).collect()
     };
     let until = Instant::now() + PATIENCE;

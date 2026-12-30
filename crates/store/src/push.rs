@@ -6,9 +6,6 @@ use zerohead_core::{DeviceId, PushSubscription, PushSubscriptionId, now_ms};
 use crate::Result;
 use crate::instance::Store;
 
-/// Install setting that holds the URL-safe unpadded base64 VAPID private scalar.
-pub const VAPID_PRIVATE_SETTING: &str = "vapid_private_b64";
-
 /// A subscription row, ready to encrypt a message for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredSubscription {

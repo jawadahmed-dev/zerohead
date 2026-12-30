@@ -1,5 +1,4 @@
-//! Standalone continuous chat (`plan/42`, API level 42): install-owned 1-on-1 conversations
-//! that default to Independent (no company) and optionally attach read-only company context.
+//! History of install-owned conversations (`plan/42`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -7,7 +6,6 @@ use ts_rs::TS;
 use crate::harness::EffortLevel;
 use crate::ids::{CompanyId, StandaloneChatId, StandaloneChatMessageId};
 use crate::model::AdapterKind;
-use crate::rpc::patch;
 use crate::slash::SlashInvocation;
 
 /// Who authored a message in a standalone chat.
@@ -142,110 +140,6 @@ pub struct StandaloneChatGetResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, optional_fields)]
-pub struct StandaloneChatCreateParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    pub adapter: AdapterKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<EffortLevel>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub company_id: Option<CompanyId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initial_message: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, optional_fields)]
-pub struct StandaloneChatCreateResult {
-    pub chat: StandaloneChatSummary,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub user_message: Option<StandaloneChatMessage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub assistant_message: Option<StandaloneChatMessage>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct StandaloneChatSendParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub staged_upload_ids: Option<Vec<String>>,
-    pub chat_id: StandaloneChatId,
-    pub content: String,
-}
-
-/// Result of `standalone_chat.send`.
-///
-/// For model turns (including `/compact`), `user_message` and `assistant_message` are distinct
-/// rows. For zero-token control notices (such as `/cost` or `/skills`), both fields carry the
-/// same `command_notice` row and clients should deduplicate by message `id`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct StandaloneChatSendResult {
-    pub user_message: StandaloneChatMessage,
-    pub assistant_message: StandaloneChatMessage,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct StandaloneChatCancelParams {
-    pub chat_id: StandaloneChatId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, optional_fields)]
-pub struct StandaloneChatCancelResult {
-    pub cancelled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub message: Option<StandaloneChatMessage>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, optional_fields)]
-pub struct StandaloneChatUpdateParams {
-    pub chat_id: StandaloneChatId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adapter: Option<AdapterKind>,
-    #[serde(
-        default,
-        deserialize_with = "patch",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[ts(optional = nullable, as = "Option<String>")]
-    pub model: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "patch",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[ts(optional = nullable, as = "Option<EffortLevel>")]
-    pub effort: Option<Option<EffortLevel>>,
-    #[serde(
-        default,
-        deserialize_with = "patch",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[ts(optional = nullable, as = "Option<CompanyId>")]
-    pub company_id: Option<Option<CompanyId>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub archived: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct StandaloneChatUpdateResult {
-    pub chat: StandaloneChatSummary,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct StandaloneChatDeleteParams {
     pub chat_id: StandaloneChatId,
@@ -255,37 +149,4 @@ pub struct StandaloneChatDeleteParams {
 #[ts(export)]
 pub struct StandaloneChatDeleteResult {
     pub deleted: bool,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn standalone_chat_update_distinguishes_missing_from_null() {
-        let base = json!({ "chat_id": "chat-1" });
-        let missing: StandaloneChatUpdateParams = serde_json::from_value(base.clone()).unwrap();
-        assert_eq!(missing.company_id, None);
-        assert_eq!(missing.model, None);
-        assert_eq!(missing.effort, None);
-
-        let mut cleared = base.clone();
-        cleared["company_id"] = json!(null);
-        cleared["model"] = json!(null);
-        cleared["effort"] = json!(null);
-        let cleared: StandaloneChatUpdateParams = serde_json::from_value(cleared).unwrap();
-        assert_eq!(cleared.company_id, Some(None));
-        assert_eq!(cleared.model, Some(None));
-        assert_eq!(cleared.effort, Some(None));
-
-        let mut set = base;
-        set["company_id"] = json!("co-1");
-        set["model"] = json!("sonnet");
-        set["effort"] = json!("high");
-        let set: StandaloneChatUpdateParams = serde_json::from_value(set).unwrap();
-        assert_eq!(set.company_id, Some(Some(CompanyId::from("co-1"))));
-        assert_eq!(set.model, Some(Some("sonnet".into())));
-        assert_eq!(set.effort, Some(Some(EffortLevel::High)));
-    }
 }

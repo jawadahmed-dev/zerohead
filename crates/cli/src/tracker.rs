@@ -54,11 +54,9 @@ pub fn run(home: &Path, addr: SocketAddr, action: Action) -> Result<()> {
 
 async fn execute(home: &Path, addr: SocketAddr, action: Action) -> Result<()> {
     let (client, login, _events, _flags) = RpcClient::connect_local(home, addr).await?;
-    if client.is_remote()
-        || login.remote.is_some()
-        || login
-            .server
-            .is_none_or(|s| s.api_level < TRACKERS_API_LEVEL)
+    if login
+        .server
+        .is_none_or(|s| s.api_level < TRACKERS_API_LEVEL)
     {
         bail!("A local server with tracker support is required")
     }
