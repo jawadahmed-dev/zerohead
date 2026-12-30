@@ -26,34 +26,14 @@ expect() { # expect <ok|refused> <features> <words the refusal says>
 }
 
 # What the release builds.
-expect ok "embedded-web,updater"
-# Only the updater: whether it passes must not depend on the order the features print in.
 expect ok "updater"
-# `test-support` first, last and alone among the updater's features.
-expect refused "embedded-web,updater,zerohead-update/test-support" "test-support"
-expect refused "updater,zerohead-update/test-support" "test-support"
-# The program built for the end-to-end run of updating (scripts/test-update.sh): its own feature,
-# and the two it turns on in other crates, are each refused, however they are asked for.
-expect refused "embedded-web,updater,test-update" "test-update"
-expect refused "updater,test-update" "test-update"
-expect refused "embedded-web,updater,zerohead-core/test-version" "test-version"
-# Composio test override features must never enter a release.
-expect refused "embedded-web,updater,test-composio" "test-composio"
-expect refused "embedded-web,updater,zerohead-connectors/test-support" "test-support"
-expect refused "embedded-web,updater,zerohead-server/test-composio" "test-composio"
-# Tests copy one migrated database. A release runs every migration.
-expect refused "embedded-web,updater,zerohead-store/test-support" "test-support"
-# The clock of the browser tests.
-expect refused "embedded-web,updater,zerohead-server/test-clock" "test-clock"
-# The OpenRouter test override (plan/15): refused on the program and on the server by name.
-expect refused "embedded-web,updater,test-openrouter" "test-openrouter"
-expect refused "embedded-web,updater,zerohead-server/test-openrouter" "test-openrouter"
-# The stand-in for the apps zerohead signs in to (plan/52).
-expect refused "embedded-web,updater,test-app-sign-in" "test-app-sign-in"
-expect refused "embedded-web,updater,zerohead-server/test-app-sign-in" "test-app-sign-in"
-expect refused "embedded-web,updater,zerohead-server/test-old-chat" "test-old-chat"
+for feature in test-update test-composio test-openrouter test-app-sign-in \
+  zerohead-{update,connectors,store,link}/test-support zerohead-core/test-version \
+  zerohead-server/test-{clock,composio,openrouter,app-sign-in,chat,devices,trackers}; do
+  expect refused "updater,$feature" "${feature##*/}"
+done
 # No updater, with and without `test-support`.
-expect refused "embedded-web" "updater feature"
-expect refused "embedded-web,zerohead-update/test-support" "updater feature"
+expect refused "" "updater feature"
+expect refused "zerohead-update/test-support" "updater feature"
 
 [ "$failures" -eq 0 ] && echo "All release feature checks passed." || exit 1

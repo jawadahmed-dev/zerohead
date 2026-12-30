@@ -2,8 +2,8 @@
 #
 # A release is made by merging a change of `version` in Cargo.toml into main. This workflow then
 # tags that commit `v<version>`, builds the release for Linux x86_64, macOS on Apple Silicon and
-# Windows x64 (release-build.yml, whose scripts check that each program runs and serves its web
-# app), signs each, uploads it to the download bucket `zerohead-downloads` (which the website
+# Windows x64 (release-build.yml checks that each server starts and answers), signs each,
+# uploads it to the download bucket `zerohead-downloads` (which the website
 # serves at https://zerohead.app/download/<path>, site/worker/download.js), and writes the GitHub
 # release with its notes. Pushing the tag `v<version>` by hand still does the same. The website is
 # not deployed here: deploy-site.yml deploys it whenever site/ or design/ changes on main.
@@ -112,20 +112,12 @@ jobs:
         id: plan
         run: scripts/release-plan.sh
 
-  # The web app, built once, as the artifact web-dist; every platform puts it in its program.
-  web:
-    name: Web
-    needs: plan
-    if: needs.plan.outputs.release == 'true'
-    uses: ./.github/workflows/release-build.yml
-    with:
-      part: web
-
   # Each program, built and checked, as the artifact build-<platform>. One call per platform, not
   # one for all: a job that needs a called workflow waits for every job in it.
   build_linux:
     name: Linux
-    needs: [plan, web]
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     uses: ./.github/workflows/release-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -133,7 +125,8 @@ jobs:
 
   build_macos:
     name: macOS
-    needs: [plan, web]
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     uses: ./.github/workflows/release-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -141,7 +134,8 @@ jobs:
 
   build_windows:
     name: Windows
-    needs: [plan, web]
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     uses: ./.github/workflows/release-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
