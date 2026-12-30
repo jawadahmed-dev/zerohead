@@ -22,6 +22,12 @@ function Check-Folder($Path) {
 function Check-Tree($Path) {
     Check-Folder $Path
     foreach ($entry in Get-ChildItem -LiteralPath $Path -Force) {
+        # OneWindow's open.sock is an AF_UNIX reparse point. Unlink this exact
+        # leaf after the window ends, never a directory or anything behind it.
+        if ($Action -eq 'remove' -and !$entry.PSIsContainer -and $entry.FullName -eq (Join-Path (Split-Path $window) 'open.sock')) {
+            [IO.File]::Delete($entry.FullName)
+            continue
+        }
         if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The trial folder contains a link.' }
         if ($entry.PSIsContainer) { Check-Tree $entry.FullName }
     }
