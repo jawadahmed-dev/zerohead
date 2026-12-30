@@ -162,7 +162,12 @@ async fn the_desktop_reports_while_a_phone_can_choose_and_go_back_to_automatic()
     let home = dir.path().join("data");
     let server = Server::start(config_for(&home, None)).await.unwrap();
     let test = TestServer { server, dir };
-    let mut desktop = test.client().await;
+    let mut desktop = test.connect().await;
+    let access: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join("access.json")).unwrap()).unwrap();
+    desktop
+        .ok("auth.login", json!({"token":access["token"]}))
+        .await;
     let mut watcher = test.client().await;
     let update = "instance.update_settings";
     for bad in ["Factory", "factory", "Etc/Unknown", "Nowhere/Home", ""] {
@@ -172,6 +177,10 @@ async fn the_desktop_reports_while_a_phone_can_choose_and_go_back_to_automatic()
             .await;
     }
     let report = json!({"desktop_time_zone":"Asia/Kuala_Lumpur"});
+    assert_eq!(
+        watcher.call(update, report.clone()).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
     desktop.ok(update, report.clone()).await;
     desktop.ok(update, report).await;
     let changed = "instance.settings_changed";
