@@ -1163,6 +1163,36 @@ mod tests {
         assert_eq!(goose.as_zeroheads().title, "zerohead: task get");
     }
 
+    /// Sixth review, finding D. It fails. Qwen Code and Gemini CLI write the server behind the name of the
+    /// tool: "x_mail_list (<server> MCP Server)" (`packages/core/src/tools/mcp-tool.ts` in both). So the
+    /// letters of the run are in the title, and with it in the digest, and a late yes is never found again.
+    #[test]
+    fn a_question_with_the_server_behind_the_name_reads_the_same_in_every_run() {
+        let in_run = |own: &str, qwen: bool| {
+            let title = format!("x_mail_list ({own} MCP Server)");
+            let update = if qwen {
+                json!({"kind": "other", "title": format!("{title}: {{}}"), "rawInput": {},
+                    "_meta": {"toolName": format!("mcp__{own}__x_mail_list")}})
+            } else {
+                json!({"kind": "other", "title": title, "_meta": {"gemini-cli": {"mcp": {
+                    "server_name": own, "tool_name": "x_mail_list"}}}})
+            };
+            let mut call = Call::default();
+            call.take_from(&update, own);
+            assert_eq!(
+                call.server.clone().unwrap(),
+                (SERVER.into(), "x_mail_list".into())
+            );
+            call.as_zeroheads().title
+        };
+        let differ: Vec<_> = [(true, "Qwen Code"), (false, "Gemini CLI")]
+            .into_iter()
+            .filter(|(qwen, _)| in_run("zeroheadabcde", *qwen) != in_run("zeroheadvwxyz", *qwen))
+            .map(|(qwen, name)| (name, in_run("zeroheadabcde", qwen)))
+            .collect();
+        assert!(differ.is_empty(), "another one in each run: {differ:?}");
+    }
+
     /// Kimi Code writes the name of the tool as the title of a question, and only there.
     #[test]
     fn the_title_is_a_name_only_where_the_tool_is_known_to_write_it_so() {
