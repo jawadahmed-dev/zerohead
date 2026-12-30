@@ -18,16 +18,24 @@ const question = `<h1>Email me news about zerohead?</h1>
 // Keep the fragment out of requests and history. A mail scanner that opens
 // the link must never opt somebody in, even if it runs scripts.
 const confirm = `
-const token = new URLSearchParams(location.hash.slice(1)).get('t');
-history.replaceState(null, '', location.pathname);
 const statusLine = document.querySelector('[role=status]');
 const button = document.querySelector('button');
 const invalid = 'This link no longer works. Ask for another in the app.';
-if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) {
-  statusLine.textContent = invalid;
-} else {
+let visit = 0;
+function openLink() {
+  const current = ++visit;
+  const token = new URLSearchParams(location.hash.slice(1)).get('t');
+  history.replaceState(null, '', location.pathname);
+  button.hidden = true;
+  button.onclick = null;
+  if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) {
+    statusLine.textContent = invalid;
+    return;
+  }
+  statusLine.textContent = 'You can unsubscribe in any email.';
+  button.disabled = false;
   button.hidden = false;
-  button.addEventListener('click', async () => {
+  button.onclick = async () => {
     if (button.disabled) return;
     button.disabled = true;
     try {
@@ -37,16 +45,21 @@ if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) {
       });
       if (!response.ok) throw new Error();
       const { result } = await response.json();
+      if (current !== visit) return;
       statusLine.textContent = result === 'confirmed' ? 'You’ll get news about zerohead by email.'
         : result === 'already_confirmed' ? 'You already confirmed this address.'
         : result === 'expired' ? 'This link expired. Ask for another in the app.' : invalid;
       button.hidden = true;
+      button.onclick = null;
     } catch {
+      if (current !== visit) return;
       statusLine.textContent = 'We couldn’t confirm your choice. Try again.';
       button.disabled = false;
     }
-  });
-}`;
+  };
+}
+addEventListener('hashchange', openLink);
+openLink();`;
 
 const style = `body{font:1rem/1.5 system-ui;margin:4rem auto;padding:0 1.5rem;max-width:32rem}h1{font-size:1.5rem}button,a{font:inherit;padding-block:.75rem;cursor:pointer}a{display:inline-block}`;
 
@@ -62,7 +75,8 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
   const windows = await self.clients.matchAll({type:'window'});
   await Promise.allSettled((await caches.keys()).map(name => caches.delete(name)));
   await self.registration.unregister();
-  await Promise.allSettled(windows.map(client => client.navigate(client.url)));
+  const old = windows.filter(client => ${oldPage}.test(new URL(client.url).pathname));
+  await Promise.allSettled(old.map(client => client.navigate(client.url)));
 })()));`;
 
 export async function publicPage(request: Request, origin: string): Promise<Response> {

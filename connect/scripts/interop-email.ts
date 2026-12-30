@@ -45,7 +45,7 @@ async function check(name: string, step: () => Promise<void>): Promise<void> {
   } catch (err) {
     let seen = "";
     for (const { name: who, page } of watched) {
-      const text = await page.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => "");
+      const text = await page.evaluate("document.body.innerText.slice(0, 600)").catch(() => "");
       const buffer = await page.screenshot({}).catch(() => null);
       if (buffer) fs.writeFileSync(path.join(SCREENSHOT_DIRS[0]!, `FAILED-email-${who}.png`), buffer);
       seen += `\n  ${who} page text: ${String(text).replace(/\s+/g, " ")}`;
@@ -190,7 +190,8 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       } else if (old) res.writeHead(200, {"content-type":"text/html"}).end("<title>Old app</title>");
       else {
         const response = await fetch(`${origin}${req.url}`, { headers: { "accept-encoding": "identity" } });
-        const headers = Object.fromEntries(response.headers.entries());
+        const headers: Record<string, string> = {};
+        response.headers.forEach((value, key) => { headers[key] = value; });
         delete headers["transfer-encoding"];
         delete headers["content-encoding"];
         delete headers["content-length"];

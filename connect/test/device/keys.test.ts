@@ -1,11 +1,7 @@
-import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
 import { base64UrlEncode, sha256Base64Url } from "../../device/bytes.js";
 import {
   DeviceClient,
-  IndexedDbKeyStore,
-  deleteDeviceStorage,
-  IndexedDbPinStore,
   MemoryKeyStore,
   MemoryPinStore,
   createDeviceKeyPair,
@@ -13,9 +9,8 @@ import {
   type KeyStore,
 } from "../../device/index.js";
 import { exportPublicKey } from "../../device/keys.js";
-import { startSession } from "../../device/session.js";
 import keyGen from "../../protocol/vectors/key-generation.json";
-import { FakeComputer, hex, newComputerKey } from "./helpers.js";
+import { hex } from "./helpers.js";
 
 describe("device key", () => {
   it("is a P-256 ECDH key whose private half cannot be exported", async () => {
@@ -82,64 +77,6 @@ describe("device key", () => {
     expect((await client.publicKey()).byteLength).toBe(65);
     expect(await real.load()).not.toBeNull();
   });
-
-  it("survives IndexedDB without becoming extractable, and still handshakes", async () => {
-    const dbName = `zerohead-test-${crypto.randomUUID()}`;
-    expect(await new IndexedDbKeyStore(dbName).load()).toBeNull();
-    const pair = await createDeviceKeyPair();
-    await new IndexedDbKeyStore(dbName).save(pair);
-    const loaded = await new IndexedDbKeyStore(dbName).load();
-    expect(loaded?.privateKey.extractable).toBe(false);
-    expect(await exportPublicKey(loaded!.publicKey)).toEqual(await exportPublicKey(pair.publicKey));
-
-    const computer = await newComputerKey();
-    const { handshake } = await startSession({
-      deviceKey: loaded!,
-      computerPublicKey: computer.raw,
-      computerId: "computer-1",
-      accessPass: "pass",
-    });
-    const accepted = await FakeComputer.accept(computer.pair.privateKey, "computer-1", handshake);
-    expect(accepted.handshakePlaintext).toBe('{"access_pass":"pass"}');
-  });
-});
-
-describe("forgetting the device", () => {
-  it("deletes the key pair and the pins together", async () => {
-    const dbName = `zerohead-test-${crypto.randomUUID()}`;
-    await new IndexedDbKeyStore(dbName).save(await createDeviceKeyPair());
-    await new IndexedDbPinStore(dbName).pin("computer-1", new Uint8Array([9]));
-    await deleteDeviceStorage(dbName);
-    expect(await new IndexedDbKeyStore(dbName).load()).toBeNull();
-    expect(await new IndexedDbPinStore(dbName).get("computer-1")).toBeNull();
-  });
-});
-
-describe("storage that does not work", () => {
-  it("says that another tab still uses the storage, and does not wait for it", async () => {
-    const dbName = `zerohead-test-${crypto.randomUUID()}`;
-    await new IndexedDbPinStore(dbName).pin("computer-1", new Uint8Array([9]));
-    const other = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open(dbName, 1);
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error);
-    });
-    await expect(deleteDeviceStorage(dbName)).rejects.toThrow(/another tab/);
-    other.close();
-  });
-
-  it("reports a database it cannot open", async () => {
-    const dbName = `zerohead-test-${crypto.randomUUID()}`;
-    // A later version made this database, so version 1 cannot be opened any more.
-    await new Promise<void>((resolve) => {
-      const open = indexedDB.open(dbName, 2);
-      open.onsuccess = () => {
-        open.result.close();
-        resolve();
-      };
-    });
-    await expect(new IndexedDbKeyStore(dbName).load()).rejects.toMatchObject({ name: "VersionError" });
-  });
 });
 
 describe("computer pins", () => {
@@ -151,11 +88,8 @@ describe("computer pins", () => {
     expect(Array.from((await pins.get("computer-1"))!)).toEqual([1, 2, 3]);
   });
 
-  it.each([
-    ["memory", () => new MemoryPinStore()],
-    ["IndexedDB", () => new IndexedDbPinStore(`zerohead-test-${crypto.randomUUID()}`)],
-  ])("%s store returns what was pinned, per computer", async (_name, make) => {
-    const store = make();
+  it("returns what was pinned, per computer", async () => {
+    const store = new MemoryPinStore();
     expect(await store.get("computer-1")).toBeNull();
     await store.pin("computer-1", new Uint8Array([1, 2, 3]));
     expect(Array.from((await store.get("computer-1"))!)).toEqual([1, 2, 3]);

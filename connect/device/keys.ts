@@ -33,7 +33,7 @@ export async function exportPublicKey(key: CryptoKey): Promise<Uint8Array<ArrayB
   return raw;
 }
 
-/** For tests and for runtimes without IndexedDB. Nothing survives the process. */
+/** Nothing in the interoperability fixture survives the process. */
 export class MemoryKeyStore implements KeyStore {
   private pair: DeviceKeyPair | null = null;
 
@@ -56,90 +56,4 @@ export class MemoryPinStore implements ComputerPinStore {
   async pin(computerId: string, publicKey: Uint8Array): Promise<void> {
     this.pins.set(computerId, publicKey.slice());
   }
-}
-
-const DB_NAME = "zerohead-connect";
-const KEY_STORE = "device-key";
-const PIN_STORE = "computer-pins";
-
-function request<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed"));
-  });
-}
-
-async function withStore<T>(
-  dbName: string,
-  storeName: string,
-  mode: IDBTransactionMode,
-  run: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T> {
-  const open = indexedDB.open(dbName, 1);
-  open.onupgradeneeded = () => {
-    open.result.createObjectStore(KEY_STORE);
-    open.result.createObjectStore(PIN_STORE);
-  };
-  const db = await request(open);
-  try {
-    return await request(run(db.transaction(storeName, mode).objectStore(storeName)));
-  } finally {
-    db.close();
-  }
-}
-
-/**
- * Keeps the `CryptoKey` pair itself in IndexedDB. Structured cloning stores a
- * non-extractable key without ever turning the private key into bytes.
- */
-export class IndexedDbKeyStore implements KeyStore {
-  constructor(private readonly dbName = DB_NAME) {}
-
-  async load(): Promise<DeviceKeyPair | null> {
-    const found = await withStore<DeviceKeyPair | undefined>(
-      this.dbName,
-      KEY_STORE,
-      "readonly",
-      (store) => store.get("device"),
-    );
-    return found ?? null;
-  }
-
-  async save(pair: DeviceKeyPair): Promise<void> {
-    await withStore(this.dbName, KEY_STORE, "readwrite", (store) => store.put(pair, "device"));
-  }
-}
-
-export class IndexedDbPinStore implements ComputerPinStore {
-  constructor(private readonly dbName = DB_NAME) {}
-
-  async get(computerId: string): Promise<Uint8Array | null> {
-    const found = await withStore<Uint8Array | undefined>(
-      this.dbName,
-      PIN_STORE,
-      "readonly",
-      (store) => store.get(computerId),
-    );
-    return found ?? null;
-  }
-
-  async pin(computerId: string, publicKey: Uint8Array): Promise<void> {
-    await withStore(this.dbName, PIN_STORE, "readwrite", (store) =>
-      store.put(publicKey.slice(), computerId),
-    );
-  }
-}
-
-/**
- * Deletes everything the library keeps in IndexedDB: the device key pair and every pin. This is
- * "forget this device": the next `DeviceClient` makes a new key, and the device has to be
- * registered again.
- */
-export async function deleteDeviceStorage(dbName = DB_NAME): Promise<void> {
-  const req = indexedDB.deleteDatabase(dbName);
-  await new Promise<void>((resolve, reject) => {
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error ?? new Error("could not delete the device key storage"));
-    req.onblocked = () => reject(new Error("the device key storage is in use by another tab"));
-  });
 }

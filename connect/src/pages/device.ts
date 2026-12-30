@@ -179,8 +179,7 @@ export async function sha256Source(text: string): Promise<string> {
 let hashes: Promise<{ style: string; script: string }> | null = null;
 
 /**
- * The headers of the approval page. It lives on the same address as the hosted app, so it gets
- * the same defences: only its own script and style (by hash), no other address but its own for
+ * The approval page allows only its own script and style (by hash), no other address for
  * requests, no framing, no forms posted anywhere (its forms are handled by its script).
  */
 export async function devicePageHeaders(origin: string): Promise<Record<string, string>> {

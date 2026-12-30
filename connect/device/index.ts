@@ -10,12 +10,9 @@ export {
   type WebSocketLike,
 } from "./client.js";
 export {
-  IndexedDbKeyStore,
-  IndexedDbPinStore,
   MemoryKeyStore,
   MemoryPinStore,
   createDeviceKeyPair,
-  deleteDeviceStorage,
   type ComputerPinStore,
   type DeviceKeyPair,
   type KeyStore,
