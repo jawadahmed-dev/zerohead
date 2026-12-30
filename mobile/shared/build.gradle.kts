@@ -182,7 +182,7 @@ tasks.withType<Test>().configureEach {
     inputs.file(repo.resolve("design/tokens.css")).withPathSensitivity(PathSensitivity.RELATIVE)
     // Set by connect/scripts/interop-mobile.ts, which starts a computer and a service for LiveTest, and by
     // interop-accounts.ts, which does it for AccountsEndToEndTest.
-    listOf("ZEROHEAD_LIVE_STAGE", "ZEROHEAD_LIVE_URL", "ZEROHEAD_LIVE_CODE", "ZEROHEAD_LIVE_EMAIL", "ZEROHEAD_LIVE_PASSWORD", "ZEROHEAD_SCREENSHOTS").forEach { name ->
+    listOf("ZEROHEAD_LIVE_STAGE", "ZEROHEAD_LIVE_URL", "ZEROHEAD_LIVE_BROWSER", "ZEROHEAD_LIVE_EMAIL", "ZEROHEAD_LIVE_PASSWORD", "ZEROHEAD_SCREENSHOTS").forEach { name ->
         inputs.property(name, providers.environmentVariable(name).orElse(""))
     }
 }

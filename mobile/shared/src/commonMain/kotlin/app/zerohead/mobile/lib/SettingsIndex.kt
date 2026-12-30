@@ -44,9 +44,7 @@ internal val webSettings = listOf(
     SettingEntry("notifications", "chat-bridge", "Telegram, Slack and WhatsApp", "chat bridge message phone"),
     SettingEntry("devices", "connection", "Connection", "server computer offline"),
     SettingEntry("devices", "this-device", "This phone", "name sign out"),
-    SettingEntry("devices", "pair-device", "Pair a device", "phone code add mobile"),
     SettingEntry("devices", "remote-access", "Remote access", "connect away internet account"),
-    SettingEntry("devices", "other-computers", "Other computers", "switch remote"),
     SettingEntry("devices", "paired-devices", "Paired devices", "phone revoke remove"),
 )
 

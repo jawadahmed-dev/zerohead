@@ -36,16 +36,14 @@ import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.screens.start.Frame
-import app.zerohead.mobile.screens.start.PairScreen
 import app.zerohead.mobile.shell.Back
 import kotlinx.coroutines.CancellationException
 
 private const val NEW = "new"
 private const val KNOWN = "known"
 private const val FORGOT = "forgot"
-private const val PAIR = "pair"
 
-/** The first screen: an account, new or known. A phone can still use a code of an older computer. */
+/** The first screen: an account, new or known. */
 @Composable
 fun WelcomeScreen(account: Account, platform: Platform) {
     var place by rememberSaveable { mutableStateOf(NEW) }
@@ -57,7 +55,7 @@ fun WelcomeScreen(account: Account, platform: Platform) {
             place = KNOWN
         }
     }
-    Back(place == FORGOT || place == PAIR) { place = KNOWN }
+    Back(place == FORGOT) { place = KNOWN }
     when (place) {
         FORGOT -> Frame("zerohead", "A new password") {
             Card(pad = 20.dp) {
@@ -68,7 +66,6 @@ fun WelcomeScreen(account: Account, platform: Platform) {
             }
             PlainButton("Back to sign in", icon = Lucide.ArrowLeft) { place = KNOWN }
         }
-        PAIR -> PairScreen(account, platform.deviceName) { place = KNOWN }
         else -> SignInPage(account, platform, email, { email = it }, place == NEW, { place = it })
     }
 }
@@ -144,7 +141,7 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
         if (!new && options.emailCodes) TextLink("I forgot my password") { go(FORGOT) }
     }
     Note("A password alone opens none of your computers. A new device also has to be approved on one you already have. What your devices say to each other is encrypted, and zerohead cannot read it.")
-    if (platform.noun == "phone") TextLink("I have a pairing code from an older zerohead") { go(PAIR) }
+    if (!new) Note("Using an older version? Update zerohead on your computer and sign in there first.")
     if (hasOld) PlainButton("Go back to what was here", icon = Lucide.ArrowLeft) { work.run { account.start() } }
 }
 

@@ -89,7 +89,7 @@ fun ForgetSheet(account: Account, paired: Boolean, onClose: () -> Unit) {
         when {
             offline ->
                 "The service could not be told. You can still remove everything from this phone, and then remove the phone on the computer in Settings → Account and devices."
-            paired -> "This phone can then no longer reach it. To come back you need a new code from the computer."
+            paired -> "This phone will lose access. To come back, update zerohead on your computer and sign in on both devices."
             else -> "This phone is removed from your account and forgets your computers."
         },
         if (offline) "Remove from this phone" else if (paired) "Forget it" else "Sign out",

@@ -1,6 +1,9 @@
 package app.zerohead.mobile.account
 
 import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.connect.ConnectComputer
+import app.zerohead.mobile.connect.ConnectDevice
+import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.connect.ConnectService
 import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.data.Account
@@ -97,8 +100,9 @@ internal class LiveWorld(val scope: CoroutineScope, private val backstage: Backs
         ask("said", "words" to words)
     }
 
-    suspend fun server(name: String): LiveServer {
-        val made = ask("server", "server" to name)
+    suspend fun server(name: String, linkedBefore: Boolean = false): LiveServer {
+        val made = if (linkedBefore) ask("server", "server" to name, "email" to email, "password" to password)
+        else ask("server", "server" to name)
         return LiveServer(name, backstage, Path.of(checkNotNull(made.text("home"))), checkNotNull(made.text("agent")), scope).also { servers += it }
     }
 
@@ -245,9 +249,23 @@ internal class LiveWorld(val scope: CoroutineScope, private val backstage: Backs
     /** A browser or phone that was paired with a code, with its own key, as it is still out there. */
     suspend fun paired(name: String, with: LiveServer): Pair<MemoryPlatform, SignIn> {
         with.online()
-        val code = checkNotNull(with.change("connect.pair_start").jsonObject.text("code"))
         val platform = MemoryPlatform(service, deviceName = name)
-        return platform to ConnectService(platform).pair(code)
+        return platform to oldSignIn(platform, with.name)
+    }
+
+    private suspend fun oldSignIn(platform: MemoryPlatform, computer: String): SignIn {
+        val key = platform.deviceKeys.loadOrCreate().publicKey.toBase64Url()
+        val record = ask("before", "name" to platform.deviceName, "email" to email, "key" to key)
+        return SignIn(
+            checkNotNull(record.text("token")),
+            device = ConnectDevice(checkNotNull(record.text("id")), platform.deviceName, key),
+            computer = ConnectComputer(checkNotNull(record.text("computer_id")), computer, online = true),
+        )
+    }
+
+    suspend fun openPairedPhone(phone: LiveDevice, computer: String) {
+        phone.platform.save(Account.SIGN_IN, oldSignIn(phone.platform, computer))
+        phone.account.start()
     }
 
     /** One that signed in with the password then, and had the computer open. */

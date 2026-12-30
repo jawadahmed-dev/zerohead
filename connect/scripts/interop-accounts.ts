@@ -21,7 +21,8 @@
  * of its own, and every address, password and key is made up when this runs.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { linkedBefore } from "./interop-before.js";
 import fs from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
@@ -347,6 +348,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
       fs.mkdirSync(server.user, { recursive: true });
       await run(program, argsOf(server, "harness", "connect", "claude_code", "--path", agent), { cwd: tmp, env: envOf(server) });
       servers.set(name, server);
+      if (body["email"]) await linkedBefore(origin, server.home, name, word(body, "email"), word(body, "password"));
       await start(server);
       return { home: server.home, agent };
     },
@@ -465,6 +467,21 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
 
     // The service's clock, and what its owner does by hand
 
+    /** Restore the record a paired phone already had, before the first list. No pairing route. */
+    before: (body) => {
+      const key = word(body, "key");
+      const id = randomUUID();
+      const token = `zhd_${randomBytes(32).toString("base64url")}`;
+      const [computer] = database.run(`INSERT INTO devices
+        (id, user_id, name, public_key, public_key_hash, computer_id, credential_hash, created_at, updated_at)
+        SELECT ?, c.user_id, ?, ?, ?, c.id, ?, ?, ? FROM computers c JOIN user u ON u.id = c.user_id
+        WHERE u.email = ? AND NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = c.user_id)
+        RETURNING computer_id`, id, word(body, "name"), key,
+        createHash("sha256").update(Buffer.from(key, "base64url")).digest("base64url"),
+        createHash("sha256").update(token).digest("hex"), Date.now(), Date.now(), word(body, "email"));
+      assert(computer, "no legacy computer");
+      return { id, token, ...computer };
+    },
     /** What the service has of an account, in its own words. */
     account: (body) => {
       const email = word(body, "email");
