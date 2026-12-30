@@ -97,9 +97,8 @@ function Forget-Key([string]$File) {
     $process = Start-Process -FilePath $helper -WorkingDirectory $root -PassThru -RedirectStandardInput $request -RedirectStandardOutput $answer
     if (!$process.WaitForExit(20000)) { $process.Kill(); throw 'No answer.' }
     $reply = [IO.File]::ReadAllText($answer) | ConvertFrom-Json
-    if ($process.ExitCode -ne 0 -or $reply.outcome -ne 'ok') {
-        throw "Approval helper exited $($process.ExitCode): $($reply.outcome) $($reply.detail)"
-    }
+    # Windows PowerShell can lose ExitCode when a small program ends immediately.
+    if ($reply.id -ne 1 -or $reply.outcome -ne 'ok') { throw 'Could not forget.' }
 }
 
 $running = Running
@@ -157,10 +156,7 @@ if ($Action -eq 'remove') {
     Check-Tree $root
     if (Test-Path -LiteralPath (Split-Path $window)) {
         foreach ($name in 'approval-key.json','approval-key-2.json') {
-            try { Forget-Key (Join-Path (Split-Path $window) $name) } catch {
-                if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host $_.Exception.Message $_.ScriptStackTrace }
-                'could-not-forget'
-            }
+            try { Forget-Key (Join-Path (Split-Path $window) $name) } catch { 'could-not-forget' }
         }
     }
     # Keep the ownership file until the end, so an interrupted removal can be retried.
