@@ -74,7 +74,9 @@ async function browser() {
       call("auth.login", { token: access.token });
     } else if (id === "auth.login" && path) call("browser.config_set", { binary_path: path });
     else if (id === "browser.status") {
-      console.log(result.ready ? "ready" : "missing");
+      // General discovery also accepts Windows browsers under WSL. Page pictures need Linux.
+      const binary = result.binary?.path;
+      console.log(result.ready && typeof binary === "string" && !/\.exe$/i.test(binary) ? "ready" : "missing");
       clearTimeout(timeout);
       socket.close();
     } else call("browser.status");

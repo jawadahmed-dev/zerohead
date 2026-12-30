@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import secrets
 import select
@@ -42,15 +43,21 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def run(args, **kw):
-    return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          text=True, check=True, **kw).stdout.strip()
+def run(args, *, failure=None, **kw):
+    try:
+        return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, check=True, **kw).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        if failure:
+            raise RuntimeError(failure) from error
+        raise
 
 
 def lock(action):
     # A fixed child, never an arbitrary path supplied to remove. Reject aliases,
     # even broken symlinks. A directory lock serializes simultaneous starts.
-    require(HOME.is_absolute() and ROOT.resolve() == ROOT and re.fullmatch(r'/[a-zA-Z0-9/._-]+', str(ROOT)),
+    require((LINUX_TEST or HOME == Path(pwd.getpwuid(os.getuid()).pw_dir)) and HOME.is_absolute()
+            and ROOT.resolve() == ROOT and re.fullmatch(r'/[a-zA-Z0-9/._-]+', str(ROOT)),
             'Use your own Linux home folder, without spaces or links.')
     for protected in (HOME / '.local/share/zerohead', HOME / '.local/bin'):
         require(not protected.resolve().is_relative_to(ROOT) and not ROOT.is_relative_to(protected.resolve()),
@@ -65,7 +72,8 @@ def lock(action):
     fd = os.open(ROOT, os.O_DIRECTORY | os.O_NOFOLLOW)
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     require(ROOT.stat().st_uid == os.getuid() and ROOT.stat().st_mode & 0o077 == 0
-            and all(not p.is_symlink() and not p.is_mount() for p in ROOT.iterdir())
+            and not ROOT.is_mount() and all(not p.is_symlink() and not p.is_mount()
+                                          and (p.is_dir() or (p.is_file() and p.stat().st_nlink == 1)) for p in ROOT.iterdir())
             and (ROOT / '.trial').is_file() and re.fullmatch('[0-9a-f]{32}', (ROOT / '.trial').read_text()),
             'That folder is not a private trial folder. Leave it in place and check it first.')
     return (ROOT / '.trial').read_text()
@@ -76,7 +84,8 @@ def windows(action):
         return run(['wslpath', '-w', path])
     return run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
                 native(REPO / 'scripts/trial/windows.ps1'), action, marker, native(ROOT / WINDOWS),
-                str(PROGRAM), str(DATA), DISTRO], timeout=135)
+                str(PROGRAM), str(DATA), DISTRO], timeout=135,
+               failure=f'Windows could not {action if action != "status" else "find"} the trial. Check that Windows can open this Linux folder and try again.')
 
 
 def artifacts(folder):
@@ -87,17 +96,20 @@ def artifacts(folder):
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
         if not folder:
             repo = 'jawadahmedtaj/zerohead'
-            result = json.loads(run(['gh', 'api', f'repos/{repo}/actions/artifacts?name=trial-windows-x86_64']))
+            failure = 'Could not get the trial. Sign in to GitHub CLI or use start --from with the two downloads.'
+            result = json.loads(run(['gh', 'api', f'repos/{repo}/actions/artifacts?name=trial-windows-x86_64'], failure=failure))
             for item in result['artifacts']:
                 workflow = item['workflow_run']
                 if item['expired'] or workflow['head_branch'] not in ('feature/three-apps', 'feature/trial-kit', 'main'):
                     continue
                 number = str(workflow['id'])
-                build = json.loads(run(['gh', 'api', f'repos/{repo}/actions/runs/{number}']))
+                build = json.loads(run(['gh', 'api', f'repos/{repo}/actions/runs/{number}'], failure=failure))
                 if (build['event'] == 'workflow_dispatch' and build['path'] == '.github/workflows/desktop-build.yml'
                         and build['conclusion'] == 'success' and build['head_repository']['full_name'] == repo):
-                    run(['gh', 'run', 'download', number, '-R', repo, '--pattern', 'trial-*', '--dir', temp])
+                    run(['gh', 'run', 'download', number, '-R', repo, '--pattern', 'trial-*', '--dir', temp], failure=failure)
                     break
+            else:
+                raise RuntimeError('No completed trial is available. Choose Desktop build → trial on GitHub first.')
             folder = Path(temp)
 
         def take(name, system):
@@ -105,7 +117,9 @@ def artifacts(folder):
             if not path.is_file():
                 path = folder / f'trial-{system}-x86_64' / name
             require(path.is_file(), f'Could not find {name}. Get both trial downloads from the same build.')
-            shutil.copyfile(path, ROOT / name)
+            with tempfile.NamedTemporaryFile(dir=ROOT, delete=False) as part, path.open('rb') as src:
+                shutil.copyfileobj(src, part)
+            os.replace(part.name, ROOT / name)
 
         take('zerohead', 'linux')
         PROGRAM.chmod(0o700)
@@ -131,7 +145,8 @@ def service_files():
             for name in ('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'wrangler.jsonc', 'scripts/trial.ts',
                          'scripts/interop-proxy.ts', 'scripts/interop-support.ts'):
                 shutil.copyfile(REPO / 'connect' / name, work / name)
-            run(['pnpm', 'install', '--frozen-lockfile'], cwd=work, timeout=600)
+            run(['pnpm', 'install', '--frozen-lockfile'], cwd=work, timeout=600,
+                failure='Could not get the sign-in programs. Check your internet connection and pnpm in Linux.')
             work.rename(CONNECT)
 
 
@@ -150,6 +165,8 @@ def running(name):
     path = ROOT / f'{name}.pid'
     if path.exists():
         receipt = json.loads(path.read_text())
+        require(isinstance(receipt, list) and len(receipt) == 3,
+                'Could not identify a trial process. Restart Linux before removing the trial.')
         pid = receipt[1]
         if isinstance(pid, int) and pid > 1 and identity(pid) == receipt:
             return pid
@@ -181,8 +198,12 @@ def launch(name, command, cwd, env, ready):
 
 
 def stop():
+    problem = None
     if not LINUX_TEST:
-        windows('stop')
+        try:
+            windows('stop')
+        except RuntimeError as error:
+            problem = error
     for name in LABELS:
         pid = running(name)
         if not pid:
@@ -201,6 +222,8 @@ def stop():
         except ProcessLookupError:
             pass
     MAIL.unlink(missing_ok=True)
+    if problem:
+        raise problem
 
 
 def get(url):
@@ -237,14 +260,15 @@ def browser(offer=False):
     if not pid:
         return
     command = ['node', '--import', 'tsx', 'scripts/trial.ts', 'browser', (ROOT / 'port').read_text(), str(pid)]
-    if run(command, cwd=CONNECT) == 'ready':
+    if run(command, cwd=CONNECT, failure='The trial computer did not answer. Check team.log in the trial folder.') == 'ready':
         print('A browser is ready for pictures of pages.')
         return
     print('Pictures of pages need Chromium in Linux.')
     for path in sorted((HOME / '.cache/ms-playwright').glob('chromium-*/chrome-linux*/chrome'), reverse=True):
         if path.is_file() and os.access(path, os.X_OK):
             if offer and sys.stdin.isatty() and input('Use the Chromium already here for the trial? [y/N] ').lower() in ('y', 'yes'):
-                require(run(command + [path], cwd=CONNECT) == 'ready', 'Check the browser under Settings → Managed browser.')
+                failure = 'Check the browser under Settings → Managed browser.'
+                require(run(command + [path], cwd=CONNECT, failure=failure) == 'ready', failure)
                 print('The trial can now use Chromium.')
             else:
                 print(f'In the trial, choose Settings → Managed browser and use {path}')
@@ -269,13 +293,17 @@ def start(args):
                ZEROHEAD_TELEMETRY='0', ZEROHEAD_SERVICE_NAME='zerohead-trial-' + marker)
     require(run([PROGRAM, '--version'], env=env).startswith('zerohead '), 'Get the Linux program again.')
     if args.copy:
-        restore(ROOT, HOME / '.local/share/zerohead', REPO / 'contract/data-names.txt', env)
+        try:
+            restore(ROOT, HOME / '.local/share/zerohead', REPO / 'contract/data-names.txt', env)
+        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+            raise RuntimeError('Could not check the copy. Make room for several copies and try again when your team is quiet.') from error
     print('Starting the sign-in service on this computer…')
     runtime = dict(env, PATH=os.environ['PATH'], CI='true', WRANGLER_SEND_METRICS='false',
                    XDG_CONFIG_HOME=str(ROOT / 'config'), WRANGLER_LOG_PATH=str(ROOT / 'logs'))
     wrangler = ['node', 'node_modules/wrangler/bin/wrangler.js']
     local = ['--local', '--persist-to', ROOT / 'state']
-    run(wrangler + ['d1', 'migrations', 'apply', 'zerohead-connect'] + local, cwd=CONNECT, env=runtime, timeout=120)
+    run(wrangler + ['d1', 'migrations', 'apply', 'zerohead-connect'] + local, cwd=CONNECT, env=runtime, timeout=120,
+        failure='Could not prepare the trial accounts. Check free space and the logs in the trial folder.')
     MAIL.unlink(missing_ok=True)
     launch('mail', ['node', '--import', 'tsx', 'scripts/trial.ts', 'mail'], CONNECT, runtime, lambda _: codes())
     with socket.socket() as probe:

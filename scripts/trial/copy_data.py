@@ -107,7 +107,7 @@ def disconnect(restored, ids):
                 UPDATE agents SET status='paused' WHERE status='active';''')
             agents += db.execute('SELECT count(*) FROM agents').fetchone()[0]
             tasks += db.execute('SELECT count(*) FROM tasks').fetchone()[0]
-    print(f'Copied {len(ids)} companies, {agents} agents and {tasks} tasks. Work is on hold.')
+    print(f'Companies: {len(ids)}. Agents: {agents}. Tasks: {tasks}. Work is on hold.')
     print('The copy has no connected apps. Its agents and routines are paused.')
 
 

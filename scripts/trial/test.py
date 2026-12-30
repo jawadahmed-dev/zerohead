@@ -3,7 +3,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import signal
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -24,9 +26,11 @@ with tempfile.TemporaryDirectory() as folder:
                     f'https://zerohead.app/download/releases/0.41.0/{release}.tar.gz'], check=True)
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == 'b09d3a9f482ff6c20a23616aca6b36dc87e610da1999b3c5787e793e8b0b8c49'
     subprocess.run(['tar', '-C', home, '-xzf', archive], check=True)
-    subprocess.run([home / release / 'zerohead', '--home', real, 'company', 'import', 'solo-saas-founder', '--yes'],
+    subprocess.run([home / release / 'zerohead', '--home', real, 'company', 'import', 'solo-saas-founder', '--yes', '--introduce'],
                    env=env, cwd=home, check=True)
     (real / 'connect-link.json').write_text('this must never travel')
+    if not (real / 'connector.key').exists():
+        (real / 'connector.key').write_text(secrets.token_urlsafe(32))
     old = sqlite3.connect(real / 'instance.sqlite')
     old.execute('PRAGMA journal_mode=WAL')
     old.execute("UPDATE companies SET name='Only in the WAL'")
@@ -36,6 +40,12 @@ with tempfile.TemporaryDirectory() as folder:
     with sqlite3.connect(company / 'company.sqlite') as db:
         db.execute("UPDATE agents SET status='active'")
         db.execute('UPDATE routines SET paused=0,next_due_at=1')
+        db.execute("""INSERT INTO connectors(id,slug,name,url,auth,approval,created_at,updated_at)
+            VALUES ('c','app','App','http://127.0.0.1:47935','none','{}',1,1)""")
+        db.execute("INSERT INTO triggers(id,connector_id,slug,name,composio_trigger_id,created_at,updated_at) VALUES ('t','c','event','Event','outside',1,1)")
+        db.execute("""INSERT INTO tracker_integrations(id,kind,name,auth_kind,sealed_credentials,workspace_id,workspace_name,webhook_token,created_at,updated_at)
+                      VALUES ('i','linear','App','none','v1.test','w','Office','local',1,1)""")
+        tasks = db.execute('SELECT count(*) FROM tasks').fetchone()[0]
 
     def fingerprint():
         return {p.relative_to(real): hashlib.sha256(p.read_bytes()).digest() for p in real.rglob('*') if p.is_file()}
@@ -46,7 +56,7 @@ with tempfile.TemporaryDirectory() as folder:
         print('Trial:', args)
         result = subprocess.run([script, *args], env=env, text=True, input=answer, capture_output=True, timeout=600)
         assert 'Only in the WAL' not in result.stdout + result.stderr
-        print(result.stdout, result.stderr)
+        print('\n'.join(line for line in result.stdout.splitlines() if 'http://' not in line and 'code is' not in line), result.stderr)
         assert (result.returncode != 0) == fails
         assert fingerprint() == before
         return result.stdout
@@ -69,6 +79,10 @@ with tempfile.TemporaryDirectory() as folder:
         trial.symlink_to(real)
         kit('remove', answer='yes\n', fails=True)
         trial.unlink()
+        with socket.socket() as taken:
+            taken.bind(('127.0.0.1', 47932))
+            taken.listen()
+            kit('start', '--from', packed, fails=True)
         kit('start', '--from', packed)
         assert kit('status').count(': running') == 4
         kit('start', fails=True)
@@ -77,6 +91,13 @@ with tempfile.TemporaryDirectory() as folder:
         keys = (trial / 'keys').read_bytes()
         kit('stop')
         assert kit('status').count(': stopped') == 4
+        # A reused PID cannot stop another process, even the leader of another session.
+        with subprocess.Popen(['cat'], start_new_session=True, stdin=subprocess.PIPE) as other:
+            receipt = trial / 'team.pid'
+            boot = json.loads(receipt.read_text())[0]
+            receipt.write_text(json.dumps([boot, other.pid, '0']))
+            kit('stop')
+            assert other.poll() is None
         kit('start', '--copy', fails=True)
         kit('start')
         assert first == saved() and keys == (trial / 'keys').read_bytes()
@@ -95,6 +116,7 @@ with tempfile.TemporaryDirectory() as folder:
                 assert not db.execute(f'SELECT 1 FROM {table}').fetchone()
             assert db.execute("SELECT 1 FROM agent_holds WHERE reason='restored'").fetchone()
         with sqlite3.connect(data / 'companies' / company.name / 'company.sqlite') as db:
+            assert db.execute('SELECT count(*) FROM tasks').fetchone()[0] == tasks
             assert db.execute("SELECT 1 FROM agents WHERE status='paused'").fetchone()
             assert not db.execute('SELECT 1 FROM routines WHERE paused=0').fetchone()
             for table in ('runs', 'tracker_integrations', 'connectors', 'triggers'):
