@@ -533,8 +533,11 @@ function draw(source, preview) {
   let remaining, ticks, timer, until;
   function reset() { remaining = 65536; ticks = 1024; until = performance.now() + 1000; }
   reset();
-  function stop(reason) { clearTimeout(timer); worker?.terminate(); worker = null; problem(reason); if (!preview) ready(); }
-  function deadline() { clearTimeout(timer); timer = setTimeout(()=>stop('Script took too long'),1200); }
+  function stop(reason) {
+    clearTimeout(timer); worker?.terminate(); worker = null; problem(reason);
+    if (preview) parent.postMessage({height:0}, '*'); else ready();
+  }
+  function deadline() { clearTimeout(timer); timer = setTimeout(()=>stop('Script took too long'),preview ? 100 : 1200); }
   deadline();
   worker.onerror = e => stop(e.message);
   worker.onmessage = ({data}) => {
@@ -543,7 +546,11 @@ function draw(source, preview) {
     if (--ticks < 0) { stop('Too many updates'); return; }
     if (!data || typeof data !== 'object') return;
     if (typeof data.error === 'string') problem(data.error);
-    if (data.ready) { clearTimeout(timer); ready(); }
+    if (data.ready) {
+      clearTimeout(timer);
+      if (preview) { worker.terminate(); worker = null; }
+      ready();
+    }
     const el = ids.get(data.id);
     if (!el || typeof data.value !== 'string') return;
     if (data.name !== undefined && (typeof data.name !== 'string' || data.name.length > 128)) return;

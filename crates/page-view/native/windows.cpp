@@ -9,26 +9,28 @@
 using namespace Microsoft::WRL;
 
 // Assign the worker before passing it any input. All WebView2 children inherit the job.
+static HANDLE events;
 extern "C" HANDLE watch(HANDLE child) {
     HANDLE job = CreateJobObjectW(nullptr,nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY;
     limits.JobMemoryLimit = 512 * 1024 * 1024;
-    if (job && SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limits,sizeof limits) && AssignProcessToJobObject(job,child)) return job;
+    events = CreateIoCompletionPort(INVALID_HANDLE_VALUE,nullptr,0,1);
+    JOBOBJECT_ASSOCIATE_COMPLETION_PORT association{job,events};
+    if (job && events && SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limits,sizeof limits) &&
+        SetInformationJobObject(job,JobObjectAssociateCompletionPortInformation,&association,sizeof association) &&
+        AssignProcessToJobObject(job,child)) return job;
     if (job) CloseHandle(job);
     return nullptr;
 }
 extern "C" void finish(HANDLE job) {
     TerminateJobObject(job,1);
-    JOBOBJECT_BASIC_PROCESS_ID_LIST *list;
-    std::vector<unsigned char> buffer(sizeof(*list)+128*sizeof(ULONG_PTR));
-    list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST *>(buffer.data());
-    if (QueryInformationJobObject(job,JobObjectBasicProcessIdList,list,(DWORD)buffer.size(),nullptr)) {
-        for (DWORD i=0; i<list->NumberOfProcessIdsInList; ++i) {
-            HANDLE process = OpenProcess(SYNCHRONIZE,FALSE,(DWORD)list->ProcessIdList[i]);
-            if (process) { WaitForSingleObject(process,250); CloseHandle(process); }
-        }
-    }
+    DWORD event;
+    ULONG_PTR key;
+    LPOVERLAPPED pid;
+    while (GetQueuedCompletionStatus(events,&event,&key,&pid,300))
+        if (event == JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO) break;
+    CloseHandle(events);
     CloseHandle(job);
 }
 
@@ -41,7 +43,6 @@ static HRESULT stop() { PostQuitMessage(0); return S_OK; }
 #define REQUIRE(call) if (FAILED(call)) { fprintf(stderr,"web view stopped at %d\n",__LINE__); return stop(); }
 
 static HRESULT capture() {
-    fprintf(stderr,"capture\n");
     ComPtr<IStream> stream;
     REQUIRE(CreateStreamOnHGlobal(nullptr,TRUE,&stream));
     REQUIRE(web->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,stream.Get(),
@@ -106,7 +107,6 @@ static HRESULT configure(HRESULT result, ICoreWebView2Controller *created) {
             LPWSTR url = nullptr;
             REQUIRE(args->get_Uri(&url));
             bool local = !wcscmp(url,L"about:blank") || !wcsncmp(url,L"data:text/html",14);
-            fprintf(stderr,"local navigation: %d\n", local);
             CoTaskMemFree(url);
             return args->put_Cancel(!local);
         }).Get(),&token));
@@ -115,10 +115,10 @@ static HRESULT configure(HRESULT result, ICoreWebView2Controller *created) {
             LPWSTR title = nullptr;
             REQUIRE(web->get_DocumentTitle(&title));
             int h = 0;
-            swscanf_s(title,L"ready:%d",&h);
-            fprintf(stderr,"layout %d\n",h);
+            int ready = swscanf_s(title,L"ready:%d",&h);
             CoTaskMemFree(title);
-            if (h < 1 || h > 4000) return S_OK;
+            if (ready != 1) return S_OK;
+            if (h < 1 || h > 4000) return stop();
             int height = (h*pixels+width-1)/width;
             if (height > 16000 || height*pixels > 8388608) return stop();
             REQUIRE(controller->put_Bounds({0,0,pixels,height}));
@@ -127,7 +127,6 @@ static HRESULT configure(HRESULT result, ICoreWebView2Controller *created) {
                 [](HRESULT hr,LPCWSTR) { return SUCCEEDED(hr) ? capture() : stop(); }).Get()));
             return S_OK;
         }).Get(),&token));
-    fprintf(stderr,"loading\n");
     REQUIRE(web->NavigateToString(document.c_str()));
     return S_OK;
 }

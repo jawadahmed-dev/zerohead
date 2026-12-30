@@ -45,7 +45,8 @@ static gboolean painted(GtkWidget *view, GdkFrameClock *clock, gpointer data) {
 static void title(WebKitWebView *view, GParamSpec *spec, gpointer data) {
     int h;
     const char *value = webkit_web_view_get_title(view);
-    if (height || !value || sscanf(value,"ready:%d",&h) != 1 || h < 1 || h > 4000) return;
+    if (height || !value || sscanf(value,"ready:%d",&h) != 1) return;
+    if (h < 1 || h > 4000) { gtk_main_quit(); return; }
     height = (h * pixels + width - 1) / width;
     if (height > 16000 || height * pixels > 8388608) { gtk_main_quit(); return; }
     gtk_widget_set_size_request(GTK_WIDGET(view),pixels,height);
@@ -65,6 +66,12 @@ void snapshot(const char *html, int css, int physical) {
     g_setenv("GDK_SCALE","1",TRUE);
     if (!gtk_init_check(NULL,NULL)) return;
     WebKitWebContext *context = webkit_web_context_new_ephemeral();
+    WebKitMemoryPressureSettings *memory = webkit_memory_pressure_settings_new();
+    webkit_memory_pressure_settings_set_memory_limit(memory,384);
+    webkit_memory_pressure_settings_set_kill_threshold(memory,1.0);
+    webkit_memory_pressure_settings_set_poll_interval(memory,0.05);
+    webkit_web_context_set_memory_pressure_settings(context,memory);
+    webkit_memory_pressure_settings_free(memory);
     webkit_web_context_set_sandbox_enabled(context,TRUE);
     webkit_cookie_manager_set_accept_policy(webkit_web_context_get_cookie_manager(context),WEBKIT_COOKIE_POLICY_ACCEPT_NEVER);
     g_signal_connect(context,"download-started",G_CALLBACK(cancel),NULL);

@@ -10,11 +10,11 @@
     NSString *url = action.request.URL.absoluteString;
     reply(action.targetFrame && ([url isEqual:@"about:blank"] || [url isEqual:@"about:srcdoc"]) ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)view { [NSApp stop:nil]; }
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)view { exit(1); }
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(WKWebView *)view change:(NSDictionary *)change context:(void *)ctx {
     if (![view.title hasPrefix:@"ready:"]) return;
     NSInteger h = [[view.title substringFromIndex:6] integerValue];
-    if (h < 1 || h > 4000) { [NSApp stop:nil]; return; }
+    if (h < 1 || h > 4000) exit(1);
     NSInteger height = (h*self.pixels+self.width-1)/self.width;
     if (height > 16000 || height*self.pixels > 8388608) { [NSApp stop:nil]; return; }
     [view setFrameSize:NSMakeSize(self.pixels,height)];
