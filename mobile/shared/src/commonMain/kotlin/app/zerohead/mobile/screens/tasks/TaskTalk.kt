@@ -117,6 +117,8 @@ import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.Work
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.screens.browser.BrowserNow
+import app.zerohead.mobile.screens.browser.rememberBrowser
 import app.zerohead.mobile.screens.chats.ChatApproval
 import app.zerohead.mobile.screens.chats.ChatBubble
 import app.zerohead.mobile.screens.chats.ChatQuestion
@@ -217,7 +219,8 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     // Only while nothing was said after it.
     val answer = parts.filterIsInstance<Said>().firstOrNull()?.takeIf { it.by.startsWith("agent:") && it.key != "asked" }
     val wants: AnswerAsks? = answer?.takeIf { task.status == "in_review" || stuck }?.takeIf { sent.isEmpty() }?.let { needsFromYou(it.text) }
-    val needsHim = pending.isNotEmpty() || asks.isNotEmpty() || wants != null
+    val browser = rememberBrowser(here).value?.firstOrNull()?.takeIf { it.asked && it.taskId == id }
+    val needsHim = browser != null || pending.isNotEmpty() || asks.isNotEmpty() || wants != null
     val spoken = lastSpoken(task, said, decisions)
     val wait = if (needsHim || !comments.settled || !runs.settled || sent.any { it.state != OutState.FAILED }) null else taskWait(
         task, spoken, runList, known, here.all.teams.value.orEmpty().firstOrNull { it.id == task.assigneeTeamId }?.name,
@@ -381,6 +384,7 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                             runList.any { !it.isOver } -> Note("${here.all.nameOf(runList.first { !it.isOver }.agentId)} starts in a moment.")
                             wait != null -> WaitLine(here, task, wait, assignee?.id, { refresh() }) { editing = true; showDetails() }
                         }
+                        if (browser != null) BrowserNow(here, who)
                         if (outOfTime != null) {
                             Note("The run ran out of time. What it did so far is kept. Continue lets it go on from there.")
                             InboxAnswer(here, outOfTime)

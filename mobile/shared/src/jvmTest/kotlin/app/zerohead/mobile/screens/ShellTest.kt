@@ -32,15 +32,15 @@ class ShellTest {
     @Test
     fun aSectionKeepsWhereItWasLeft() = openApp {
         press("Tasks")
-        press("Compare the prices of three suppliers")
-        scrollTo("And with shipping?")
+        press("Add details")
+        see("Assignee")
         press("Team, 1 with something new")
         see("Supplier prices")
         press("Tasks")
-        scrollTo("And with shipping?")
+        see("Assignee")
         // Pressed again it goes back to its first screen.
         press("Tasks")
-        gone("And with shipping?")
+        gone("Assignee")
         see("Order the parts")
     }
 
@@ -85,11 +85,11 @@ class ShellTest {
     }
 
     @Test
-    fun aSwipeBackFromATaskMovesItsBarsToo() = openApp {
+    fun aSwipeBackFromAFormMovesItsBarsToo() = openApp {
         val swipe = DirectNavigationEventInput()
         main { backs!!.addInput(swipe) }
         press("Tasks")
-        press("Compare the prices of three suppliers")
+        press("Add details")
         see("Back")
         gone("Order the parts")
         val task = left("Back")
@@ -102,7 +102,7 @@ class ShellTest {
         main { swipe.backCompleted() }
         gone("Back")
         see("Order the parts")
-        check("after a swipe back from a task")
+        check("after a swipe back from a form")
     }
 
     @Test

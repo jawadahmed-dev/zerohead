@@ -117,6 +117,114 @@ class TasksTest {
     }
 
     @Test
+    fun aTaskAtWorkInEveryLook() = everyLook("task-working", AT_WORK) {
+        open()
+        see("Ada is working")
+        see("And with shipping to Norway?")
+    }
+
+    @Test
+    fun aTaskThatWaitsForHimInEveryLook() = everyLook("task-waits", WAITS) {
+        open()
+        // What he has to answer is there without scrolling.
+        see("Which colour should the housing be?")
+        see("Your answer")
+    }
+
+    @Test
+    fun aFinishedTaskInEveryLook() = everyLook("task-finished", FINISHED) {
+        open()
+        see("What Ada did · 9 min · $0.32")
+        see("Finished")
+        assertFalse(has("Mark as done"))
+    }
+
+    @Test
+    fun aLongTaskInEveryLook() = everyLook("task-long", longTask(300)) {
+        open()
+        see("Message 300")
+        assertFalse(has("Message 100"), "only what is near is drawn")
+    }
+
+    @Test
+    fun itsDetailsAreASheetOnAPhone() = openApp(FINISHED) {
+        open()
+        press("Details")
+        see("Who does it")
+        press("Change the task")
+        type("Title", "Compare four suppliers")
+        see("Save changes")
+        picture("task-details")
+        check("the details of a task")
+        press("Close")
+        gone("Who does it")
+        // What was not saved is there again.
+        press("Details")
+        see("Save changes")
+        assertTrue(has("Compare four suppliers"))
+    }
+
+    @Test
+    fun whatAnAgentDidOpensUnderItsAnswer() = openApp(FINISHED) {
+        open()
+        press("What Ada did · 9 min · $0.32")
+        see("Ada started working.")
+        see("How did this run go?")
+        press("Show the raw log")
+        see("Raw log")
+    }
+
+    @Test
+    fun whyNobodyStartsIsSaid() = openApp(answered + mapOf(
+        "agents.list" to """{"agents":[${agentJson("a1", "Ada", "Writes").replace("\"active\"", "\"paused\"")}]}""",
+        "agents.update" to """{"agent":${agentJson("a1", "Ada", "Writes")}}""",
+        "tasks.comment" to """{"comment":{"id":"m1","author":"user","body":"And now?","created_at":${NOW - 2_000}}}""",
+    )) {
+        open()
+        computer.onAsk = { if (it == "tasks.comment") computer.answers["tasks.comments"] = """{"comments":[{"id":"m1","author":"user","body":"And now?","created_at":${NOW - 2_000}}]}""" }
+        type("Write to this task", "And now?")
+        press("Send")
+        see("Ada is paused. It goes on with this once you resume it.")
+        picture("task-paused")
+        press("Resume, Ada")
+        assertEquals("active", sent("agents.update").word("status"))
+    }
+
+    /** The message is in the task, and only the second step failed. It is never written again. */
+    @Test
+    fun aFinishedTaskThatCouldNotBeReopenedSaysSo() = openApp(FINISHED + mapOf(
+        "tasks.comment" to """{"comment":{"id":"m9","author":"user","body":"One more thing","created_at":$NOW}}""", "tasks.update" to "!The task has open blockers.",
+    )) {
+        open()
+        computer.onAsk = { if (it == "tasks.comment") computer.answers["tasks.comments"] = """{"comments":[{"id":"m9","author":"user","body":"One more thing","created_at":$NOW}]}""" }
+        type("Write to this task", "One more thing")
+        see("Sending this reopens the task and wakes Ada.")
+        press("Send")
+        see("This task is finished, so nobody starts on it.")
+        assertEquals("todo", sent("tasks.update").word("status"))
+        press("Reopen")
+        see("The task has open blockers.")
+        assertEquals(1, computer.params("tasks.comment").size)
+    }
+
+    @Test
+    fun aTodoOfHisOwnStaysASimplePage() = openApp(ANSWERS + ("tasks.get" to """{"task":${taskJson("t2", 2, "Compare the prices of three suppliers", "todo", null).replace("\"work\"", "\"personal\"")}}""")) {
+        open()
+        see("You · Personal todo")
+        assertFalse(has("What Ada did"))
+        picture("task-todo")
+        check("a todo")
+    }
+
+    private fun TestPhone.open() {
+        press("Tasks")
+        see("More filters")
+        if (!has("Compare the prices of three suppliers")) press("Finished")
+        press("Compare the prices of three suppliers")
+        see("Write to this task")
+    }
+
+    @Test
     fun aNewTaskWithDetails() = openApp(look = TestLook.LIGHT) {
         press("Tasks")
         type("New task", "Print the labels")

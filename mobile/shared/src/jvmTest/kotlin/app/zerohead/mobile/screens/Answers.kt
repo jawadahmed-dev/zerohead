@@ -92,3 +92,39 @@ val QUIET: Map<String, String> = WORKING + mapOf(
     "costs.summary" to """{"rows":[]}""",
     "bot_chats.list" to ANSWERS.getValue("bot_chats.list").replace(Regex("\"state\":\"(needs|working)\""), "\"state\":\"idle\"").replace(Regex("\"doing\":\\{[^}]*\\},"), "").replace("\"unread\":2", "\"unread\":0"),
 )
+
+private const val T2 = "Compare the prices of three suppliers"
+private const val MINUTE = 60_000L
+
+private fun wrote(id: String, by: String, ago: Long, text: String) = """{"id":"$id","author":"$by","body":"$text","created_at":${NOW - ago}}"""
+
+private fun priced(id: String, from: Long, took: Long, cost: Long, text: String) =
+    """{"id":"$id","agent_id":"a1","task_id":"t2","status":"succeeded","cost_e7":$cost,"result_text":"$text","started_at":${NOW - from},"finished_at":${NOW - from + took},"created_at":${NOW - from}}"""
+
+private const val TABLE = "Nordic is cheapest, also with shipping.\\n\\n| Supplier | Each | Shipping |\\n|---|---|---|\\n| Nordic Parts | 12.40 | 9.00 |\\n| Alpine Metal | 13.10 | free |\\n\\nAlpine is worth it from **40 pieces** on."
+
+private fun aTask(status: String, comments: String, runs: String) = QUIET + mapOf(
+    "tasks.list" to """{"tasks":[${taskJson("t2", 2, T2, status, "a1")},${taskJson("t1", 1, "Order the parts", "todo", "a2")}]}""",
+    "tasks.get" to """{"task":${taskJson("t2", 2, T2, status, "a1", ""","created_at":${NOW - 90 * MINUTE}""").replace("\"description\":\"\"", "\"description\":\"Look at **shipping** too. We need 30 housings by the end of the month.\"")}}""",
+    "tasks.comments" to """{"comments":[$comments]}""",
+    "runs.list" to """{"runs":[$runs]}""",
+    "runs.log" to """{"entries":[{"seq":1,"at":${NOW - 3 * MINUTE},"event":{"type":"tool_call","name":"WebFetch","summary":"https://nordic.example/shipping"}}]}""",
+    "skills.run_context" to """{"used_skills":[]}""",
+    "attachments.list" to """{"attachments":[]}""",
+)
+
+private val BEFORE = priced("r1", 80 * MINUTE, 9 * MINUTE, 3_200_000, TABLE)
+
+/** One task that Ada answered once and works on again. */
+val AT_WORK: Map<String, String> = aTask("in_progress", wrote("m1", "user", 4 * MINUTE, "And with shipping to Norway?"),
+    """{"id":"r2","agent_id":"a1","task_id":"t2","status":"running","started_at":${NOW - 3 * MINUTE},"created_at":${NOW - 3 * MINUTE}},$BEFORE""")
+
+/** The same one, waiting for his answer. */
+val WAITS: Map<String, String> = aTask("blocked", "", BEFORE) + mapOf(
+    "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"i2","kind":"question","title":"Which colour should the housing be?","body":"Blue is **two weeks** faster.","agent_id":"a1","task_id":"t2","created_at":${NOW - 70 * MINUTE}}]}""",
+)
+
+val FINISHED: Map<String, String> = aTask("done", "", BEFORE)
+
+/** One he and Ada wrote [count] messages in. */
+fun longTask(count: Int): Map<String, String> = aTask("in_review", (1..count).joinToString(",") { wrote("m$it", if (it % 2 == 1) "user" else "agent:a1", (count - it) * MINUTE / 5 + 1_000, "Message $it") }, BEFORE)
