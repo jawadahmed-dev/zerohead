@@ -49,7 +49,8 @@ async fn watch_memory(pid: u32) -> Result<Vec<Picture>> {
             system.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
-                ProcessRefreshKind::nothing().with_memory(),
+                // On Linux a task repeats its process's entire resident set.
+                ProcessRefreshKind::nothing().without_tasks().with_memory(),
             );
             system
         })
@@ -74,7 +75,7 @@ async fn watch_memory(pid: u32) -> Result<Vec<Picture>> {
             .sum::<u64>()
             > MAX_RSS
         {
-            return Err(failed());
+            return Err(BrowserError::PageLimitReached { limit: 1024 });
         }
     }
 }
@@ -94,7 +95,8 @@ pub async fn pictures(
                 .and_then(std::result::Result::ok)
                 .ok_or("No Chromium available.")?;
         launch(&binary.path, html).await.map_err(|e| match e {
-            BrowserError::LaunchFailed(_) => "Chromium could not start or exceeded its limits.",
+                BrowserError::LaunchFailed(_) => "Chromium could not start.",
+                BrowserError::PageLimitReached { .. } => "Chromium used too much memory.",
             BrowserError::InvalidArgument(_) => "Chromium did not measure the page.",
             BrowserError::CdpProtocol { .. } => "Chromium refused the offline viewer settings.",
             BrowserError::ConnectionClosed { .. } => "Chromium stopped before it finished drawing.",
