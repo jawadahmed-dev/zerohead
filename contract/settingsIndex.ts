@@ -92,9 +92,7 @@ export const SETTINGS_HASH_SECTIONS: Readonly<Record<string, SettingsSection>> =
   "chat-bridge": "notifications",
   connection: "devices",
   "this-device": "devices",
-  "pair-device": "devices",
   "remote-access": "devices",
-  "other-computers": "devices",
   "paired-devices": "devices",
 };
 
@@ -132,8 +130,6 @@ export const SETTINGS_INDEX: readonly { hash: string; label: string; words: stri
   { hash: "chat-bridge", label: "Telegram, Slack and WhatsApp", words: "chat bridge message phone" },
   { hash: "connection", label: "Connection", words: "server computer offline" },
   { hash: "this-device", label: "This device", words: "name sign out" },
-  { hash: "pair-device", label: "Pair a device", words: "phone code add mobile" },
   { hash: "remote-access", label: "Remote access", words: "connect away internet account" },
-  { hash: "other-computers", label: "Other computers", words: "switch remote" },
   { hash: "paired-devices", label: "Paired devices", words: "phone revoke remove" },
 ];

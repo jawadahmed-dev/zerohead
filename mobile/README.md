@@ -1,6 +1,6 @@
 # zerohead for phones and computers (`mobile/`)
 
-The Android and iPhone apps and the new desktop app. One Kotlin Multiplatform code base with one set of Compose screens. The phones reach the computer the way the hosted web app does: through zerohead Connect, end-to-end encrypted ([`connect/PROTOCOL.md`](../connect/PROTOCOL.md)). Why it is built like this, and what is still to do: [`plan/53-mobile-apps.md`](../plan/53-mobile-apps.md).
+The Android, iPhone and desktop apps share one Kotlin Multiplatform code base and one set of Compose screens. They reach other computers through zerohead Connect, end-to-end encrypted ([`connect/PROTOCOL.md`](../connect/PROTOCOL.md)). See [`plan/61-three-apps-and-sign-in.md`](../plan/61-three-apps-and-sign-in.md).
 
 The desktop app reaches the zerohead on the same computer without the internet, and is tried beside the one in `desktop/` ([`plan/61`](../plan/61-three-apps-and-sign-in.md)).
 
@@ -19,7 +19,7 @@ You need Java 17 or newer and the Android SDK (Android Studio brings both). The 
 
 1. On the phone, turn on **Developer options → USB debugging**, and connect it.
 2. Run `./gradlew :androidApp:installDebug` here. Or open this folder in Android Studio and press Run.
-3. In the app, make an account or sign in. The first device begins the account's list of devices, and each other one is approved on it. For a computer whose zerohead is from before accounts were needed, choose **I have one**, then **I have a pairing code from an older zerohead**.
+3. In the app, make an account or sign in. The first device begins the account's list of devices, and each other one is approved on it. For an older computer, update zerohead and sign in there first. An already paired phone keeps its sign-in.
 
 It needs Android 12 or newer, and zerohead 0.32 or newer on the computer. The debug app is called "zerohead debug" and can stand beside the released one.
 
@@ -92,7 +92,7 @@ The tests in `contract/` fail when a field, method, event, level or colour used 
 
 `androidApp/google-services.json` names the Firebase project for both app IDs. Git ignores it: get it from the Firebase console (Project settings, Your apps), and never commit it. Without it the app builds and has no notifications, so check that it is there before a release. GitHub builds with the repository secret `GOOGLE_SERVICES_JSON`. The key that may *send* is another file, a secret of the Connect service (`connect/README.md`). Never put it here.
 
-An emulator needs a system image with Google Play. `pnpm --dir connect interop:mobile --hold` sends real ones when `ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE` names a service account file. Without it, turning them on there says that it is not possible yet.
+`pnpm --dir connect interop:mobile --hold` uses a temporary account. Follow the computer's sign-in, then sign in on the phone with the printed details and use the approval command it prints. Notifications are off in this fixture. `pnpm --dir connect interop` checks encrypted delivery with a local Firebase stand-in.
 
 ## Release builds
 

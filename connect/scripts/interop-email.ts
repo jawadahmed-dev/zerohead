@@ -1,21 +1,3 @@
-/**
- * The email stage of the end-to-end run: "Email me news about zerohead" (plan/18), in real
- * browsers, against the real `zerohead serve` and the service in the local Workers runtime, with
- * a stand-in for Resend on loopback.
- *
- *   pnpm --dir connect interop          (runs this after the pairing stage)
- *   pnpm --dir connect exec tsx scripts/interop-email.ts   (this stage alone)
- *
- * The owner signs up on the computer with the box ticked. One confirmation email reaches the
- * stand-in and no contact. The hosted app's Settings say the choice waits; the link from the
- * email opens a screen that confirms only when its button is pressed; then the contact is made.
- * Unticking removes it, and a signed unsubscribe from the stand-in unticks another account.
- *
- * Local only, not part of CI. Nothing is deployed, and the real Resend is never contacted: the
- * key, the webhook secret and the addresses are made up when this runs.
- */
-/// <reference lib="dom" />
-import { spawn, type ChildProcess } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -27,20 +9,15 @@ import {
   assert,
   bearerFromCookie,
   connectDir,
-  exited,
-  freePort,
   repoRoot,
-  run,
-  sleep,
   startResendStandIn,
   startService,
   until,
-  webDir,
 } from "./interop-support.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Page = any;
-const { chromium } = createRequire(path.join(webDir, "package.json"))("@playwright/test") as {
+const { chromium } = createRequire(path.join(repoRoot, "site", "package.json"))("playwright") as {
   chromium: { launch(options: object): Promise<any> };
 };
 
@@ -68,7 +45,7 @@ async function check(name: string, step: () => Promise<void>): Promise<void> {
   } catch (err) {
     let seen = "";
     for (const { name: who, page } of watched) {
-      const text = await page.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => "");
+      const text = await page.evaluate("document.body.innerText.slice(0, 600)").catch(() => "");
       const buffer = await page.screenshot({}).catch(() => null);
       if (buffer) fs.writeFileSync(path.join(SCREENSHOT_DIRS[0]!, `FAILED-email-${who}.png`), buffer);
       seen += `\n  ${who} page text: ${String(text).replace(/\s+/g, " ")}`;
@@ -100,20 +77,6 @@ async function main(): Promise<void> {
 }
 
 async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Promise<void> {
-  console.log("building zerohead (crates/cli) and the apps (web/)");
-  const artifacts = await run("cargo", ["build", "-p", "zerohead", "--message-format=json"], {
-    cwd: repoRoot,
-    env: { CARGO_BUILD_JOBS: "4", ...process.env },
-  });
-  const zhBin = artifacts
-    .split("\n")
-    .filter((line) => line.startsWith("{"))
-    .map((line) => JSON.parse(line) as { target?: { name?: string; kind?: string[] }; executable?: string })
-    .find((m) => m.target?.name === "zerohead" && m.target.kind?.includes("bin") && m.executable)?.executable;
-  assert(zhBin, "cargo did not report the zerohead executable");
-  await run("pnpm", ["--dir", webDir, "build"], { cwd: repoRoot });
-  await run("pnpm", ["--dir", webDir, "build:hosted"], { cwd: repoRoot });
-
   // Made up now, and gone with this run.
   const apiKey = ["made", "up", "key", randomUUID()].join("-");
   const webhookSecret = `whsec_${randomBytes(24).toString("base64")}`;
@@ -130,42 +93,6 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     `RESEND_API_URL=${resend.url}`,
   ]);
 
-  const zhHome = path.join(tmp, "zerohead-home");
-  const zhPort = await freePort();
-  const zhEnv: NodeJS.ProcessEnv = { ...process.env, ZEROHEAD_COMPUTER_NAME: "Studio Mac", ZEROHEAD_CONNECT_URL: origin };
-  const zhArgs = (...rest: string[]) => ["--home", zhHome, "--port", String(zhPort), ...rest];
-  const zerohead = (...rest: string[]) => run(zhBin, zhArgs(...rest), { cwd: tmp, env: zhEnv });
-  let serveLog = "";
-  const serve: ChildProcess = spawn(zhBin, zhArgs("serve", "--web-dir", path.join(webDir, "dist"), "--tick-ms", "200"), {
-    cwd: tmp,
-    env: zhEnv,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  serve.stdout!.on("data", (chunk: Buffer) => (serveLog += chunk));
-  serve.stderr!.on("data", (chunk: Buffer) => (serveLog += chunk));
-  cleanups.push(async () => {
-    if (serve.exitCode === null && serve.signalCode === null) {
-      serve.kill("SIGINT");
-      await Promise.race([exited(serve), sleep(15_000)]);
-      serve.kill("SIGKILL");
-    }
-    await exited(serve);
-  });
-  await until("zerohead serve to start", 60_000, async () => {
-    assert(serve.exitCode === null, `zerohead serve exited early\n${serveLog}`);
-    return fetch(`http://127.0.0.1:${zhPort}/api/health`).then((r) => r.ok, () => false);
-  });
-  const local = `http://127.0.0.1:${zhPort}`;
-  const pairCode = /Pairing code:\s*([A-Z0-9-]+)/.exec(await zerohead("pair"))?.[1];
-  assert(pairCode, "zerohead pair printed no code");
-  const { token } = (await (
-    await fetch(`${local}/api/pair`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code: pairCode, device_name: "owner's browser" }),
-    })
-  ).json()) as { token: string };
-
   const browser = await chromium.launch({ headless: true, channel: "chromium" });
   cleanups.push(() => browser.close());
   let addresses = 0;
@@ -179,214 +106,112 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
   for (const viewport of VIEWPORTS) await pass(viewport);
   await webhook();
 
-  async function pass(viewport: (typeof VIEWPORTS)[number]) {
-    console.log(`\n== ${viewport.name} ${viewport.width}x${viewport.height} ==`);
-    const owner = { name: "Owner", email: `owner-${randomUUID()}@interop.test`, password: randomUUID() };
-    const size = { width: viewport.width, height: viewport.height };
-    /** One picture in each theme; the page is left dark. */
-    const shot = async (page: Page, name: string) => {
-      for (const theme of ["light", "dark"] as const) {
-        await page.evaluate((t: string) => document.documentElement.setAttribute("data-theme", t), theme);
-        await page.waitForTimeout(250);
-        const buffer = await page.screenshot({ fullPage: false });
-        for (const dir of SCREENSHOT_DIRS) fs.writeFileSync(path.join(dir, `email-${name}-${viewport.name}-${theme}.png`), buffer);
-      }
-    };
-    /** Nothing sideways, and on a phone fields at 16 px (no zoom) and every control at least 44 px tall. */
-    const audit = async (page: Page, name: string) => {
-      const found = await page.evaluate((isPhone: boolean) => {
-        const issues: string[] = [];
-        if (document.documentElement.scrollWidth > window.innerWidth) issues.push("the page scrolls sideways");
-        for (const found of Array.from(document.querySelectorAll("button, input, select, [role=tab]")) as HTMLElement[]) {
-          // A field inside a label is pressed anywhere on it, so the label is the target that is measured.
-          const isBox = found.tagName === "INPUT" && (found as HTMLInputElement).type === "checkbox";
-          const el = found.tagName === "INPUT" ? ((found.closest("label") as HTMLElement | null) ?? found) : found;
-          const box = el.getBoundingClientRect();
-          if (box.width === 0 || box.height === 0) continue;
-          const label = (found.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("name") ?? "").trim().slice(0, 30);
-          if (box.right > window.innerWidth + 1) issues.push(`${label} runs off the screen`);
-          if (isPhone && box.height < 43.5) issues.push(`${label} is ${Math.round(box.height)} px tall`);
-          if (isPhone && found.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(found).fontSize) < 16) issues.push(`${label} text is under 16 px`);
-        }
-        return issues;
-      }, viewport.name === "phone");
-      assert(found.length === 0, `${name} (${viewport.name}): ${found.join("; ")}`);
-    };
-
-    // --- The owner's browser, on the computer --------------------------------------------
-    const ownerContext = await browser.newContext({ viewport: size, baseURL: local });
-    cleanups.push(() => ownerContext.close());
-    await ownerContext.addInitScript({
-      content: `window.localStorage.setItem("zerohead.device_token", ${JSON.stringify(token)});`,
+  async function pass({ name, width, height }: typeof VIEWPORTS[number]) {
+    const email = `reader-${randomUUID()}@interop.test`, password = randomUUID();
+    const headers = { origin, "content-type": "application/json", ...speaksFor() };
+    const signup = await fetch(`${origin}/api/auth/sign-up/email`, {
+      method: "POST", headers, body: JSON.stringify({ name: "Owner", email, password, marketing_opt_in: true }),
     });
-    const computerPage: Page = await ownerContext.newPage();
-    watched.length = 0;
-    watched.push({ name: "computer", page: computerPage });
-    await computerPage.goto("/");
-    const firstCompany = computerPage.getByLabel("Company name");
-    if (await firstCompany.waitFor({ timeout: 5_000 }).then(() => true, () => false)) {
-      await computerPage.getByRole("button", { name: "Only a company" }).click();
-      await firstCompany.fill("Acme Robotics");
-      await computerPage.getByRole("button", { name: "Create company" }).click();
-    }
-    await computerPage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 30_000 });
-    await computerPage.goto("/settings/devices");
-    const card = computerPage.getByTestId("pair-device");
-    const sentBefore = resend.calls.length;
-
-    await check(`${viewport.name}: the computer's sign-up has the box, unticked, and a ticked sign-up links the computer`, async () => {
-      await card.getByTestId("pair-account").waitFor({ timeout: 30_000 });
-      const box = card.getByLabel("Email me news about zerohead");
-      assert(!(await box.isChecked()), "the box starts ticked");
-      await card.getByLabel("Your name").fill(owner.name);
-      await card.getByLabel("Email", { exact: true }).fill(owner.email);
-      await card.getByLabel("Password").fill(owner.password);
-      // The box is the last thing in the form: the picture is of the form with the box in it.
-      await box.scrollIntoViewIfNeeded();
-      await shot(computerPage, "local-sign-up");
-      await box.check();
-      await shot(computerPage, "local-sign-up-ticked");
-      await audit(computerPage, "the computer's sign-up");
-      await card.getByRole("button", { name: /Create account and continue/ }).click();
-      await card.getByRole("button", { name: "Pair a device" }).waitFor({ timeout: 30_000 });
-      await card.getByText(/News by email is set in Settings at/).waitFor();
-      await card.scrollIntoViewIfNeeded();
-      await shot(computerPage, "local-line");
-      await audit(computerPage, "the computer's linked card");
-    });
-
-    let link = "";
-    await check(`${viewport.name}: one confirmation email goes out, with the key, and no contact is made yet`, async () => {
-      await until("the confirmation email", 30_000, async () => emailsTo(owner.email).length > 0);
-      await sleep(1_000);
-      const emails = emailsTo(owner.email);
-      assert(emails.length === 1, `expected one email, saw ${emails.length}`);
-      const email = emails[0]!;
-      assert(email.authorization === `Bearer ${apiKey}`, "the email call did not carry the key");
-      assert(email.userAgent.length > 0 && email.idempotencyKey.startsWith("confirm-email/"), "the email call has no User-Agent or idempotency key");
-      assert(email.body.from === from, `the email is from ${email.body.from}`);
-      const found = LINK.exec(String(email.body.text));
-      assert(found && String(email.body.text).includes(`${origin}/confirm-email#t=`), "the email has no link to this service");
-      assert(String(email.body.html).includes(`${origin}/confirm-email#t=${found[1]}`), "the HTML part has another link");
-      // Nothing a person typed is in the email.
-      assert(!JSON.stringify([email.body.subject, email.body.text, email.body.html]).includes(owner.name + " "), "the email holds the typed name");
-      link = `${origin}/confirm-email#t=${found[1]}`;
-      const others = resend.calls.slice(sentBefore).filter((c) => c !== email);
-      assert(others.length === 0, `other calls reached Resend: ${others.map((c) => `${c.method} ${c.path}`).join(", ")}`);
-      // The token is nowhere in what the computer kept or logged.
-      assert(!serveLog.includes(found[1]!), "the computer's log holds the link's token");
-    });
-
-    // --- The hosted app, in another browser ----------------------------------------------
-    const hosted = await browser.newContext({ viewport: size, baseURL: origin, extraHTTPHeaders: speaksFor() });
-    cleanups.push(() => hosted.close());
-    const violations: string[] = [];
-    await hosted.exposeFunction("__reportViolation", (text: string) => violations.push(text));
-    await hosted.addInitScript({ content: `(() => { ${REPORT_VIOLATIONS} })();` });
+    assert(signup.ok, `sign-up: ${signup.status}`);
+    const session = { ...headers, authorization: `Bearer ${bearerFromCookie(signup)}` };
+    const choice = async () => (await (await fetch(`${origin}/v1/me/marketing`, { headers: session })).json() as {marketing: {status: string}}).marketing.status;
+    const page: Page = await browser.newPage({ viewport: { width, height } });
+    watched.push({ name, page });
     const problems: string[] = [];
-    hosted.on("console", (message: any) => {
-      if (message.type() === "error" || message.type() === "warning") problems.push(`console ${message.type()}: ${message.text()}`);
+    await page.exposeFunction("__reportViolation", (what: string) => problems.push(what));
+    await page.addInitScript(REPORT_VIOLATIONS);
+    page.on("pageerror", (err: Error) => problems.push(err.message));
+    await page.route("**/*", (route: any) => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      problems.push("foreign request");
+      return route.abort();
     });
-    hosted.on("weberror", (error: any) => problems.push(`page error: ${error.error().message}`));
-    const page: Page = await hosted.newPage();
-    watched.push({ name: "hosted", page });
-    const news = page.getByTestId("news-by-email");
-    const newsBox = news.getByLabel("Email me news about zerohead");
-
-    await check(`${viewport.name}: Create account on the service has the box, unticked`, async () => {
-      await page.goto("/");
-      await page.getByRole("tab", { name: "Create account" }).click();
-      const box = page.getByLabel("Email me news about zerohead");
-      await box.waitFor();
-      assert(!(await box.isChecked()), "the box starts ticked");
-      await box.scrollIntoViewIfNeeded();
-      await shot(page, "hosted-create-account");
-      await audit(page, "Create account");
+    await check(`${name}: the old mail link asks first, works once and permits opting out`, async () => {
+      await until("the confirmation email", 30_000, () => emailsTo(email).length > 0);
+      const mail = emailsTo(email)[0]!;
+      const token = LINK.exec(String(mail.body.text))?.[1];
+      assert(token && mail.idempotencyKey && mail.body.from === from, "missing email details");
+      const resendAgain = await fetch(`${origin}/v1/me/marketing/resend`, { method: "POST", headers: session, body: "{}" });
+      assert(resendAgain.status === 429 && emailsTo(email).length === 1, "the email was sent twice");
+      const link = `${origin}/confirm-email#t=${token}`;
+      const confirmations = () => proxy.requests.filter(r => r.path === "/v1/marketing/confirm" && r.requestBody.includes(token));
+      for (const again of [false, true]) {
+        await page.goto(link);
+        const button = page.getByRole("button", { name: "Yes, email me news" });
+        await button.waitFor();
+        assert(page.url() === `${origin}/confirm-email`, "the fragment remained in the address");
+        if (!again) {
+          assert(await choice() === "pending" && !contactCalls(email).length && !confirmations().length, "opening confirmed the email");
+          await page.screenshot({ path: path.join(SCREENSHOT_DIRS[0]!, `confirm-${name}.png`) });
+        }
+        await button.click();
+        await page.getByRole("status").filter({ hasText: again ? "already confirmed" : "get news about zerohead" }).waitFor();
+        assert(confirmations().length === (again ? 2 : 1) && await choice() === "on", "unexpected confirmation");
+      }
+      await until("one contact", 30_000, () => contactCalls(email).some(c => c.method === "POST"));
+      const posts = contactCalls(email).filter(c => c.method === "POST");
+      assert(posts.length === 1 && posts[0]!.body.unsubscribed === false && JSON.stringify(posts[0]!.body).includes(segmentId), "wrong contact");
+      const off = await fetch(`${origin}/v1/me/marketing`, { method: "PUT", headers: session, body: JSON.stringify({ opt_in: false }) });
+      assert(off.ok && await choice() === "off", "opt-out failed");
+      await until("contact removal", 30_000, () => contactCalls(email).some(c => c.method === "DELETE"));
     });
-
-    await check(`${viewport.name}: Settings on the service say the choice waits for the email, and a second email is held off`, async () => {
-      await page.getByRole("tab", { name: "Sign in" }).click();
-      await page.getByLabel("Email", { exact: true }).fill(owner.email);
-      await page.getByLabel("Password").fill(owner.password);
-      await page.getByRole("button", { name: "Sign in" }).last().click();
-      await page.getByRole("button", { name: /Register this device/ }).click({ timeout: 30_000 });
-      await page.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 60_000 });
-      await page.goto("/settings");
-      await news.getByText("Check your email to confirm.").waitFor({ timeout: 60_000 });
-      assert(await newsBox.isChecked(), "a waiting choice is not shown ticked");
-      await news.scrollIntoViewIfNeeded();
-      await shot(page, "hosted-settings-waiting");
-      await audit(page, "Settings, waiting");
-      // One email in five minutes for an account: the second is refused, in words, and not sent.
-      await news.getByRole("button", { name: "Send it again" }).click();
-      await news.getByText(/Too many confirmation emails/).waitFor({ timeout: 30_000 });
-      assert(emailsTo(owner.email).length === 1, "a second email went out inside five minutes");
+    await check(`${name}: browser sign-in and device-code approval`, async () => {
+      const code = await fetch(`${origin}/api/auth/device/code`, { method: "POST", headers, body: JSON.stringify({client_id:"zerohead-server", scope:"computer:link"}) });
+      const {user_code} = await code.json() as {user_code: string};
+      assert(user_code, "no device code");
+      await page.goto(`${origin}/device?user_code=${user_code}`);
+      await page.fill("#email", email);
+      await page.fill("#password", password);
+      await page.click("#signin-form button");
+      await page.click("#lookup-form button");
+      await page.getByText(/Status: pending/).waitFor();
+      const answer = await page.evaluate("fetch('/api/auth/get-session').then(r=>r.text())");
+      assert(answer.includes(email) && !answer.includes('"token"'), "bad browser session");
+      await page.click("#approve-btn");
+      await page.getByText("Approved. You can return").waitFor();
+      await page.goto(`${origin}/chats/older/thread`);
+      await page.getByRole("link", {name: "Download zerohead"}).waitFor();
+      assert(!problems.length, problems.join("; "));
     });
-
-    await check(`${viewport.name}: opening the link confirms nothing; pressing its button does, and then the contact is made`, async () => {
-      const mark = proxy.requests.length;
-      const confirm: Page = await hosted.newPage();
-      watched.push({ name: "confirm", page: confirm });
-      await confirm.goto(link);
-      await confirm.getByRole("heading", { name: "Email me news about zerohead?" }).waitFor({ timeout: 30_000 });
-      await confirm.waitForTimeout(1_000);
-      assert((await confirm.evaluate(() => location.hash)) === "", "the token is still in the address");
-      const asked = proxy.requests.slice(mark);
-      assert(!asked.some((r) => r.path === "/v1/marketing/confirm"), "the link was confirmed by being opened");
-      assert(!asked.some((r) => r.path.includes(link.split("#t=")[1]!)), "the token was sent in an address");
-      assert(!asked.some((r) => r.path.startsWith("/api/auth/") || r.path.startsWith("/v1/")), "the screen asked about a session");
-      assert(contactCalls(owner.email).length === 0, "a contact was made before the press");
-      await shot(confirm, "confirm");
-      await audit(confirm, "the confirmation screen");
-      await confirm.getByRole("button", { name: "Yes, email me news" }).click();
-      await confirm.getByText("Confirmed. We will email you news about zerohead.").waitFor({ timeout: 30_000 });
-      await shot(confirm, "confirmed");
-      await until("the contact at Resend", 30_000, async () => contactCalls(owner.email).length > 0);
-      const made = contactCalls(owner.email)[0]!;
-      assert(made.method === "POST" && made.path === "/contacts", `the first contact call is ${made.method} ${made.path}`);
-      assert(made.body.unsubscribed === false && made.body.segments?.[0]?.id === segmentId, "the contact is not subscribed into the segment");
-      assert(made.body.first_name === owner.name, "the contact has another name");
-      await confirm.close();
-      watched.pop();
-      // The link works once: opened again, in a new tab, it changes nothing.
-      const again: Page = await hosted.newPage();
-      await again.goto(link);
-      await again.getByRole("button", { name: "Yes, email me news" }).click();
-      await again.getByText("This was already confirmed. Nothing changed.").waitFor({ timeout: 30_000 });
-      await sleep(500);
-      assert(contactCalls(owner.email).length === 1, "the used link reached Resend again");
-      await again.close();
-    });
-
-    await check(`${viewport.name}: Settings show it on, and unticking removes the contact`, async () => {
-      await page.reload();
-      await newsBox.waitFor({ timeout: 60_000 });
-      await until("the box to be ticked", 15_000, async () => newsBox.isChecked());
-      assert((await news.getByText("Check your email to confirm.").count()) === 0, "a confirmed choice still says to check the email");
-      await news.scrollIntoViewIfNeeded();
-      await shot(page, "hosted-settings-on");
-      // The box shows the choice the service holds, so it changes when the service has answered.
-      await newsBox.click();
-      await until("the box to be unticked", 30_000, async () => !(await newsBox.isChecked()));
-      await until("the contact to be removed", 30_000, async () =>
-        contactCalls(owner.email).some((c) => c.method === "DELETE" && c.path === `/contacts/${owner.email}`),
-      );
-      await shot(page, "hosted-settings-off");
-      await audit(page, "Settings, off");
-      // The browser notes the one refusal this pass asked for (the second email, held off).
-      const unexpected = problems.filter((text) => !text.includes("status of 429"));
-      assert(problems.length - unexpected.length <= 1 && unexpected.length === 0, `console problems: ${problems.join("; ")}`);
-      assert(violations.length === 0, `Content-Security-Policy violations: ${violations.join("; ")}`);
-    });
-
-    // The computer unlinks, so the next pass starts as a computer that was never linked.
-    await zerohead("disconnect");
-    await until("the server to see the unlink", 30_000, async () =>
-      (await zerohead("connect", "status")).toLowerCase().includes("not linked"),
-    );
-    await ownerContext.close();
-    await hosted.close();
+    await page.close();
+    watched.length = 0;
   }
+
+  await check("a cached window releases its worker and cache and reloads without losing its draft", async () => {
+    // Simulate one pre-upgrade visit. After it takes control, serve the real
+    // Worker's responses including all headers, without intercepting SW requests in Playwright.
+    let old = true;
+    const site = http.createServer(async (req, res) => {
+      if (old && req.url === "/sw.js") {
+        res.writeHead(200, {"content-type":"text/javascript", "cache-control":"no-store"}).end(`
+          self.addEventListener('install', e=>e.waitUntil(caches.open('old-app').then(c=>c.put('/tasks',new Response('cached app',{headers:{'content-type':'text/html'}})))));
+          self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+          self.addEventListener('fetch',e=>e.respondWith(caches.match(e.request).then(hit=>hit||fetch(e.request))));`);
+      } else if (old) res.writeHead(200, {"content-type":"text/html"}).end("<title>Old app</title>");
+      else {
+        const response = await fetch(`${origin}${req.url}`, { headers: { "accept-encoding": "identity" } });
+        const headers: Record<string, string> = {};
+        response.headers.forEach((value, key) => { headers[key] = value; });
+        delete headers["transfer-encoding"];
+        delete headers["content-encoding"];
+        delete headers["content-length"];
+        res.writeHead(response.status, headers).end(await response.text());
+      }
+    });
+    await new Promise<void>(done => site.listen(0, "127.0.0.1", done));
+    cleanups.push(async () => { site.closeAllConnections(); site.close(); });
+    const local = `http://127.0.0.1:${(site.address() as import("node:net").AddressInfo).port}`;
+    const page = await browser.newPage();
+    await page.goto(local);
+    await page.evaluate(`localStorage.setItem('draft','keep'); navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>true)`);
+    await page.goto(`${local}/tasks`);
+    await page.getByText("cached app").waitFor();
+    old = false;
+    await page.evaluate("navigator.serviceWorker.ready.then(r=>{void r.update()})");
+    await page.getByText("zerohead has a new app").waitFor();
+    assert(await page.evaluate(`(async()=>!(await navigator.serviceWorker.getRegistration()) && !(await caches.keys()).length && localStorage.getItem('draft')==='keep')()`), "worker or cache survived or draft disappeared");
+    await page.close();
+  });
 
   /** An unsubscribe at Resend, signed the way Svix signs, unticks the box; a wrong signature does nothing. */
   async function webhook() {

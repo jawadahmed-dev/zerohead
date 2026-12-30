@@ -39,15 +39,15 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
         "It was refused or revoked in zerohead's settings. Allow it again on the computer in Settings, Remote access.",
         Retry.NEVER,
     ),
-    DEVICE_REMOVED("This phone was removed", "Sign in or pair again to reach the computer.", Retry.NEVER),
+    DEVICE_REMOVED("This phone was removed", "Sign in again to reach the computer.", Retry.NEVER),
     LIMIT("Too many connections", "This waits a while and tries again.", Retry.LIMIT),
     KEY_CHANGED(
         "The computer's encryption key changed",
         "This phone remembers another key for this computer, so it did not connect. Someone may be interfering. " +
-            "Forget this phone and pair again only if you expected the change.",
+            "Forget this phone and sign in again only if you expected the change.",
         Retry.NEVER,
     ),
-    SERVER_OUTDATED("zerohead on the computer is too old", "Update zerohead on the computer, then try again.", Retry.NEVER),
+    SERVER_OUTDATED("zerohead on the computer is too old", "Update zerohead on your computer and sign in there first.", Retry.NEVER),
     APP_OUTDATED("This app is too old", "The zerohead on your computer needs a newer version of this app.", Retry.NEVER),
     PASS_REJECTED("Connecting again", "The computer did not take this phone's pass.", Retry.NORMAL),
     PASS_NOT_ACCEPTED(

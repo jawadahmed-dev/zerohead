@@ -62,7 +62,7 @@ private data class AccessPass(
 
 /**
  * The Connect service, as a client that is not a browser: it sends its token as a bearer and no
- * `Origin`, so the service gives it the token to keep (PROTOCOL.md §3.1 and §10.2).
+ * `Origin`, so the service gives it the token to keep (PROTOCOL.md §3.1).
  */
 class ConnectService(private val platform: Platform, private val http: ConnectHttp = ConnectHttp(platform)) {
     private val json = ConnectJson
@@ -81,22 +81,6 @@ class ConnectService(private val platform: Platform, private val http: ConnectHt
 
     suspend fun signOut(token: String) {
         parse(send(HttpMethod.Post, "/api/auth/sign-out", token, JsonObject(emptyMap())))
-    }
-
-    /** Uses a pairing code. The phone becomes a device of that one computer, with no account. */
-    suspend fun pair(code: String): SignIn {
-        val answer = parse(send(HttpMethod.Post, "/v1/pairing/redeem", null, buildJsonObject {
-            put("code", code.trim())
-            put("name", platform.deviceName)
-            put("public_key", platform.deviceKeys.loadOrCreate().publicKey.toBase64Url())
-        })).jsonObject
-        val credential = (answer["credential"] as? JsonPrimitive)?.contentOrNull
-            ?: throw ServiceError(200, "invalid_response", "The service gave no credential.")
-        return SignIn(
-            token = credential,
-            device = json.decodeFromJsonElement(answer.getValue("device")),
-            computer = json.decodeFromJsonElement(answer.getValue("computer")),
-        )
     }
 
     suspend fun computers(token: String): List<ConnectComputer> =

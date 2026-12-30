@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { createAuth } from "./auth.js";
 import { buildJwks, signAccessPass } from "./crypto/access-pass.js";
-import { getVapidPublicKeyBase64Url } from "./crypto/vapid.js";
 import {
   approvalNeeded,
   authenticateComputer,
@@ -26,20 +25,14 @@ import {
 } from "./db/repository.js";
 import {
   authenticateDeviceCredential,
-  cancelPairingCode,
-  createPairingCode,
   DEVICE_CREDENTIAL_PREFIX,
   deletePairedDevice,
-  formatPairingCode,
-  getComputerById,
-  getPairingStatus,
-  redeemPairingCode,
-} from "./db/pairing.js";
+} from "./db/credentials.js";
 import type { ComputerRecord, DeviceRecord } from "./db/repository.js";
 import type { Env } from "./env.js";
 import { getIssuer, googleClient } from "./env.js";
 import { ConnectError, errorResponse } from "./errors.js";
-import { serveApp } from "./hosted-app.js";
+import { publicPage } from "./pages/public.js";
 import { base64UrlDecode, constantTimeEqual, sha256Hex, utf8Encode } from "./crypto/encoding.js";
 import { CLIENT_DOCUMENT_PATH, clientDocument, RETURN_PATH } from "./app-sign-in/client.js";
 import { openAppSignIn, takeAppSignIn } from "./app-sign-in/db.js";
@@ -80,7 +73,6 @@ import {
 } from "./marketing/resend.js";
 import { renderReturnPage, returnPageHeaders, type ReturnPage } from "./pages/app-sign-in.js";
 import { devicePageHeaders, renderDeviceApprovalPage } from "./pages/device.js";
-import { allowPushLoopback } from "./push/endpoint.js";
 import { fcmAddress } from "./push/fcm.js";
 import { sendPushNotification } from "./push/relay.js";
 import type { PushFetch } from "./push/relay.js";
@@ -297,31 +289,6 @@ async function requireDeviceActor(
   return { userId: user.id, scopedTo: null };
 }
 
-/** What a paired device sees of its computer. */
-async function publicComputer(c: Context<{ Bindings: Env }>, computer: ComputerRecord) {
-  const online = await c.env.COMPUTER_RELAY.getByName(computer.id).isComputerOnline();
-  return {
-    id: computer.id,
-    name: computer.name,
-    public_key: computer.public_key,
-    last_seen_at: computer.last_seen_at,
-    online,
-  };
-}
-
-/** A device without the fields that are the service's own. */
-function publicDevice(device: DeviceRecord) {
-  return {
-    id: device.id,
-    name: device.name,
-    public_key: device.public_key,
-    public_key_hash: device.public_key_hash,
-    computer_id: device.computer_id,
-    created_at: device.created_at,
-    updated_at: device.updated_at,
-  };
-}
-
 function parseStoredTimestampMs(raw: string | number): number {
   if (typeof raw === "number") return raw;
   if (/^\d+$/.test(raw)) return Number(raw);
@@ -490,13 +457,6 @@ export function createApp(options: AppOptions = {}) {
       c.env.ACCESS_PASS_EXTRA_PUBLIC_JWKS,
     );
     return c.json(jwks, 200, {
-      "Cache-Control": "public, max-age=300",
-    });
-  });
-
-  app.get("/v1/push/vapid-public-key", (c) => {
-    const publicKey = getVapidPublicKeyBase64Url(c.env.VAPID_PRIVATE_KEY_JWK);
-    return c.json({ vapid_public_key: publicKey }, 200, {
       "Cache-Control": "public, max-age=300",
     });
   });
@@ -831,36 +791,15 @@ export function createApp(options: AppOptions = {}) {
     });
   });
 
-  // --- Pairing by code: the computer's side (PROTOCOL.md §10) ---
-
-  app.post("/v1/computers/me/pairing-codes", async (c) => {
-    const computer = await requireComputerAuth(c);
-    const created = await createPairingCode(c.env, computer);
-    return c.json(
-      {
-        pairing: {
-          id: created.id,
-          code: formatPairingCode(created.code),
-          expires_at: created.expires_at,
-        },
-      },
-      201,
-      { "Cache-Control": "no-store" },
-    );
-  });
-
-  app.get("/v1/computers/me/pairing-codes/:pairingId", async (c) => {
-    const computer = await requireComputerAuth(c);
-    const status = await getPairingStatus(c.env.DB, computer.id, c.req.param("pairingId"));
-    if (!status) throw new ConnectError(404, "pairing_not_found", "Pairing code not found");
-    return c.json({ pairing: status }, 200, { "Cache-Control": "no-store" });
-  });
-
-  app.delete("/v1/computers/me/pairing-codes/:pairingId", async (c) => {
-    const computer = await requireComputerAuth(c);
-    const cancelled = await cancelPairingCode(c.env.DB, computer.id, c.req.param("pairingId"));
-    return c.json({ cancelled });
-  });
+  // Never inspect a code or issue a credential, even for requests begun before cutover.
+  // Keep the old error envelope. A 401 here would suggest somebody was signed out.
+  const update = () => errorResponse(new ConnectError(410, "update_required",
+    "Pairing codes have ended. Update zerohead on your computer and sign in on both devices."));
+  app.post("/v1/computers/me/pairing-codes", update);
+  app.get("/v1/computers/me/pairing-codes/:pairingId", update);
+  app.delete("/v1/computers/me/pairing-codes/:pairingId", update);
+  app.post("/v1/pairing/redeem", update);
+  app.get("/v1/pairing/session", update);
 
   // Removes a device paired to this computer, so its credential stops working at once.
   app.delete("/v1/computers/me/devices/:deviceId", async (c) => {
@@ -937,47 +876,6 @@ export function createApp(options: AppOptions = {}) {
       201,
       { "Cache-Control": "no-store" },
     );
-  });
-
-  // --- Pairing by code: the device's side ---
-
-  app.post("/v1/pairing/redeem", async (c) => {
-    const body = await parseJsonBody(c);
-    const redeemed = await redeemPairingCode(c.env, {
-      code: body["code"],
-      name: body["name"],
-      publicKey: body["public_key"],
-      address: c.req.header("cf-connecting-ip") ?? "unknown",
-    });
-    const payload = {
-      device: publicDevice(redeemed.device),
-      computer: await publicComputer(c, redeemed.computer),
-    };
-    c.header("Cache-Control", "no-store");
-    // A browser keeps the credential in a cookie its scripts cannot read, and is not given it.
-    // A script (not a page) is given it to keep.
-    if (fromBrowser(c.req.raw)) {
-      c.header("Set-Cookie", deviceCookie(c.env, redeemed.credential, 365 * 24 * 60 * 60));
-      return c.json(payload, 201);
-    }
-    return c.json({ ...payload, credential: redeemed.credential }, 201);
-  });
-
-  // Who this browser is, if it was paired: always 200, so a page that is not paired makes no
-  // failed request.
-  app.get("/v1/pairing/session", async (c) => {
-    c.header("Cache-Control", "no-store");
-    const device = await pairedDeviceOf(c);
-    const computer = device ? await getComputerById(c.env.DB, device.computer_id) : null;
-    if (!device || !computer) {
-      if (readDeviceCredential(c) && !extractBearerToken(c.req.raw)) {
-        c.header("Set-Cookie", deviceCookie(c.env, "", 0));
-      }
-      return c.json({ paired: null });
-    }
-    return c.json({
-      paired: { device: publicDevice(device), computer: await publicComputer(c, computer) },
-    });
   });
 
   // A paired device removes itself. Registered before `/v1/devices/:deviceId`.
@@ -1131,13 +1029,11 @@ export function createApp(options: AppOptions = {}) {
     const deviceId = c.req.param("deviceId");
     const user = { id: (await requireDeviceActor(c, deviceId)).userId };
     const body = await parseJsonBody(c);
+    if ("endpoint" in body) throw new ConnectError(400, "invalid_push_endpoint", "Use the zerohead app for notifications.");
     const subscription = await upsertPushSubscription(c.env.DB, {
       userId: user.id,
       deviceId,
-      endpoint: body["endpoint"],
-      ...(body["fid"] === undefined ? {} : { app: fcmAddress(c.env, body["fid"]) }),
-      extraAllowedHosts: c.env.PUSH_ALLOWED_EXTRA_HOSTS,
-      allowLoopback: allowPushLoopback(c.env.PUSH_ALLOW_LOOPBACK),
+      endpoint: fcmAddress(c.env, body["fid"]),
     });
     return c.json({
       device_id: subscription.device_id,
@@ -1384,10 +1280,7 @@ export function createApp(options: AppOptions = {}) {
     return show((await relay.getStatus()).online ? "sent" : "away", 200);
   });
 
-  // --- The hosted web app ---
-  // Registered last: every route above is the service's own and wins. Whatever is left is the
-  // app's files, or the app's page for an address inside the app.
-  app.all("*", (c) => serveApp(c.req.raw, c.env));
+  app.all("*", (c) => publicPage(c.req.raw, getIssuer(c.env)));
 
   return app;
 }

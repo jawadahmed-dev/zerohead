@@ -1,7 +1,8 @@
 import type { Context } from "hono";
 import { createAuth } from "../auth.js";
 import { base64UrlDecode, base64UrlEncode, constantTimeEqual, sha256Hex, utf8Encode } from "../crypto/encoding.js";
-import { authenticateDeviceCredential, bump } from "../db/pairing.js";
+import { bump } from "../db/attempts.js";
+import { authenticateDeviceCredential } from "../db/credentials.js";
 import { authenticateComputer, type DeviceRecord } from "../db/repository.js";
 import { addressKey } from "../email/limits.js";
 import { getIssuer, type Env } from "../env.js";
