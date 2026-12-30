@@ -549,3 +549,35 @@ fn a_repair_waits_for_a_virus_scanner_as_a_move_does() {
     scanner.join().unwrap();
     assert!(app.exists(), "the app stays away: {repaired:?}");
 }
+
+/// The browser puts an AppImage into Downloads, and many people move it later. What was fetched beside it stays
+/// in the old folder for ever then, hidden and over 130 MB large, because only its new neighbours are looked at.
+#[cfg(target_os = "linux")]
+#[test]
+fn nothing_stays_where_the_appimage_was_before() {
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    publish(&bucket, PLATFORM, "1.2.3", &marked(QUICK_APP, ""));
+    let updater = server.updater("1.2.2", &[bucket.key.public]).desktop();
+    let Outcome::Available(found) = updater.check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let (downloads, programs) = (root.path().join("Downloads"), root.path().join("Programs"));
+    fs::create_dir(&downloads).unwrap();
+    fs::create_dir(&programs).unwrap();
+    let app = downloads.join("zerohead.AppImage");
+    fs::write(&app, marked(b"old", "")).unwrap();
+    // The computer was switched off while the update waited.
+    std::mem::forget(updater.stage_app(&found, &app).unwrap());
+    let moved = programs.join("zerohead.AppImage");
+    fs::rename(&app, &moved).unwrap();
+    zerohead_update::desktop::clean(&moved, "1.2.2").unwrap();
+    updater
+        .stage_app(&found, &moved)
+        .unwrap()
+        .replace()
+        .unwrap();
+    assert_eq!(fs::read_dir(&programs).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&downloads).unwrap().count(), 0);
+}
