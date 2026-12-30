@@ -247,6 +247,27 @@ class SignedInTest {
         }
     }
 
+    /** The service lost this computer, or the password was changed. The same person signs in again, and "everything it had stays". */
+    @Test
+    fun signingInAgainLosesNoWords() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) { window ->
+            signUp()
+            press("Add this computer")
+            see("Tasks")
+            platform.settings.set("zerohead.draft.c1/chat/ch1", "Half a thought")
+            service.unknown = true
+            val account = window.gate.owner!!.account
+            does { val _ = runCatching { account.look(account.member!!) } }
+            see("zerohead Connect does not know this")
+            press("Sign in again")
+            see("Go back to what was here")
+            ui.waitForIdle()
+            assertEquals("Half a thought", platform.settings.get("zerohead.draft.c1/chat/ch1"), "nobody signed out, and what was written is gone")
+        }
+    }
+
     /** Removed and opened again: nobody can start it, so the app must not wait for it. */
     @Test
     fun aRemovedComputerIsNotWaitedFor() {

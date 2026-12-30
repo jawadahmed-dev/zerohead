@@ -68,6 +68,28 @@ class UnsentTest {
         }
     }
 
+    /** To take words away is a change like any other, and the app says that there is one. */
+    @Test
+    fun aFieldThatWasEmptiedIsStillEmptyAfterARestart() {
+        val skill = "skill//skills/weekly.md"
+        val kept = mutableMapOf<String, String>()
+        openDesk(KNOWLEDGE) { at ->
+            weekly()
+            press("Edit")
+            type("Instructions", "")
+            waitFor("the change to be kept") { kept(at, "$skill/from") == "s1" }
+            assertTrue(at.desk.finished, "an update does not wait for it")
+            for (field in listOf("instructions", "from")) kept(at, "$skill/$field")?.let { kept["zerohead.draft.c1/$skill/$field"] = it }
+        }
+        openDesk(KNOWLEDGE, chosen = kept) {
+            weekly()
+            see("You changed this skill and did not save it.")
+            press("Go on writing")
+            see("Edit skill")
+            assertEquals("", written("Instructions"), "what was taken away is back")
+        }
+    }
+
     /** What cannot be kept is not lost without a word either. */
     @Test
     fun quitAsksOnceWhenSomethingWouldBeLost() = openDesk(OFFICE) { at ->

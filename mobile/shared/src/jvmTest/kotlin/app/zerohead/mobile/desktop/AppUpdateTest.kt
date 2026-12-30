@@ -79,6 +79,15 @@ class AppUpdateTest {
         assertTrue(compareVersions("0.9.10", "0.10.0") < 0 && compareVersions("1.0.0", "0.99.99") > 0 && compareVersions("dev", "0.0.1") < 0)
     }
 
+    /** The app itself removed zerohead from Linux. Until a month is over it takes no update because of that one, and says nothing. */
+    @Test fun aZeroheadThatWasRemovedIsNotWaitedFor() {
+        val used = UsedServices(store)
+        used.saw("here", "0.43.0", 0)
+        used.saw("wsl/My Linux", "0.41.0", 0)
+        DesktopState.forget(store, "wsl/My Linux")
+        assertEquals("0.43.0", UsedServices(store).oldest(1))
+    }
+
     @Test fun oneQuestionAndNotNowSurvivesRestart() {
         val attempts = UpdateAttempts(store)
         assertTrue(attempts.offer("0.42.0", "0.42.0"))
