@@ -215,7 +215,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
         // One device removed another: only the sessions stay that a device came in with (§18.1). Apps have ended
         // theirs by then, so that is the one of whoever comes in now.
         val removed = given.map { readEntry(it.fromBase64Url()).entry.body }.any { it is Body.RemoveDevice && it.device != signer || it is Body.Device && it.replaces != null && it.replaces != signer }
-        if (removed && signer != null) sessions.retainAll { it == approval?.takeIf { request -> request.state == "confirmed" }?.by }
+        if (removed && signer != null) sessions.retainAll(setOfNotNull(approval?.takeIf { it.state == "confirmed" }?.by))
         return held
     }
 
