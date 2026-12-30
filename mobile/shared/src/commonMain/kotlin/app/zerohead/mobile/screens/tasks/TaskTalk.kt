@@ -484,7 +484,7 @@ private const val OUT_OF_TIME = "The run ran out of time. What it did so far is 
 private fun StopWhole(here: Here, task: Task, own: Run?, parts: List<Run>, close: () -> Unit, stopped: suspend () -> Unit) {
     val name = own?.let { here.all.nameOf(it.agentId) }
     val others = nameList(parts.map { here.all.nameOf(it.agentId) }.distinct())
-    val now = if (parts.isEmpty()) "Its open parts have not started yet." else "$others ${if (parts.size == 1) "works on a part" else "work on parts"} of this."
+    val now = if (parts.isEmpty()) "Nobody works on its open parts now." else "$others ${if (parts.size == 1) "works on a part" else "work on parts"} of this."
     val whole = "Stopping all of it cancels this task and its open parts. What was changed so far stays, and you can open it again."
     suspend fun all() {
         val _ = here.api.tasks.setStatus(task.id, "cancelled", includeSubtasks = true)

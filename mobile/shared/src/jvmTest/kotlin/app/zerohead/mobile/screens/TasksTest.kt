@@ -205,7 +205,7 @@ class TasksTest {
         open()
         press("Stop")
         see("Stop this and its parts?")
-        see("Its open parts have not started yet.")
+        see("Nobody works on its open parts now.")
         picture("task-stop-waiting")
         press("Stop all of it")
         gone("Stop this and its parts?")
