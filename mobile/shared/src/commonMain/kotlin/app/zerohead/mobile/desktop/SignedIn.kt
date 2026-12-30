@@ -259,7 +259,12 @@ class SignedIn(
             if (member == null) hosts = emptyList() else member.state.collect { hosts = it.list.hosts }
         }
         if (member == null) return
-        LaunchedEffect(member) { if (account.member === member) rememberAccess(DesktopAccess.Member) }
+        val standing = member.state.collectAsState().value.standing
+        LaunchedEffect(member, standing, account.leaving) {
+            if (account.member !== member || account.leaving) return@LaunchedEffect
+            if (standing == Standing.REMOVED) rememberAccess(DesktopAccess.Locked)
+            else if (access != DesktopAccess.Locked) rememberAccess(DesktopAccess.Member)
+        }
         LaunchedEffect(member) { desk.wordsBelongTo(member.state.value.saved.accountId) }
         LaunchedEffect(member) { account.watch(member) }
         LaunchedEffect(member, said) { member.runsOn(said?.takeIf { it.isIn(member.state.value.saved.accountId, member.state.value.list.id) }?.computerId) }
@@ -486,6 +491,7 @@ class SignedIn(
             }
         }
         if (member != null && !account.leaving && status?.removal != null && status.removal != platform.settings.get(UNLOCKED) && now?.standing != Standing.REMOVED) {
+            LaunchedEffect(status.removal) { rememberAccess(DesktopAccess.Locked) }
             return RemovedHere { go { account.signInAgain() } }
         }
         CompositionLocalProvider(LocalThisComputer provides { Card(account) }) {
@@ -506,7 +512,7 @@ class SignedIn(
     @Composable
     private fun Local(account: Account, here: Place?, server: LocalServer?, status: ServerAccount?, app: @Composable () -> Unit) {
         val removed = status?.removal != null && status.removal != platform.settings.get(UNLOCKED)
-        val locked = removed || access == DesktopAccess.Locked || access == DesktopAccess.Member
+        val locked = removed || access == DesktopAccess.Locked
         val waiting = here != null && status == null && server?.old?.collectAsState()?.value != true
         val busy = step
         if (busy != null) return SettingUpScreen(this, busy)
@@ -517,15 +523,17 @@ class SignedIn(
                 rememberAccess(DesktopAccess.Local)
                 if (state.elsewhere) state.lookAgain()
             }
-            val returning = access == DesktopAccess.Out || locked || status?.state == "closed"
-            WelcomeScreen(account, platform, returning, if (locked || waiting || state.looking) null else ({
-                if (status?.agentsHeld == true && server != null) go {
+            val returning = access == DesktopAccess.Out || access == DesktopAccess.Member || locked || status?.state == "closed"
+            val back = access == DesktopAccess.Local && here != null
+            WelcomeScreen(account, platform, returning, back, if (locked || state.looking) null else ({
+                if (back) form = false
+                else if (status?.agentsHeld == true && server != null) go {
                     val holds = Computer(server.rpc).yourData.holds()
                     resume = holds.firstOrNull { it.reason == "signed_out" || it.reason == "closed" }?.reason
                     if (resume == null) skip()
                 } else skip()
             }))
-            resume?.let { reason ->
+            resume?.takeUnless { locked }?.let { reason ->
                 ConfirmSheet("Let your agents work again?", "Work that waits can start at once. You can also leave your agents on hold and open zerohead.", "Let them work", { resume = null; skip() }, out = "Keep them on hold") {
                     if (servers.value !== server || server == null || server.look().removal != null) throw AccountProblem("This computer changed. Open zerohead again.")
                     val _ = Computer(server.rpc).yourData.release(reason)

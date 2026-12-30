@@ -19,6 +19,8 @@ import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.noun
 import app.zerohead.mobile.connect.SignInOptions
 import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.desktop.OnKey
+import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.Alert
 import app.zerohead.mobile.parts.AlertTone
@@ -47,7 +49,7 @@ private const val PAIR = "pair"
 
 /** The first screen: an account, new or known. A phone can still use a code of an older computer. */
 @Composable
-fun WelcomeScreen(account: Account, platform: Platform, returning: Boolean = false, skip: (() -> Unit)? = null) {
+fun WelcomeScreen(account: Account, platform: Platform, returning: Boolean = false, back: Boolean = false, skip: (() -> Unit)? = null) {
     var place by rememberSaveable { mutableStateOf(if (returning) KNOWN else NEW) }
     var email by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(account) {
@@ -69,12 +71,12 @@ fun WelcomeScreen(account: Account, platform: Platform, returning: Boolean = fal
             PlainButton("Back to sign in", icon = Lucide.ArrowLeft) { place = KNOWN }
         }
         PAIR -> PairScreen(account, platform.deviceName) { place = KNOWN }
-        else -> SignInPage(account, platform, email, { email = it }, place == NEW, { place = it }, skip)
+        else -> SignInPage(account, platform, email, { email = it }, place == NEW, { place = it }, back, skip)
     }
 }
 
 @Composable
-private fun SignInPage(account: Account, platform: Platform, email: String, onEmail: (String) -> Unit, new: Boolean, go: (String) -> Unit, skip: (() -> Unit)?) = Frame("zerohead", "One account for all your devices") {
+private fun SignInPage(account: Account, platform: Platform, email: String, onEmail: (String) -> Unit, new: Boolean, go: (String) -> Unit, back: Boolean, skip: (() -> Unit)?) = Frame("zerohead", "One account for all your devices") {
     val work = rememberWork { it.accountTrouble() }
     var options by remember { mutableStateOf(SignInOptions()) }
     var checked by remember { mutableStateOf(false) }
@@ -109,7 +111,10 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
     account.notice?.let { Alert(it, tone = AlertTone.WARNING) }
     unfinished?.let {
         Alert("Signing in as $it is not finished on this ${platform.noun}. Sign in with that account to go on.", tone = AlertTone.WARNING)
-        TextLink("Give it up") { givingUp = true }
+        if (skip != null) {
+            Note("Giving up clears this attempt on this computer. If it already joined, you may need your recovery code.")
+            PlainButton("Give it up", enabled = !work.busy) { work.run { account.giveUpUnfinished(); unfinished = null } }
+        } else TextLink("Give it up") { givingUp = true }
         if (givingUp) ConfirmSheet(
             "Give up signing in?",
             "This is about $it. If your account already has this ${platform.noun} in its list of devices, this ${platform.noun} can no longer use that. Without another device you then need your recovery code.",
@@ -146,7 +151,13 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
         Button(if (new) "Create account" else "Sign in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.LogIn, work.busy, { send() })
         if (!new && options.emailCodes) TextLink("I forgot my password") { go(FORGOT) }
     }
-    if (skip != null && checked && !hasOld && unfinished == null) PlainButton(if (new) "Skip sign-up" else "Skip sign-in", enabled = !work.busy, onClick = skip)
+    if (skip != null && checked && !hasOld && unfinished == null) {
+        if (back) {
+            Back(!work.busy) { skip() }
+            OnKey(Shortcut.CLOSE, !work.busy) { skip(); true }
+        }
+        PlainButton(if (back) "Back" else if (new) "Skip sign-up" else "Skip sign-in", enabled = !work.busy, onClick = skip)
+    }
     Note("A password alone opens none of your computers. A new device also has to be approved on one you already have. What your devices say to each other is encrypted, and zerohead cannot read it.")
     if (platform.noun == "phone") TextLink("I have a pairing code from an older zerohead") { go(PAIR) }
     if (hasOld) PlainButton("Go back to what was here", icon = Lucide.ArrowLeft) { work.run { account.start() } }

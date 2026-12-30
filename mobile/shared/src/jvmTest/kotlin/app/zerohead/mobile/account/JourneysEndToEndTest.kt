@@ -518,6 +518,30 @@ class JourneysEndToEndTest {
         }
     }
 
+    @Test
+    fun journey1cTheCommandsAddTheComputer() = journey("J1c. The commands add this computer while the app is open locally") {
+        val pc = pc("Office PC")
+        val phone = does { device("Pixel 9").also { signUp(it) } }
+        opens(pc) { at ->
+            soon("Skip sign-up")
+            soon("Set up zerohead here")
+            startsWithABot()
+            meanwhile("the commands to add this computer") {
+                val command = signInCommand(pc.server)
+                match(phone, command)
+                assertTrue("This computer is signed in" in command.ends())
+                assertEquals("attached", pc.server.state())
+                assertEquals(listOf("Acme"), phone.opens(pc.server).companies().map { it.name })
+            }
+            assertNull(at.gate.owner)
+            writes(at, "Are you still there?")
+            opensSettings()
+            soon("Account and devices")
+            shows("Remote access")
+            shows(world.email)
+        }
+    }
+
     /** [update] puts the new program in the place of the released one. */
     private fun Journey.changesOver(version: String, update: suspend LiveWorld.(Pc) -> Unit) {
         val pc = pc("Studio PC")
@@ -542,6 +566,13 @@ class JourneysEndToEndTest {
             shows("Create your account")
             comes("the zerohead here to be found") { at.gate.owner?.platform?.beside != null }
             soon("Skip sign-up")
+            shows("Ada")
+        }
+        does {
+            restarts(pc)
+            pc.server.online()
+        }
+        opens(pc) { at ->
             shows("Ada")
             meanwhile("the paired phone to open the computer again") {
                 phone.restart()

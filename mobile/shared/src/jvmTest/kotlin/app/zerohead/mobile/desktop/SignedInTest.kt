@@ -308,7 +308,7 @@ class SignedInTest {
             check("local settings")
             stops("local settings", window.desk)
             press("Sign in or create an account")
-            press("Skip sign-up")
+            press("Back")
             see("Sign in or create an account")
             service.down = false
             press("Sign in or create an account")
@@ -322,6 +322,78 @@ class SignedInTest {
             see("Order the parts")
             assertEquals(false, pc.stopped)
             assertFalse("agents.release_hold" in pc.changes)
+        }
+    }
+
+    @Test
+    fun backFromTheComputerMenuKeepsTheMessage() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            press("Skip sign-up")
+            openAda()
+            type("Message Ada", "Half a thought")
+            for (key in listOf(false, true)) {
+                press("Switch computer, now This computer")
+                press(USE_ELSEWHERE)
+                see("Back")
+                if (key) escape() else press("Back")
+                see("Message Ada")
+                assertEquals("Half a thought", written("Message Ada"))
+            }
+            assertTrue(pc.table.params("bot_chats.send").isEmpty())
+        }
+    }
+
+    @Test
+    fun firstStartWhenTheComputerDoesNotAnswer() = everyLook {
+        val place = Place("here", "This computer") { throw ChannelClosed(ChannelClosed.NOT_RUNNING) }
+        service.down = true
+        opens(desktop(), Found(place), Old(null)) { window ->
+            press("Skip sign-up")
+            see("zerohead is not answering")
+            see("Repair zerohead")
+            check("not answering")
+            stops("not answering", window.desk)
+            assertFalse(has("Set up zerohead here") || has("Open a saved file"))
+        }
+    }
+
+    @Test
+    fun losingTheSavedSignInIsNotARemoval() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found(Place("here", "This computer") { pc.open() })
+        opens(platform, found, table = pc.table) { signUp(); see("Order the parts") }
+        does { platform.secrets.clear() }
+        service.down = true
+        opens(platform, found, table = pc.table) {
+            press("Skip sign-in")
+            see("Order the parts")
+            assertEquals("attached", pc.state)
+        }
+    }
+
+    @Test
+    fun anUnfinishedSignUpCanBeGivenUpHere() = world {
+        val platform = desktop()
+        opens(platform, Found(), Old(null)) { window ->
+            val account = window.gate.owner!!.account
+            does {
+                account.signUp(EMAIL, PASSWORD)
+                account.entering().confirmEmail("123456")
+                service.lose = "POST /v1/trust/start"
+                account.entering().protect()
+                service.unknown = true
+                service.sessions.clear()
+                account.entering().begin()
+            }
+            press("Sign in again")
+            see("Give it up")
+            assertFalse(has("Skip sign"))
+            press("Give it up")
+            press("Skip sign-in")
+            see("Set up zerohead here")
         }
     }
 
@@ -462,6 +534,7 @@ class SignedInTest {
             see("zerohead Connect does not know this")
             press("Sign in again")
             see("Go back to what was here")
+            assertFalse(has("Skip sign"))
             ui.waitForIdle()
             assertEquals("Half a thought", platform.settings.get("zerohead.draft.c1/chat/ch1"), "nobody signed out, and what was written is gone")
         }
