@@ -116,9 +116,7 @@ fun main(args: Array<String>) {
             LaunchedEffect(window) {
                 window.minimumSize = Dimension(LEAST_WIDTH, LEAST_HEIGHT)
                 DesktopWindow.show(window) { window.windowHandle }
-                val look = { desk.slow = !java.lang.Boolean.getBoolean("zerohead.moves") && window.renderApi.name.startsWith("SOFTWARE") }
-                window.onRenderApiChanged(look)
-                look()
+                window.watchDrawing { desk.slow = it }
             }
             LaunchedEffect(place) { snapshotFlow { Triple(place.placement, place.position, place.size) }.collect { keepPlace(platform.settings, place) } }
             LaunchedEffect(called) { if (called > 0) window.toTheFront() }

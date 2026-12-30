@@ -299,8 +299,8 @@ def threads(app, seconds=10):
 
 def why(old, new, screen, result):
     """What keeps the app busy while nobody does anything, on Today."""
-    fps = "-Dskiko.fps.enabled=true -Dskiko.fps.periodSeconds=5"
-    ways = {"as it is": fps, "characters still": f"{fps} -Dzerohead.still=true", "characters as with a graphics card": f"{fps} -Dzerohead.moves=true"}
+    fps = f"-Dskiko.fps.enabled=true -Dskiko.fps.periodSeconds=5 -Dzerohead.held={(OUT / 'rest.txt').as_posix()}"
+    ways = {"as it is": fps, "characters still": f"{fps} -Dzerohead.still=true"}
     rows = []
     measure(old, screen, "why-old")
     time.sleep(10)
@@ -315,7 +315,7 @@ def why(old, new, screen, result):
         new.stop()
         with open(new.log.name, "rb") as log:
             log.seek(begin)
-            row.append([line for line in log.read().decode(errors="replace").splitlines() if "FPS" in line.upper()][-3:])
+            row.append([line for line in log.read().decode(errors="replace").splitlines() if "FPS " in line or "drawn by" in line][-4:])
         rows.append(row)
         print("why", row, flush=True)
     del new.env["JAVA_TOOL_OPTIONS"]
