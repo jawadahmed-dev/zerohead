@@ -5,6 +5,7 @@ import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.taskJson
 import app.zerohead.mobile.screens.agentJson
 import app.zerohead.mobile.screens.NOW
+import app.zerohead.mobile.screens.PARTS
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.chats.BotPanelRoute
@@ -131,6 +132,8 @@ private val PARTS = mapOf(
                 "tasks.get" to """{"task":${taskJson("t4", 4, "Draw the poster for the open day", "in_progress", "a4", ""","worktree":{"branch":"zerohead/t4","base_branch":"main","base_commit":"abc","status":"active","path":"/home/jo/work/t4"}""")}}""",
                 "tasks.worktree_diff" to """{"files":[],"dirty_count":1,"ahead":2}""",
             )),
+            // Somebody works on a part of it, with and without the one who handed it on.
+            Opening(Section.TASKS, TaskRoute("t2"), PARTS), Opening(Section.TASKS, TaskRoute("t2"), PARTS + ("runs.list task_id=t2" to """{"runs":[]}""")),
         ),
     ),
     "memory" to Part(

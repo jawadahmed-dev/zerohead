@@ -190,7 +190,7 @@ class ChatDeskTest {
         press("Always allow")
         assertEquals("always", sent("handoffs.decide").word("decision"))
         // Its line opens beside the chat, and Esc gives the focus back.
-        press("Open Test the box, for Kit. Working, 4 min: Running a command")
+        press(labels().first { it.startsWith("Open Test the box, for Kit. Working") && it.endsWith("Running a command") })
         see("Drop the box from one metre, three times.")
         see("There is a list of what broke.")
         see("You asked Ada")
