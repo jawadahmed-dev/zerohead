@@ -1007,4 +1007,70 @@ class AccountEdgesTest {
         assertTrue(service.list!!.hosts.isEmpty())
         assertFalse(service.list!!.removedHosts.values.single())
     }
+
+    // The sixth review. Each of these fails and proves the finding it names.
+
+    /**
+     * Finding A. The app was installed again on the computer it stands on, and its zerohead is still there. The first
+     * try says that this computer goes on with the new app. When the same bytes are taken the second time, the
+     * computer is taken for one that is lost, because it belonged to the old app in the list that the person saw.
+     */
+    @Test
+    fun theComputerInFrontOfThePersonStaysWhenTheSecondTryIsTaken() = world {
+        val pc = StandInBeside("server-a", "Office PC", service)
+        val (_, old) = device("Office PC", "windows", pc)
+        old.signUp(EMAIL, PASSWORD)
+        old.entering().confirmEmail("123456")
+        val code = old.newCode!!
+        assertNull(old.addThisComputer())
+        val lost = setOf(old.member!!.state.value.saved.keyId)
+        val (platform, new) = device("Office PC", "windows", pc)
+        new.signIn(EMAIL, PASSWORD)
+        val signed = refusedWayBackIn(platform, new, code, lost)
+        assertEquals(2, signed.entries.size, "the first try kept this computer")
+        new.entering().recover(code, lost, stopAgents = true)
+        assertNotNull(new.member)
+        assertEquals(listOf(pc.computerId), service.list!!.hosts.map { it.record.computerId }, "this computer was taken out, with its agents to stop: ${service.list!!.removedHosts}, and the person is told ${new.notice}")
+    }
+
+    /** Finding B. The stolen phone made a new code, and another device came in with that. Nobody let it in, says the list. */
+    @Test
+    fun removingADeviceStopsWhenItsCodeLetInAnother() = world {
+        val (_, phone) = first()
+        val (_, stolen, joiner) = ask(phone, "Stolen")
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision(mayApprove = true))
+        eventually("it to be in") { stolen.member != null }
+        phone.approver!!.close()
+        phone.member!!.sync()
+        val seen = phone.member!!.state.value.list
+        val id = stolen.member!!.state.value.saved.keyId
+        val code = stolen.member!!.newRecoveryCode().words
+        val (_, other) = device("Another")
+        other.signIn(EMAIL, PASSWORD)
+        other.entering().recover(code, emptySet(), stopAgents = true)
+        assertNotNull(other.member)
+        val said = runCatching { phone.member!!.remove(setOf(id), seen = seen) }.exceptionOrNull()
+        val left = service.list!!.devices.map { it.record.name + if (it.mayApprove) " (may approve)" else "" }
+        assertTrue(said is ListChanged || left.none { "Another" in it }, "the page said $said, and in the account are $left")
+    }
+
+    /** Finding C. The code that counts was made by the device that is removed. On the way back in that is seen to, and here it is not. */
+    @Test
+    fun aCodeThatTheRemovedDeviceMadeIsNotKeptQuiet() = world {
+        val (_, phone) = first()
+        phone.member!!.recoverySaved()
+        val (_, stolen, joiner) = ask(phone, "Stolen")
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision(mayApprove = true))
+        eventually("it to be in") { stolen.member != null }
+        phone.approver!!.close()
+        val id = stolen.member!!.state.value.saved.keyId
+        val theirs = stolen.member!!.newRecoveryCode().key
+        phone.member!!.sync()
+        phone.member!!.remove(setOf(id), seen = phone.member!!.state.value.list)
+        val state = phone.member!!.state.value
+        assertEquals(listOf("Pixel 9"), state.list.devices.map { it.record.name })
+        assertTrue(state.list.recoveryKey != theirs || state.remindOfRecovery(service.now() + 100 * REMIND_AFTER), "the code of the removed device still counts, the one the person wrote down does not, and nobody says so")
+    }
 }
