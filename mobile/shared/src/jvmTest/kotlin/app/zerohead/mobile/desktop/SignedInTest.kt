@@ -233,14 +233,14 @@ class SignedInTest {
                 }
             }) {
                 window = this
-                fun save(name: String, left: Int = 0, width: Int = drawn.width, height: Int = drawn.height) {
+                fun save(name: String, width: Int = drawn.width, height: Int = drawn.height, left: Int = 0, top: Int = 0) {
                     ui.waitForIdle()
-                    val image = ui.captureToImage().toAwtImage().getSubimage(left * 2, 0, width * 2, height * 2)
+                    val image = ui.captureToImage().toAwtImage().getSubimage(left * 2, top * 2, width * 2, height * 2)
                     check(ImageIO.write(image, "png", folder.resolve("$name.png")))
                 }
                 see("Create your account")
                 waitFor("the local computer") { pc.table.params("connect.status").isNotEmpty() }
-                save("sign-in", left = 220, width = 520)
+                save("sign-in", width = 520, height = 600, left = 220, top = 100)
                 signIn()
                 press("Go on")
                 see("Approve this computer on Pixel 9")
@@ -249,6 +249,7 @@ class SignedInTest {
                 main { comparing.value = true }
                 val digits = checkNotNull(phone.approver!!.state.value?.number).chunked(3).joinToString(" ")
                 waitFor("both numbers") { count(digits) == 2 }
+                press("This device may approve others")
                 save("approve-device")
                 main { comparing.value = false }
                 ui.waitForIdle()
@@ -257,7 +258,7 @@ class SignedInTest {
                 see("Order the parts")
                 press("Switch computer, now This computer")
                 see("Office PC")
-                save("switch-computer")
+                save("switch-computer", width = 256, height = 356)
                 press("Account and devices")
                 see("Devices, 3 of 3")
                 val owner = gate.owner!!.account
@@ -267,7 +268,7 @@ class SignedInTest {
                     owner.putCodeAway()
                 }
                 see("Saved on")
-                save("account-and-devices")
+                save("account-and-devices", width = 760, left = 100)
             }
         }
     }
