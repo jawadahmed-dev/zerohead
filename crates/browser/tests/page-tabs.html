@@ -15,10 +15,12 @@
   <div id="tabs"></div>
   <ol id="before"><li>Check addresses</li><li>Set aside boxes</li><li>Count the orders</li></ol>
   <ol id="items" hidden></ol>
-  <img hidden id="ok"><img hidden id="bad">
+  <img hidden id="ok"><img hidden id="bad"><span hidden id="tick"></span>
 </section>
 <script>
   const el = id => document.getElementById(id);
+  const tick = () => { for (let i = 0; i < 600; i++) el('tick').textContent=i; };
+  tick(); el('tick').textContent='advance'; tick();
   const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   const svg = 'data:image/svg+xml;base64,PHN2Zy8+';
   el('ok').setAttribute('src', gif);
@@ -29,6 +31,7 @@
   const rows = ['Print the labels','Seal the parcels','Book the pickup'];
   el('items').innerHTML = rows.map(t=>'<li>'+t+'</li>').join('') + '<script>throw Error("not allowed")<\/script>';
   document.querySelectorAll('#pack')[0].addEventListener('click',()=>{
+    tick();
     el('order').classList.remove('active');
     el('pack').className = 'active';
     el('items').hidden = false;

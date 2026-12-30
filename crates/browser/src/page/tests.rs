@@ -13,7 +13,12 @@ pub(super) fn instrument(viewer: &str) -> String {
       }));
     "#;
     let inner = r#"
+      // Simulate a clock's next tick with no sleeping. The later press must start a fresh
+      // allowance too, even though the clock stands still after that first second.
+      let now = 0;
+      Object.defineProperty(performance, 'now', {value: () => now});
       const check = () => {
+        if (document.querySelector('#tick')?.textContent === 'advance') now = 1001;
         const list = document.querySelector('#items');
         if (list?.classList.contains('delivered')) {
           const result = [list.children.length, list.firstElementChild.textContent, list.style.color,
@@ -36,7 +41,7 @@ pub(super) async fn press(cdp: &CdpClient, session: &str, value: &serde_json::Va
     if TABS.try_with(|_| ()).is_err() {
         return Ok(());
     }
-    eprintln!("Ready: {value}");
+    assert_eq!(value["errors"].as_array().unwrap().len(), 3, "{value}");
     for kind in ["mousePressed", "mouseReleased"] {
         cdp.send_to_session(
             session,
@@ -63,6 +68,7 @@ pub(super) async fn press(cdp: &CdpClient, session: &str, value: &serde_json::Va
             false,
             1,
             "",
+            true,
             true,
             true
         ])
