@@ -20,7 +20,7 @@ enum class Retry(val first: Duration, val last: Duration) {
     NEVER(Duration.INFINITE, Duration.INFINITE),
 }
 
-/** Why the computer cannot be reached, in words. The same cases as `web/src/api/problems.ts`. */
+/** Why the computer cannot be reached, in words. */
 enum class Problem(val title: String, val message: String, val retry: Retry) {
     SIGNED_OUT("You are signed out", "Sign in again to reach your computer.", Retry.NEVER),
     COMPUTER_OFFLINE(

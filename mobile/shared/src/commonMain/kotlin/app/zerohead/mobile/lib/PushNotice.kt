@@ -5,10 +5,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
-/* What a notification from the computer says, as `web/public/push-sw.js` reads it. */
 
 /**
- * One notification. [path] is the place in the web app it leads to. The live status has a [tag]: it
+ * One notification. [path] is the place in the app it leads to. The live status has a [tag]: it
  * takes the place of the one with the same tag without a sound, or with [close] takes it away.
  */
 class PushNotice(val title: String, val body: String, val path: String, val tag: String? = null, val close: Boolean = false) {

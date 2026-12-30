@@ -16,7 +16,7 @@ fun previewText(bytes: ByteArray): String {
     return bytes.decodeToString(0, end).removePrefix("\uFEFF")
 }
 
-/** `csvPreview` of `web/src/lib/documents.ts`: line breaks and doubled quotes inside quotes stay, and a formula is only text. */
+/** Line breaks and doubled quotes inside quotes stay, and a formula is only text. */
 fun csvTable(text: String): CsvTable {
     val rows = mutableListOf<List<String>>()
     var row = mutableListOf<String>()

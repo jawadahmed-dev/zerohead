@@ -6,7 +6,7 @@ import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.rpc.ApiError
 
-/* Why an agent starts nothing, as `agentHolds` of `web/src/lib/governance.ts` says it. */
+/* What keeps an agent from starting work. */
 
 enum class HoldPlace { SPENDING, USAGE, RUNS, PROJECTS }
 
@@ -77,7 +77,7 @@ fun agentHolds(agent: Agent, now: Long): List<HoldNote> {
     return typed.distinctBy { it.title } + listOfNotNull(usage, hourly)
 }
 
-/** The task in which it introduces itself, while that is still to do (`openIntroduction` of `web/src/lib/team.ts`). */
+/** The task in which it introduces itself, while that is still to do. */
 private fun introduction(agent: Agent, tasks: List<Task>): Task? {
     if (agent.archivedAt != null || agent.deletedAt != null) return null
     // A first draft that another agent wrote does not end it.

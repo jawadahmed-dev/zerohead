@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
 import kotlin.time.measureTime
 
 class CharacterTest {
-    /** The answers of `lookOf` in `web/src/components/character/look.ts`. */
+    /** Keep the established identities of these characters. */
     @Test
     fun aBotHasTheSameLookAsOnTheWeb() {
         val web = mapOf(

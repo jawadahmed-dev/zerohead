@@ -10,7 +10,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlin.math.abs
 
-/* The steps of a plan in words, a port of `web/src/components/ui-blocks/format.ts`. */
+/* The steps of a plan in words. */
 
 /** Said instead of Approve or Apply where a request has something this app does not know. */
 const val UPDATE_TO_ANSWER = "Update zerohead to answer this."

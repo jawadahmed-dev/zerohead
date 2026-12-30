@@ -19,7 +19,7 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
-/** In place of the phone's card (`DesktopNotificationsCard` of the web app, with its words). */
+/** Desktop notifications replace the phone's card. */
 @Composable
 internal fun DeskNoticesCard(here: Here) {
     val system = LocalDesk.current?.system ?: return

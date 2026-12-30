@@ -24,7 +24,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** A port of `web/src/lib/agentsState.test.ts`: the same cases with the same words. */
 class AgentsStateTest {
     // 30 November 2026, 12:00 UTC.
     private val now = 1_796_040_000_000

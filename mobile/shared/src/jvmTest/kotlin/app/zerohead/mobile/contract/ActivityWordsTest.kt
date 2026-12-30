@@ -7,7 +7,7 @@ import app.zerohead.mobile.repo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Tables of words that the web app has too. A new row there has to come here. */
+/** Each row of contract/activityWords.ts needs words in the apps. */
 class ActivityWordsTest {
     private fun table(file: String, name: String): String =
         Regex("const $name\\b[^=]*= \\{(.*?)\n\\};", RegexOption.DOT_MATCHES_ALL).find(repo.resolve("contract/$file").readText())!!.groupValues[1]

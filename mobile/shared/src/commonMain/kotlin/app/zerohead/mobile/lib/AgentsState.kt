@@ -18,7 +18,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
 /*
- * The agents' state of one company: a port of `web/src/lib/agentsState.ts` with its tests. It is the
+ * The agents' state of one company. It is the
  * sentence at the top of Today, and says what each agent does.
  */
 

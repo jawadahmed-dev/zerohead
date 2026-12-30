@@ -96,7 +96,7 @@ fun <T : Any> rememberLive(
     return live
 }
 
-/** An error as a sentence for the owner, in the words of `web/src/lib/errors.ts`. */
+/** An error as a sentence for the owner. */
 fun Throwable.words(fallback: String = "Something went wrong. Try again."): String {
     val detail = message?.trim().orEmpty()
     return when (this) {

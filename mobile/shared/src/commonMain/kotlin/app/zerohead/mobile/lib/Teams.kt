@@ -4,7 +4,7 @@ import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.Team
 
-/* Where a team sits and the order agents are drawn in, as `web/src/lib/teams.ts`. */
+/* Where a team sits and the order agents are drawn in. */
 
 private val teamByAge = compareBy<Team>({ it.createdAt }, { it.name }, { it.id })
 
@@ -164,7 +164,7 @@ fun teamTasksWaiting(tasks: List<Task>, agents: List<Agent>, teams: List<Team>):
 /** One open task as work given on: who it came from, and what it is a part of. [routing] is the agent asked to place a team's task. */
 class Handoff(val task: Task, val detail: String, val routing: String? = null)
 
-/** The open work that was given on, as `web/src/lib/orgFlow.ts` picks it. An agent's own task without parts is not. */
+/** Open work handed on to another agent. Excludes an agent's own task without parts. */
 fun handoffs(tasks: List<Task>, agents: List<Agent>, teams: List<Team>): List<Handoff> {
     val agentById = agents.associateBy { it.id }
     val teamById = teams.associateBy { it.id }

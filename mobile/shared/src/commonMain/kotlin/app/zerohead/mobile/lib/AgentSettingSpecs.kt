@@ -1,6 +1,6 @@
 package app.zerohead.mobile.lib
 
-/** The available settings, as listed in web/src/lib/agentSettings.ts. */
+/** Keep these settings in step with the checks in crates/engine/src/agent_config.rs. */
 internal data class ToolSetting(
     val key: String,
     val label: String,

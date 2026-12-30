@@ -3,7 +3,7 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.model.BotRow
 
-/* What a bot acts out and says, as `web/src/lib/botChats/{mood,rows,wait,links}.ts`. */
+/* What a bot acts out and says. */
 
 private val STEP = mapOf(
     "reading" to Mood.READ, "remembering" to Mood.READ, "searching" to Mood.SEARCH, "looking_up" to Mood.SEARCH, "browsing" to Mood.SEARCH,

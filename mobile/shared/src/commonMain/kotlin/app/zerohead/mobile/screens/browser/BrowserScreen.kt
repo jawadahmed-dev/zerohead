@@ -152,7 +152,7 @@ internal fun BrowserScreen(here: Here, bot: String?) {
                 },
                 session.tabs.firstOrNull { it.active }?.id.orEmpty(),
                 { id ->
-                    // As in the web app: the page of the other tab opens in this one.
+                    // The page of the other tab opens in this one.
                     val tab = session.tabs.first { it.id == id }
                     if (mine && !tab.active && Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(tab.url)) send(PageInput.Go(tab.url))
                 },

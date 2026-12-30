@@ -80,7 +80,7 @@ import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/* Why a bot does not answer, and what bots asked each other (`handoffs/` of the web app). */
+/* Why a bot does not answer and what bots asked each other. */
 
 /** The button that gets it going again, or the way to where it is changed. */
 @Composable

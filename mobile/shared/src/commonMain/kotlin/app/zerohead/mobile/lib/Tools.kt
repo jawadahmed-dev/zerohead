@@ -9,7 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-/* What agents need from the computer, as `web/src/lib/{harness,openrouter,triggers,appSignIn}.ts`. */
+/* What agents need from the computer. */
 
 /** A program the owner named by its path. zerohead knows nothing about it. */
 const val OTHER_PROGRAM = "acp_other"

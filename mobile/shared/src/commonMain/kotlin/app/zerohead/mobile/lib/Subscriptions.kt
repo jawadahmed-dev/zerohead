@@ -6,7 +6,6 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.math.floor
 import kotlin.time.Instant
 
-/* A port of `windowsLeft` in `web/src/lib/governance.ts`. */
 
 /** [left] is a whole percent, never more than what is there. */
 data class WindowLeft(val left: Int, val until: String)

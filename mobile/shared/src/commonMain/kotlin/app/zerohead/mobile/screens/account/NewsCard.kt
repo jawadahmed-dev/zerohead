@@ -31,7 +31,7 @@ private fun unsent(answer: NewsAnswer): String? = when (answer.confirmation) {
 }
 
 /**
- * News about zerohead by email (`NewsByEmailCard` of the hosted web app, PROTOCOL.md §13). A tick only
+ * News about zerohead by email (PROTOCOL.md §13). A tick only
  * asks: the address confirms it from an email. The box is ticked while that waits, too.
  */
 @Composable
