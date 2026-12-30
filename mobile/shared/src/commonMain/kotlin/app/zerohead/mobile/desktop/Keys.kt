@@ -49,7 +49,6 @@ private fun command(key: Key, name: String) = Chord(key, name, command = true)
 enum class Shortcut(val part: String, val label: String, val everywhere: Boolean, vararg val chords: Chord) {
     SEARCH("Everywhere", "Search, or open anything", true, command(Key.K, "K")),
     CAPTURE("Everywhere", "Write a note", true, command(Key.Period, ".")),
-    NEW_TASK("Everywhere", "New task", true, command(Key.N, "N")),
     SETTINGS("Everywhere", "Settings", true, command(Key.Comma, ",")),
     KEYS("Everywhere", "This list", true, command(Key.Slash, "/")),
     CLOSE("Everywhere", "Close, cancel or go back", false, Chord(Key.Escape, "Esc")),
@@ -60,6 +59,7 @@ enum class Shortcut(val part: String, val label: String, val everywhere: Boolean
     NEW_LINE("Writing", "New line", false, Chord(Key.Enter, "Enter", shift = true), Chord(Key.NumPadEnter, "Enter", shift = true)),
     SAVE("Writing", "Save the page", true, command(Key.S, "S")),
 
+    NEW_TASK("Chats", "Create a task for the agent of this chat", true, command(Key.N, "N")),
     FIND("Chats", "Find in this chat", true, command(Key.F, "F")),
     FIND_NEXT("Chats", "The message found before this one", false, Chord(Key.Enter, "Enter"), Chord(Key.NumPadEnter, "Enter"), Chord(Key.F3, "F3")),
     FIND_BACK("Chats", "The message found after this one", false, Chord(Key.Enter, "Enter", shift = true), Chord(Key.F3, "F3", shift = true)),

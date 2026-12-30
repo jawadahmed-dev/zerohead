@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.isFocused
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.NOW
@@ -190,7 +191,7 @@ class ChatDeskTest {
         press("Always allow")
         assertEquals("always", sent("handoffs.decide").word("decision"))
         // Its line opens beside the chat, and Esc gives the focus back.
-        press("Open Test the box, for Kit. Working, 4 min: Running a command")
+        press(labels().first { it.startsWith("Open Test the box, for Kit. Working") && it.endsWith("Running a command") })
         see("Drop the box from one metre, three times.")
         see("There is a list of what broke.")
         see("You asked Ada")
@@ -235,6 +236,41 @@ class ChatDeskTest {
             see("Ada wants to ask Kit")
             picture("desk-chat-$design-${look.file}")
             check("a chat in $design, ${look.file}")
+        }
+    }
+
+    /** The key belongs to the chat that is open, and does nothing anywhere else. */
+    @Test
+    fun aTaskIsCreatedWithTheKeysAndItsFilesGoAlong() {
+        val waiting = InMemory()
+        openDesk(CHAT + mapOf(
+            "connect.status" to CHAT.getValue("connect.status").replace("\"api_level\":89", "\"api_level\":90"), "agents.hold_status" to """{"held":false}""",
+            "attachments.upload_start" to """{"upload_id":"u1","chunk_size":524288}""", "attachments.upload_chunk" to """{"received_bytes":20}""",
+        ), height = 1000, waiting = waiting) { at ->
+            see("need you")
+            key(at, Key.N, control = true)
+            assertFalse(has("New task for"))
+            openAda()
+            type("Message Ada", "Print this label")
+            at.files.copied = listOf(PhoneFile("Label.png", "image/png", ByteArray(20)))
+            key(at, Key.V, control = true)
+            see("Label.png")
+            key(at, Key.N, control = true)
+            see("New task for Ada")
+            waitFor("the title to have the keys") {
+                ui.onAllNodes(isFocused()).fetchSemanticsNodes().any { SemanticsProperties.EditableText in it.config && it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("Title") }
+            }
+            picture("desk-create-task")
+            check("the dialog for a task in a window")
+            assertTrue(computer.params("attachments.upload_start").isEmpty(), "nothing goes to the computer before the yes")
+            key(at, Key.Enter, control = true)
+            val made = sent("tasks.create")
+            assertEquals("[\"u1\"]", made.getValue("staged_upload_ids").jsonArray.toString())
+            assertEquals("ch1", made.word("chat_task_id"))
+            gone("New task for Ada")
+            gone("Label.png")
+            assertEquals("", written("Message Ada"))
+            waitFor("nothing to be kept") { at.kept().isEmpty() }
         }
     }
 }

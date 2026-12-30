@@ -27,6 +27,7 @@ import app.zerohead.mobile.screens.account.EnterScreens
 import app.zerohead.mobile.screens.account.WelcomeScreen
 import app.zerohead.mobile.screens.account.YourComputersScreen
 import app.zerohead.mobile.screens.start.ComputersScreen
+import app.zerohead.mobile.screens.tasks.TaskSeen
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.shell.Shell
 import app.zerohead.mobile.theme.Appearance
@@ -61,7 +62,10 @@ fun ZeroheadApp(platform: Platform, account: Account, paintOn: CoroutineDispatch
                     when (stage) {
                         Stage.Starting -> Loading("Opening zerohead…", Modifier.safeDrawingPadding().align(Alignment.Center))
                         is Stage.Failed -> Failed(stage.message, modifier = Modifier.safeDrawingPadding().padding(16.dp)) { scope.launch { account.start() } }
-                        Stage.SignedOut -> WelcomeScreen(account, platform)
+                        Stage.SignedOut -> {
+                            LaunchedEffect(Unit) { platform.settings.set(TaskSeen.NAME, null) }
+                            WelcomeScreen(account, platform)
+                        }
                         is Stage.Entering -> EnterScreens(account, platform, stage.entering)
                         is Stage.Home -> YourComputersScreen(account, platform, stage.member)
                         is Stage.Computers -> ComputersScreen(account, stage)

@@ -44,12 +44,12 @@ internal fun CaptureScreen(here: Here) {
     val linked = current.values.filterIsInstance<PersonChoice.Linked>().mapTo(linkedSetOf()) { it.person.path }
     val new = current.values.filterIsInstance<PersonChoice.Create>().map { it.person }
     val pending = current.values.any { it == null } || queued != queries
-    val active = here.all.agentList.filter { it.status == "active" }
+    val active = here.all.agentList.filter { it.status == "active" && it.adapter !in setOf("http", "process") }
     val agent = active.firstOrNull { it.id == handoff }
     val mode = when {
         handoff == "personal" -> "personal_todo"
-        agent?.independent == true -> "assistant_thread"
-        agent != null -> "task"
+        // A message in its chat, which keeps the note as its source. A capture never makes a task (`plan/63` §3a).
+        agent != null -> "assistant_thread"
         else -> null
     }
     Sheet(
@@ -69,7 +69,7 @@ internal fun CaptureScreen(here: Here) {
             TextLink("Open note") { here.replace(MemoryPageRoute(result.path)) }
             result.taskId?.let { task ->
                 if (mode == "assistant_thread" && agent != null) TextLink("Open chat") { here.back(); here.openChat(task, agent.name) }
-                else TextLink(if (mode == "personal_todo") "Open personal todo" else "Open task") { here.replace(TaskRoute(task)) }
+                else TextLink("Open personal todo") { here.replace(TaskRoute(task)) }
             }
             result.handoffError?.let { Alert("Handoff failed. $it") }
         } else {
@@ -112,9 +112,9 @@ internal fun CaptureScreen(here: Here) {
                 }
             }
             PickRow("Hand off to", listOf(Option("", "None · save note only"), Option("personal", "Personal todo (for me)")) +
-                active.map { Option(it.id, it.name + if (it.independent) " (assistant)" else "") },
+                active.map { Option(it.id, "The chat with ${it.name}") },
                 handoff.takeIf { it == "personal" || agent != null }.orEmpty(), { handoff = it }, enabled = !work.busy,
-                hint = if (handoff == "personal") "Only you see the todo. The note stays in company memory." else null)
+                hint = if (handoff == "personal") "Only you see the todo. The note stays in company memory." else agent?.let { "${it.name} reads it as your message and answers there." })
             Note(if (pending) "You can confirm names later." else "Saves to Memory / Notes")
         }
     }

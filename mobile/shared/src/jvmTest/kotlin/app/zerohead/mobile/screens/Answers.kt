@@ -70,7 +70,7 @@ val ANSWERS: Map<String, String> = mapOf(
     "companies.update" to """{"company":{"id":"c1","name":"Acme"}}""",
 )
 
-private fun ended(id: String, agent: String, task: String, cost: Long, text: String) =
+internal fun ended(id: String, agent: String, task: String, cost: Long, text: String) =
     """{"id":"$id","agent_id":"$agent","task_id":"$task","status":"succeeded","cost_e7":$cost,"result_text":"$text","started_at":${NOW - 600_000},"finished_at":${NOW - 5_000},"created_at":${NOW - 600_000}}"""
 
 /** The same company with nothing that needs the owner, two at work and some of it finished. */
@@ -92,3 +92,60 @@ val QUIET: Map<String, String> = WORKING + mapOf(
     "costs.summary" to """{"rows":[]}""",
     "bot_chats.list" to ANSWERS.getValue("bot_chats.list").replace(Regex("\"state\":\"(needs|working)\""), "\"state\":\"idle\"").replace(Regex("\"doing\":\\{[^}]*\\},"), "").replace("\"unread\":2", "\"unread\":0"),
 )
+
+private const val T2 = "Compare the prices of three suppliers"
+private const val MINUTE = 60_000L
+
+private fun wrote(id: String, by: String, ago: Long, text: String) = """{"id":"$id","author":"$by","body":"$text","created_at":${NOW - ago}}"""
+
+private fun priced(id: String, from: Long, took: Long, cost: Long, text: String) =
+    """{"id":"$id","agent_id":"a1","task_id":"t2","status":"succeeded","cost_e7":$cost,"result_text":"$text","started_at":${NOW - from},"finished_at":${NOW - from + took},"created_at":${NOW - from}}"""
+
+private const val TABLE = "Nordic is cheapest, also with shipping.\\n\\n| Supplier | Each | Shipping |\\n|---|---|---|\\n| Nordic Parts | 12.40 | 9.00 |\\n| Alpine Metal | 13.10 | free |\\n\\nAlpine is worth it from **40 pieces** on."
+
+private fun aTask(status: String, comments: String, runs: String) = QUIET + mapOf(
+    "tasks.list" to """{"tasks":[${taskJson("t2", 2, T2, status, "a1")},${taskJson("t1", 1, "Order the parts", "todo", "a2")}]}""",
+    "tasks.get" to """{"task":${taskJson("t2", 2, T2, status, "a1", ""","created_at":${NOW - 90 * MINUTE}""").replace("\"description\":\"\"", "\"description\":\"Look at **shipping** too. We need 30 housings by the end of the month.\"")}}""",
+    "tasks.comments" to """{"comments":[$comments]}""",
+    "runs.list" to """{"runs":[$runs]}""",
+    "runs.log" to """{"entries":[{"seq":1,"at":${NOW - 3 * MINUTE},"event":{"type":"tool_call","name":"WebFetch","summary":"https://nordic.example/shipping"}}]}""",
+    "skills.run_context" to """{"used_skills":[]}""",
+    "attachments.list" to """{"attachments":[]}""",
+)
+
+private val BEFORE = priced("r1", 80 * MINUTE, 9 * MINUTE, 3_200_000, TABLE)
+
+/** One task that Ada answered once and works on again. */
+val AT_WORK: Map<String, String> = aTask("in_progress", wrote("m1", "user", 4 * MINUTE, "And with shipping to Norway?"),
+    """{"id":"r2","agent_id":"a1","task_id":"t2","status":"running","started_at":${NOW - 3 * MINUTE},"created_at":${NOW - 3 * MINUTE}},$BEFORE""")
+
+/** The same one, waiting for his answer. */
+val WAITS: Map<String, String> = aTask("blocked", "", BEFORE) + mapOf(
+    "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"i2","kind":"question","title":"Which colour should the housing be?","body":"Blue is **two weeks** faster.","agent_id":"a1","task_id":"t2","created_at":${NOW - 70 * MINUTE}}]}""",
+)
+
+val FINISHED: Map<String, String> = aTask("done", "", BEFORE)
+
+/** One he and Ada wrote [count] messages in. */
+fun longTask(count: Int): Map<String, String> = aTask("in_review", (1..count).joinToString(",") { wrote("m$it", if (it % 2 == 1) "user" else "agent:a1", (count - it) * MINUTE / 5 + 1_000, "Message $it") },
+    "${priced("r9", 12_500, 12_000, 400_000, "Message $count")},$BEFORE")
+
+private fun part(id: String, number: Int, title: String, status: String, agent: String, by: String, ago: Long, parent: String = "t2") =
+    taskJson(id, number, title, status, agent, ""","parent_task_id":"$parent","created_by":"$by","created_at":${NOW - ago * MINUTE}""")
+
+/** A part of a larger task that Ada handed on in three parts: one is over, one works, and one of Kit's waits for him. */
+val PARTS: Map<String, String> = aTask("in_progress", "", BEFORE).let { answers ->
+    val self = taskJson("t2", 2, T2, "in_progress", "a1", ""","parent_task_id":"t20","created_by":"user","created_at":${NOW - 90 * MINUTE}""")
+    answers + mapOf(
+        "tasks.get" to """{"task":$self}""",
+        "tasks.list" to """{"tasks":[$self,${taskJson("t20", 20, "Launch page", "in_progress", "a3")},${part("t21", 21, "Ask Nordic for samples", "done", "a2", "agent:a1", 78)},
+            ${part("t22", 22, "Write down what shipping costs", "in_progress", "a2", "agent:a1", 77)},${part("t23", 23, "Test the housing", "in_progress", "a3", "agent:a1", 76)},
+            ${part("t24", 24, "Buy one of each", "blocked", "a2", "agent:a3", 40, parent = "t23")}]}""",
+        "runs.list" to """{"runs":[{"id":"r5","agent_id":"a1","task_id":"t2","status":"running","started_at":${NOW - 3 * MINUTE},"created_at":${NOW - 3 * MINUTE}},
+            {"id":"r6","agent_id":"a2","task_id":"t22","status":"running","started_at":${NOW - 2 * MINUTE},"created_at":${NOW - 2 * MINUTE}},$BEFORE]}""",
+        "runs.list task_id=t2" to """{"runs":[{"id":"r5","agent_id":"a1","task_id":"t2","status":"running","started_at":${NOW - 3 * MINUTE},"created_at":${NOW - 3 * MINUTE}},$BEFORE]}""",
+        "runs.list task_id=t21" to """{"runs":[{"id":"r7","agent_id":"a2","task_id":"t21","status":"succeeded","result_text":"They send **two** samples on Monday.","started_at":${NOW - 70 * MINUTE},"finished_at":${NOW - 60 * MINUTE},"created_at":${NOW - 70 * MINUTE}}]}""",
+        "runs.cancel" to "{}",
+        "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"i7","kind":"question","title":"May I spend 40 euros on samples?","agent_id":"a2","task_id":"t24","created_at":${NOW - 30 * MINUTE}}]}""",
+    )
+}
