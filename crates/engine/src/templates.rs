@@ -375,12 +375,17 @@ fn default_adapter() -> AdapterKind {
     AdapterKind::ClaudeCode
 }
 
+fn local_zone() -> String {
+    "local".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ManifestRoutine {
     slug: String,
     title: String,
     agent: String,
     schedule: RoutineSchedule,
+    #[serde(default = "local_zone")]
     time_zone: String,
     #[serde(default)]
     notify: RoutineNotify,
@@ -646,6 +651,7 @@ pub fn import_company(engine: &Engine, params: &CompaniesImportParams) -> Result
                 &parsed,
                 &resolved_agents,
                 params.introduce_on_resume,
+                crate::time_zone::name(&engine.time_zone()),
                 now,
                 &mut counts,
             )
@@ -699,6 +705,7 @@ fn apply_import_in_staging(
     parsed: &ParsedBundle,
     resolved_agents: &[ResolvedAgent],
     introduce_on_resume: bool,
+    local_zone: &str,
     now: i64,
     counts: &mut ImportCounts,
 ) -> Result<()> {
@@ -822,7 +829,6 @@ fn apply_import_in_staging(
     }
 
     // 6. Routines (always forced paused = true on import so $0 is spent until owner turns them on)
-    let local_zone = resolve_local_zone();
     for routine in &parsed.manifest.routines {
         let agent_id = agent_ids
             .get(&routine.agent)
@@ -831,7 +837,7 @@ fn apply_import_in_staging(
             })?
             .clone();
         let time_zone = if routine.time_zone.eq_ignore_ascii_case("local") {
-            local_zone.clone()
+            local_zone.to_owned()
         } else {
             routine.time_zone.clone()
         };
@@ -2135,7 +2141,7 @@ fn parse_bundle_files(
             )));
         }
         validate_routine_steps(r, &manifest.agents)?;
-        validate_routine_schedule(&r.schedule)?;
+        crate::routines::check_schedule(&r.schedule)?;
         if !r.time_zone.eq_ignore_ascii_case("local") {
             crate::routines::zone_of(&r.time_zone)?;
             if r.time_zone == "Factory" {
@@ -2365,38 +2371,6 @@ fn validate_routine_steps(routine: &ManifestRoutine, agents: &[ManifestAgent]) -
             )));
         }
         before = Some(agent);
-    }
-    Ok(())
-}
-
-fn validate_routine_schedule(schedule: &RoutineSchedule) -> Result<()> {
-    match schedule {
-        RoutineSchedule::Daily { at } => {
-            if zerohead_core::parse_clock(at).is_none() {
-                return Err(EngineError::Invalid(format!(
-                    "invalid routine clock `{at}` (expected HH:MM)"
-                )));
-            }
-        }
-        RoutineSchedule::Weekdays { days, at } => {
-            if days.is_empty() {
-                return Err(EngineError::Invalid(
-                    "weekday routine must include at least one day".into(),
-                ));
-            }
-            if zerohead_core::parse_clock(at).is_none() {
-                return Err(EngineError::Invalid(format!(
-                    "invalid routine clock `{at}` (expected HH:MM)"
-                )));
-            }
-        }
-        RoutineSchedule::EveryHours { hours } => {
-            if !(1..=24).contains(hours) {
-                return Err(EngineError::Invalid(
-                    "routine every_hours must be 1 to 24".into(),
-                ));
-            }
-        }
     }
     Ok(())
 }
@@ -2873,17 +2847,6 @@ fn budget_reservation_e7(b: &ManifestBudget) -> Result<i64> {
     Ok(e7)
 }
 
-fn resolve_local_zone() -> String {
-    let sys = jiff::tz::TimeZone::system();
-    if let Some(name) = sys.iana_name()
-        && name != "Factory"
-        && crate::routines::zone_of(name).is_ok()
-    {
-        return name.to_owned();
-    }
-    "UTC".to_owned()
-}
-
 fn normalize_lf(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -3000,6 +2963,10 @@ mod tests {
             })
             .unwrap();
 
+        engine.set_time_zones(crate::time_zone::TimeZones {
+            chosen: Some(crate::zone_of("Asia/Kathmandu").unwrap()),
+            desktop: None,
+        });
         for tpl in &templates {
             let result = import_company(
                 &engine,
@@ -3025,6 +2992,7 @@ mod tests {
             assert!(agents.iter().all(|a| a.status == AgentStatus::Paused));
             let routines = db.list_routines(None).unwrap();
             assert!(routines.iter().all(|r| r.paused));
+            assert!(routines.iter().all(|r| r.time_zone == "Asia/Kathmandu"));
 
             // Re-export twice and verify byte-identical archive output
             let export_a = export_company(
@@ -3261,7 +3229,10 @@ mod tests {
                 title: "Evening post".into(),
                 instructions: "Write a post.".into(),
                 agent_id: ada.id.clone(),
-                schedule: RoutineSchedule::Daily { at: "18:00".into() },
+                schedule: RoutineSchedule::Daily {
+                    at: "18:00".into(),
+                    also: vec!["20:15".into()],
+                },
                 time_zone: "UTC".into(),
                 paused: false,
                 notify: RoutineNotify::EachTime,
@@ -3281,6 +3252,10 @@ mod tests {
         let manifest: BundleManifest =
             toml::from_str(std::str::from_utf8(&files["company.toml"]).unwrap()).unwrap();
         assert_eq!(manifest.routines[0].steps[0].agent, "bo");
+        assert_eq!(
+            manifest.routines[0].schedule.words(),
+            "Every day at 18:00, 20:15"
+        );
         assert_eq!(
             manifest.routines[0].steps[0].instructions,
             "Check it.\nThen say so."

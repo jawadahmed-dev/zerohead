@@ -343,6 +343,10 @@ pub struct Approval {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub ask: Option<Box<crate::handoffs::AskRequest>>,
+    /// Proposed schedule in full when a routine has or had several times (API 90).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub routine_times: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

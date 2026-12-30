@@ -477,7 +477,10 @@ fn the_same_new_routine_waits_once_and_applies_once() {
             title: "Check mail".into(),
             agent_id: ada.id.clone(),
             instructions: "Read mail".into(),
-            schedule: RoutineSchedule::Daily { at: "09:00".into() },
+            schedule: RoutineSchedule::Daily {
+                at: "09:00".into(),
+                also: vec![],
+            },
             time_zone: "UTC".into(),
             paused: None,
             notify: None,
@@ -539,7 +542,10 @@ fn the_owners_pause_needs_the_owner_and_unrelated_edits_keep_a_request_good() {
                 title: "Check mail".into(),
                 agent_id: ada.id.clone(),
                 instructions: "Read mail".into(),
-                schedule: RoutineSchedule::Daily { at: "09:00".into() },
+                schedule: RoutineSchedule::Daily {
+                    at: "09:00".into(),
+                    also: vec![],
+                },
                 time_zone: "UTC".into(),
                 paused: None,
                 notify: None,

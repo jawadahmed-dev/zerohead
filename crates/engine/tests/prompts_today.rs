@@ -136,8 +136,16 @@ async fn with_chats_off_every_prompt_is_what_it_was() {
             ..EngineConfig::default()
         },
     );
+    engine.set_time_zones(zerohead_engine::time_zone::TimeZones {
+        desktop: Some(jiff::tz::TimeZone::UTC),
+        chosen: None,
+    });
+    let now = "2026-12-30T12:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_millisecond();
     let run = async || {
-        engine.tick().await.unwrap();
+        engine.tick_at(now).await.unwrap();
         tokio::time::timeout(Duration::from_secs(30), engine.idle())
             .await
             .unwrap();

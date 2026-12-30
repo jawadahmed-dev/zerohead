@@ -222,9 +222,13 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// (`BotEntry.task_card`, `chat_task_id` and `key` of `tasks.create`; `plan/63`), and `cancelled`
 /// with `include_subtasks` on `tasks.update`, which stops a task with its parts.
 /// Charts, page cards and `ui_blocks.read_page` (`plan/64`).
+/// Also the owner's time zone in `instance.settings`, `also` on daily and weekday routines,
+/// and `routine_times` on approvals of changes to several times a day (`plan/65`).
 pub const API_LEVEL: u32 = 90;
+pub const TIME_ZONE_API_LEVEL: u32 = 90;
 pub const ACCOUNT_API_LEVEL: u32 = 90;
 pub const STEPS_API_LEVEL: u32 = 89;
+pub const ROUTINE_TIMES_API_LEVEL: u32 = 90;
 pub const BACKUP_API_LEVEL: u32 = 90;
 pub const DOCUMENT_ATTACHMENTS_API_LEVEL: u32 = 88;
 pub const TIME_LIMIT_API_LEVEL: u32 = 87;

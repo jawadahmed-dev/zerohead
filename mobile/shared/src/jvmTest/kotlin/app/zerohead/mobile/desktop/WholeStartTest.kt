@@ -5,6 +5,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.TableComputer
@@ -16,7 +17,7 @@ import kotlin.test.assertEquals
 /**
  * A start as somebody has it every day: signed in from the files in the app's folder, and zerohead found by its
  * access file and opened through a real socket. `scripts/desktop-archive.sh` also learns here which classes a
- * start needs, so it goes on to a chat and the tasks.
+ * start needs, so it goes on to the screens that people open first.
  */
 @OptIn(ExperimentalTestApi::class)
 class WholeStartTest {
@@ -36,14 +37,24 @@ class WholeStartTest {
                 runDesktopComposeUiTest(1280, 800) {
                     val window = TestPhone(this, computer, 1f, 1280, finger = 28)
                     setContent {
+                        window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
                         DesktopBackground(desk, state, gate)
                         CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate) }
                     }
                     window.see("need you")
                     window.press(window.labels().first { it.startsWith("Ada, ") })
                     window.see("And with shipping?")
+                    // What people open first, so that its classes are in the archive too.
+                    window.press("Search workspace")
+                    window.see("Type to find a screen")
+                    window.escape()
                     window.press("Tasks")
                     window.see("Order the parts")
+                    window.press("Library")
+                    window.press("Settings")
+                    window.see("Search settings")
+                    window.press("Today")
+                    window.see("need you")
                 }
             }
         }

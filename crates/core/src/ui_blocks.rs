@@ -319,6 +319,10 @@ pub enum ProposedAction {
     CreateRoutine {
         name: String,
         schedule: RoutineSchedule,
+        /// Filled before the owner sees it. Older proposals were always in UTC.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        time_zone: Option<String>,
         prompt: String,
         assignee_agent_id: AgentId,
         notify: Option<RoutineNotify>,

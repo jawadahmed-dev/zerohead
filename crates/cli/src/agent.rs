@@ -688,13 +688,13 @@ pub(crate) enum RoutineAction {
         /// Target agent ID (defaults to yourself; must be yourself or a live subordinate).
         #[arg(long)]
         agent: Option<String>,
-        /// Run every day at `HH:MM`.
+        /// Run every day at one or more times, e.g. `09:00,11:00,13:00`.
         #[arg(long, value_name = "HH:MM", conflicts_with_all = ["weekdays", "at", "every_hours", "schedule_json"])]
         daily: Option<String>,
         /// Run on these weekdays (comma-separated, e.g. `mon,wed,fri`), paired with `--at`.
         #[arg(long, value_name = "DAYS", requires = "at", conflicts_with_all = ["daily", "every_hours", "schedule_json"])]
         weekdays: Option<String>,
-        /// Clock time `HH:MM` for `--weekdays`.
+        /// Clock times for `--weekdays`, e.g. `09:00,11:00,13:00`.
         #[arg(long, value_name = "HH:MM", requires = "weekdays", conflicts_with_all = ["daily", "every_hours", "schedule_json"])]
         at: Option<String>,
         /// Run every `N` hours (1–24).
@@ -703,9 +703,9 @@ pub(crate) enum RoutineAction {
         /// Raw schedule JSON object (`{"kind": ...}`).
         #[arg(long = "schedule-json", value_name = "JSON", conflicts_with_all = ["daily", "weekdays", "at", "every_hours"])]
         schedule_json: Option<String>,
-        /// IANA time zone name (e.g. `UTC`, `America/New_York`).
+        /// IANA time zone name (e.g. `UTC`, `America/New_York`). Defaults to the owner's zone.
         #[arg(long = "time-zone")]
-        time_zone: String,
+        time_zone: Option<String>,
         /// Create paused so it does not run until resumed.
         #[arg(long)]
         paused: bool,
@@ -728,10 +728,12 @@ pub(crate) enum RoutineAction {
         /// Reassign to yourself or a live subordinate below you.
         #[arg(long)]
         agent: Option<String>,
+        /// All daily times in order, e.g. `09:00,11:00`.
         #[arg(long, value_name = "HH:MM", conflicts_with_all = ["weekdays", "at", "every_hours", "schedule_json"])]
         daily: Option<String>,
         #[arg(long, value_name = "DAYS", requires = "at", conflicts_with_all = ["daily", "every_hours", "schedule_json"])]
         weekdays: Option<String>,
+        /// All times for `--weekdays`, e.g. `09:00,11:00`.
         #[arg(long, value_name = "HH:MM", requires = "weekdays", conflicts_with_all = ["daily", "every_hours", "schedule_json"])]
         at: Option<String>,
         #[arg(long = "every-hours", value_name = "HOURS", conflicts_with_all = ["daily", "weekdays", "at", "schedule_json"])]
@@ -1189,7 +1191,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                     ("title", Some(title)),
                     ("instructions", instructions),
                     ("agent_id", agent),
-                    ("time_zone", Some(time_zone)),
+                    ("time_zone", time_zone),
                     ("notify", notify),
                 ]);
                 arguments["schedule"] = schedule;
@@ -1833,8 +1835,17 @@ fn parse_routine_schedule(
     every_hours: Option<u32>,
     schedule_json: Option<String>,
 ) -> Result<Option<Value>, String> {
+    let clock = |mut schedule: Value, text: &str| {
+        let mut times = text.split(',').map(str::trim);
+        schedule["at"] = json!(times.next().unwrap_or_default());
+        let also: Vec<_> = times.collect();
+        if !also.is_empty() {
+            schedule["also"] = json!(also);
+        }
+        schedule
+    };
     if let Some(at) = daily {
-        return Ok(Some(json!({"kind": "daily", "at": at})));
+        return Ok(Some(clock(json!({"kind": "daily"}), &at)));
     }
     if let Some(raw_days) = weekdays {
         let days: Vec<String> = raw_days
@@ -1843,7 +1854,7 @@ fn parse_routine_schedule(
             .filter(|part| !part.is_empty())
             .collect();
         let at = at.ok_or_else(|| "--weekdays requires --at HH:MM".to_owned())?;
-        return Ok(Some(json!({"kind": "weekdays", "days": days, "at": at})));
+        return Ok(Some(clock(json!({"kind": "weekdays", "days": days}), &at)));
     }
     if let Some(hours) = every_hours {
         return Ok(Some(json!({"kind": "every_hours", "hours": hours})));
@@ -2347,6 +2358,11 @@ mod tests {
 
     #[test]
     fn routine_schedule_cli_flags_produce_expected_json() {
+        assert_eq!(
+            parse_routine_schedule(Some("09:00,11:00,13:00".into()), None, None, None, None)
+                .unwrap(),
+            Some(json!({"kind":"daily","at":"09:00","also":["11:00","13:00"]}))
+        );
         assert_eq!(
             parse_routine_schedule(Some("09:00".into()), None, None, None, None).unwrap(),
             Some(json!({"kind": "daily", "at": "09:00"}))

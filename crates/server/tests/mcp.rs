@@ -277,6 +277,8 @@ async fn the_endpoint_works_only_with_the_token_of_an_active_run() {
             "trigger_update",
             "trigger_delete",
             "trigger_events",
+            "go_on_in_chat",
+            "task_try_again",
             "ask_bot",
             "bot_directory",
         ]
@@ -1786,6 +1788,12 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
         .unwrap_err()
         .contains("reserved")
     );
+    org.client
+        .ok(
+            "instance.update_settings",
+            json!({"time_zone":"Asia/Kathmandu"}),
+        )
+        .await;
     let boss_self: Value = serde_json::from_str(
         &org.tool(
             "Boss",
@@ -1793,8 +1801,7 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
             json!({
                 "title": "Morning brief",
                 "instructions": "Check priorities.",
-                "schedule": {"kind": "daily", "at": "09:00"},
-                "time_zone": "UTC",
+                "schedule": {"kind": "daily", "at": "09:00", "also":["11:00", "13:00"]},
                 "notify": "only_when_needed",
             }),
         )
@@ -1802,12 +1809,20 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
         .unwrap(),
     )
     .unwrap();
+    org.client
+        .ok("instance.update_settings", json!({"time_zone":"UTC"}))
+        .await;
     let boss_self = approve(&mut org, boss_self, "Morning brief").await;
+    assert_eq!(
+        boss_self["routine"]["schedule"]["also"],
+        json!(["11:00", "13:00"])
+    );
+    assert_eq!(boss_self["routine"]["time_zone"], "Asia/Kathmandu");
     let boss_routine_id = boss_self["routine"]["id"].as_str().unwrap().to_owned();
     assert_eq!(boss_self["routine"]["agent_id"], boss_id);
     assert_eq!(boss_self["routine"]["notify"], "only_when_needed");
     assert_eq!(boss_self["routine"]["paused"], false);
-    let change = |zone: &str| json!({"routine_id":boss_routine_id,"time_zone":zone});
+    let change = |zone: &str| json!({"routine_id":boss_routine_id,"time_zone":zone,"schedule":{"kind":"daily","at":"09:00","also":["10:30","15:45"]}});
     let first: Value = serde_json::from_str(
         &org.tool("Boss", "routine_update", change("Asia/Tokyo"))
             .await
@@ -1832,7 +1847,11 @@ async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundarie
     );
     let approved = org.client.approve_automation(&c, &first).await;
     let words = approved["approval"]["details"].as_str().unwrap();
-    assert!(words.contains("Asia/Tokyo") && words.contains("UTC"));
+    assert!(
+        words.contains("09:00, 11:00, 13:00 (Asia/Kathmandu)")
+            && words.contains("09:00, 10:30, 15:45 (Asia/Tokyo)"),
+        "{words}"
+    );
     let stale = org
         .client
         .ok(
@@ -3105,7 +3124,7 @@ async fn full_subagent_control_is_off_by_default_and_gates_eleven_tools() {
     assert!(org.tool("Boss", "budget_list", json!({})).await.is_ok());
     assert!(org.tool("Boss", "skill_list", json!({})).await.is_ok());
     let mut on = boss_tool_names(&org).await;
-    assert_eq!(on.len(), 63, "the gate is on for Boss");
+    assert_eq!(on.len(), 65, "the gate is on for Boss");
     for gated in &gated_names {
         assert!(on.contains(&gated.to_string()), "{gated} is missing");
     }
@@ -3129,7 +3148,7 @@ async fn full_subagent_control_is_off_by_default_and_gates_eleven_tools() {
     on.retain(|name| !gated_names.contains(&name.as_str()));
     assert_eq!(on, off, "only the eleven gated tools differ");
     on = off;
-    assert_eq!(on.len(), 52);
+    assert_eq!(on.len(), 54);
 
     // The per-agent override beats the company setting both ways, and an agent's own false
     // stays false when the company flips off: only null follows the company.

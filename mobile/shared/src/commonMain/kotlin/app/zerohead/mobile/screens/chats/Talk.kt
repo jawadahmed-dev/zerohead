@@ -47,6 +47,7 @@ import app.zerohead.mobile.desktop.sendOnEnter
 import app.zerohead.mobile.desktop.tabLeaves
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.insertDictation
+import app.zerohead.mobile.parts.Arriving
 import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Finger
@@ -74,12 +75,18 @@ private const val LONGEST = 64_000
 /** It stands at its newest message. The list is reversed, and its first item is what goes on now. */
 internal val LazyListState.atNewest: Boolean get() = firstVisibleItemIndex <= 1 && firstVisibleItemScrollOffset < 80
 
-/** The messages from the bottom up. [reading]: he scrolled back. [news]: something came meanwhile. */
+/**
+ * The messages from the bottom up. [reading]: he scrolled back. [news]: something came meanwhile. With
+ * [arriving] they come over a few pictures, and while that is so ([filling]) the first ones stand at the bottom already.
+ */
 @Composable
-internal fun ColumnScope.TalkList(list: LazyListState, sides: Dp, reading: Boolean, news: Boolean, over: Boolean, latest: () -> Unit, content: LazyListScope.() -> Unit) =
+internal fun ColumnScope.TalkList(
+    list: LazyListState, sides: Dp, reading: Boolean, news: Boolean, over: Boolean, latest: () -> Unit,
+    arriving: Arriving? = null, filling: Boolean = false, content: LazyListScope.() -> Unit,
+) =
     Box(Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(sides, 12.dp),
-            reverseLayout = true, verticalArrangement = Arrangement.spacedBy(9.dp, Alignment.Top), content = content)
+            reverseLayout = true, verticalArrangement = Arrangement.spacedBy(9.dp, if (filling) Alignment.Bottom else Alignment.Top)) { if (arriving == null) content() else arriving.some(this, content) }
         if (Zh.desk) {
             Bar(list, reversed = true)
             if (over) DropHint()

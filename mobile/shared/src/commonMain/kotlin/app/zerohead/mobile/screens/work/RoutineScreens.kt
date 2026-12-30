@@ -168,6 +168,7 @@ private fun RoutineList(here: Here, width: Dp) {
                     DeskRow(
                         AnnotatedString(routine.title), { here.go(RoutineRoute(routine.id)) },
                         note = if (columns) scheduleWords(routine.schedule) else listOfNotNull(scheduleWords(routine.schedule), next).joinToString(" · "),
+                        noteLines = Int.MAX_VALUE,
                         acts = listOf(
                             Act("Run now", Lucide.Play) { running = routine },
                             Act(if (routine.paused) "Resume" else "Pause", if (routine.paused) Lucide.Repeat else Lucide.Moon, enabled = !work.busy) {
@@ -219,8 +220,8 @@ internal fun RoutineRow(here: Here, routine: Routine, includeAgent: Boolean = tr
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleField(draft: ScheduleDraft, set: (ScheduleDraft) -> Unit, enabled: Boolean) {
-    PickRow("When", listOf(Option("daily", "Every day"), Option("weekdays", "On the days I choose"), Option("every_hours", "Every few hours")),
+private fun ScheduleField(draft: ScheduleDraft, set: (ScheduleDraft) -> Unit, enabled: Boolean, several: Boolean) {
+    PickRow("When", listOf(Option("daily", "Every day"), Option("weekdays", "On the days I choose"), Option("every_hours", "Around the clock")),
         draft.kind, { set(draft.copy(kind = it)) }, enabled = enabled)
     if (draft.kind == "weekdays") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -233,10 +234,45 @@ private fun ScheduleField(draft: ScheduleDraft, set: (ScheduleDraft) -> Unit, en
     }
     if (draft.kind == "every_hours") {
         Field("Every") { Input(draft.hours, { set(draft.copy(hours = it)) }, "Hours", enabled = enabled, options = KeyboardOptions(keyboardType = KeyboardType.Number)) }
-        Note("hours")
+        Note("hours, counting from when you save.")
+        return
+    }
+    if (!several) {
+        Field("At") { Input(draft.at, { set(draft.copy(at = it)) }, "Time", enabled = enabled) }
+        return
+    }
+    PickRow("How often", listOf(Option("once", "Once a day"), Option("range", "Every few hours"), Option("choose", "At times I choose")),
+        draft.mode, { mode ->
+            val also = if (mode == "choose" && draft.mode == "range") draft.times().drop(1) else draft.also
+            set(draft.copy(mode = mode, also = also))
+        }, enabled = enabled)
+    if (draft.mode == "range") {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Field("From", Modifier.weight(1f)) { Input(draft.at, { set(draft.copy(at = it)) }, "From", enabled = enabled) }
+            Field("Until", Modifier.weight(1f)) { Input(draft.until, { set(draft.copy(until = it)) }, "Until", enabled = enabled) }
+        }
+        PickRow("Every", routineIntervals.map { Option(it, if (it == 1) "1 hour" else "$it hours") },
+            draft.interval, { set(draft.copy(interval = it)) }, enabled = enabled)
     } else {
         Field("At") { Input(draft.at, { set(draft.copy(at = it)) }, "Time", enabled = enabled) }
+        if (draft.mode == "choose") {
+            draft.also.forEachIndexed { i, time ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Input(time, { set(draft.copy(also = draft.also.toMutableList().apply { this[i] = it })) },
+                        "Time ${i + 2}", Modifier.weight(1f), placeholder = "HH:MM", enabled = enabled)
+                    IconButton(Lucide.X, "Remove time ${i + 2}", enabled = enabled) {
+                        set(draft.copy(also = draft.also.toMutableList().apply { removeAt(i) }))
+                    }
+                }
+            }
+            if (draft.also.size < 23) QuietButton("Add a time", enabled = enabled, icon = Lucide.Plus) {
+                set(draft.copy(also = draft.also + ""))
+            }
+        }
     }
+    val problem = draft.problem()
+    if (problem == null) Note(draft.preview(), Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = Zh.ink)
+    else Trouble(problem)
 }
 
 @Composable
@@ -248,23 +284,26 @@ internal fun NewRoutineSheet(here: Here, agentId: String? = null, onClose: () ->
     var agent by remember { mutableStateOf(agentId ?: agents.firstOrNull()?.id.orEmpty()) }
     var steps by remember { mutableStateOf(emptyList<NextStep>()) }
     var schedule by remember { mutableStateOf(ScheduleDraft()) }
-    var zone by remember { mutableStateOf(TimeZoneContext.System.currentTimeZone().id) }
+    val settings = rememberLive(here.computer, here.key("instance-settings"), InstallChanges::settings, ask = here.levels.hasTimeZone) { here.computer.settings.limits() }
+    var editedZone by remember { mutableStateOf<String?>(null) }
+    val zone = editedZone ?: if (here.levels.hasTimeZone) settings.value?.timeZone else TimeZoneContext.System.currentTimeZone().id
+    val zoneName = zone.orEmpty()
     var notify by remember { mutableStateOf("each_time") }
     var problem by remember { mutableStateOf<String?>(null) }
     Sheet(
         "New routine", onClose, busy = work.busy, error = problem ?: work.error,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = onClose) },
         main = {
-            MainButton("Create", enabled = !work.busy && agents.isNotEmpty()) {
+            MainButton("Create", enabled = !work.busy && agents.isNotEmpty() && zone != null) {
                 problem = when {
                     title.isBlank() -> "Give the routine a title."
                     agent.isBlank() -> "Choose the agent it gives the task to."
-                    else -> stepsProblem(steps, agent, agents) ?: schedule.problem() ?: if (zone.isBlank()) "Choose a time zone." else null
+                    else -> stepsProblem(steps, agent, agents) ?: schedule.problem() ?: if (zoneName.isBlank()) "Choose a time zone." else null
                 }
                 if (problem == null) work.run {
                     val made = here.api.projects.createRoutine(buildJsonObject {
                         put("title", title.trim()); put("instructions", instructions); put("agent_id", agent)
-                        put("schedule", schedule.wire()); put("time_zone", zone.trim()); put("notify", notify)
+                        put("schedule", schedule.wire()); put("time_zone", zoneName.trim()); put("notify", notify)
                         if (steps.isNotEmpty()) put("steps", stepsWire(steps))
                     })
                     onClose()
@@ -285,9 +324,10 @@ internal fun NewRoutineSheet(here: Here, agentId: String? = null, onClose: () ->
         if (here.levels.hasSteps && agents.isNotEmpty()) Field("What follows", hint = stepsHint(steps)) {
             StepsField(here, steps, { steps = it }, !work.busy)
         }
-        ScheduleField(schedule, { schedule = it }, !work.busy)
+        ScheduleField(schedule, { schedule = it; problem = null }, !work.busy, here.levels.hasRoutineTimes)
         Field("Time zone", hint = "Its times are in this zone, summer time included.") {
-            Input(zone, { zone = it }, "Time zone", enabled = !work.busy)
+            if (zone == null) Loaded(settings, "Reading your time zone…") { }
+            else Input(zoneName, { editedZone = it }, "Time zone", enabled = !work.busy)
         }
         PickRow("Tell me", notifications, notify, { notify = it }, hint = notifications.find { it.value == notify }?.note, enabled = !work.busy)
         Note("It makes one task when it is due, never a second while the last one is open, and never more than one an hour.")
@@ -427,7 +467,7 @@ private fun RoutineEditSheet(here: Here, routine: Routine, field: String, close:
     ) {
         when (field) {
             "steps" -> { StepsField(here, steps, { steps = it }, !work.busy); Note(hint.ifEmpty { stepsHint(steps) }) }
-            "schedule" -> { ScheduleField(schedule, { schedule = it }, !work.busy); Note(hint) }
+            "schedule" -> { ScheduleField(schedule, { schedule = it; problem = null }, !work.busy, here.levels.hasRoutineTimes); Note(hint) }
             "agent_id" -> {
                 val agents = here.all.agentList.map { Option(it.id, it.name) }
                 val options = if (agents.any { it.value == initial }) agents else listOf(Option(initial, here.all.nameOf(initial))) + agents

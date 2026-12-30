@@ -767,6 +767,9 @@ async fn a_task_reply_waits_for_the_hour_and_a_pause_and_survives_a_restart_once
     let reply = f.run_of(&f.main);
     assert!(f.db.answers_task_result(&reply.id).unwrap());
     f.end(&reply, RunOutcome::Failed, "").await;
+    // The task itself worked, so only this says that what it promised did not happen.
+    let items = f.db.list_inbox_items(false, now_ms()).unwrap().items;
+    assert!(items.iter().any(|i| i.run_id.as_ref() == Some(&reply.id)));
     again.tick_at(now + HOUR).await.unwrap();
     assert_eq!(f.runs().len(), 2);
     assert_eq!(f.kinds(&f.main, BotEntryKind::Result), 1);
@@ -798,7 +801,10 @@ async fn jobs_from(source: &str) {
                         title: "Prices".into(),
                         instructions: "Check prices".into(),
                         agent_id: f.ada.id.clone(),
-                        schedule: RoutineSchedule::Daily { at: "09:00".into() },
+                        schedule: RoutineSchedule::Daily {
+                            at: "09:00".into(),
+                            also: vec![],
+                        },
                         time_zone: "UTC".into(),
                         paused: Some(false),
                         notify: Some(zerohead_core::RoutineNotify::EachTime),
@@ -815,6 +821,7 @@ async fn jobs_from(source: &str) {
                 slot_at: at,
                 agent_id: routine.agent_id,
                 routine_title: routine.title,
+                schedule: routine.schedule,
                 time_zone: routine.time_zone,
                 block: None,
                 title: "Prices".into(),
@@ -1064,6 +1071,21 @@ async fn a_failed_task_can_be_tried_twice_and_a_failed_reply_starts_nothing() {
         } else {
             assert!(again().unwrap_err().to_string().contains("three times"));
             f.end(&reply, RunOutcome::Failed, "").await;
+            // One problem is said once: the failed task has its item, and this reply gets none.
+            let items = f.db.list_inbox_items(false, now_ms()).unwrap().items;
+            assert!(items.iter().any(|i| i.run_id.as_ref() == Some(&run.id)));
+            assert!(items.iter().all(|i| i.run_id.as_ref() != Some(&reply.id)));
+            let unseen =
+                f.db.list_runs(
+                    &RunFilter {
+                        unseen_failed: true,
+                        ..RunFilter::default()
+                    },
+                    10,
+                )
+                .unwrap();
+            assert!(unseen.iter().any(|one| one.id == run.id));
+            assert!(unseen.iter().all(|one| one.id != reply.id));
         }
     }
     f.tick().await;

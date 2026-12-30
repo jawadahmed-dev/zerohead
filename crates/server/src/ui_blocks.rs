@@ -77,7 +77,12 @@ pub(crate) fn present(
         created_at: now_ms(),
         resolved_at: None,
     };
-    let hashes = prepare(db, &mut b, proposals::Origin::Agent)?;
+    let hashes = prepare(
+        db,
+        &mut b,
+        proposals::Origin::Agent,
+        zerohead_engine::time_zone::name(&state.engine.time_zone()),
+    )?;
     if let Some(flag) = db.insert_ui_block(&mut b, &hashes, args.wait_for_owner)? {
         state.engine.publish(
             &ctx.company_id,
@@ -316,7 +321,18 @@ fn prepare(
     db: &CompanyDb,
     b: &mut UiBlockRecord,
     origin: proposals::Origin,
+    owner_zone: &str,
 ) -> Outcome<proposals::Hashes> {
+    // A change in Settings between showing a plan and applying it must not move a routine.
+    if let UiBlockPayload::ActionProposal { operations, .. } = &mut b.payload {
+        for op in operations {
+            if let ProposedAction::CreateRoutine { time_zone, .. } = op {
+                let zone =
+                    zerohead_engine::time_zone::named(time_zone.as_deref().unwrap_or(owner_zone))?;
+                *time_zone = Some(zerohead_engine::time_zone::name(&zone).to_owned());
+            }
+        }
+    }
     let (hashes, notes) = proposals::snapshot(db, b, origin)?;
     if hashes.values().any(String::is_empty) {
         return Err(RpcError::invalid("Unknown company reference.").into());
@@ -341,6 +357,7 @@ impl Plan {
         company: &CompanyId,
         turn: &RunId,
         mut payload: UiBlockPayload,
+        owner_zone: &str,
     ) -> Outcome<Self> {
         validation::validate(&mut payload)?;
         match &payload {
@@ -366,7 +383,7 @@ impl Plan {
             created_at: now_ms(),
             resolved_at: None,
         };
-        let hashes = prepare(db, &mut block, proposals::Origin::Operator)?;
+        let hashes = prepare(db, &mut block, proposals::Origin::Operator, owner_zone)?;
         Ok(Self { block, hashes })
     }
 

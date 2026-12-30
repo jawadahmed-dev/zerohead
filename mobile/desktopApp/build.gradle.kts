@@ -44,8 +44,11 @@ tasks.processResources {
 compose.desktop.application {
     mainClass = "app.zerohead.desktop.MainKt"
     if (production) jvmArgs("-Dzerohead.shipping=true")
-    // It is open all day beside other things, so it gives memory back instead of keeping it.
-    jvmArgs("-Xmx1g", "-XX:+UseSerialGC", "-XX:MinHeapFreeRatio=15", "-XX:MaxHeapFreeRatio=30", "-Dzerohead.version=${zerohead.get()}")
+    // It is open all day beside other things, so it gives memory back instead of keeping it. G1 makes many
+    // pauses of 7 ms where others make a few of 30 to 70, which is a stutter while somebody scrolls. The quick
+    // compiler alone is ready sooner, and nothing here runs long enough for the other one
+    // (scripts/desktop-start.py has the measurement).
+    jvmArgs("-Xmx1g", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=12", "-XX:TieredStopAtLevel=1", "-XX:MinHeapFreeRatio=15", "-XX:MaxHeapFreeRatio=30", "-Dzerohead.version=${zerohead.get()}")
     // The classes of a start, read and checked while it was packed (scripts/desktop-archive.sh). Without the
     // file, or with one that does not fit this Java and these jars exactly, it only starts slower.
     jvmArgs("-XX:SharedArchiveFile=\$APPDIR/start.jsa")

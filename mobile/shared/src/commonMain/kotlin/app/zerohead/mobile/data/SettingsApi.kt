@@ -19,6 +19,13 @@ class SettingsApi internal constructor(private val computer: Computer) {
     suspend fun continueByItself(on: Boolean): InstanceSettings =
         computer.change("instance.update_settings") { put("continue_after_time_limit", on) }.field("settings")
 
+    suspend fun chooseTimeZone(name: String?): InstanceSettings =
+        computer.change("instance.update_settings") { put("time_zone", name) }.field("settings")
+
+    internal suspend fun desktopTimeZone(name: String) {
+        computer.change("instance.update_settings") { put("desktop_time_zone", name) }
+    }
+
     suspend fun hasOldChats(): Boolean =
         computer.read("standalone_chat.list") { put("include_archived", true) }
             .field<List<JsonObject>>("chats").isNotEmpty()

@@ -61,7 +61,12 @@ data class Routine(
 )
 
 @Serializable
-data class RoutineSchedule(val kind: String, val at: String? = null, val days: List<String> = emptyList(), val hours: Int? = null)
+data class RoutineSchedule(
+    val kind: String, val at: String? = null, val days: List<String> = emptyList(), val hours: Int? = null,
+    val also: List<String> = emptyList(),
+) {
+    val times get() = listOfNotNull(at) + also
+}
 
 @Serializable
 data class ActivityEntry(

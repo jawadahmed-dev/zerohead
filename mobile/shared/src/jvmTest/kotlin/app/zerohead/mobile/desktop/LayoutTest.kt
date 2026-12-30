@@ -125,7 +125,7 @@ class LayoutTest {
         picture("desk-search")
         // Under a dialog no other key of the app does anything.
         key(at, Key.N, control = true)
-        assertFalse(has("Give it to"))
+        assertFalse(has("Create task"))
         escape()
         gone("Type to find a screen")
         assertTrue(has("Order the parts"))

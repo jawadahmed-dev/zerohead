@@ -598,9 +598,24 @@ async fn a_refused_key_fails_the_run_with_the_key_redacted() {
         assert!(error.contains("[redacted]"), "{adapter}: {run}");
         assert!(!run.to_string().contains(&rig.key), "{adapter}: {run}");
         assert!(!log.to_string().contains(&rig.key), "{adapter}: {log}");
-        // Only one run: a refused key is not retried.
+        // A refused key is not tried again. Only the answer in the chat follows, which is refused too.
+        let answer = loop {
+            let runs = rig.runs_of(&company, &agent).await;
+            if let Some(run) = runs
+                .into_iter()
+                .find(|run| run["purpose"] == "chat" && run["status"] == "failed")
+            {
+                break run;
+            }
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert!(
+            !answer.to_string().contains(&rig.key),
+            "{adapter}: {answer}"
+        );
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(rig.runs_of(&company, &agent).await.len(), 1);
+        assert_eq!(rig.runs_of(&company, &agent).await.len(), 2);
     }
 }
 

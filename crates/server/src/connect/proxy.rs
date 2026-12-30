@@ -448,7 +448,13 @@ fn remote_unauthenticated(text: &str) -> bool {
 fn blocked_answer(text: &str) -> Option<String> {
     let value: Value = serde_json::from_str(text).ok()?;
     let method = value.get("method")?.as_str()?;
-    let (code, message) = blocked(method)?;
+    let (code, message) = if method == "instance.update_settings"
+        && value.pointer("/params/desktop_time_zone").is_some()
+    {
+        (ErrorCode::Conflict, "Do this on the computer itself.")
+    } else {
+        blocked(method)?
+    };
     let id = value
         .get("id")
         .and_then(|id| id.as_str())

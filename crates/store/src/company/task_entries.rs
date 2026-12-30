@@ -699,6 +699,24 @@ fn is_told(
     })
 }
 
+/// That a row of `runs` is the reply about nothing but failed tasks (§3c). When it fails as well, the
+/// failed task already says it: in the Inbox, on Today and among the failed runs.
+pub(super) const ONLY_ANSWERS_FAILURES: &str = "(runs.rate_class='automatic'
+    AND EXISTS (SELECT 1 FROM bot_chat_run_inputs i JOIN task_ends q ON q.chat_id=i.chat_task_id AND q.seq=i.seq
+        WHERE i.run_id=runs.id AND q.go_on_why='')
+    AND NOT EXISTS (SELECT 1 FROM bot_chat_run_inputs i LEFT JOIN task_ends q ON q.chat_id=i.chat_task_id AND q.seq=i.seq
+        WHERE i.run_id=runs.id AND q.go_on_why IS NOT '')
+    AND NOT EXISTS (SELECT 1 FROM run_causes rc JOIN wake_causes c ON c.id=rc.cause_id
+        WHERE rc.run_id=runs.id AND c.source_kind NOT IN ('entry','fallback')))";
+
+pub(super) fn only_answers_failures(conn: &Connection, run: &RunId) -> Result<bool> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT 1 FROM runs WHERE id=?1 AND {ONLY_ANSWERS_FAILURES}"
+        ))?
+        .exists([run.as_str()])?)
+}
+
 impl CompanyDb {
     /// The run names no destination, not even a task. Keep its wish for this turn only.
     pub fn go_on_in_chat(&self, run: &RunId, why: &str) -> Result<&'static str> {

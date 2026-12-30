@@ -54,6 +54,14 @@ class DecisionRulesTest {
         assertFalse(canApprove(read("").copy(runId = ""), null))
         assertTrue(canApprove(read("").copy(kind = "automation_change"), null))
         assertFalse(canApprove(read("").copy(kind = "automation_change", details = ""), null))
+        val details = "Proposed\nCheck · Ada\nEvery day at 09:00, 11:00, 13:00 (UTC)\nLook.\n\nBefore\nNone"
+        val check = read("").copy(kind = "automation_change", details = details)
+        assertEquals("Check · Ada · Every day at 09:00, 11:00, 13:00 (UTC).", requestLine(check, "Ada", null))
+        val several = read(""","routine_times":"Every day at 09:00, 11:00, 13:00"""").copy(kind = "automation_change", details = details)
+        assertTrue(canApprove(several, null))
+        assertEquals("Every day at 09:00, 11:00, 13:00 (UTC)", requestLine(several, "Ada", null))
+        assertFalse(canApprove(several.copy(details = details.replace(", 13:00", "")), null))
+        assertFalse(canApprove(read(""","later":["15:00"]""").copy(kind = "automation_change", details = details), null))
     }
 
     private fun asked(kind: String, inside: String) = app.zerohead.mobile.data.readApproval(Json.parseToJsonElement(

@@ -449,6 +449,9 @@ export const AGENT_ORDER_API_LEVEL = 86;
 /** Steps that follow each other: `steps` on routines and triggers, `steps.of_task`, `steps.go_on`. */
 export const STEPS_API_LEVEL = 89;
 
+/** More clock times on the same days of a routine. */
+export const ROUTINE_TIMES_API_LEVEL = 90;
+
 /** Accounts with a list of trusted devices (`account.*`, `trust.*`, `agents.hold_status`). */
 export const ACCOUNT_API_LEVEL = 90;
 
@@ -457,3 +460,6 @@ export const BACKUP_API_LEVEL = 90;
 
 /** A page in a conversation and its previews, read by card. */
 export const PAGE_CARD_API_LEVEL = 90;
+
+/** The owner's time zone, and the local desktop's report. */
+export const TIME_ZONE_API_LEVEL = 90;
