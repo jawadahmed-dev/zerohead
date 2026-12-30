@@ -169,7 +169,7 @@ class MacTrialJourneyTest {
                                     assertEquals("paused", bot.status)
                                     val chat = shop.chats.open(bot.id)
                                     val card = shop.chats.entries(chat.taskId).entries.mapNotNull { it.card }.single { it.payload.text("title") == "The morning orders" }
-                                    val bytes = ChatMediaApi(shop).page(card.id, 0, false, false)
+                                    val bytes = ChatMediaApi(shop).page(card.id)
                                     assertTrue("24 loaves sold before noon" in bytes.decodeToString())
                                     assertTrue(offlinePage(bytes, false, false).isNotEmpty())
                                 }
