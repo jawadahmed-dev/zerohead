@@ -376,7 +376,7 @@ internal class TaskResults(chat: BotConversation, entries: List<BotEntry>, val j
         val task = entry.task ?: return@mapNotNull null
         val card = entry.taskCard ?: return@mapNotNull null
         if (entry.kind != "result" || !card.newest || card.ended == null || card.givenAway) return@mapNotNull null
-        BotResultItem("work", entry.at, task.title, chat.taskId, chat.title.takeUnless { chat.isMain }, entry.seq, task = task)
+        BotResultItem("task_result", entry.at, task.title, chat.taskId, chat.title.takeUnless { chat.isMain }, entry.seq, task = task)
     }
     private val ids = answers.mapNotNull { it.task?.id }.toSet()
 
@@ -396,7 +396,7 @@ internal fun ResultsSheet(here: Here, agent: String, name: String, close: () -> 
             val rows = tasks?.with(listed) ?: listed
             if (rows.isEmpty()) Note("Nothing yet. Files, finished work and the messages you star are listed here.")
             for ((kind, title) in listOf("file" to "Files", "work" to "Finished work", "star" to "Starred messages")) {
-                val own = rows.filter { it.kind == kind }
+                val own = rows.filter { it.kind == kind || kind == "work" && it.kind == "task_result" }
                 if (own.isNotEmpty()) Label(title, top = 14.dp)
                 for (entry in own) ChatResult(here, entry, name, close, tasks?.jump)
             }
@@ -422,17 +422,16 @@ internal fun ChatResult(here: Here, item: BotResultItem, name: String, close: ()
         here.go(ChatRoute(item.taskId, name, item.seq))
     }
     if (item.attachment != null) Gallery(here, listOf(item.attachment))
-    else if (item.kind == "work" && item.seq != null) ListRow(item.title, clockTime(item.at, here.all.now), {
-        if (jump == null) inChat() else { close(); jump(item.seq) }
-    }, line = false)
     else ListRow(item.title, listOfNotNull(item.thread?.let { "In the thread $it" }, clockTime(item.at, here.all.now)).joinToString(" · "), {
-        if (task != null) {
+        if (item.kind == "task_result" && item.seq != null) {
+            if (jump == null) inChat() else { close(); jump(item.seq) }
+        } else if (task != null) {
             close()
             here.go(TaskRoute(task.id))
         } else inChat()
     }, line = false)
     // The file or the work is one place, and where it was said another.
-    if ((item.attachment != null || task != null && item.kind != "work") && item.seq != null) {
+    if ((item.attachment != null || task != null) && item.kind != "task_result" && item.seq != null) {
         PlainButton("Show in the chat", Modifier.semantics { contentDescription = "Show ${item.title} in the chat" }) { inChat() }
     }
 }
