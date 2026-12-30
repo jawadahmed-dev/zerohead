@@ -13,7 +13,7 @@ $root = Join-Path $env:LOCALAPPDATA "zerohead-trial-$marker"
 $parameters = @($marker, (Resolve-Path 'packed/windows.zip').Path, '/trial/zerohead', '/trial/data', 'Trial-Ubuntu')
 try {
     # A moved archive with a bad timestamp silently falls back to the slow path by default.
-    $env:JAVA_TOOL_OPTIONS = '-Xshare:on'
+    $env:JAVA_TOOL_OPTIONS = '-Xshare:on -Xlog:cds=info,class+path=info:file=trial-shared.log'
     & "$PSScriptRoot/windows.ps1" start @parameters
     if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'running') { throw 'No trial window' }
     if (!(Test-Path "$root/choices/zerohead-trial/window.pid")) { throw 'Wrong folder' }
@@ -27,6 +27,9 @@ try {
     & "$PSScriptRoot/windows.ps1" start @parameters
     if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'running') { throw 'Could not open a second time' }
     'The same app opened a second time with the startup archive required.'
+} catch {
+    if (Test-Path "$root/trial-shared.log") { Get-Content "$root/trial-shared.log" -Tail 25 }
+    throw
 } finally {
     & "$PSScriptRoot/windows.ps1" stop @parameters
     & "$PSScriptRoot/windows.ps1" remove @parameters
