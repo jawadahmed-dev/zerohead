@@ -306,6 +306,19 @@ impl CompanyDb {
     ) -> Result<(Task, Vec<Attachment>)> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let from = match tool_run {
+            Some(run) => {
+                match super::handoffs::delegation(&tx, run, &new)? {
+                    Ok(from) => from,
+                    Err(_) => {
+                        tx.commit()?;
+                        return Err(StoreError::Conflict("This message has no runs left for new work. Tell the owner what is left.".into()));
+                    }
+                }
+            }
+            None => None,
+        };
+        let now = now_ms();
         let (task, attachments) = insert_task_bundle_with_uploads(
             &tx,
             &new,
@@ -315,10 +328,13 @@ impl CompanyDb {
                 (None, Actor::User) => Start::OwnerTask,
                 _ => Start::Unknown,
             },
-            now_ms(),
+            now,
             uploads,
         )?;
-        super::task_entries::look(&tx, now_ms())?;
+        if let (Some(run), Some(from)) = (tool_run, from) {
+            super::handoffs::delegated(&tx, run, &from, &task, now)?;
+        }
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok((task, attachments))
     }
@@ -876,6 +892,11 @@ impl CompanyDb {
         if before_root.status.is_closed() && !after_root.status.is_closed() {
             super::handoffs::opened_again(&tx, id, now)?;
             super::steps::opened_again(&tx, id, actor, now)?;
+        }
+        if before_root.assignee_agent_id != after_root.assignee_agent_id
+            || before_root.assignee_team_id != after_root.assignee_team_id
+        {
+            super::handoffs::retarget(&tx, &after_root)?;
         }
 
         if root_needs_update {

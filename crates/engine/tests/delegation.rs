@@ -125,6 +125,34 @@ fn work(title: &str, agent: Option<&Agent>, by: Actor) -> NewTask {
 }
 
 impl World {
+    async fn talk(&self) -> Run {
+        let chat = self.db.main_chat(&self.ada.id).unwrap().unwrap();
+        self.engine
+            .send_to_chat(
+                &self.company.id,
+                &zerohead_store::ChatSend {
+                    chat: &chat.task_id,
+                    generation: chat.generation,
+                    key: "talk",
+                    body: "Ask the team.",
+                    reply_to_seq: None,
+                    invocation: None,
+                    upload_ids: &[],
+                    uploads: &[],
+                },
+            )
+            .unwrap();
+        self.tick().await.remove(0)
+    }
+
+    fn delegate(&self, run: &Run, title: &str, to: &Agent) -> zerohead_engine::Result<Task> {
+        self.engine.create_task_for_tool(
+            &self.company.id,
+            work(title, Some(to), Actor::Agent(run.agent_id.clone())),
+            &run.id,
+        )
+    }
+
     fn new(way: Way) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(dir.path()).unwrap());
@@ -398,6 +426,99 @@ where
         assert_eq!(runs, &told[2].1, "{way:?}");
     }
     told.swap_remove(0).1
+}
+
+#[tokio::test]
+async fn work_handed_on_in_every_reply_stops_at_twelve_runs() {
+    let w = World::new(Way::InChat);
+    let first = w.talk().await;
+    let root = w.db.run_cause(&first.id).unwrap().root_id;
+    // 1 + 4 + 1 + 3 + 1 + 1 leaves just the reserved answer.
+    let mut batches = [5, 3, 1].into_iter();
+    w.until_quiet(|w, run| {
+        let cause = w.db.run_cause(&run.id).unwrap();
+        assert_eq!(cause.root_id, root);
+        if run.agent_id == w.ada.id && !cause.final_answer {
+            for i in 0..batches.next().expect("no fourth batch") {
+                let made = w.delegate(run, &format!("{} part {i}", run.id), &w.milo);
+                if i == 4 {
+                    assert!(made.unwrap_err().to_string().contains("at most 4"));
+                } else {
+                    made.unwrap();
+                }
+            }
+        }
+        RunOutcome::Succeeded
+    })
+    .await;
+    assert_eq!(batches.next(), None);
+    let runs = w.runs();
+    assert_eq!(runs.len(), 12);
+    assert!(w.db.run_cause(&runs[11].id).unwrap().final_answer);
+    assert!(w.db.run_root(&root).unwrap().held);
+}
+
+#[tokio::test]
+async fn a_restart_and_a_second_recovery_give_one_reply_for_the_whole_group() {
+    let w = World::new(Way::InChat);
+    let talk = w.talk().await;
+    w.delegate(&talk, "Text", &w.milo).unwrap();
+    w.delegate(&talk, "Art", &w.nia).unwrap();
+    w.end(&talk, RunOutcome::Succeeded).await;
+    let going = w.tick().await;
+    assert_eq!(going.len(), 2);
+    w.end(&going[0], RunOutcome::Succeeded).await;
+    let adapter = w.stage.clone();
+    let again = Engine::new(
+        w.engine.store().clone(),
+        EngineConfig {
+            require_connected_harness: false,
+            adapters: Arc::new(move |_| Ok(adapter.clone() as Arc<dyn AgentAdapter>)),
+            ..EngineConfig::default()
+        },
+    );
+    again.recover().unwrap();
+    again.recover().unwrap();
+    again.tick().await.unwrap();
+    let going = w.db.unfinished_runs().unwrap();
+    assert_eq!(going.len(), 1);
+    assert_eq!(going[0].task_id, talk.task_id);
+    assert_eq!(w.results(&w.ada), 2);
+    again.recover().unwrap();
+    again.tick().await.unwrap();
+    assert_eq!(w.runs().len(), 4);
+    assert!(w.db.pending_wakeups().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn work_from_a_chat_follows_a_new_agent_and_the_owners_comment() {
+    let w = World::new(Way::InChat);
+    let talk = w.talk().await;
+    let task = w.delegate(&talk, "Text", &w.milo).unwrap();
+    w.hand_over(&task, &w.nia);
+    w.end(&talk, RunOutcome::Succeeded).await;
+    let nia = w.tick().await.remove(0);
+    assert_eq!(w.name(&nia), "Nia");
+    w.write(&task, "Include the date.");
+    w.end(&nia, RunOutcome::Succeeded).await;
+    assert_eq!(w.results(&w.ada), 0);
+    w.until_quiet(|_, _| RunOutcome::Succeeded).await;
+    assert_eq!(w.results(&w.ada), 1);
+    let names: Vec<_> = w.runs().iter().map(|run| w.name(run)).collect();
+    assert_eq!(names, ["Ada", "Nia", "Nia", "Ada"]);
+    assert_eq!(w.unread()[1..], [0, 0, 0]);
+}
+
+#[tokio::test]
+async fn archiving_the_worker_tells_the_chat_once() {
+    let w = World::new(Way::InChat);
+    let talk = w.talk().await;
+    w.delegate(&talk, "Text", &w.milo).unwrap();
+    w.engine.archive_agent(&w.company.id, &w.milo.id).unwrap();
+    w.end(&talk, RunOutcome::Succeeded).await;
+    w.until_quiet(|_, _| RunOutcome::Succeeded).await;
+    assert_eq!(w.runs().len(), 2);
+    assert_eq!(w.results(&w.ada), 1);
 }
 
 #[tokio::test]
