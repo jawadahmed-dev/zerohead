@@ -1588,8 +1588,7 @@ pub struct HarnessConnectParams {
     pub args: Option<Vec<String>>,
 }
 
-/// The params and result types of one method. Only used to give the web app a typed method
-/// table; see [`Methods`].
+/// The params and result types of one method in the contract table. See [`Methods`].
 #[derive(TS)]
 #[ts(export)]
 pub struct MethodDef<P, R> {
@@ -1597,8 +1596,8 @@ pub struct MethodDef<P, R> {
     pub result: R,
 }
 
-/// Every method with its params and result types, exported so the web app can type its client
-/// from the method name. Never built in Rust.
+/// Every method with its params and result types, exported for the apps' contract tests.
+/// Never built in Rust.
 #[derive(TS)]
 #[ts(export)]
 pub struct Methods {

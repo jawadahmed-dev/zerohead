@@ -1,7 +1,7 @@
 //! Domain types shared by every zerohead crate: IDs, enums, records, the client protocol and
 //! the run event stream. No IO.
 //!
-//! TypeScript types for the web app are generated from this crate by `cargo test -p
+//! TypeScript types for the apps' contract tests are generated from this crate by `cargo test -p
 //! zerohead-core` into `contract/generated/`.
 
 pub mod account;
