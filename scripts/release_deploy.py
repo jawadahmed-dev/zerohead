@@ -54,7 +54,9 @@ def wait(required, head, probe=deployed, clock=time.monotonic, pause=time.sleep)
         left = deadline - clock()
         require(left > 0, f'deployment deadline reached: {sorted(pending)}')
         if pending:
-            pause(min(5, left))
+            # Four publishers may wait at once. Leave room in the repository's
+            # shared Actions API allowance even if both deploys take ten minutes.
+            pause(min(10, left))
 
 
 def main(action):

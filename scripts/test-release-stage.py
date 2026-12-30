@@ -1,5 +1,6 @@
 """Exercise the selector and deployment gates with actual Git object identities."""
 import datetime as dt
+from io import BytesIO
 import os
 from pathlib import Path
 import subprocess
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 import release_stage as stage
 import release_deploy as deploy
+import release_status as status
 
 
 def git(*args):
@@ -123,6 +125,25 @@ class Release(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'deadline'):
             check(['connect'], 999)
         self.assertEqual(sum(elapsed), 610)
+
+    def test_status(self):
+        def answer(request, timeout):
+            key = request.full_url.split('?')[0].split('/')[-1]
+            if key == 'health':
+                return BytesIO(b'{"ok":true}')
+            if not key:
+                page = BytesIO()
+                page.headers = {'X-Zerohead-Build': 'test-site'}
+                return page
+            if key.endswith('.json'):
+                return BytesIO(b'{"zerohead":"1.2.3","version":"1.2.3","platforms":{"darwin-aarch64":{"signature":"test","url":"/releases/1.2.3/app"}}}')
+            return BytesIO(b'version=1.2.3\n')
+        with patch.object(status, 'urlopen', answer):
+            self.assertEqual(status.public('Connect'), 'ok')
+            self.assertEqual(status.public('Website'), 'build test-site')
+            self.assertEqual(status.public('android'), '1.2.3')
+            self.assertEqual(status.public('desktop-macos-aarch64.json'), '1.2.3 (app 1.2.3)')
+            self.assertIn('unknown', status.public('desktop-windows-x86_64.json'))
 
 
 if __name__ == '__main__':

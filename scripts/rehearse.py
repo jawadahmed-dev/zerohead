@@ -24,7 +24,7 @@ else:
         say('|---|---:|---:|---:|---|')
         for service, duration in seconds.items():
             say(f'| {service} stand-in | 0 | {duration} | {duration} | simulated |')
-        end = []
+        end = {}
         for job in jobs:
             if not job['completed_at'] or not job['started_at'] or job['conclusion'] == 'skipped':
                 continue
@@ -32,7 +32,10 @@ else:
             name = job['name'].split(' / ')[-1]
             say(f"| {name} | {a} | {b} | {b-a} | {job['conclusion']} |")
             if name.startswith('Upload ') and job['conclusion'] == 'success':
-                end.append(b)
-        say(f'\n{len(end)}/7 uploads. Last finished at +{max(end, default=0)}s. Local bucket; add real network time per upload wave.')
+                end[name] = b
+        say(f'\n{len(end)}/7 uploads. Last finished at +{max(end.values(), default=0)}s.')
         if len(end) != 7:
             sys.exit('Incomplete rehearsal')
+        # Conservative: charge both whole network steps on the slowest path,
+        # without subtracting the local copies. The deployments already overlap.
+        say(f'\nEstimate to last latest: {max(end.values()) + 24 + 15}s including 24s desktop and 15s server upload steps from run 52465544654. Excludes additional runner queues, approvals and retries.')

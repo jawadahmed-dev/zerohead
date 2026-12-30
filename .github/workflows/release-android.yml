@@ -54,19 +54,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release_stage.py select
 
-  deployments:
-    needs: plan
-    if: needs.plan.outputs.version != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 11
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: *scripts
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-        run: timeout 600 python3 scripts/release_deploy.py wait || { echo '::error::Deployment gate failed or timed out. Android was not published.'; exit 1; }
-
   build:
     name: Build
     needs: plan
@@ -115,8 +102,8 @@ jobs:
 
   publish:
     name: Upload
-    needs: [plan, deployments, sign]
-    if: ${{ !cancelled() && needs.deployments.result == 'success' && needs.sign.result == 'success' }}
+    needs: [plan, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -127,6 +114,12 @@ jobs:
         with:
           name: android-release
           path: dist
+
+      - name: Wait for this commit's live checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: timeout 600 python3 scripts/release_deploy.py wait || { echo '::error::Deployment gate failed or timed out. Android was not published.'; exit 1; }
 
       - name: Upload
         env:

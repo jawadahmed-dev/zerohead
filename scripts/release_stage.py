@@ -113,8 +113,10 @@ def match(run, head, expected, now):
 def select(head, expected, requested=''):
     now = dt.datetime.now(dt.timezone.utc)
     if requested:
-        require(requested.isdecimal(), 'expected a staging run ID')
-        runs = [api(f'actions/runs/{requested}')]
+        require(re.fullmatch('[1-9][0-9]*', requested), 'expected a staging run ID')
+        run = api(f'actions/runs/{requested}')
+        require(run['workflow_id'] == api('actions/workflows/release-build.yml')['id'], 'wrong workflow ID')
+        runs = [run]
     else:
         runs = api('actions/workflows/release-build.yml/runs?event=workflow_dispatch&per_page=100')['workflow_runs']
     for run in runs:
@@ -144,6 +146,9 @@ def main(command, requested=''):
     output('android', expected[1])
     try:
         run, files = select(head, expected, requested)
+        if requested:
+            automatic, _ = select(head, expected)
+            require(automatic == run, f'automatic selection would take stage {automatic} instead')
     except ERRORS as error:
         if requested:
             raise

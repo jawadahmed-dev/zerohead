@@ -35,17 +35,6 @@ jobs:
           STAGE: ${{ inputs.stage }}
         run: python3 scripts/release_stage.py select "$STAGE"
 
-  deployments:
-    needs: plan
-    runs-on: ubuntu-latest
-    timeout-minutes: 11
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: *scripts
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/rehearse.py wait
-
   notes:
     needs: plan
     runs-on: ubuntu-latest
@@ -65,17 +54,13 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  apps:
-    name: Sign ${{ matrix.platform }}
+  sign_windows_app:
+    name: Sign desktop Windows
     needs: plan
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [desktop-linux-x86_64, desktop-windows-x86_64, desktop-macos-aarch64, android]
-    env: &sign_env
-      PLATFORM: ${{ matrix.platform }}
-      VERSION: ${{ matrix.platform == 'android' && needs.plan.outputs.android || needs.plan.outputs.version }}
+    env: &windows_app
+      PLATFORM: desktop-windows-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
     steps: &sign
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: *scripts
@@ -101,6 +86,33 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  sign_linux_app:
+    name: Sign desktop Linux
+    needs: plan
+    runs-on: ubuntu-latest
+    env: &linux_app
+      PLATFORM: desktop-linux-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *sign
+
+  sign_mac_app:
+    name: Sign desktop macOS
+    needs: plan
+    runs-on: ubuntu-latest
+    env: &mac_app
+      PLATFORM: desktop-macos-aarch64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *sign
+
+  sign_android:
+    name: Sign Android
+    needs: plan
+    runs-on: ubuntu-latest
+    env: &android
+      PLATFORM: android
+      VERSION: ${{ needs.plan.outputs.android }}
+    steps: *sign
+
   servers:
     name: Sign ${{ matrix.platform }}
     needs: [plan, notes]
@@ -109,18 +121,18 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux-x86_64, windows-x86_64, macos-aarch64]
-    env: *sign_env
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      VERSION: ${{ needs.plan.outputs.version }}
     steps: *sign
 
   windows_app:
     name: Upload desktop Windows
-    needs: [plan, apps, deployments]
+    needs: [plan, sign_windows_app]
     runs-on: ubuntu-latest
     outputs:
       setup: ${{ steps.upload.outputs.sha256_desktop_windows_x86_64_setup_exe }}
-    env:
-      PLATFORM: desktop-windows-x86_64
-      VERSION: ${{ needs.plan.outputs.version }}
+    env: *windows_app
     steps: &upload
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: *scripts
@@ -132,40 +144,38 @@ jobs:
         with:
           name: signed-${{ env.PLATFORM }}
           path: dist
+      - if: env.PLATFORM == 'android' || startsWith(env.PLATFORM, 'desktop-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout 600 python3 scripts/rehearse.py wait
       - id: upload
         run: bash scripts/rehearse.sh upload
 
   mac_app:
     name: Upload desktop macOS
-    needs: [plan, apps, deployments]
+    needs: [plan, sign_mac_app]
     runs-on: ubuntu-latest
     outputs:
       dmg: ${{ steps.upload.outputs.sha256_desktop_macos_aarch64_dmg }}
-    env:
-      PLATFORM: desktop-macos-aarch64
-      VERSION: ${{ needs.plan.outputs.version }}
+    env: *mac_app
     steps: *upload
 
   linux_app:
     name: Upload desktop Linux
-    needs: [plan, apps, deployments]
+    needs: [plan, sign_linux_app]
     runs-on: ubuntu-latest
     outputs:
       deb: ${{ steps.upload.outputs.sha256_desktop_linux_x86_64_deb }}
       rpm: ${{ steps.upload.outputs.sha256_desktop_linux_x86_64_rpm }}
       image: ${{ steps.upload.outputs.sha256_desktop_linux_x86_64_AppImage }}
-    env:
-      PLATFORM: desktop-linux-x86_64
-      VERSION: ${{ needs.plan.outputs.version }}
+    env: *linux_app
     steps: *upload
 
   android:
     name: Upload Android
-    needs: [plan, apps, deployments]
+    needs: [plan, sign_android]
     runs-on: ubuntu-latest
-    env:
-      PLATFORM: android
-      VERSION: ${{ needs.plan.outputs.android }}
+    env: *android
     steps: *upload
 
   linux:

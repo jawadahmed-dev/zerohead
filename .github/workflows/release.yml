@@ -133,21 +133,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release_stage.py select
 
-  deployments:
-    needs: plan
-    if: needs.plan.outputs.release == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 11
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.ref == 'refs/heads/main' && github.event.before || '' }}
-        run: timeout 600 python3 scripts/release_deploy.py wait || { echo '::error::Deployment gate failed or timed out. No downloads published.'; exit 1; }
-
   # Each program, built and checked, as the artifact build-<platform>. One call per platform, not
   # one for all: a job that needs a called workflow waits for every job in it.
   build_linux:
@@ -437,8 +422,8 @@ jobs:
   # Like the `publish_…` jobs above, with the bucket's keys and our upload script.
   publish_desktop_linux:
     name: Upload desktop Linux
-    needs: [plan, deployments, sign_desktop_linux]
-    if: ${{ !cancelled() && needs.deployments.result == 'success' && needs.sign_desktop_linux.result == 'success' }}
+    needs: [plan, sign_desktop_linux]
+    if: ${{ !cancelled() && needs.sign_desktop_linux.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -460,6 +445,13 @@ jobs:
           name: desktop-signed-${{ env.SYSTEM }}
           path: dist/releases/${{ env.VERSION }}
 
+      # Download while the services deploy. Bucket credentials enter only after this step.
+      - name: Wait for this commit's live checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.ref == 'refs/heads/main' && github.event.before || '' }}
+        run: timeout 600 python3 scripts/release_deploy.py wait || { echo '::error::Deployment gate failed or timed out. No downloads published.'; exit 1; }
+
       - name: Upload
         id: upload
         env:
@@ -470,8 +462,8 @@ jobs:
 
   publish_desktop_macos:
     name: Upload desktop macOS
-    needs: [plan, deployments, sign_desktop_macos]
-    if: ${{ !cancelled() && needs.deployments.result == 'success' && needs.sign_desktop_macos.result == 'success' }}
+    needs: [plan, sign_desktop_macos]
+    if: ${{ !cancelled() && needs.sign_desktop_macos.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -483,8 +475,8 @@ jobs:
 
   publish_desktop_windows:
     name: Upload desktop Windows
-    needs: [plan, deployments, sign_desktop_windows]
-    if: ${{ !cancelled() && needs.deployments.result == 'success' && needs.sign_desktop_windows.result == 'success' }}
+    needs: [plan, sign_desktop_windows]
+    if: ${{ !cancelled() && needs.sign_desktop_windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
