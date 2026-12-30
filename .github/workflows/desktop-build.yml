@@ -324,7 +324,7 @@ jobs:
           grep -F 'android.permission.INTERNET' badging
           grep -F 'android.permission.RECORD_AUDIO' badging
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print zerohead-trial.apk > manifest
-          if grep -E 'connect\.zerohead\.app|android.intent.category.BROWSABLE|android.permission.POST_NOTIFICATIONS|android:debuggable="true"' manifest; then exit 1; fi
+          if grep -E 'connect\.zerohead\.app|android.intent.category.BROWSABLE|android.permission.POST_NOTIFICATIONS|android:debuggable="true"|c2dm.permission|FirebaseInitProvider' manifest; then exit 1; fi
           grep -F 'app.zerohead.mobile.trial.media' manifest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
@@ -101,11 +103,13 @@ class MacTrialJourneyTest {
                 }
             }
         }
-        open(true)
+        val first = System.getenv("ZEROHEAD_TRIAL_STEP") == "start"
+        if (first) open(true)
         val plist = trial.user.resolve("Library/LaunchAgents/app.zerohead.zerohead-trial-devices.plist")
         val service = Files.readString(plist)
         check(CONNECT in service && "47937" in service && "ZEROHEAD_SERVICE_FROM_APP" !in service)
         check(!Files.exists(trial.data.resolve("app.json")))
+        if (first) return
         open(false)
         check(!Files.exists(plist) && !Files.exists(trial.bin.resolve("zerohead")) && !Files.exists(trial.data.resolve("instance.sqlite")))
     }

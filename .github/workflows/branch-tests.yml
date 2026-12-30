@@ -71,7 +71,7 @@ on:
         type: boolean
         default: false
       trial:
-        description: 'Run ID of a portable Desktop build to try beside a 0.41.0 home (optional linux: or windows: prefix for one system)'
+        description: 'Trial build ID (linux: or windows: for one system; mac: for a local device trial DMG)'
         type: string
         default: ''
 
@@ -83,8 +83,48 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  trial-mac:
+    if: startsWith(inputs.trial, 'mac:')
+    permissions:
+      actions: read
+      contents: read
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: build
+        env:
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          [[ "$TRIAL" =~ ^mac:[0-9]+$ ]]
+          echo "run=${TRIAL##*:}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          name: zerohead-trial.dmg
+          skip-decompress: true
+          path: packed
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          pnpm --dir connect install --frozen-lockfile
+          pnpm --dir connect exec tsx scripts/trial-service.ts test --run python3 -u "$PWD/scripts/trial/test-mac.py" "$PWD/packed/zerohead-trial.dmg"
+
   trial:
-    if: inputs.trial != ''
+    if: inputs.trial != '' && !startsWith(inputs.trial, 'mac:')
     permissions:
       actions: read
       contents: read

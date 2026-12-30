@@ -1,0 +1,146 @@
+"""GitHub Apple Silicon only. Put the released app and a live service on the runner first."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import select
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+assert sys.platform == 'darwin' and os.environ.get('GITHUB_ACTIONS') == 'true'
+home = Path.home()
+repo = Path(__file__).resolve().parents[2]
+support = home / 'Library/Application Support'
+trial = support / 'zerohead-devices-trial'
+old = support / 'zerohead'
+agents = home / 'Library/LaunchAgents'
+legacy = home / 'Applications/zerohead.app'
+app = home / 'Applications/zerohead trial.app'
+program = home / '.local/bin/zerohead'
+domain = f'gui/{os.getuid()}'
+old_name = f'zerohead-test-devices-{os.getpid()}'
+label = f'{domain}/app.zerohead.{old_name}'
+trial_label = f'{domain}/app.zerohead.zerohead-trial-devices'
+assert not any(p.exists() for p in (trial, old, legacy, app, program))
+assert not (agents / 'app.zerohead.zerohead.plist').exists()
+assert subprocess.run(['launchctl', 'print', trial_label], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0
+
+
+def run(*cmd, **kwargs):
+    return subprocess.run(cmd, check=True, **kwargs)
+
+
+def checksum(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def contents(folder):
+    return {str(p.relative_to(folder)): checksum(p) for p in folder.rglob('*') if p.is_file()}
+
+
+def get(file, digest):
+    dest = work / file
+    run('curl', '-fsSL', '--retry', '3', '-A', 'zerohead-tests', '-o', dest, f'https://zerohead.app/download/releases/0.41.0/{file}')
+    assert checksum(dest) == digest
+    return dest
+
+
+def snapshot():
+    state = subprocess.check_output(['launchctl', 'print', label], text=True)
+    pid = next(line.strip() for line in state.splitlines() if line.startswith('\tpid = '))
+    with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/health', timeout=5) as answer:
+        assert json.load(answer)['version'] == '0.41.0'
+    login = subprocess.check_output(['sfltool', 'dumpbtm'], text=True, stderr=subprocess.DEVNULL)
+    entries = sorted(line.strip() for line in login.splitlines() if 'zerohead' in line.lower())
+    return pid, checksum(program), contents(old), contents(legacy), contents(agents), entries
+
+
+def reopen():
+    # No overrides for the app. Wait for an actual new Today frame, not a process ID.
+    settings = trial / 'choices/settings.json'
+    before = json.loads(settings.read_text())
+    end = time.monotonic() + 90
+    with select.kqueue() as events:
+        fd = os.open(settings.parent, os.O_RDONLY)
+        events.control([select.kevent(fd, filter=select.KQ_FILTER_VNODE, flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                                     fflags=select.KQ_NOTE_WRITE)], 0)
+        process = subprocess.Popen([app / 'Contents/MacOS/zerohead trial'], cwd=home,
+                                   env={k: v for k, v in os.environ.items() if not k.startswith('ZEROHEAD_')})
+        try:
+            while time.monotonic() < end:
+                current = json.loads(settings.read_text())
+                if current.get('trial.last') != before['trial.last']:
+                    assert current['trial.first'] == before['trial.first']
+                    print('Packed app reached Today. First and latest:', current['trial.first'], current['trial.last'])
+                    return
+                assert process.poll() is None and events.control(None, 1, max(0, end - time.monotonic())), 'No new Today frame'
+            raise TimeoutError('No new Today frame')
+        finally:
+            os.close(fd)
+            process.terminate()
+            process.wait(timeout=30)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    with socket.socket() as free:
+        free.bind(('127.0.0.1', 0))
+        port = free.getsockname()[1]
+    assert port not in (4747, 47932, 47936, 47937)
+    old_app = get('zerohead-desktop-0.41.0-macos-aarch64.app.tar.gz', 'ec3124f5228f1789d2d5f075237cb35cce2ebbee95f8b8c37fcec485058c3d4e')
+    old_bin = get('zerohead-0.41.0-macos-aarch64.tar.gz', '8dae6185908d1a0ad3532ae1d1aaa3fbf444d8190816755cb80a82a8e88166b9')
+    legacy.parent.mkdir(exist_ok=True)
+    program.parent.mkdir(parents=True, exist_ok=True)
+    run('tar', '-xzf', old_app, '-C', legacy.parent)
+    assert (legacy / 'Contents/MacOS/zerohead-desktop').is_file()
+    run('tar', '-xzf', old_bin, '-C', program.parent, '--strip-components=1', 'zerohead-0.41.0-macos-aarch64/zerohead')
+    original = dict(os.environ, ZEROHEAD_SERVICE_NAME=old_name, ZEROHEAD_SERVICE_RUNTIME='1', ZEROHEAD_HOME=str(old),
+                    ZEROHEAD_TELEMETRY='0', ZEROHEAD_PORT=str(port))
+    run(program, 'update', '--mode', 'off', env=original)
+    run(program, 'company', 'import', 'personal-voice-notes', '--yes', env=original)
+    try:
+        run(program, 'service', 'install', '--no-pairing-link', env=original)
+        initial = snapshot()
+        mount = work / 'mount'
+        mount.mkdir()
+        run('hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', mount, sys.argv[1])
+        try:
+            run('ditto', mount / app.name, app)
+        finally:
+            run('hdiutil', 'detach', mount)
+        run('codesign', '--verify', '--deep', '--strict', app)
+        info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+        assert info['CFBundleIdentifier'] == 'app.zerohead.trial'
+        assert info['CFBundleURLTypes'][0]['CFBundleURLSchemes'] == ['zerohead-trial']
+        resources = app / 'Contents/app/resources'
+        # Refuse to run a package pointing anywhere but the local stand-in.
+        with zipfile.ZipFile(next(resources.parent.glob('desktopApp*.jar'))) as jar:
+            assert jar.read('test-connect') == b'http://127.0.0.1:47936'
+        for name in ('zerohead', 'zerohead-app-update', 'zerohead-presence'):
+            run('codesign', '--verify', '--strict', resources / name)
+        (work / 'test-connect').write_text('http://127.0.0.1:47936')
+        for step in ('start', 'remove'):
+            run('./gradlew', '--no-configuration-cache', ':shared:jvmTest', '--tests', '*MacTrialJourneyTest', '--rerun',
+                cwd=repo / 'mobile', env=dict(os.environ, ZEROHEAD_MAC_JOURNEY=str(work), ZEROHEAD_PACKED_HELPERS=str(resources), ZEROHEAD_TRIAL_STEP=step))
+            if step == 'start':
+                reopen()
+                for file in (trial / 'data/companies').glob('*/company.sqlite'):
+                    with sqlite3.connect(file) as db:
+                        assert not db.execute('SELECT 1 FROM runs').fetchone()
+            after = snapshot()
+            for key, a, b in zip(('PID and port', 'program', 'data', 'app', 'LaunchAgents', 'login entries'), initial, after):
+                if a != b and isinstance(a, dict):
+                    print(key, 'changed:', [p for p in a.keys() | b.keys() if a.get(p) != b.get(p)])
+                assert a == b, key
+            print(step, 'passed. Same 0.41.0 process, port, program, data, app, LaunchAgents and login entries.')
+        assert subprocess.run(['launchctl', 'print', trial_label], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0
+    finally:
+        subprocess.run(['launchctl', 'bootout', trial_label], stderr=subprocess.DEVNULL)
+        run(program, 'service', 'uninstall', env=original)
