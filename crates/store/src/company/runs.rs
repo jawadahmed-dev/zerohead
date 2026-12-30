@@ -74,7 +74,9 @@ pub struct RecordedRuntime {
 pub(super) const FINAL_ANSWER: &str = "EXISTS (SELECT 1 FROM wake_causes c
     JOIN roots r ON r.id = c.root_id WHERE c.id = w.cause_id AND c.source_kind = 'entry'
         AND c.purpose = 'chat' AND r.bounded = 1 AND r.used = r.allowed - 1
-        AND r.return_task_id = w.task_id)";
+        AND (r.return_task_id = w.task_id OR EXISTS (SELECT 1 FROM task_ends q
+            WHERE q.chat_id=w.task_id AND q.go_on_why IS NOT NULL
+              AND q.seq=CAST(substr(c.source_id,length(w.task_id)+2) AS INTEGER))))";
 
 impl CompanyDb {
     // Wakeups
@@ -610,16 +612,22 @@ impl CompanyDb {
         if let Some(task) = &wakeup.task_id {
             super::time_limit::close(&tx, task, now)?;
         }
-        if final_answer
-            || (bounded
-                && used + 1 >= allowed - 1
-                && tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM wake_causes WHERE root_id=? AND state='pending')",
-                    [&root_id],
-                    |r| r.get::<_, bool>(0),
-                )?)
-        {
+        if final_answer {
             roots::hold(&tx, Some(&root_id), wid)?;
+        } else if bounded {
+            // A shared reply can leave more than one start with only its final answer.
+            let mut due = tx.prepare_cached(
+                "SELECT DISTINCT r.id FROM wake_causes c JOIN roots r ON r.id=c.root_id
+                 WHERE c.wakeup_id=?1 AND c.state='claimed' AND r.used>=r.allowed-1
+                   AND (r.id=?2 OR c.source_kind='entry')
+                   AND EXISTS (SELECT 1 FROM wake_causes p WHERE p.root_id=r.id AND p.state='pending')",
+            )?;
+            let due = due
+                .query_map(params![wid, root_id], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for id in due {
+                roots::hold(&tx, Some(&id), wid)?;
+            }
         }
         tx.commit()?;
         Ok(Some(Admitted {
@@ -640,7 +648,9 @@ impl CompanyDb {
         let mut statement = conn.prepare(&format!(
             "SELECT *, {CONTINUES} AS continues FROM runs
              WHERE (?1 IS NULL OR agent_id = ?1) AND (?2 IS NULL OR task_id = ?2)
-               AND (?4 = 0 OR (status = 'failed' AND seen_at IS NULL AND purpose IS NOT 'summary'))
+               AND (?4 = 0 OR (status = 'failed' AND seen_at IS NULL AND purpose IS NOT 'summary'
+                   AND NOT EXISTS (SELECT 1 FROM part_failures f WHERE f.run_id=runs.id
+                     AND NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.cause_key='failed_run:'||runs.id))))
                AND (?5 IS NULL OR status = ?5)
              ORDER BY id DESC LIMIT ?3"
         ))?;
