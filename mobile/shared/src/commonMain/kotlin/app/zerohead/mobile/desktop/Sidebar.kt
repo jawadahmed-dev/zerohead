@@ -257,7 +257,8 @@ private fun TeammateRow(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int
     val tag = if (bot?.lead == true) "Lead" else agent.title.trim()
     val new = bot?.unread ?: 0
     val words = listOfNotNull(
-        agent.name, tag.ifEmpty { null }, line?.text, if (waits > 0) needsWords(waits) else if (new > 0) "$new new" else null,
+        // The line of a teammate at rest begins with the role already.
+        agent.name, tag.takeIf { it.isNotEmpty() && line?.text?.startsWith("$it, ") != true }, line?.text, if (waits > 0) needsWords(waits) else if (new > 0) "$new new" else null,
     ).joinToString(", ")
     Row(
         modifier.fillMaxWidth().clip(InputShape).background(if (on) colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)

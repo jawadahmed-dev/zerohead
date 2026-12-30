@@ -39,6 +39,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Console",
 ] }
 
+# Linux only: a program that ends with zerohead (`platform::ends_with_parent`).
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
 # macOS only: the bookmark that finds a moved app again (`platform::app_place`). Already in the tree
 # through sysinfo.
 [target.'cfg(target_os = "macos")'.dependencies]

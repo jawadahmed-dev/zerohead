@@ -14,7 +14,7 @@ workspace = true
 zerohead-core.workspace = true
 base64.workspace = true
 futures-util.workspace = true
-process-wrap = { workspace = true, features = ["propagate-thread-death"] }
+process-wrap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
@@ -26,6 +26,10 @@ url.workspace = true
 which = "8"
 
 tempfile.workspace = true
+
+# Linux only: a browser that draws a page ends with zerohead (`platform::ends_with_parent`).
+[target.'cfg(target_os = "linux")'.dependencies]
+zerohead-runner.workspace = true
 
 [build-dependencies]
 base64.workspace = true

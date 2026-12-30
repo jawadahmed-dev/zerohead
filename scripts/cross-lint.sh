@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Lint the whole workspace for macOS and Windows from a Linux machine.
+# Lint the whole workspace for macOS and Windows from a Linux machine, and for musl, with which the
+# released Linux program is built. The tests on Linux are built with glibc, which has more functions.
 #
 # CI treats warnings as errors on all three systems, so code that is only used on one of
 # them (a /proc parser, a Windows-only helper) fails there even when Linux is clean.
 # This catches that before a push. Nothing is linked and the C compiler is stubbed out,
 # so it proves the code compiles and lints, not that it runs.
 #
-# One-time setup: rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc
+# One-time setup: rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-musl
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 here="$(pwd)/scripts"
 rc=0
-for target in aarch64-apple-darwin x86_64-pc-windows-msvc; do
+for target in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-musl; do
   env_name="${target//-/_}"
   log="$(mktemp)"
   # Without colours, which would hide the errors from the filter below.

@@ -213,12 +213,12 @@ async fn launch(home: Option<&std::path::Path>, binary: &str, html: &str) -> Res
         .stderr(Stdio::piped());
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
+    #[cfg(target_os = "linux")]
+    zerohead_runner::platform::ends_with_parent(&mut cmd);
     let mut wrap = CommandWrap::from(cmd);
     wrap.wrap(KillOnDrop);
     #[cfg(unix)]
     wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
-    #[cfg(target_os = "linux")]
-    wrap.wrap(process_wrap::tokio::PropagateThreadDeath::default());
     #[cfg(windows)]
     wrap.wrap(process_wrap::tokio::JobObject);
     let mut owned = lifetime::Child(wrap.spawn()?);

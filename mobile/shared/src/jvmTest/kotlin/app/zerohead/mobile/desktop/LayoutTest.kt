@@ -48,6 +48,8 @@ class LayoutTest {
         see("need you")
         for (name in listOf("Today, 3 things need you", "Tasks", "Library", "Team", "Settings", "More")) assertTrue(count(name) > 0, name)
         see("Ada, Writes and answers")
+        // The role is read once, also when the line of a teammate at rest begins with it.
+        for (row in labels().filter { it.startsWith("Ada, ") || it.startsWith("Bo, ") }) assertEquals(row.split(", ").distinct().joinToString(), row)
         // What the month cost stands at its foot.
         see("Spent this month")
         picture("desk-today")

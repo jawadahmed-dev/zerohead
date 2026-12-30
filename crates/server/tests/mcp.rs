@@ -3629,6 +3629,8 @@ async fn full_subagent_control_reaches_only_agents_below_the_caller() {
         .await
         .unwrap();
     assert!(cancelled.contains("cancelled"), "{cancelled}");
+    // The run ends a moment after the tool has answered.
+    while org.client.event_named("run.finished").await["data"]["run"]["id"] != worker_run["id"] {}
     let after = org
         .client
         .ok(

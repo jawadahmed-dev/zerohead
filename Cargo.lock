@@ -5409,6 +5409,7 @@ dependencies = [
  "url",
  "which",
  "zerohead-core",
+ "zerohead-runner",
 ]
 
 [[package]]
