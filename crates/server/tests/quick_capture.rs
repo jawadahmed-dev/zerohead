@@ -940,7 +940,9 @@ async fn capture_audio_chunked_flow_create_handoffs_and_people_resolve() {
     assert_eq!(chat2["task_id"].as_str().unwrap(), thread_id);
 
     // A newer thread changes nothing: a note goes to the main chat, also of an agent in the team.
-    client.thread(&company_id, indie_id, "Something else").await;
+    client
+        .thread(&company_id, &indie_id, "Something else")
+        .await;
     let ada = client
         .ok(
             "agents.create",

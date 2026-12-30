@@ -72,6 +72,7 @@ async fn health_answers_and_unknown_api_routes_do_not() {
     for path in [
         "/",
         "/index.html",
+        "/?check=123",
         "/pair",
         "/tasks/123",
         "/memory/page/notes/a.md",
@@ -80,6 +81,8 @@ async fn health_answers_and_unknown_api_routes_do_not() {
         assert_eq!(status, 200, "{path}");
         assert!(
             body.contains("zerohead has a new app")
+                && body.contains("Using the zerohead desktop app? Close its window. The new app installs itself and takes its place.")
+                && !body.contains("<script")
                 && body.contains("https://zerohead.app/docs/get-started/install"),
             "{body}"
         );
@@ -251,12 +254,8 @@ async fn raw_http(address: SocketAddr, request: &str) -> (u16, String) {
 async fn an_old_browser_and_a_proxy_login_cannot_write_here() {
     let server = TestServer::start_unconnected().await;
     assert_eq!(post(&server.url("/api/pair"), None, json!({})).await.0, 404);
-    let (_, old) = server.server.store().add_device("Old browser").unwrap();
+    let (device, old) = server.server.store().add_device("Old browser").unwrap();
     let mut c = server.connect().await;
-    assert_eq!(
-        c.fails("auth.login", json!({"token":old})).await,
-        "unauthenticated"
-    );
     let bytes = std::fs::read(server.dir.path().join("data/access.json")).unwrap();
     let access: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
@@ -290,6 +289,44 @@ async fn an_old_browser_and_a_proxy_login_cannot_write_here() {
         );
     }
     assert!(server.server.store().list_companies().unwrap().is_empty());
+    let mut updater = server.connect().await;
+    let login = updater.ok("auth.login", json!({"token":old})).await;
+    assert_eq!(login["device"]["id"], device.id.as_str());
+    assert_eq!(login["server"]["api_level"], zerohead_core::API_LEVEL);
+    assert!(login.get("companies").is_none());
+    let status = c.ok("update.status", json!({})).await;
+    assert_eq!(status["running"], zerohead_core::version());
+    for method in METHODS {
+        if method == "update.status" {
+            assert_eq!(updater.ok(method, json!({})).await, status);
+        } else {
+            assert_eq!(
+                updater.fails(method, json!({})).await,
+                "forbidden",
+                "{method}"
+            );
+        }
+    }
+    assert_eq!(
+        updater
+            .fails("auth.login", json!({"token":access["token"]}))
+            .await,
+        "forbidden"
+    );
+    assert_eq!(updater.fails("remotes.list", json!({})).await, "forbidden");
+    c.ok("companies.create", json!({"name":"Private"})).await;
+    c.event_named("company.created").await;
+    c.ok("instance.update_settings", json!({"max_runs":3}))
+        .await;
+    c.event_named("instance.settings_changed").await;
+    assert!(updater.no_event_within(Duration::from_millis(200)).await);
+    c.ok("devices.revoke", json!({"device_id":device.id})).await;
+    assert!(updater.frame().await.is_none());
+    let mut revoked = server.connect().await;
+    assert_eq!(
+        revoked.fails("auth.login", json!({"token":old})).await,
+        "unauthenticated"
+    );
     server.stop().await;
 }
 
@@ -503,6 +540,14 @@ async fn every_method_in_the_design_is_implemented() {
                 | "harness.models"
                 | "harness.commands"
                 | "openrouter.models"
+                | "openrouter.status"
+                | "openrouter.remove_key"
+                | "openrouter.test_key"
+                | "browser.config_get"
+                | "browser.config_set"
+                | "browser.sessions"
+                | "browser.status"
+                | "update.status"
                 | "composio.status"
                 | "composio.remove_key"
                 | "composio.test_key"
@@ -529,6 +574,11 @@ async fn every_method_in_the_design_is_implemented() {
                 | "notices.test"
         );
         match client.call(method, json!({})).await {
+            Err(error) if matches!(method, "update.check" | "update.apply") => assert_eq!(
+                error.code,
+                zerohead_core::ErrorCode::Conflict,
+                "{method}: {error:?}"
+            ),
             Ok(_) => assert!(
                 expects_success,
                 "{method} unexpectedly accepts empty params"
@@ -550,7 +600,7 @@ async fn every_method_in_the_design_is_implemented() {
             }
         }
     }
-    assert_eq!(METHODS.len(), 301);
+    assert_eq!(METHODS.len(), 332);
     server.stop().await;
 }
 

@@ -20,7 +20,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use zerohead_core::{
     Actor, Agent, AgentFlagKind, AgentId, AgentStatus, AgentTrust, ApprovalId, AttachmentId,
-    AttachmentKind, Budget, BudgetId, BudgetScope, BudgetsSetParams, CommentId, CompanyId,
+    AttachmentKind, Budget, BudgetId, BudgetScope, BudgetsSetParams, CommentId,
     ComposioAccountStatus, Connector, ConnectorGrantScope, ConnectorId, ConnectorKind, Event,
     FallbackMode, FallbackTarget, MAX_ATTACHMENTS_PER_RUN, MAX_MEDIA_BYTES_PER_RUN, MemoryPlace,
     NextStep, Occasion, ProjectId, Routine, RoutineId, RoutineNotify, RoutineSchedule,
@@ -35,7 +35,6 @@ use zerohead_engine::memory::{
 };
 use zerohead_engine::{EngineError, RunContext, tree};
 use zerohead_memory::{BotFile, MemoryError, MemoryRepo};
-use zerohead_runner::CHAT_MEMORY_TOOLS;
 use zerohead_store::{
     AgentNoticeParams, CompanyDb, NewCompanyAttachment, NewTask, ReportUpOutcome, TaskFilter,
     TaskPatch,

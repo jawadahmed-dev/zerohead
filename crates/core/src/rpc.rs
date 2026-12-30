@@ -144,7 +144,38 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 301] = [
+pub const METHODS: [&str; 332] = [
+    "agents.archive",
+    "agents.restore",
+    "agents.delete",
+    "browser.config_get",
+    "browser.config_set",
+    "browser.policy_get",
+    "browser.policy_set",
+    "browser.sessions",
+    "browser.status",
+    "browser.watch",
+    "browser.unwatch",
+    "browser.input",
+    "browser.stop",
+    "browser.profile_reset",
+    "browser.takeover",
+    "browser.handback",
+    "openrouter.status",
+    "openrouter.remove_key",
+    "openrouter.waiting",
+    "openrouter.set_key",
+    "openrouter.test_key",
+    "update.status",
+    "update.set_mode",
+    "update.check",
+    "update.apply",
+    "instance.run_usage",
+    "standalone_chat.ui_blocks",
+    "ui_blocks.list",
+    "ui_blocks.resolve",
+    "ui_blocks.toggle_check",
+    "ui_blocks.read_page",
     "backup.suggest_password",
     "backup.plan",
     "backup.start",
@@ -2384,5 +2415,18 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), METHODS.len());
+        let mut declared: Vec<_> = include_str!("rpc.rs")
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("#[ts(rename = \"")?
+                    .strip_suffix("\")]")
+            })
+            .collect();
+        declared.sort_unstable();
+        assert_eq!(
+            names, declared,
+            "the permission test must cover every wire method"
+        );
     }
 }

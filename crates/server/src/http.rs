@@ -55,6 +55,7 @@ pub(crate) async fn download(method: axum::http::Method, uri: Uri) -> Response {
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zerohead has a new app</title>
 <main><h1>zerohead has a new app</h1>
+<p>Using the zerohead desktop app? Close its window. The new app installs itself and takes its place.</p>
 <p><a href="https://zerohead.app/docs/get-started/install">Download zerohead</a></p></main></html>"#)).into_response()
 }
 
