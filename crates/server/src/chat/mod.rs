@@ -1166,7 +1166,7 @@ async fn handle_inbox_event(state: &AppState, company_id: &CompanyId, item: &Inb
             continue;
         };
         if item.done_at.is_some() {
-            // In-place resolution sync when resolved from Web/TUI/chat.
+            // In-place resolution sync when resolved from the app or chat.
             if let Ok(Some(delivery)) = state
                 .store
                 .find_chat_delivery_by_inbox(platform, company_id, &item.id)

@@ -294,7 +294,7 @@ pub enum ModelSource {
 pub struct ModelOption {
     /// Stable ID saved in `adapter_config.model` (e.g. "opus", "gpt-6-luna", "anthropic/claude-sonnet-5.5").
     pub id: String,
-    /// Human-readable name shown in Web and TUI (e.g. "Claude Opus 5.5", "GPT-6 Luna").
+    /// Human-readable name shown in the apps (e.g. "Claude Opus 5.5", "GPT-6 Luna").
     pub label: String,
     /// Underlying version when `id` is an alias (e.g. "claude-opus-5-5" for "opus").
     #[serde(default, skip_serializing_if = "Option::is_none")]

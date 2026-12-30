@@ -81,7 +81,7 @@ pub struct Attachment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub url: Option<String>,
-    /// Absolute local file path on disk (for local TUI viewer; `None` for `Link` or remote if hidden).
+    /// Absolute file path on this computer. Absent for links and over the relay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub local_path: Option<String>,
