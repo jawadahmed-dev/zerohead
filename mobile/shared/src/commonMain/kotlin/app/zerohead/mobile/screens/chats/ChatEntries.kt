@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,7 @@ import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.Gallery
+import app.zerohead.mobile.shared.LocalInTaskCard
 import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
@@ -121,9 +123,15 @@ internal val UNSEEN = setOf("taken_back", "folded")
 @Composable
 internal fun ChatEntry(
     here: Here, chat: BotConversation, entry: BotEntry, group: List<BotEntry>, bot: String, writable: Boolean, work: Work,
-    refresh: () -> Unit, onJump: (Long) -> Unit, onReply: () -> Unit, onThread: () -> Unit,
+    cards: TaskCards?, refresh: () -> Unit, onJump: (Long) -> Unit, onReply: () -> Unit, onThread: () -> Unit,
     onBring: () -> Unit, onTakeBack: () -> Unit, onTask: () -> Unit, bringWork: (String, Long?, String?) -> Unit,
 ) = Near {
+    if (cards != null && entry.task != null && entry.taskCard != null && (entry.kind == "work" || entry.kind == "result")) {
+        CompositionLocalProvider(LocalInTaskCard provides true) {
+            ChatTask(here, cards, chat, entry, entry.task, entry.taskCard, writable, refresh, onReply)
+        }
+        return@Near
+    }
     val api = here.api.chats
     val clipboard = LocalClipboardManager.current
     var whole by remember(entry.seq, entry.text) { mutableStateOf<String?>(null) }

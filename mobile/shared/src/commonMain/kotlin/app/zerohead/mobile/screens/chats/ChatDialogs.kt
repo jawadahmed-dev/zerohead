@@ -24,6 +24,7 @@ import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.lib.chatModelForPicker
 import app.zerohead.mobile.lib.chatModelFromPicker
 import app.zerohead.mobile.model.BotConversation
+import app.zerohead.mobile.model.BotEntry
 import app.zerohead.mobile.model.BotResultItem
 import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.model.BotSearchHit
@@ -68,6 +69,7 @@ internal fun ChatDialogs(
     close: () -> Unit,
     openWork: JsonObject?,
     actionSeq: Long?,
+    taskResults: TaskResults?,
     refresh: () -> Unit,
     afterClear: () -> Unit,
     onHit: (BotSearchHit) -> Unit,
@@ -77,7 +79,7 @@ internal fun ChatDialogs(
     val task = chat.taskId
     when (dialog) {
         "search" -> SearchChatSheet(here, chat, close, onHit)
-        "results" -> ResultsSheet(here, chat.agentId, name, close)
+        "results" -> ResultsSheet(here, chat.agentId, name, close, taskResults)
         "old-thread" -> ThreadFromOldSheet(here, chat.agentId, name, close)
         "model" -> ChatModelSheet(here, chat, name, bot, close, refresh, onNotice)
         "rename" -> EditChatWord("Rename thread", "Name", chat.title, close) {
@@ -367,8 +369,22 @@ private fun SearchChatSheet(here: Here, chat: BotConversation, close: () -> Unit
     }
 }
 
+/** Results lists files, stars and finished work with a chat of origin. Ordinary tasks have no
+ * such origin. Put the results this chat shows beside those rows, at the time of the answer. */
+internal class TaskResults(chat: BotConversation, entries: List<BotEntry>, val jump: ((Long) -> Unit)?) {
+    private val answers = entries.mapNotNull { entry ->
+        val task = entry.task ?: return@mapNotNull null
+        val card = entry.taskCard ?: return@mapNotNull null
+        if (entry.kind != "result" || !card.newest || card.ended == null || card.givenAway) return@mapNotNull null
+        BotResultItem("task_result", entry.at, task.title, chat.taskId, chat.title.takeUnless { chat.isMain }, entry.seq, task = task)
+    }
+    private val ids = answers.mapNotNull { it.task?.id }.toSet()
+
+    fun with(rows: List<BotResultItem>) = (answers + rows.filterNot { it.kind == "work" && it.task?.id in ids }).sortedByDescending { it.at }
+}
+
 @Composable
-internal fun ResultsSheet(here: Here, agent: String, name: String, close: () -> Unit) {
+internal fun ResultsSheet(here: Here, agent: String, name: String, close: () -> Unit, tasks: TaskResults? = null) {
     val results = rememberLive(here.computer, here.key("bot/$agent/results"), BotChatChanges::list) { here.api.chats.results(agent) }
     val work = rememberWork()
     var more by remember(agent) { mutableStateOf<List<BotResultItem>>(emptyList()) }
@@ -376,12 +392,13 @@ internal fun ResultsSheet(here: Here, agent: String, name: String, close: () -> 
     var paged by remember(agent) { mutableStateOf(false) }
     Sheet("Results of $name", close, out = { PlainButton("Close", onClick = close) }) {
         Loaded(results, "Loading results…") { page ->
-            val rows = (page.items + more).distinct()
+            val listed = (page.items + more).distinct()
+            val rows = tasks?.with(listed) ?: listed
             if (rows.isEmpty()) Note("Nothing yet. Files, finished work and the messages you star are listed here.")
             for ((kind, title) in listOf("file" to "Files", "work" to "Finished work", "star" to "Starred messages")) {
-                val own = rows.filter { it.kind == kind }
+                val own = rows.filter { it.kind == kind || kind == "work" && it.kind == "task_result" }
                 if (own.isNotEmpty()) Label(title, top = 14.dp)
-                for (entry in own) ChatResult(here, entry, name, close)
+                for (entry in own) ChatResult(here, entry, name, close, tasks?.jump)
             }
             val next = if (paged) cursor else page.next
             if (next != null) OutlineButton("Show more", enabled = !work.busy) {
@@ -398,7 +415,7 @@ internal fun ResultsSheet(here: Here, agent: String, name: String, close: () -> 
 }
 
 @Composable
-internal fun ChatResult(here: Here, item: BotResultItem, name: String, close: () -> Unit = {}) {
+internal fun ChatResult(here: Here, item: BotResultItem, name: String, close: () -> Unit = {}, jump: ((Long) -> Unit)? = null) {
     val task = item.task?.takeIf { it.kind != "chat" }
     fun inChat() {
         close()
@@ -406,13 +423,15 @@ internal fun ChatResult(here: Here, item: BotResultItem, name: String, close: ()
     }
     if (item.attachment != null) Gallery(here, listOf(item.attachment))
     else ListRow(item.title, listOfNotNull(item.thread?.let { "In the thread $it" }, clockTime(item.at, here.all.now)).joinToString(" · "), {
-        if (task != null) {
+        if (item.kind == "task_result" && item.seq != null) {
+            if (jump == null) inChat() else { close(); jump(item.seq) }
+        } else if (task != null) {
             close()
             here.go(TaskRoute(task.id))
         } else inChat()
     }, line = false)
     // The file or the work is one place, and where it was said another.
-    if ((item.attachment != null || task != null) && item.seq != null) {
+    if ((item.attachment != null || task != null) && item.kind != "task_result" && item.seq != null) {
         PlainButton("Show in the chat", Modifier.semantics { contentDescription = "Show ${item.title} in the chat" }) { inChat() }
     }
 }

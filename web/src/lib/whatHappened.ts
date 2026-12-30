@@ -138,6 +138,8 @@ export type Kind =
   | "task_comment"
   | "task_status"
   | "task_create"
+  | "go_on_in_chat"
+  | "task_try_again"
   | "approval_request"
   | "approval_run"
   | "set_my_instructions"
@@ -161,6 +163,8 @@ const ZEROHEAD_TOOLS: Record<string, Kind> = {
   task_comment: "task_comment",
   task_set_status: "task_status",
   task_create: "task_create",
+  go_on_in_chat: "go_on_in_chat",
+  task_try_again: "task_try_again",
   memory_search: "memory_search",
   chat_search: "chat_search",
   message_react: "message_react",
@@ -646,6 +650,11 @@ function say(action: Action, tense: Tense, context: SayContext): Part[] {
       ];
     case "task_create":
       return [t(`${verb("Created", "Creating")} the task${detail ? `: ${shorten(detail, 80)}` : ""}`)];
+    case "go_on_in_chat":
+    case "task_try_again": {
+      const words = tool.kind === "go_on_in_chat" ? "Goes on in the chat" : "Tries again";
+      return [t(words + (detail ? `: ${shorten(detail, 100)}` : ""))];
+    }
     case "approval_request":
       return [
         t(

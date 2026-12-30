@@ -23,7 +23,7 @@ private val OutsideTheBars = Modifier.statusBarsPadding().navigationBarsPadding(
 fun TaskScreen(here: Here, id: String) {
     val task = rememberLive(here.computer, here.key("task/$id"), { TaskChanges.one(it, id) }) { here.api.tasks.get(id) }
     val shown = task.value
-    MarkInboxTarget(here, task = id)
+    if (shown != null) MarkInboxTarget(here, task = id, resultAt = shown.updatedAt.takeIf { shown.kind == "work" || shown.kind == "routine_run" })
     LaunchedEffect(shown?.kind) {
         if (shown?.kind == "chat") {
             here.back()

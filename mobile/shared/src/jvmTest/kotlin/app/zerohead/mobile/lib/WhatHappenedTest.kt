@@ -60,6 +60,15 @@ class WhatHappenedTest {
     }
 
     @Test
+    fun taskStepsSayWhyInTheChatAndOnTheTask() {
+        for ((name, words) in listOf("go_on_in_chat" to "Goes on in the chat", "task_try_again" to "Tries again")) {
+            val log = entries("""[{"type":"tool_call","name":"mcp__zerohead__$name","summary":"Compare them"}]""")
+            assertEquals("$words: Compare them.", latestStep(log))
+            assertEquals(listOf("$words: Compare them"), chatSteps(log.map { app.zerohead.mobile.model.ChatRunLog(it.event) }))
+        }
+    }
+
+    @Test
     fun liveStepAndRedactionUseCommandKinds() {
         val live = entries("""[{"type":"tool_call","name":"Bash","summary":"cd web && pnpm --dir web test"}]""")
         assertEquals("Running the tests.", latestStep(live))

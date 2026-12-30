@@ -20,11 +20,13 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -46,6 +48,8 @@ import app.zerohead.mobile.desktop.CHAT_PANEL
 import app.zerohead.mobile.desktop.Desk
 import app.zerohead.mobile.desktop.Edge
 import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.LocalPane
+import app.zerohead.mobile.desktop.Pane
 import app.zerohead.mobile.desktop.OnKey
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.rememberWidth
@@ -57,6 +61,7 @@ import app.zerohead.mobile.parts.Input
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Sides
 import app.zerohead.mobile.parts.Text
+import app.zerohead.mobile.screens.tasks.TaskScreen
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
@@ -64,6 +69,32 @@ import kotlinx.coroutines.delay
 
 /** How wide the messages get, as in the web app. */
 private val COLUMN = 700.dp
+
+/** A task opened here takes the agent panel's place. The chat keeps its list, draft and files. */
+@Composable
+internal fun ChatAndTask(here: Here, chat: String, content: @Composable (Here) -> Unit) {
+    if (!Zh.desk) return content(here)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        var task by rememberSaveable(chat) { mutableStateOf<String?>(null) }
+        val id = task
+        val fits = maxWidth >= 900.dp
+        val beside = remember(here) { here.withTask { task = it } }
+        val kept = rememberSaveableStateHolder()
+        Row(Modifier.fillMaxSize()) {
+            if (fits || id == null) Box(Modifier.weight(1f).fillMaxHeight()) {
+                kept.SaveableStateProvider(chat) { content(if (fits) beside else here) }
+            }
+            if (id != null) key(id) {
+                val close = { task = null }
+                Back { close() }
+                if (fits) Box(Modifier.width(1.dp).fillMaxHeight().background(Zh.colors.line))
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    CompositionLocalProvider(LocalPane provides Pane(false, null, true, close)) { TaskScreen(here, id) }
+                }
+            }
+        }
+    }
+}
 
 /** How many older messages one look back brings. The most the computer gives at once. */
 internal const val OLDER_AT_ONCE = 200
@@ -131,11 +162,11 @@ internal fun TalkFrame(desk: DeskChat?, open: Boolean, panel: @Composable () -> 
 
 /** A chat with the bot's panel, or with work one bot asked another for. */
 @Composable
-internal fun ChatFrame(here: Here, desk: DeskChat?, agent: String?, name: String, chat: @Composable (sides: Dp) -> Unit) =
+internal fun ChatFrame(here: Here, desk: DeskChat?, agent: String?, name: String, results: TaskResults?, chat: @Composable (sides: Dp) -> Unit) =
     TalkFrame(desk, agent != null && (desk?.panel == true || desk?.work != null), {
         val work = desk?.work
         if (work != null) AskedPane(here, work) { desk.work = null }
-        else if (agent != null) BotPanel(here, agent, name, { desk?.turnPanel() })
+        else if (agent != null) BotPanel(here, agent, name, { desk?.turnPanel() }, results)
     }, chat)
 
 /** Finds words in this chat (`Ctrl+F`): the newest first, and Enter goes on to the one before it. */

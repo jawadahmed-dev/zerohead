@@ -19,7 +19,6 @@ import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.openRouterModel
 import app.zerohead.mobile.lib.subtasksWords
 import app.zerohead.mobile.lib.taskDescendants
-import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.lib.trackerProvider
 import app.zerohead.mobile.lib.trackerWrite
@@ -209,8 +208,9 @@ internal fun TaskEditor(here: Here, current: Task, all: List<Task>, edit: TaskEd
             }
         }
         Label("Subtasks")
+        val state = rememberTaskStates(here)
         for (child in all.filter { it.parentTaskId == task.id && it.kind != "chat" }) {
-            ListRow(child.title, taskStatus(child.status), { here.go(TaskRoute(child.id)) })
+            ListRow(child.title, state(child).text, { here.go(TaskRoute(child.id)) })
         }
         Note(if (personal) "A new task can name this one as its parent, in the chat of the agent that does it."
             else "To hand on a part, write it to ${assignee?.name ?: "the agent"} here. A new task can also name this one as its parent, in the chat of the agent that does it.")

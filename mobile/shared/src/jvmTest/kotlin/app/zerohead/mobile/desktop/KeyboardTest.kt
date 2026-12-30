@@ -98,9 +98,23 @@ private val PARTS = mapOf(
         listOf(
             Opening(Section.TEAM, ChatRoute("ch1", "Ada")), Opening(Section.TEAM, ChatRoute("th2", "Ada")),
             Opening(Section.TEAM, ChatRoute("th6", "Ada"), mapOf(WORK)),
+            Opening(Section.TEAM, ChatRoute("th9", "Ada"), mapOf(
+                "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+                "agents.hold_status" to """{"held":false}""",
+                chat("th9", "", """,{"seq":2,"kind":"result","at":$NOW,"text":"The boxes arrived.","task":${taskJson("boxes", 14, "Check delivery", "done", "a1")},"task_card":{"state":"done","ended":"done","newest":true,"cost_e7":0,"unpriced":true}}"""),
+            )),
             Opening(Section.TEAM, ChatRoute("th7", "Ada"), mapOf(chat("th7", ""","asks":[],"archived_at":$NOW"""))),
             Opening(Section.TEAM, ChatRoute("th8", "Ada"), mapOf(chat("th8", ""","asks":[],"start":{"source":"summary","text":"The paper is matt.","source_task_id":"ch1"}"""))),
         ),
+        // With the task beside it the chat is narrow, so a hand-off now opens as a dialog.
+        listOf(Shown(Opening(Section.TEAM, ChatRoute("th4", "Ada"), mapOf(chat("th4", "", """,
+            {"seq":2,"kind":"handoff","at":$NOW,"handoff":{"id":"h2","asked_by":"a1","bot":"a3","what":"Test the box","state":"working"}},
+            {"seq":3,"kind":"work","at":$NOW,"work":[{"id":"w1","task":{"id":"t2","title":"Check delivery","kind":"work"},"state":"working"}]}""")))) {
+            pressFirst("Open")
+            see("Write to this task")
+            press("Open what Ada asked Kit")
+            see("What Ada asked Kit")
+        }),
     ),
     "panel" to Part(
         listOf("screens/chats/BotPanel.kt", "screens/chats/BotCharacter.kt", "screens/chats/OldChatsScreen.kt"),
@@ -392,7 +406,6 @@ class KeyboardTest {
             "NewAgentScreen.kt: \"Meet \${agent.name}\"" to "Only after an agent was made, which the walk does not do. `MobileTeamScreensTest` has it.",
             "FallbackLine.kt: \"Add paid fallback?\"" to "Only after a paid model was chosen and saved in Fallback models, which is walked.",
             "ChatDialogs.kt: \"Find in this chat\"" to "Only on a phone. A window has a bar over the messages.",
-            "ChatAsked.kt: \"What \$bot asked \$name\"" to "Only on a phone and in a narrow window. Else the work stands beside the chat, and the walk goes through that.",
             "Frame.kt: if (paired) \"Forget this computer?\" else \"Sign out?\"" to "Only on a phone. The window's own is in `SignedInTest`.",
             "MemoryReviewScreen.kt: \"Change diff\"" to "Only on a phone. In a window it stands beside the list.",
             "MemoryReviewScreen.kt: \"Review change\"" to "Only on a phone and in a narrow window. Else it stands beside the list.",

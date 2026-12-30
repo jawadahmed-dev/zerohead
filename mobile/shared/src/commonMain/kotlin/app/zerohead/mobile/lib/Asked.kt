@@ -8,7 +8,8 @@ import app.zerohead.mobile.model.BotEntry
 /** One entry as it is drawn. With [group] it stands for several, the oldest first. */
 data class DrawnEntry(val entry: BotEntry, val group: List<BotEntry> = emptyList()) {
     /** This is where the message with [seq] is. */
-    fun holds(seq: Long) = entry.seq == seq || group.any { it.seq == seq }
+    fun holds(seq: Long) = entry.seq == seq || group.any { it.seq == seq } ||
+        entry.taskCard?.earlierFrom?.let { seq in it until entry.seq } == true
 }
 
 /** The ID without its try. */

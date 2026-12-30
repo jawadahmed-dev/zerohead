@@ -60,6 +60,7 @@ import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.inbox.ItemRoute
 import app.zerohead.mobile.screens.memory.MemoryRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
+import app.zerohead.mobile.screens.tasks.rememberTaskStates
 import app.zerohead.mobile.screens.team.AgentFileSheet
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
@@ -72,7 +73,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 @Composable
-internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it stands beside the chat. */ close: (() -> Unit)? = null) {
+internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Unit)? = null, taskResults: TaskResults? = null) {
     val api = here.api.chats
     val bots = rememberLive(here.computer, here.key("bot/$agent"), BotChatChanges::list) { api.list(agent) }
     val summary = here.all.bots.value?.bots?.firstOrNull { it.agentId == agent }
@@ -93,6 +94,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
     val tasks = here.all.tasks.value.orEmpty().filter { it.assigneeAgentId == agent && it.kind in setOf("work", "routine_run") }
         .sortedByDescending { it.updatedAt }
     val done = tasks.filterNot { it.open }
+    val states = rememberTaskStates(here)
     val work = rememberWork()
     val drafts = LocalDesk.current?.drafts
     val config = member?.adapterConfig as? JsonObject
@@ -120,7 +122,16 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
             val waiting = tasks.filter { it.open }
             if (waiting.isNotEmpty()) item { Label("Work") }
             items(waiting, { "work/${it.id}" }) { task ->
-                ListRow(task.title, task.status.replace('_', ' ').replaceFirstChar { it.titlecase() }, { here.go(TaskRoute(task.id)) }, line = false)
+                ListRow(task.title, states(task).text, { here.go(TaskRoute(task.id)) }, line = false)
+            }
+            val team = here.all.inOrder.filter { it.reportsTo == agent }
+            if (team.isNotEmpty()) item { Label("Works for $name") }
+            items(team, { "team/${it.id}" }) { one ->
+                val line = here.all.lines[one.id]
+                ListRow(one.name, line?.text, {
+                    val chat = here.all.bots.value?.bots?.firstOrNull { it.agentId == one.id }?.taskId
+                    if (chat != null) here.openChat(chat, one.name) else here.go(AgentRoute(one.id))
+                }, noteLines = 2, line = false, leading = { AgentFace(one.id, one.name, ring = line?.ring) })
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -135,16 +146,6 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
                     }
                 }
             }
-            // Who works for a manager, and what they do now.
-            val team = here.all.inOrder.filter { it.reportsTo == agent }
-            if (team.isNotEmpty()) item { Label("Works for $name") }
-            items(team, { "team/${it.id}" }) { one ->
-                val line = here.all.lines[one.id]
-                ListRow(one.name, line?.text, {
-                    val chat = here.all.bots.value?.bots?.firstOrNull { it.agentId == one.id }?.taskId
-                    if (chat != null) here.openChat(chat, one.name) else here.go(AgentRoute(one.id))
-                }, noteLines = 2, line = false, leading = { AgentFace(one.id, one.name, ring = line?.ring) })
-            }
             val threads = orderedThreads(bot?.threads.orEmpty().filter { isListed(it, drafts?.holds(here.key("chat/${it.taskId}")) == true, null) })
             if (threads.isEmpty()) item { Note("No threads yet.") }
             items(threads, { "thread/${it.taskId}" }) { thread ->
@@ -158,15 +159,16 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
             }
             item { Label("Results") }
             live(results, "Loading results…") { page ->
-                if (page.items.isEmpty()) item { Note("No results yet.") }
-                items(page.items.take(5)) { result -> ChatResult(here, result, name) }
-                if (page.next != null || page.items.size > 5) item { PlainButton("Show more results") { open = "results" } }
+                val rows = taskResults?.with(page.items) ?: page.items
+                if (rows.isEmpty()) item { Note("No results yet.") }
+                items(rows.take(5)) { result -> ChatResult(here, result, name, jump = taskResults?.jump) }
+                if (page.next != null || rows.size > 5) item { PlainButton("Show more results") { open = "results" } }
             }
             if (done.isNotEmpty()) item {
                 Fold("Finished work · ${done.size}", finished) { finished = !finished }
             }
             if (finished) items(done, { "done/${it.id}" }) { task ->
-                ListRow(task.title, (if (task.status == "done") "Done" else "Cancelled") + " · " + clockTime(task.updatedAt, here.all.now),
+                ListRow(task.title, states(task).text,
                     { here.go(TaskRoute(task.id)) }, line = false)
             }
             item { Fold("Files and memory", filesOpen) { filesOpen = !filesOpen } }
@@ -242,7 +244,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
     }
     val shut = { open = "" }
     when (open) {
-        "results" -> ResultsSheet(here, agent, name, shut)
+        "results" -> ResultsSheet(here, agent, name, shut, taskResults)
         "archived" -> ArchivedThreadsSheet(here, agent, name, shut)
         "character" -> if (bot != null) CharacterSheet(here, bot, shut, { refresh() })
         "rate" -> if (bot != null) EditChatWord("Your messages to $name", "Answered in one hour", bot.ownerPerHour.toString(), shut) { text ->
