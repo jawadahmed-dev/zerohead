@@ -280,6 +280,10 @@ check "the same desktop update needs no more writes" [ "$rc" = 0 -a "$(wrote)" =
 echo '{}' >"$bucket/latest/desktop-linux-x86_64.json"
 run "$app" 0.1.10 desktop-linux-x86_64
 check "a rerun with broken updater metadata cannot unblock the server" [ "$rc" = 1 -a "$(wrote)" = 0 ]
+echo '{"zerohead":"0.1.12"}' >"$bucket/latest/desktop-linux-x86_64.json"
+run "$app" 0.1.10 desktop-linux-x86_64
+check "an interrupted newer update never moves the JSON back" [ "$rc" = 1 -a "$(wrote)" = 0 ]
+rm "$bucket/latest/desktop-linux-x86_64.json"
 
 app="$(linux_app 0.1.11 first)"
 echo -n first-signature >"$app/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage.sig"

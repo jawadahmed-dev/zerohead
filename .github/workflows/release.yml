@@ -1,7 +1,7 @@
 # Publishes a release of zerohead.
 #
 # A release is made by merging a change of `version` in Cargo.toml into main. This workflow then
-# tags that commit `v<version>`, builds the release for Linux x86_64, macOS on Apple Silicon and
+# tags that commit `v<version>`, takes the staged release or builds Linux x86_64, macOS on Apple Silicon and
 # Windows x64 (release-build.yml checks that each server starts and answers), signs each,
 # uploads it to the download bucket `zerohead-downloads` (which the website
 # serves at https://zerohead.app/download/<path>, site/worker/download.js), and writes the GitHub
@@ -78,8 +78,7 @@ on:
   push:
     tags: ["v*"]
     branches: [main]
-    # Only for pushes to main; a pushed tag always runs.
-    paths: ["Cargo.toml"]
+    # Compare trees below: GitHub path filters look at only the first 300 files.
 
 # One release at a time, and never cancelled halfway through an upload.
 concurrency:
@@ -88,6 +87,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -99,23 +99,61 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write # pushes the version tag
+      actions: read
     outputs:
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
+      run: ${{ steps.stage.outputs.run }}
+      files: ${{ steps.stage.outputs.files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /Cargo.toml
+            /mobile/gradle.properties
+
+      - id: paths
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/release_deploy.py program
 
       - name: The version in Cargo.toml, and whether it is tagged
+        if: startsWith(github.ref, 'refs/tags/') || steps.paths.outputs.changed == 'true'
         id: plan
         run: scripts/release-plan.sh
+
+      - id: stage
+        if: steps.plan.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_stage.py select
+
+  deployments:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 11
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.ref == 'refs/heads/main' && github.event.before || '' }}
+        run: timeout 600 python3 scripts/release_deploy.py wait || { echo '::error::Deployment gate failed or timed out. No downloads published.'; exit 1; }
 
   # Each program, built and checked, as the artifact build-<platform>. One call per platform, not
   # one for all: a job that needs a called workflow waits for every job in it.
   build_linux:
     name: Linux
     needs: plan
-    if: needs.plan.outputs.release == 'true'
+    if: needs.plan.outputs.release == 'true' && !needs.plan.outputs.run
     uses: ./.github/workflows/release-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -124,7 +162,7 @@ jobs:
   build_macos:
     name: macOS
     needs: plan
-    if: needs.plan.outputs.release == 'true'
+    if: needs.plan.outputs.release == 'true' && !needs.plan.outputs.run
     uses: ./.github/workflows/release-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -133,7 +171,7 @@ jobs:
   build_windows:
     name: Windows
     needs: plan
-    if: needs.plan.outputs.release == 'true'
+    if: needs.plan.outputs.release == 'true' && !needs.plan.outputs.run
     uses: ./.github/workflows/release-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -166,6 +204,7 @@ jobs:
             dist/notes-current.md
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
 
   # The only jobs that hold the signing key. Each runs our signing script on the files its build job
   # made and checked, and nothing else: nothing is installed and no dependency code runs. The signed
@@ -174,6 +213,7 @@ jobs:
   sign_linux:
     name: Sign Linux
     needs: [plan, release_notes, build_linux]
+    if: ${{ !cancelled() && needs.release_notes.result == 'success' && (needs.plan.outputs.run || needs.build_linux.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -182,13 +222,17 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps: &sign
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
+        with: &scripts
           persist-credentials: false
+          sparse-checkout: |
+            scripts
+            .github/actions
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
+      - uses: ./.github/actions/release-input
+        with: &server_input
           name: build-${{ env.PLATFORM }}
-          path: dist
+          run: ${{ needs.plan.outputs.run }}
+          files: ${{ needs.plan.outputs.files }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -205,6 +249,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-signed-${{ env.PLATFORM }}
+          overwrite: true
           path: dist/releases/${{ env.VERSION }}/*.signed
           if-no-files-found: error
           retention-days: 7
@@ -212,6 +257,7 @@ jobs:
   sign_macos:
     name: Sign macOS
     needs: [plan, release_notes, build_macos]
+    if: ${{ !cancelled() && needs.release_notes.result == 'success' && (needs.plan.outputs.run || needs.build_macos.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -223,6 +269,7 @@ jobs:
   sign_windows:
     name: Sign Windows
     needs: [plan, release_notes, build_windows]
+    if: ${{ !cancelled() && needs.release_notes.result == 'success' && (needs.plan.outputs.run || needs.build_windows.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -235,7 +282,8 @@ jobs:
   # above built, checked and signed for its platform, and nothing else.
   publish_linux:
     name: Upload Linux
-    needs: [plan, release_notes, build_linux, sign_linux, publish_desktop_linux, publish_desktop_windows]
+    needs: [plan, sign_linux, publish_desktop_linux, publish_desktop_windows]
+    if: ${{ !cancelled() && needs.sign_linux.result == 'success' && needs.publish_desktop_linux.result == 'success' && needs.publish_desktop_windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -245,13 +293,10 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps: &publish
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
+        with: *scripts
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: build-${{ env.PLATFORM }}
-          path: dist
+      - uses: ./.github/actions/release-input
+        with: *server_input
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -273,7 +318,8 @@ jobs:
 
   publish_macos:
     name: Upload macOS
-    needs: [plan, release_notes, build_macos, sign_macos, publish_desktop_macos]
+    needs: [plan, sign_macos, publish_desktop_macos]
+    if: ${{ !cancelled() && needs.sign_macos.result == 'success' && needs.publish_desktop_macos.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -285,7 +331,8 @@ jobs:
 
   publish_windows:
     name: Upload Windows
-    needs: [plan, release_notes, build_windows, sign_windows, publish_desktop_windows]
+    needs: [plan, sign_windows, publish_desktop_windows]
+    if: ${{ !cancelled() && needs.sign_windows.result == 'success' && needs.publish_desktop_windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -324,6 +371,7 @@ jobs:
   sign_desktop_linux:
     name: Sign desktop Linux
     needs: [plan, desktop_linux]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run || needs.desktop_linux.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -332,13 +380,13 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps: &sign_desktop
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
+        with: *scripts
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
+      - uses: ./.github/actions/release-input
+        with: &desktop_input
           name: desktop-${{ env.SYSTEM }}
-          path: dist
+          run: ${{ needs.plan.outputs.run }}
+          files: ${{ needs.plan.outputs.files }}
 
       - name: Sign
         env:
@@ -355,6 +403,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-signed-${{ env.SYSTEM }}
+          overwrite: true
           path: |
             dist/releases/${{ env.VERSION }}/*.signed
             dist/releases/${{ env.VERSION }}/*.sig
@@ -364,6 +413,7 @@ jobs:
   sign_desktop_macos:
     name: Sign desktop macOS
     needs: [plan, desktop_macos]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run || needs.desktop_macos.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -375,6 +425,7 @@ jobs:
   sign_desktop_windows:
     name: Sign desktop Windows
     needs: [plan, desktop_windows]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run || needs.desktop_windows.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -386,7 +437,8 @@ jobs:
   # Like the `publish_…` jobs above, with the bucket's keys and our upload script.
   publish_desktop_linux:
     name: Upload desktop Linux
-    needs: [plan, desktop_linux, sign_desktop_linux]
+    needs: [plan, deployments, sign_desktop_linux]
+    if: ${{ !cancelled() && needs.deployments.result == 'success' && needs.sign_desktop_linux.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -398,13 +450,10 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps: &publish_desktop
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
+        with: *scripts
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: desktop-${{ env.SYSTEM }}
-          path: dist
+      - uses: ./.github/actions/release-input
+        with: *desktop_input
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -421,7 +470,8 @@ jobs:
 
   publish_desktop_macos:
     name: Upload desktop macOS
-    needs: [plan, desktop_macos, sign_desktop_macos]
+    needs: [plan, deployments, sign_desktop_macos]
+    if: ${{ !cancelled() && needs.deployments.result == 'success' && needs.sign_desktop_macos.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -433,7 +483,8 @@ jobs:
 
   publish_desktop_windows:
     name: Upload desktop Windows
-    needs: [plan, desktop_windows, sign_desktop_windows]
+    needs: [plan, deployments, sign_desktop_windows]
+    if: ${{ !cancelled() && needs.deployments.result == 'success' && needs.sign_desktop_windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:

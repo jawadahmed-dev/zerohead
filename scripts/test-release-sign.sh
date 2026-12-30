@@ -63,6 +63,9 @@ d="$(build good)"
 run "$d" "$ed"
 s="$(signed "$d")"
 check "a good release is signed" [ "$rc" = 0 -a -f "$s" ]
+wrong="$(build unplanned)"
+VERSION=0.3.0 run "$wrong" "$ed"
+check "the release job refuses a different version before signing" refused "$wrong"
 sum="$(sed -n 's/^sha256=//p' "$d/latest/linux-x86_64")"
 printf 'zerohead release\nkey=%s\nplatform=linux-x86_64\nversion=0.2.0\nfile=zerohead-0.2.0-linux-x86_64.tar.gz\nsha256=%s\n' \
   "$want_key" "$sum" >"$tmp/want"
