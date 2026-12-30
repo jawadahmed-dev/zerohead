@@ -10,7 +10,7 @@ Written on 2026-12-30. **Nothing here is approved by being written down: the own
 | He sees one agent work in it | Owner | Skipped by him on 2026-12-30 |
 | Start time and memory on a real Mac, Touch ID, the unsigned app after a download | Owner, on his Mac, which has the older app. With "zerohead trial" from `feature/trial-devices` beside it | GitHub's Mac: 5.4 s until Today (the old app 6.5 s), the first start 14.5 s. The limit is 3 s |
 | The phone app on a real Android phone: sign in, approve a device, open a page of an agent once | Owner, on his phone, which has today's app. With "zerohead trial" beside it | |
-| An account only for other devices (`plan/61` §3, "Without an account"), in the app, on the website and in the release notes | `feature/account-optional` | |
+| An account only for other devices (`plan/61` §3, "Without an account"), in the app, on the website and in the release notes | `feature/account-optional` | Merged on 2026-12-30. All tests of the apps, the accounts and the journeys were green |
 | The trial copy of Connect for these two, `zerohead-connect-trial` in the owner's Cloudflare account, deployed and deleted with `connect/scripts/trial-service.ts` of that branch | He said yes on 2026-12-30 | |
 | The removal of the old apps in `feature/three-apps`, with everything tested on the result | `feature/remove-old-apps` | |
 | The desktop app of 0.41.0 finds the new one after the server was updated, and replaces itself (`plan/61-removal.md`, "The installed desktop app") | Tested on GitHub | |
