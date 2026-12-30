@@ -152,7 +152,6 @@ data class BotEntry(
     val seq: Long,
     val kind: String,
     val at: Long,
-    val generation: Long? = null,
     val text: String? = null,
     val more: Boolean = false,
     val waiting: Boolean = false,
@@ -172,6 +171,7 @@ data class BotEntry(
     @SerialName("as_work") val asWork: Boolean = false,
     val reactions: List<BotReaction> = emptyList(),
     @SerialName("from_agent_id") val fromAgentId: String? = null,
+    val generation: Long? = null,
 )
 
 /** [ended] is `done`, `review`, `failed` or `stopped`, and null while the task goes on. */
