@@ -824,9 +824,9 @@ const TOOLS: [Tool; 50] = [
                       below you. Schedule is one of daily ({kind: 'daily', at: 'HH:MM'}), weekdays \
                       ({kind: 'weekdays', days: ['mon',...], at: 'HH:MM'}), or every_hours \
                       ({kind: 'every_hours', hours: 1..24}) in an IANA time_zone (e.g. 'UTC' or \
-                      'America/New_York').",
+                      'America/New_York'). Omit time_zone to use the owner's time zone.",
         properties: r#"{"title": {"type": "string", "description": "Short title (max 200 chars)."}, "instructions": {"type": "string", "description": "Task instructions run on each due time (max 10000 chars)."}, "agent_id": {"type": "string", "description": "Optional target agent (defaults to yourself; must be yourself or a live subordinate below you)."}, "schedule": {"type": "object", "description": "One of {\"kind\":\"daily\",\"at\":\"HH:MM\"}, {\"kind\":\"weekdays\",\"days\":[\"mon\",...],\"at\":\"HH:MM\"}, or {\"kind\":\"every_hours\",\"hours\":1..24}."}, "time_zone": {"type": "string", "description": "IANA time zone name such as UTC or America/New_York."}, "paused": {"type": "boolean", "description": "Optional; create paused so it does not run until resumed."}, "notify": {"type": "string", "enum": ["each_time", "only_when_needed", "never"], "description": "Owner notification mode (default: each_time)."}, "steps": {"type": "array", "maxItems": 5, "description": "What follows its task, in order: when one is done, the next agent gets a task with the answer before it. Each agent must be you or a live subordinate below you. Give all of them; [] takes them away.", "items": {"type": "object", "properties": {"agent_id": {"type": "string"}, "instructions": {"type": "string", "description": "What this step does (max 4000 chars)."}}, "required": ["agent_id", "instructions"]}}}"#,
-        required: &["title", "schedule", "time_zone"],
+        required: &["title", "schedule"],
     },
     Tool {
         name: "routine_update",
@@ -1757,7 +1757,7 @@ struct RoutineCreateArgs {
     instructions: String,
     agent_id: Option<AgentId>,
     schedule: RoutineSchedule,
-    time_zone: String,
+    time_zone: Option<String>,
     paused: Option<bool>,
     notify: Option<RoutineNotify>,
     steps: Option<Vec<NextStep>>,
@@ -3148,7 +3148,9 @@ impl Caller<'_> {
                 instructions: args.instructions,
                 agent_id,
                 schedule: args.schedule,
-                time_zone: args.time_zone,
+                time_zone: args.time_zone.unwrap_or_else(|| {
+                    zerohead_engine::time_zone::name(&self.state.engine.time_zone()).to_owned()
+                }),
                 paused: args.paused,
                 notify: args.notify,
                 steps: args.steps,

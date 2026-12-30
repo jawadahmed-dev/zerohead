@@ -703,9 +703,9 @@ pub(crate) enum RoutineAction {
         /// Raw schedule JSON object (`{"kind": ...}`).
         #[arg(long = "schedule-json", value_name = "JSON", conflicts_with_all = ["daily", "weekdays", "at", "every_hours"])]
         schedule_json: Option<String>,
-        /// IANA time zone name (e.g. `UTC`, `America/New_York`).
+        /// IANA time zone name (e.g. `UTC`, `America/New_York`). Defaults to the owner's zone.
         #[arg(long = "time-zone")]
-        time_zone: String,
+        time_zone: Option<String>,
         /// Create paused so it does not run until resumed.
         #[arg(long)]
         paused: bool,
@@ -1189,7 +1189,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                     ("title", Some(title)),
                     ("instructions", instructions),
                     ("agent_id", agent),
-                    ("time_zone", Some(time_zone)),
+                    ("time_zone", time_zone),
                     ("notify", notify),
                 ]);
                 arguments["schedule"] = schedule;

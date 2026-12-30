@@ -194,6 +194,64 @@ fn section<'a>(prompt: &'a str, heading: &str) -> &'a str {
     rest.find("\n## ").map_or(rest, |end| &rest[..end])
 }
 
+#[tokio::test]
+async fn a_chat_task_and_routine_share_the_owners_clock() {
+    let f = fixture(|_| {});
+    let chat = f.main(&f.bot("Ada"));
+    f.say(&chat, "When?");
+    let worker = f.bot("Bo");
+    let task = f
+        .engine
+        .create_task(
+            &f.company.id,
+            new_task("Write the date", &worker, Actor::User),
+        )
+        .unwrap();
+    let at = |s: &str| s.parse::<jiff::Timestamp>().unwrap().as_millisecond();
+    let now = at("2026-07-01T18:00:00Z");
+    let routine = f
+        .engine
+        .create_routine(
+            zerohead_core::RoutinesCreateParams {
+                company_id: f.company.id.clone(),
+                agent_id: f.bot("Cy").id,
+                title: "Evening".into(),
+                instructions: "Read the news".into(),
+                time_zone: "UTC".into(),
+                schedule: zerohead_core::RoutineSchedule::Daily { at: "18:00".into() },
+                paused: None,
+                notify: None,
+                steps: None,
+            },
+            now - 60_000,
+        )
+        .unwrap();
+    f.engine
+        .set_time_zones(zerohead_engine::time_zone::TimeZones {
+            desktop: Some(jiff::tz::TimeZone::UTC),
+            chosen: Some(zerohead_engine::zone_of("Asia/Kuala_Lumpur").unwrap()),
+        });
+    f.engine.tick_at(now).await.unwrap();
+    let scheduled =
+        f.db.list_tasks(&zerohead_store::TaskFilter {
+            routine_id: Some(routine.id),
+            ..Default::default()
+        })
+        .unwrap();
+    for id in [&chat, &task.id, &scheduled[0].id] {
+        let run = f.run_of(id).unwrap();
+        let prompt = f.given(&run.id).prompt;
+        assert!(
+            prompt.contains("Thursday, 2026-07-02 02:00 in Asia/Kuala_Lumpur (UTC+08:00)"),
+            "{prompt}"
+        );
+        if id == &chat {
+            assert!(section(&prompt, "New message").contains("Asia/Kuala_Lumpur)"));
+        }
+        f.end(&run.id, RunOutcome::Succeeded, "Done.").await;
+    }
+}
+
 impl Fixture {
     fn bot(&self, name: &str) -> Agent {
         self.bot_with(name, |_| {})

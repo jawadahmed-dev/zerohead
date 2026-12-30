@@ -25,12 +25,14 @@ use crate::memory::truncate_chars;
 use crate::prompt::{self, LastRun, PROMPT_LAST_RUN_MAX_CHARS, TaskBrief};
 use crate::run_lanes::{RunWait, Slot, StartCheck, has_own_copy};
 use crate::run_log::RunLog;
+use crate::time_zone::{Clock, program_zone};
 use crate::{ActiveRun, Engine, EngineError, Result, RunContext, lock};
 
 pub(crate) const HOUR_MS: i64 = 60 * 60 * 1000;
 
 /// A run that has been claimed and is ready to start.
 struct Planned {
+    tz: Option<String>,
     context: RunContext,
     token: String,
     cancel: CancelHandle,
@@ -842,8 +844,10 @@ impl Engine {
                     continue;
                 }
             };
+            let zone = self.time_zone();
+            let clock = Clock { zone: &zone, now };
             let brief = if input.summary.is_some() {
-                self.summary_brief(&context, db, &agent, target.adapter)
+                self.summary_brief(&context, db, &agent, target.adapter, clock)
             } else {
                 self.brief(
                     &mut context,
@@ -853,6 +857,7 @@ impl Engine {
                     task,
                     &notes,
                     chats_on,
+                    clock,
                 )
             };
             match brief {
@@ -870,6 +875,7 @@ impl Engine {
                         active.context = context.clone();
                     }
                     planned.push(Planned {
+                        tz: program_zone(&zone, &target.config),
                         context,
                         token,
                         cancel,
@@ -932,9 +938,10 @@ impl Engine {
         db: &CompanyDb,
         agent: &Agent,
         adapter: zerohead_core::AdapterKind,
+        clock: Clock<'_>,
     ) -> Result<Brief> {
         let work = db.summary_work(&context.run_id)?;
-        let Some(prompt) = chat_context::summary_prompt(db, &work, adapter) else {
+        let Some(prompt) = chat_context::summary_prompt(db, &work, adapter, clock) else {
             db.refuse_run(&context.run_id, RunRefusal::PromptTooLong)?;
             return Err(EngineError::Invalid(
                 "The messages are too long for a summary.".into(),
@@ -983,6 +990,7 @@ impl Engine {
         task: Option<Task>,
         approvals: &[Approval],
         chats_on: bool,
+        clock: Clock<'_>,
     ) -> Result<Brief> {
         let company_id = &context.company_id;
         let run_id = &context.run_id;
@@ -1190,6 +1198,7 @@ impl Engine {
                 Vec::new()
             };
             let prompt = chat_context::Conversation {
+                clock,
                 voice: &db.bot(&agent.id)?.voice,
                 answer_only,
                 agent,
@@ -1256,6 +1265,7 @@ impl Engine {
             .unwrap_or(false);
         let voice = db.bot(&agent.id)?.voice;
         let mut prompt = prompt::build_with_managing(
+            clock,
             agent,
             &voice,
             brief.as_ref(),
@@ -1302,6 +1312,7 @@ impl Engine {
     /// Starts the agent and a thread that pumps its events.
     async fn launch(&self, planned: Planned) {
         let Planned {
+            tz,
             context,
             token,
             cancel,
@@ -1509,6 +1520,7 @@ impl Engine {
                             run_env,
                             time_limit,
                             policy,
+                            tz,
                         )
                         .await
                 })
@@ -1661,6 +1673,7 @@ impl Engine {
         run_env: Option<zerohead_runner::env::RunEnvironment>,
         timeout: Duration,
         policy: RunPolicy,
+        tz: Option<String>,
     ) -> std::result::Result<RunHandle, StartError> {
         let config = &self.inner.config;
         let saved = &target.config;
@@ -1670,6 +1683,9 @@ impl Engine {
         // The install's OpenRouter key, only in the run's environment and on its list of values
         // kept out of output (`plan/15` §4). An agent's own `OPENROUTER_API_KEY` wins.
         let mut env = Vec::new();
+        if let Some(zone) = tz {
+            env.push(("TZ".to_owned(), zone));
+        }
         if let Some(key) = self.openrouter_key_for_target(target.adapter, saved)? {
             if !run_config.is_object() {
                 run_config = json!({});
@@ -3015,6 +3031,7 @@ mod tests {
                 None,
                 Duration::from_secs(60),
                 RunPolicy::Normal,
+                None,
             )
             .await
             .err()

@@ -30,17 +30,6 @@ pub(super) fn month_bounds(at: i64) -> (String, i64, i64) {
     (format!("{year:04}-{month:02}"), start, end)
 }
 
-/// `YYYY-MM-DD HH:MM:SS UTC`.
-pub(super) fn format_utc(ms: i64) -> String {
-    let days = ms.div_euclid(DAY_MS);
-    let (year, month, day) = civil_from_days(days);
-    let time = ms.rem_euclid(DAY_MS);
-    let hour = time / 3_600_000;
-    let minute = (time % 3_600_000) / 60_000;
-    let second = (time % 60_000) / 1_000;
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
-}
-
 /// Howard Hinnant's `civil_from_days`. `z` is a Unix day.
 pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
@@ -1091,7 +1080,10 @@ mod tests {
         assert_eq!(month_bounds(mid_january).1, january);
         assert_eq!(month_bounds(february).0, "2026-02");
         assert_eq!(month_bounds(february - 1).0, "2026-01");
-        assert_eq!(format_utc(january), "2026-01-01 00:00:00 UTC");
+        assert_eq!(
+            crate::time_zone::time_in_words(&jiff::tz::TimeZone::UTC, january),
+            "2026-01-01 00:00:00 UTC"
+        );
     }
 
     #[test]
@@ -1114,7 +1106,10 @@ mod tests {
             let ms = day * DAY_MS + (day * 7_919_077).rem_euclid(DAY_MS);
             let at = jiff::Timestamp::from_millisecond(ms).unwrap();
             let expected = at.strftime("%Y-%m-%d %H:%M:%S UTC").to_string();
-            assert_eq!(format_utc(ms), expected);
+            assert_eq!(
+                crate::time_zone::time_in_words(&jiff::tz::TimeZone::UTC, ms),
+                expected
+            );
             let (year, month, of_month) = civil_from_days(day);
             assert_eq!(days_from_civil(year, month, of_month), day, "{expected}");
         }
