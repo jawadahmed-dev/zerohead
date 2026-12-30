@@ -1003,4 +1003,32 @@ class SignedInTest {
             assertEquals(1, service.list!!.hosts.size)
         }
     }
+
+    // The fifth review
+
+    /**
+     * It is linked to another account since before there were lists, as every computer that used Connect until now.
+     * After the yes it needs a place and a key of its own here: Connect takes no computer of another account
+     * (`Change.attach` in `connect/src/trust/store.ts`), and the zerohead takes no key of the link for this account
+     * (`check_attach` in `crates/server/src/account/mod.rs`).
+     */
+    @Test
+    fun aComputerThatWasLinkedBeforeToAnotherAccountCanBeAddedAfterAYes() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop").apply {
+            linked = "computer-theirs" to "zhc_theirs"
+            belongs = "somebody-else" to null
+            email = "old@acme.example"
+        }
+        val theirs = pc.key.toHex()
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            signUp()
+            see("The companies here were used with another account, old@acme.example.")
+            // Its credential names that computer, whoever asks with it.
+            service.computers += StandInConnect.Host("computer-theirs", "Laptop", pc.key.toBase64Url(), "zhc_theirs", null)
+            press("Yes, add this computer")
+            waitFor("it to be in the list") { service.list!!.hosts.isNotEmpty() }
+            val host = service.list!!.hosts.single().record
+            assertTrue(host.computerId != "computer-theirs" && host.hostKey != theirs, "this account's list got ${host.computerId}, the computer of the other account, with its key: ${host.hostKey == theirs}")
+        }
+    }
 }

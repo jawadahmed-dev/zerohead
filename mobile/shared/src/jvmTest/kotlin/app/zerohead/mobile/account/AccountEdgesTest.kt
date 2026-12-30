@@ -4,7 +4,9 @@ import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
 import app.zerohead.mobile.connect.SignIn
+import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.crypto.P256
+import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
@@ -19,6 +21,7 @@ import app.zerohead.mobile.trust.DeviceRecord
 import app.zerohead.mobile.trust.HostRecord
 import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.keyId
+import app.zerohead.mobile.trust.recoveryKey
 import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
 import kotlin.test.Test
@@ -686,9 +689,9 @@ class AccountEdgesTest {
     // The fourth review
 
     /** Signs a way back in that the service then refuses. What it was. */
-    private suspend fun World.refusedWayBackIn(platform: MemoryPlatform, on: Account, code: String, lost: Set<String> = emptySet()): Begun {
+    private suspend fun World.refusedWayBackIn(platform: MemoryPlatform, on: Account, code: String, lost: Set<String> = emptySet(), stopAgents: Boolean = true): Begun {
         service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
-        assertNotNull(runCatching { on.entering().recover(code, lost, stopAgents = true) }.exceptionOrNull())
+        assertNotNull(runCatching { on.entering().recover(code, lost, stopAgents) }.exceptionOrNull())
         service.lie = null
         service.refuseWith = null
         return checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused?.lastOrNull())
@@ -827,5 +830,155 @@ class AccountEdgesTest {
         val again = account(next).also { it.start() }
         again.look(again.member!!)
         assertNull(linux.trusted, "nobody said that this account may use what is on it")
+    }
+
+    // The fifth review
+
+    /** "Save your recovery code: this code gets you back into your account." So it has to be the one of the list. */
+    private suspend fun World.whatIsShownCounts(on: Account) {
+        val shown = on.newCode ?: return
+        val list = checkNotNull(service.list)
+        val key = recoveryKey(shown, list.accountId, list.firstDevice)?.publicKey?.toHex()
+        assertEquals(list.recoveryKey, key, "the code on the page fits nothing, and the person keeps it in place of the right one")
+    }
+
+    /** Puts an entry into the list while the service answers. */
+    private suspend fun World.meanwhile(signer: String, key: SigningKey, body: Body) {
+        val entry = checkNotNull(service.list).next(signer, 1, body).sign(key)
+        service.list = checkNotNull(service.list).add(entry)
+        service.entries += entry.toBase64Url()
+    }
+
+    /** **Start again** with digits that were typed wrongly. Then the person finds the phone and lets this one in there. */
+    @Test
+    fun theCodeOfAListThatNeverBeganIsNotShown() = world {
+        val (_, phone) = first()
+        val (_, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val error = assertNotNull(runCatching { laptop.entering().restart("87654321") }.exceptionOrNull())
+        assertEquals("That code is not right, or it ran out. Check it, or ask for a new one.", error.accountTrouble())
+        laptop.entering().askAgain()
+        val joiner = laptop.joiner()
+        joiner.until(JoinStep.WAITING)
+        phone.look(phone.member!!)
+        phone.openRequest()
+        joiner.until(JoinStep.COMPARE)
+        phone.request(RequestStep.COMPARE)
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision())
+        eventually("it to be in") { laptop.member != null }
+        whatIsShownCounts(laptop)
+    }
+
+    /** Two tries were refused, and the first of them is taken the third time. */
+    @Test
+    fun theCodeThatIsShownIsOfTheTryThatCounted() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val one = refusedWayBackIn(platform, laptop, code)
+        service.refuseWith = "somehow"
+        service.lie = { path, answer ->
+            answer.also {
+                if (path == "POST /v1/trust/recover") service.refuseWith = null
+                if (path == "POST /v1/trust/check") service.refuseWith = "somehow"
+            }
+        }
+        assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+        service.lie = null
+        service.refuseWith = null
+        assertEquals(2, platform.saved<SavedEntering>(ENTERING)?.refused?.size)
+        laptop.entering().recover(code, emptySet(), stopAgents = true)
+        assertNotNull(laptop.member)
+        assertEquals(one.recoveryKey, service.list!!.recoveryKey)
+        whatIsShownCounts(laptop)
+    }
+
+    /** Whoever has the lost phone makes a new code between the bytes that go out again and the entry that takes it out. */
+    @Test
+    fun aCodeThatTheLostPhoneMadeIsNotKeptQuiet() = world {
+        val (platform, phone) = first()
+        val code = phone.newCode!!
+        val lost = phone.member!!.state.value.saved.keyId
+        val key = checkNotNull(platform.signingKeys.load("test"))
+        val (theirs, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val _ = refusedWayBackIn(theirs, laptop, code)
+        val made = freshCode(service.accountId, service.list!!.firstDevice).key
+        service.lie = { path, answer ->
+            if (path == "POST /v1/trust/recover") runBlocking { meanwhile(lost, key, Body.Recovery(made)) }
+            answer
+        }
+        laptop.entering().recover(code, setOf(lost), stopAgents = true)
+        service.lie = null
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
+        whatIsShownCounts(laptop)
+        assertNotEquals(made, service.list!!.recoveryKey, "the code of whoever has the lost phone counts, and the person is told ${laptop.notice}")
+    }
+
+    /** In the same moment the lost phone gives its own place to another one. */
+    @Test
+    fun theLostPhoneDoesNotStayByGivingItsPlaceAway() = world {
+        val (platform, phone) = first()
+        val code = phone.newCode!!
+        val lost = phone.member!!.state.value.saved.keyId
+        val key = checkNotNull(platform.signingKeys.load("test"))
+        val (theirs, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val _ = refusedWayBackIn(theirs, laptop, code)
+        val other = DeviceRecord(P256.publicKey(ByteArray(32) { 3 }).toHex(), P256.publicKey(ByteArray(32) { 4 }).toHex(), "Another", "android")
+        service.lie = { path, answer ->
+            if (path == "POST /v1/trust/recover") runBlocking { meanwhile(lost, key, Body.Device(other, true, replaces = lost)) }
+            answer
+        }
+        laptop.entering().recover(code, setOf(lost), stopAgents = true)
+        service.lie = null
+        assertNotNull(laptop.member)
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name }, "the person is told ${laptop.notice}")
+    }
+
+    /** What the lost phone let in gives its place to the next one, so nobody in the list let that one in. */
+    @Test
+    fun whatWasLetInByOneThatIsGoneAgainIsTakenOutToo() = world {
+        val (platform, phone) = first()
+        val code = phone.newCode!!
+        val lost = phone.member!!.state.value.saved.keyId
+        val key = checkNotNull(platform.signingKeys.load("test"))
+        val (theirs, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val _ = refusedWayBackIn(theirs, laptop, code)
+        val between = Crypto.signingKey(ByteArray(32) { 5 })
+        val one = DeviceRecord(between.publicKey.toHex(), P256.publicKey(ByteArray(32) { 4 }).toHex(), "Between", "android")
+        val two = DeviceRecord(P256.publicKey(ByteArray(32) { 3 }).toHex(), P256.publicKey(ByteArray(32) { 6 }).toHex(), "Another", "android")
+        service.lie = { path, answer ->
+            if (path == "POST /v1/trust/recover") runBlocking {
+                meanwhile(lost, key, Body.Device(one, true))
+                meanwhile(keyId(between.publicKey), between, Body.Device(two, true, replaces = keyId(between.publicKey)))
+            }
+            answer
+        }
+        laptop.entering().recover(code, setOf(lost), stopAgents = true)
+        service.lie = null
+        assertNotNull(laptop.member)
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name }, "the person is told ${laptop.notice}")
+    }
+
+    /** "If one comes online again, its agents should stop." The try before left them working, and its bytes go out first. */
+    @Test
+    fun agentsOnALostComputerStopWhenThePersonSaysSoNow() = world {
+        val (_, old) = device("Old PC", "windows", StandInBeside("server-a", "Old PC", service))
+        old.signUp(EMAIL, PASSWORD)
+        old.entering().confirmEmail("123456")
+        val code = old.newCode!!
+        assertNull(old.addThisComputer())
+        val lost = setOf(old.member!!.state.value.saved.keyId)
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val _ = refusedWayBackIn(platform, laptop, code, lost, stopAgents = false)
+        laptop.entering().recover(code, lost, stopAgents = true)
+        assertNotNull(laptop.member)
+        assertTrue(service.list!!.hosts.isEmpty())
+        assertTrue(service.list!!.removedHosts.values.single() || laptop.notice != null, "its agents go on when it is back, and nobody says so")
     }
 }

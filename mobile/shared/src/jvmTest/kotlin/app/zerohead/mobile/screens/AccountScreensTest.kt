@@ -4,6 +4,7 @@ import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.ZeroheadApp
 import app.zerohead.mobile.account.Computers
 import app.zerohead.mobile.account.Decision
+import app.zerohead.mobile.account.ENTERING
 import app.zerohead.mobile.account.EnterStep
 import app.zerohead.mobile.account.JoinStep
 import app.zerohead.mobile.account.Joiner
@@ -548,6 +549,77 @@ class AccountScreensTest {
             assertNotNull(kept, "the list and the keys of this device are deleted, and nobody signed that")
         } finally {
             world.scope.cancel()
+        }
+    }
+
+    /**
+     * The same on the page **Getting back in**. One device signed with the recovery code and was refused. The other
+     * was in the account before, and the service does not know it any more.
+     */
+    @Test
+    fun nothingIsForgottenOnTheWayBackInBecauseTheAccountIsSaidToBeGone() {
+        for (wasIn in listOf(false, true)) {
+            val world = World(dark = true)
+            try {
+                val service = world.service
+                val old = world.account(world.device("Old phone"))
+                world.does {
+                    old.signUp(EMAIL, PASSWORD)
+                    old.entering().confirmEmail("123456")
+                }
+                val platform = world.device("Pixel 9")
+                val phone = world.account(platform)
+                world.does { phone.signIn(EMAIL, PASSWORD) }
+                if (wasIn) {
+                    val joiner = world.joiner(phone)
+                    world.scope.launch { joiner.run() }
+                    world.does {
+                        joiner.until(JoinStep.WAITING)
+                        old.look(old.member!!)
+                    }
+                    world.lets(old, joiner, phone)
+                    world.does {
+                        service.unknown = true
+                        val _ = runCatching { phone.look(phone.member!!) }
+                        phone.signInAgain()
+                        service.unknown = false
+                        phone.signIn(EMAIL, PASSWORD)
+                    }
+                } else world.does {
+                    service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+                    assertNotNull(runCatching { phone.entering().recover(checkNotNull(old.newCode), emptySet(), stopAgents = true) }.exceptionOrNull())
+                    service.refuseWith = null
+                }
+                service.lie = { path, answer -> if (path == "POST /v1/me/deletion") JsonObject(answer + ("deletion" to JsonNull)) else answer }
+                val where = if (wasIn) MEMBERSHIP else ENTERING
+                var before: String? = null
+                var key: String? = null
+                world.does {
+                    before = platform.secrets.get(where)
+                    key = platform.signingKeys.load("test")?.publicKey?.toHex()
+                }
+                assertNotNull(before)
+                assertNotNull(key)
+                shows("account-not-gone-lost-$wasIn", 360, phone, platform, 1f) {
+                    press("I cannot use any of my other devices")
+                    press("Delete the account instead")
+                    press("Email me the digits")
+                    type("The 8 digits", "12345678")
+                    press("Delete the account")
+                    waitFor("the answer") { "POST /v1/me/deletion" in service.asked }
+                    if (!wasIn) {
+                        see("none of your devices signed that. So nothing was deleted on this phone.")
+                        check("not gone")
+                    } else gone("Delete the account by email")
+                }
+                world.does {
+                    val after = platform.secrets.get(where)
+                    if (wasIn) assertNotNull(after, "the list of this phone is deleted, and nobody signed that") else assertEquals(before, after)
+                    assertEquals(key, platform.signingKeys.load("test")?.publicKey?.toHex())
+                }
+            } finally {
+                world.scope.cancel()
+            }
         }
     }
 
