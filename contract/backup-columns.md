@@ -58,7 +58,7 @@ company.activity: id actor action entity_type entity_id details created_at
 company.agent_projects: agent_id project_id is_default created_at
 company.agent_reports: id from_agent_id to_agent_id source_task_id manager_task_id kind wait_blocked answered_at created_at updated_at source_run_id
 company.agents: id name title reports_to adapter adapter_config status heartbeat_interval_s instructions created_at updated_at limited_until heartbeat_set_at trust budget_blocked usage_limited_until hold_reason holds intro_task_id instructions_author instructions_updated_at archived_at deleted_at independent can_edit_own_instructions team_id use_all_connectors fallback_chain fallback_mode workspace_mode full_subagent_control browser_enabled
-company.approvals: id kind title details agent_id run_id task_id blocked_task status decided_by decided_at reason included_in_run_id created_at updated_at external external_connector_id external_tool external_digest used_at hire delete_agent tracker_link_id tracker_version tracker_fingerprint origin_chat_id origin_chat_generation chain_id handoff ask held_by
+company.approvals: id kind title details agent_id run_id task_id blocked_task status decided_by decided_at reason included_in_run_id created_at updated_at external external_connector_id external_tool external_digest used_at hire delete_agent tracker_link_id tracker_version tracker_fingerprint origin_chat_id origin_chat_generation chain_id handoff ask held_by routine_times
 company.attachments: id task_id run_id comment_id agent_id kind title caption mime_type file_name bytes sha256 url created_at
 company.automation_requests: id approval_id actor_id run_id root_id kind destination expected_revision payload state created_at claimed_at
 company.bot_chat_captures: chat_task_id seq root_id note_path created_at
@@ -100,7 +100,7 @@ company.part_failures: run_id task_id parent_id low_trust state delivery asked_o
 company.projects: id name path environment created_at updated_at workspace_mode base_branch environment_config
 company.root_extensions: root_id request_id from_revision response
 company.roots: id kind source_key used allowed bounded held revision owner_agent_id return_task_id created_at
-company.routines: id title instructions agent_id kind at_minute days every_hours time_zone anchor_at paused next_due_at last_outcome last_note last_at created_at updated_at notify authority_revision authorized steps
+company.routines: id title instructions agent_id kind at_minute days every_hours time_zone anchor_at paused next_due_at last_outcome last_note last_at created_at updated_at notify authority_revision authorized steps also
 company.run_approvals: run_id approval_id
 company.run_causes: run_id cause_id attempted_fallbacks
 company.run_feedback: id run_id task_id inbox_item_id rating note skill_path created_at updated_at skill_repo_key
