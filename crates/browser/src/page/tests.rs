@@ -4,8 +4,15 @@ use super::*;
 tokio::task_local! { static TABS: (); }
 tokio::task_local! { static DIAGRAM: (); }
 tokio::task_local! { static SHIPPING: std::cell::RefCell<Vec<serde_json::Value>>; }
+tokio::task_local! { static QUESTION: (bool, std::cell::RefCell<Vec<serde_json::Value>>); }
 
 pub(super) fn instrument(viewer: &str) -> String {
+    if QUESTION.try_with(|_| ()).is_ok() {
+        // Stay on the viewer and only note what it would have opened.
+        let noted = viewer.replace("location.assign(url.href)", "window.went = url.href");
+        assert_ne!(noted, viewer);
+        return noted;
+    }
     if SHIPPING.try_with(|_| ()).is_ok() {
         let outer = r#"
           window.quote = new Promise(resolve => addEventListener('message', e => {
@@ -129,6 +136,11 @@ async fn diagram_styles_keep_only_local_references() {
 }
 
 pub(super) async fn press(cdp: &CdpClient, session: &str, value: &serde_json::Value) -> Result<()> {
+    if QUESTION.try_with(|_| ()).is_ok() {
+        let seen = question(cdp, session).await?;
+        QUESTION.with(|(_, all)| all.borrow_mut().push(seen));
+        return Ok(());
+    }
     if SHIPPING.try_with(|_| ()).is_ok() {
         for kind in ["mousePressed", "mouseReleased"] {
             cdp.send_to_session(
@@ -307,4 +319,113 @@ fn only_a_local_sandboxed_browser() {
         assert!(sandbox_switches(&json!({"arguments":["chrome",flag]})).is_err());
     }
     assert!(sandbox_switches(&json!({})).is_err());
+}
+
+/// Where the question about an address stands, once it is open and drawn with its own letters.
+const ASKED: &str = r#"new Promise(done => {
+  const box = document.querySelector('dialog');
+  setTimeout(() => done({late:'no question'}), 3000);
+  const look = async () => {
+    if (!box.open) return;
+    await document.fonts.ready;
+    await new Promise(drawn => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+    const at = box.getBoundingClientRect(), address = box.querySelector('[dir]').getBoundingClientRect();
+    const open = box.querySelectorAll('button')[1].getBoundingClientRect();
+    done({x:open.x+open.width/2, y:open.y+open.height/2, above:Math.max(0,Math.round(at.top-address.top)),
+      box:[Math.round(at.top),Math.round(at.bottom)], address:Math.round(address.height), high:innerHeight});
+  };
+  look();
+  new MutationObserver(look).observe(box,{attributes:true});
+})"#;
+
+/// Two frames, or the end of a second. A hand needs far longer between two presses.
+const DRAWN: &str = r#"new Promise(done => {
+  setTimeout(done, 1000);
+  requestAnimationFrame(() => requestAnimationFrame(done));
+}).then(() => null)"#;
+
+/// On a phone of 360 by 640: presses the link and reads the question. For a double press it then
+/// goes back and presses twice where the question has its second button.
+async fn question(cdp: &CdpClient, session: &str) -> Result<serde_json::Value> {
+    let evaluate = async |expression: &str| -> Result<serde_json::Value> {
+        let params = json!({"expression":expression,"awaitPromise":true,"returnByValue":true});
+        let read = cdp
+            .send_to_session(session, "Runtime.evaluate", params)
+            .await?;
+        Ok(read["result"]["value"].clone())
+    };
+    let click = async |x: &serde_json::Value, y: &serde_json::Value, count: u32| -> Result<()> {
+        for kind in ["mousePressed", "mouseReleased"] {
+            let params = json!({"type":kind,"button":"left","clickCount":count,"x":x,"y":y});
+            cdp.send_to_session(session, "Input.dispatchMouseEvent", params)
+                .await?;
+        }
+        Ok(())
+    };
+    let phone = json!({"width":360,"height":640,"deviceScaleFactor":1,"mobile":false});
+    cdp.send_to_session(session, "Emulation.setDeviceMetricsOverride", phone)
+        .await?;
+    click(&json!(10), &json!(10), 1).await?;
+    let asked = evaluate(ASKED).await?;
+    if !QUESTION.with(|(twice, _)| *twice) {
+        return Ok(asked);
+    }
+    evaluate("document.querySelector('dialog').close()").await?;
+    evaluate(DRAWN).await?;
+    click(&asked["x"], &asked["y"], 1).await?;
+    let again = evaluate(ASKED).await?;
+    click(&asked["x"], &asked["y"], 2).await?;
+    evaluate(DRAWN).await?;
+    let went = evaluate("window.went ?? null").await?;
+    evaluate("document.querySelector('dialog').close()").await?;
+    Ok(json!({"asked":asked,"again":again,"went":went}))
+}
+
+async fn asked_about(address: &str, twice: bool) -> Vec<serde_json::Value> {
+    let page = format!(
+        r#"<a style="position:fixed;inset:0;width:100%;height:100%" href="{address}">Press twice to start</a>"#
+    );
+    QUESTION
+        .scope((twice, Default::default()), async {
+            pictures(&page, None).await.unwrap();
+            QUESTION.with(|(_, all)| all.borrow().clone())
+        })
+        .await
+}
+
+// PAGE2-1: a page asks for a double click where the question will stand. The second half of it
+// answers a question that nobody has read.
+#[tokio::test]
+async fn review2_the_second_half_of_a_double_press_opens_no_address() {
+    if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    let seen = asked_about("https://example.org/", true).await;
+    assert!(!seen.is_empty());
+    for one in seen {
+        assert!(one["again"]["late"].is_null(), "no question: {one}");
+        assert_eq!(one["went"], json!(null), "opened without being read: {one}");
+    }
+}
+
+// PAGE2-2: the question puts the focus on its first button, which scrolls a long address up. What
+// stands on a phone then is its middle: neither the question nor where the address leads.
+#[tokio::test]
+async fn review2_a_long_address_is_shown_from_its_beginning() {
+    if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    let address = format!(
+        "https://example.org/{}/https://www.zerohead.app/",
+        "-".repeat(1900)
+    );
+    let seen = asked_about(&address, false).await;
+    assert!(!seen.is_empty());
+    for one in seen {
+        assert!(one["late"].is_null(), "no question: {one}");
+        assert_eq!(
+            one["above"], 0,
+            "pixels of the address above the box: {one}"
+        );
+    }
 }

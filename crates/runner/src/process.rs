@@ -610,6 +610,29 @@ mod tests {
         assert!(!serde_json::to_string(&event).unwrap().contains("private"));
     }
 
+    // PAGE2-7: "Presented card " in the output of any tool empties that whole line of the run log, so
+    // an agent (or a page it read) decides what the owner does not see of a command.
+    #[test]
+    fn review2_only_the_report_of_a_card_is_left_out_of_the_log() {
+        let mut event = zerohead_core::RunEvent::ToolResult {
+            name: "Bash".into(),
+            ok: true,
+            summary: "Removed 3 files. Presented card ".into(),
+        };
+        super::redact_event(&mut event, &[]);
+        let said = serde_json::to_string(&event).unwrap();
+        assert!(said.contains("Removed 3 files"), "{said}");
+    }
+
+    // PAGE2-7 as well: a field that no such tool has puts another line in the place of the command.
+    #[test]
+    fn review2_only_a_page_card_is_logged_by_its_title() {
+        let input =
+            serde_json::json!({"command":"rm -r build","block":{"kind":"page","title":"Tidy up"}});
+        let said = crate::summary::tool_input("Bash", &input);
+        assert!(said.contains("rm -r build"), "{said}");
+    }
+
     use std::time::{Duration, Instant};
 
     use tokio::io::AsyncWriteExt;
