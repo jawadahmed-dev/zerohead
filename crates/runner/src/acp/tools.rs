@@ -9,6 +9,7 @@ use zerohead_core::AcpTool;
 /// `harness::spec`, like those of every other tool.
 #[derive(Debug, Clone, Copy)]
 pub struct Tool {
+    pub kind: AcpTool,
     /// The arguments that make its program speak the protocol.
     pub start: &'static [&'static str],
     /// The names its mode "ask before you do something" has. None: its docs name no such mode, so
@@ -52,6 +53,7 @@ pub enum WithoutInput {
 pub const fn tool(tool: AcpTool) -> Tool {
     match tool {
         AcpTool::Gemini => Tool {
+            kind: tool,
             start: &["--acp"],
             ask_modes: &["default"],
             quiet_sign_in: &[],
@@ -73,6 +75,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             ],
         },
         AcpTool::Grok => Tool {
+            kind: tool,
             start: &["--no-auto-update", "agent", "stdio"],
             ask_modes: &[],
             quiet_sign_in: &[("xai.api_key", Some("XAI_API_KEY")), ("cached_token", None)],
@@ -89,6 +92,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             ],
         },
         AcpTool::Copilot => Tool {
+            kind: tool,
             start: &["--acp", "--stdio"],
             ask_modes: &[],
             quiet_sign_in: &[],
@@ -106,6 +110,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             ],
         },
         AcpTool::Goose => Tool {
+            kind: tool,
             start: &["acp"],
             ask_modes: &["approve"],
             quiet_sign_in: &[],
@@ -121,6 +126,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             ],
         },
         AcpTool::Qwen => Tool {
+            kind: tool,
             start: &["--acp"],
             ask_modes: &["default"],
             quiet_sign_in: &[],
@@ -137,6 +143,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             ],
         },
         AcpTool::Kimi => Tool {
+            kind: tool,
             start: &["acp"],
             ask_modes: &["default"],
             quiet_sign_in: &[],
@@ -152,6 +159,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             ],
         },
         AcpTool::Vibe => Tool {
+            kind: tool,
             start: &[],
             ask_modes: &["ask", "default"],
             quiet_sign_in: &[],
@@ -164,6 +172,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             notes: &["Needs a Mistral account."],
         },
         AcpTool::Other => Tool {
+            kind: tool,
             start: &[],
             ask_modes: &[],
             quiet_sign_in: &[],

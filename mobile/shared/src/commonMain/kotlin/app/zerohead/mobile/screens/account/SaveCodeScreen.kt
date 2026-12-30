@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.account.accountTrouble
+import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Alert
@@ -32,6 +33,17 @@ import app.zerohead.mobile.platform.KeepScreenPrivate
 import app.zerohead.mobile.platform.rememberKeepText
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.theme.Zh
+
+@Composable
+internal fun ReplacedCodeScreen(account: Account, mayApprove: Boolean) = Frame("zerohead", "Your recovery code") {
+    val work = rememberWork { it.accountTrouble() }
+    Card(pad = 20.dp) {
+        Head("Your recovery code changed", "Another device made a newer recovery code, so the one you just saw no longer works.")
+        work.error?.let { Alert(it) }
+        if (mayApprove) Button("Make a new recovery code", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy) { work.run { account.makeCode() } }
+        PlainButton("Close", enabled = !work.busy) { account.putCodeAway() }
+    }
+}
 
 /**
  * A recovery code, shown once. The app keeps it nowhere. [onDone] says whether the person kept it or
