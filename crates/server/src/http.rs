@@ -41,12 +41,15 @@ pub(crate) fn error(error: RpcError) -> Response {
 const RETIRE: &str = "async function dropCache() {
   await Promise.allSettled((await caches.keys()).map(name => caches.delete(name)));
 }
-self.addEventListener('install', event => event.waitUntil(Promise.all([self.skipWaiting(), dropCache()])));
-self.addEventListener('activate', event => event.waitUntil((async () => {
-  const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+async function refresh() {
   await dropCache();
-  await self.registration.unregister();
+  const windows = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
   await Promise.allSettled(windows.map(client => client.navigate(client.url)));
+}
+self.addEventListener('install', event => event.waitUntil(Promise.all([self.skipWaiting(), refresh()])));
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  await self.registration.unregister();
+  await refresh();
 })()));
 ";
 

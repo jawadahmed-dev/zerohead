@@ -67,7 +67,7 @@ on:
         type: string
         default: ''
       bridge:
-        description: 'Desktop build run ID for the signed update and cached tabs from 0.41.0 (optional linux:, macos: or windows: prefix), or tabs alone'
+        description: 'Desktop build run ID for the signed update and cached tabs from 0.41.0 (optional linux:, macos: or windows: prefix), tabs or local-tabs'
         type: string
         default: ''
 
@@ -110,13 +110,13 @@ jobs:
           tar -xzf old.tar.gz
           node site/scripts/test-cached-tabs.mjs zerohead-0.41.0-linux-x86_64/zerohead target/debug/zerohead
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: "!cancelled()"
+        if: ${{ !cancelled() && inputs.bridge != 'local-tabs' }}
         with:
           ref: v0.41.0
           path: before
           persist-credentials: false
       - name: Upgrade from the hosted app of the tag to the local Connect Worker
-        if: "!cancelled()"
+        if: ${{ !cancelled() && inputs.bridge != 'local-tabs' }}
         run: |
           test "$(git -C before rev-parse HEAD)" = f62bdb0bb28d9c4b494867a67bd291c86cc08122
           pnpm --dir before/web install --frozen-lockfile
@@ -125,7 +125,7 @@ jobs:
           ZEROHEAD_HOSTED_FIXTURE="$PWD/before/web/dist-hosted" pnpm --dir connect exec tsx scripts/interop-email.ts
 
   bridge:
-    if: inputs.bridge != '' && inputs.bridge != 'tabs'
+    if: inputs.bridge != '' && inputs.bridge != 'tabs' && inputs.bridge != 'local-tabs'
     permissions:
       actions: read
       contents: read

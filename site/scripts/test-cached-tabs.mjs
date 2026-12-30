@@ -47,12 +47,6 @@ async function stop () {
 
 async function cached () {
   const context = await browser.newContext()
-  context.on('serviceworker', worker => console.log('Worker started', worker.url()))
-  context.on('response', response => {
-    if (response.request().isNavigationRequest() || response.url().endsWith('/sw.js')) {
-      console.log('Response', response.status(), response.url(), 'cached:', response.fromServiceWorker())
-    }
-  })
   const page = await context.newPage()
   await page.goto(origin)
   await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active))
@@ -72,7 +66,7 @@ async function cached () {
 async function retired (page, where) {
   const title = page.getByRole('heading', { name: 'zerohead has a new app', exact: true })
   try {
-    await title.waitFor({ timeout: 75_000 })
+    await title.waitFor({ timeout: 30_000 })
   } catch (error) {
     console.log(where, await page.evaluate(async () => ({
       title: document.title, path: location.pathname, caches: await caches.keys(),
