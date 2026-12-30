@@ -1183,12 +1183,20 @@ mod tests {
                 call.server.clone().unwrap(),
                 (SERVER.into(), "x_mail_list".into())
             );
-            call.as_zeroheads().title
+            let kind = if qwen {
+                zerohead_core::AcpTool::Qwen
+            } else {
+                zerohead_core::AcpTool::Gemini
+            };
+            let known = crate::acp::tools::tool(kind);
+            let ask = crate::acp::ask::ask_about(&call, "/work", "Allow", &known, "It", &[]);
+            let ask = ask.unwrap();
+            (ask.digest, ask.title)
         };
         let differ: Vec<_> = [(true, "Qwen Code"), (false, "Gemini CLI")]
             .into_iter()
             .filter(|(qwen, _)| in_run("zeroheadabcde", *qwen) != in_run("zeroheadvwxyz", *qwen))
-            .map(|(qwen, name)| (name, in_run("zeroheadabcde", qwen)))
+            .map(|(qwen, name)| (name, in_run("zeroheadabcde", qwen).1))
             .collect();
         assert!(differ.is_empty(), "another one in each run: {differ:?}");
     }
