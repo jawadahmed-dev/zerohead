@@ -40,7 +40,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
-import app.zerohead.mobile.character.Ring
+import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.TaskChanges
