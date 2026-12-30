@@ -1,4 +1,4 @@
-; Same HKCU entry and directory as desktop/bundle/windows/installer.nsi.
+; Keep the HKCU entry and directory of the 0.41.0 installer.
 ;
 ; The app that is there is not touched until the new one is unpacked beside it and has opened there.
 ; Then zerohead-app-update moves the one away and the other in (`windows_step` in
@@ -26,7 +26,7 @@ SetCompressor /SOLID lzma
 Name "zerohead"
 OutFile "${OUTPUT}"
 InstallDir "${DIR}"
-Icon "..\..\..\desktop\icons\icon.ico"
+Icon "..\icons\icon.ico"
 Var Lock
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "${EXE}"

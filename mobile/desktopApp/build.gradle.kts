@@ -25,7 +25,7 @@ dependencies {
 val zerohead = providers.fileContents(rootProject.layout.projectDirectory.file("../Cargo.toml")).asText
     .map { checkNotNull(Regex("""(?m)^version = "(\d+\.\d+\.\d+)"""").find(it)) { "no version in Cargo.toml" }.groupValues[1] }
 
-val icons = rootProject.layout.projectDirectory.dir("../desktop/icons")
+val icons = layout.projectDirectory.dir("icons")
 val production = providers.gradleProperty("desktopShipping").orNull == "true"
 val windowsHost = System.getProperty("os.name").startsWith("Windows")
 val identity = if (production) "app.zerohead.desktop" else "app.zerohead.trial"
@@ -54,7 +54,7 @@ compose.desktop.application {
     jvmArgs("-XX:SharedArchiveFile=\$APPDIR/start.jsa")
 
     nativeDistributions {
-        // Its own name while it stands beside the app of desktop/ (DesktopProduct in shared/).
+        // The trial can run beside the installed app (DesktopProduct in shared/).
         packageName = if (!production) "zerohead trial" else if (windowsHost) "zerohead-desktop" else "zerohead"
         packageVersion = zerohead.get()
         description = "Your team of AI agents"
