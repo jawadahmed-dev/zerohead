@@ -237,7 +237,16 @@ impl World {
             }
             let held = tokio::time::timeout(PATIENCE, self.started.recv())
                 .await
-                .unwrap_or_else(|_| panic!("no run of {task}"))
+                .unwrap_or_else(|_| {
+                    let waits = self.pairs(
+                        "SELECT t.title || ' ' || t.status, w.reason || ' ' || w.status || ' ' ||
+                             coalesce(h.state, '') || ' ' || coalesce(r.held, '')
+                         FROM wakeups w JOIN tasks t ON t.id = w.task_id
+                         LEFT JOIN wake_causes h ON h.wakeup_id = w.id
+                         LEFT JOIN roots r ON r.id = w.root_id",
+                    );
+                    panic!("no run of {task}: {waits:?}")
+                })
                 .unwrap();
             self.waiting.push(held);
         }

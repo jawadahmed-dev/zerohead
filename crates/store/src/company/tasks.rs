@@ -3187,11 +3187,14 @@ pub(crate) mod tests {
         child.parent_task_id = Some(root.id.clone());
         let child = db.create_task(child).unwrap();
 
-        for bad_status in [
-            None,
-            Some(TaskStatus::Todo),
-            Some(TaskStatus::InProgress),
-            Some(TaskStatus::Cancelled),
+        let agent = Actor::Agent(AgentId::new());
+        for (bad_status, by) in [
+            (None, &Actor::User),
+            (Some(TaskStatus::Todo), &Actor::User),
+            (Some(TaskStatus::InProgress), &Actor::User),
+            // Only the owner stops a task with its parts.
+            (Some(TaskStatus::Cancelled), &agent),
+            (Some(TaskStatus::Cancelled), &Actor::System),
         ] {
             let err = db
                 .update_task_cascade_with_side_effects(
@@ -3201,7 +3204,7 @@ pub(crate) mod tests {
                         include_subtasks: true,
                         ..Default::default()
                     },
-                    &Actor::User,
+                    by,
                 )
                 .unwrap_err();
             assert!(matches!(err, StoreError::Invalid(_)), "{err:?}");
