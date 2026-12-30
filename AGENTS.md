@@ -422,6 +422,7 @@ new-task-dictation.spec.ts` (`web/e2e/mockVoice.ts` answers the voice calls).
 | `plan/68-chat-model-in-the-panel.md` | A note for later (2026-12-30), not built: the choice of model moves from the row above a chat into the side panel |
 | `plan/69-full-height-window.md` | A note for later (2026-12-30), not built: the desktop window has no title bar, and the chat takes the full height |
 | `plan/70-soft-edge-in-chats.md` | A note for later (2026-12-30), not built: chat messages fade out under the top row instead of being cut off |
+| `plan/71-wider-chats.md` | A note for later (2026-12-30), not built: chats and their message box are wider in a large window, with a **Chat width** setting |
 | `plan/66-memory-in-the-library.md` | A note for later (2026-12-30), not built: the Library's tab **Pages** becomes **Memory**, with a choice between the company's memory and one agent's |
 | `DESIGN.md` | The colours of both looks in the frontmatter, rules in the body. Read it before touching how anything looks |
 | `Cargo.toml`, `crates/` | The Rust workspace: `core`, `browser` (pure-Rust CDP managed browser runtime), `store`, `runner`, `memory`, `connectors`, `engine`, `server`, `link` (the Connect client), `update` (finding and checking a signed release), `tui` (terminal UI), `cli` (the `zerohead` binary) and `fake-agent` (test only). `plan/05` §1 says what each owns |
