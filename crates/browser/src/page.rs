@@ -6,7 +6,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use process_wrap::tokio::{CommandWrap, KillOnDrop};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{collections::HashSet, process::Stdio, time::Duration};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::{
@@ -42,7 +42,7 @@ fn failed() -> BrowserError {
 /// Bound total resident memory as well as the heaps (a canvas is not a JS allocation).
 async fn watch_memory(pid: u32) -> Result<Vec<Picture>> {
     let mut clock = tokio::time::interval(Duration::from_millis(150));
-    let mut system = System::new();
+    let mut system = System::new().map_err(|_| failed())?;
     loop {
         clock.tick().await;
         system = tokio::task::spawn_blocking(move || {
