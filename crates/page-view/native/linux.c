@@ -1,5 +1,6 @@
 #include <webkit2/webkit2.h>
 #include <stdio.h>
+#include "rules.h"
 
 static int width, pixels, height;
 static const char *document;
@@ -85,7 +86,7 @@ void snapshot(const char *html, int css, int physical) {
     gtk_container_add(GTK_CONTAINER(window),view);
     gtk_widget_show_all(window);
     WebKitUserContentFilterStore *store = webkit_user_content_filter_store_new(g_get_home_dir());
-    const char rules[] = "[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},{\"trigger\":{\"url-filter\":\"^(data|about|blob):\"},\"action\":{\"type\":\"ignore-previous-rules\"}}]";
+    const char rules[] = OFFLINE;
     GBytes *bytes = g_bytes_new(rules,sizeof rules-1);
     webkit_user_content_filter_store_save(store,"offline",bytes,NULL,filtered,view);
     g_bytes_unref(bytes);

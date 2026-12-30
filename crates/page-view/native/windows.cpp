@@ -38,9 +38,10 @@ static ComPtr<ICoreWebView2Environment> environment;
 static std::wstring document;
 static int width, pixels;
 static HRESULT stop() { PostQuitMessage(0); return S_OK; }
-#define REQUIRE(call) if (FAILED(call)) return stop()
+#define REQUIRE(call) if (FAILED(call)) { fprintf(stderr,"web view stopped at %d\n",__LINE__); return stop(); }
 
 static HRESULT capture() {
+    fprintf(stderr,"capture\n");
     ComPtr<IStream> stream;
     REQUIRE(CreateStreamOnHGlobal(nullptr,TRUE,&stream));
     REQUIRE(web->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,stream.Get(),
@@ -91,7 +92,9 @@ static HRESULT configure(HRESULT result, ICoreWebView2Controller *created) {
     REQUIRE(web.As(&modern));
     REQUIRE(modern->add_DownloadStarting(Callback<ICoreWebView2DownloadStartingEventHandler>(
         [](auto *, ICoreWebView2DownloadStartingEventArgs *args) { args->put_Handled(TRUE); return args->put_Cancel(TRUE); }).Get(),&token));
-    REQUIRE(modern->AddWebResourceRequestedFilterWithRequestSourceKinds(L"*",COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL));
+    for (auto filter : {L"http:*",L"https:*",L"file:*",L"ws:*",L"wss:*",L"ftp:*"}) {
+        REQUIRE(modern->AddWebResourceRequestedFilterWithRequestSourceKinds(filter,COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL));
+    }
     REQUIRE(web->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
         [](auto *, ICoreWebView2WebResourceRequestedEventArgs *args) -> HRESULT {
             ComPtr<ICoreWebView2WebResourceResponse> response;
@@ -102,7 +105,8 @@ static HRESULT configure(HRESULT result, ICoreWebView2Controller *created) {
         [](auto *, ICoreWebView2NavigationStartingEventArgs *args) -> HRESULT {
             LPWSTR url = nullptr;
             REQUIRE(args->get_Uri(&url));
-            bool local = !wcscmp(url,L"about:blank");
+            bool local = !wcscmp(url,L"about:blank") || !wcsncmp(url,L"data:text/html",14);
+            fprintf(stderr,"local navigation: %d\n", local);
             CoTaskMemFree(url);
             return args->put_Cancel(!local);
         }).Get(),&token));
@@ -112,6 +116,7 @@ static HRESULT configure(HRESULT result, ICoreWebView2Controller *created) {
             REQUIRE(web->get_DocumentTitle(&title));
             int h = 0;
             swscanf_s(title,L"ready:%d",&h);
+            fprintf(stderr,"layout %d\n",h);
             CoTaskMemFree(title);
             if (h < 1 || h > 4000) return S_OK;
             int height = (h*pixels+width-1)/width;
@@ -122,6 +127,7 @@ static HRESULT configure(HRESULT result, ICoreWebView2Controller *created) {
                 [](HRESULT hr,LPCWSTR) { return SUCCEEDED(hr) ? capture() : stop(); }).Get()));
             return S_OK;
         }).Get(),&token));
+    fprintf(stderr,"loading\n");
     REQUIRE(web->NavigateToString(document.c_str()));
     return S_OK;
 }
@@ -137,7 +143,7 @@ extern "C" void snapshot(const char *html, int css, int physical) {
     if (!host) return;
     auto options = Make<CoreWebView2EnvironmentOptions>();
     if (FAILED(options->put_IsCustomCrashReportingEnabled(TRUE)) || FAILED(options->put_AdditionalBrowserArguments(
-        L"--disable-background-networking --disable-component-update --disable-sync --disable-domain-reliability --dns-prefetch-disable --no-first-run --disable-gpu --disable-features=msEdgeShoppingAssistant,msEdgeCollections,OptimizationHints --js-flags=--max-old-space-size=64"))) return;
+        L"--disable-background-networking --disable-component-update --disable-sync --disable-domain-reliability --dns-prefetch-disable --no-first-run --disable-gpu --disable-background-timer-throttling --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,OptimizationHints --js-flags=--max-old-space-size=64"))) return;
     wchar_t folder[32768];
     if (!GetCurrentDirectoryW(32768,folder)) return;
     HRESULT started = CreateCoreWebView2EnvironmentWithOptions(nullptr,folder,options.Get(),

@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#include "rules.h"
 
 @interface Page : NSObject <WKNavigationDelegate>
 @property int width, pixels;
@@ -30,7 +31,7 @@
             NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
             [[NSFileHandle fileHandleWithStandardOutput] writeData:png];
         }
-        [NSApp stop:nil];
+        exit(0);
     }];
 }
 @end
@@ -47,10 +48,10 @@ void snapshot(const char *html, int width, int pixels) {
         guard.width = width; guard.pixels = pixels;
         NSURL *folder = [NSURL fileURLWithPath:NSFileManager.defaultManager.currentDirectoryPath isDirectory:YES];
         WKContentRuleListStore *store = [WKContentRuleListStore storeWithURL:folder];
-        NSString *rules = @"[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},{\"trigger\":{\"url-filter\":\"^(data|about|blob):\"},\"action\":{\"type\":\"ignore-previous-rules\"}}]";
+        NSString *rules = [NSString stringWithUTF8String:OFFLINE];
         __block WKWebView *web;
         [store compileContentRuleListForIdentifier:@"offline" encodedContentRuleList:rules completionHandler:^(WKContentRuleList *list, NSError *error) {
-            if (!list) { [NSApp stop:nil]; return; }
+            if (!list || error) exit(1);
             [config.userContentController addContentRuleList:list];
             web = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,pixels,32) configuration:config];
             web.navigationDelegate = guard;
