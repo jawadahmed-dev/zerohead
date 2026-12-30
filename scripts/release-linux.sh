@@ -13,8 +13,7 @@
 # `site/public/install.sh` reads `latest/linux-x86_64`. Upload the versioned files first and
 # `latest/` last, so it never names a file that is not there yet (.github/workflows/release.yml).
 #
-# The program is static (musl), so it runs on any Linux x86_64, with the built web app inside
-# it (the `embedded-web` feature). Needs: Node 24 and pnpm; `rustup target add
+# The program is static (musl), so it runs on any Linux x86_64. Needs `rustup target add
 # x86_64-unknown-linux-musl`; and a C compiler for musl, for SQLite and ring: `musl-gcc` (Debian
 # and Ubuntu: `musl-tools`), or name one in CC_x86_64_unknown_linux_musl (and AR_... if needed).
 set -euo pipefail
@@ -34,27 +33,15 @@ if [ -z "${CC_x86_64_unknown_linux_musl:-}" ]; then
   export CC_x86_64_unknown_linux_musl=musl-gcc
 fi
 
-if [ -n "${ZEROHEAD_EMBED_WEB_DIR:-}" ]; then
-  [ -f "$ZEROHEAD_EMBED_WEB_DIR/index.html" ] || {
-    echo "ZEROHEAD_EMBED_WEB_DIR ($ZEROHEAD_EMBED_WEB_DIR) has no index.html" >&2
-    exit 1
-  }
-  echo "== using prebuilt web app from $ZEROHEAD_EMBED_WEB_DIR"
-else
-  echo "== the web app"
-  pnpm --dir web install --frozen-lockfile
-  pnpm --dir web build
-fi
-
 # The release program updates itself (`updater`) and must be built the way a user gets it:
 # `zerohead-update`'s `test-support` feature adds a way to give another public key and another
 # download address, and only tests may have it (plan/10 §8). The check reads the features this
 # very command line builds, before building (tested by scripts/test-release-features.sh).
-features="embedded-web,updater"
+features=updater
 echo "== the features of the release program"
 scripts/check-release-features.sh "$features" "$target"
 
-echo "== zerohead $version for $target, with the web app inside and the updater on"
+echo "== zerohead $version for $target with the updater"
 CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols \
   cargo build --release --locked -p zerohead --features "$features" --target "$target"
 bin="${CARGO_TARGET_DIR:-target}/$target/release/zerohead"
@@ -65,8 +52,7 @@ if readelf -d "$bin" | grep -q NEEDED; then
   exit 1
 fi
 [ "$("$bin" --version)" = "zerohead $version" ] || { echo "$bin --version is wrong" >&2; exit 1; }
-# And it must serve the web app that was built into it, not the placeholder page.
-scripts/serves-web-app.sh "$bin"
+scripts/check-server.sh "$bin"
 # And it must have the updater: a build from source refuses `update --mode`, which writes only to
 # the temporary data folder given (and asks nothing of the network).
 updater_home="$(mktemp -d)"
@@ -96,8 +82,8 @@ To install it from this archive instead, put the program in a folder on your PAT
 
   zerohead service install
 
-That starts zerohead in the background as your own service and prints a link to pair your
-browser. Without a service manager, run \`zerohead serve\` in a terminal instead.
+That starts zerohead in the background. Without a service manager, run \`zerohead serve\` instead.
+Open the zerohead app on this computer. Without a screen, run \`zerohead sign-in\`.
 
 Docs: https://zerohead.app/docs
 License: MIT (LICENSE)

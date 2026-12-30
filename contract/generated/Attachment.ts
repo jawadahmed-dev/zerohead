@@ -30,6 +30,6 @@ bytes?: number,
  */
 url?: string, 
 /**
- * Absolute local file path on disk (for local TUI viewer; `None` for `Link` or remote if hidden).
+ * Absolute file path on this computer. Absent for links and over the relay.
  */
 local_path?: string, created_at: number, };

@@ -1,5 +1,5 @@
-//! The zerohead server: the client protocol over a WebSocket at `/ws`, pairing and health over
-//! plain HTTP, the agent tool endpoint at `/mcp`, and the web app at everything else.
+//! The zerohead server: the client protocol over a WebSocket at `/ws`, health over
+//! plain HTTP, the agent tool endpoint at `/mcp`, and downloads at old bookmarks.
 
 mod account;
 mod app_gone;
@@ -52,7 +52,6 @@ pub use instance_settings::{
     CONTINUE_AFTER_TIME_LIMIT_SETTING, MAX_RUNS_SETTING, MaxRunsOverride, RUN_MINUTES_SETTING,
     RUNS_PER_HOUR_SETTING, RunTimeoutOverride, RunsPerHourOverride, StartupOverride,
 };
-pub use push::{PushMessage, PushTransport};
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -78,13 +77,6 @@ use zerohead_core::RpcError;
 use zerohead_engine::{Engine, EngineConfig, EngineError};
 use zerohead_store::{Store, StoreError};
 
-/// Whether this program carries the built web app inside it (the `embedded-web` feature, which
-/// only release builds turn on).
-pub const EMBEDDED_WEB_APP: bool = cfg!(feature = "embedded-web");
-
-/// How long a pairing code works.
-pub const PAIRING_CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
-
 #[derive(Clone)]
 pub struct Config {
     /// The data directory.
@@ -92,10 +84,6 @@ pub struct Config {
     pub bind: IpAddr,
     /// 0 picks a free port.
     pub port: u16,
-    /// A folder that holds the built web app. `None` serves the app built into the program (the
-    /// `embedded-web` feature, [`EMBEDDED_WEB_APP`]). A placeholder page is served when the folder
-    /// has no `index.html`, or for `None` when no app is built in.
-    pub web_dir: Option<PathBuf>,
     /// Additional host names accepted by the HTTP and WebSocket endpoints.
     pub allowed_hosts: Vec<String>,
     /// Scheduler settings. `mcp_url` is filled in by the server.
@@ -109,11 +97,7 @@ pub struct Config {
     /// Explicit `--run-timeout-s` / `ZEROHEAD_RUN_TIMEOUT_S` override from the CLI, in seconds. Wins
     /// over any saved `run_minutes` setting for this process.
     pub run_timeout_override: Option<RunTimeoutOverride>,
-    /// Where push messages go. `None` uses the built-in HTTPS sender, which runs only when a
-    /// subscription exists.
-    pub push: Option<Arc<dyn PushTransport>>,
-    /// The Connect service the app offers to link this computer to when the owner pairs a device
-    /// from the app (`ZEROHEAD_CONNECT_URL`). `None`: [`DEFAULT_CONNECT_URL`].
+    /// The Connect service offered for sign-in (`ZEROHEAD_CONNECT_URL`). `None`: [`DEFAULT_CONNECT_URL`].
     pub connect_url: Option<String>,
     /// Where agent harnesses are looked for; tests replace the installers.
     pub harness: harness::HarnessOptions,
@@ -127,7 +111,7 @@ pub struct Config {
 
 pub use composio_cli::ComposioCliOptions;
 
-/// Where a computer that is not linked yet signs in when the owner pairs a device from the app.
+/// Where a new computer signs in.
 pub const DEFAULT_CONNECT_URL: &str = "https://connect.zerohead.app";
 
 #[derive(Debug, thiserror::Error)]
@@ -160,8 +144,6 @@ pub(crate) struct AppState {
     pub port: u16,
     pub unauthenticated_sockets: Arc<AtomicUsize>,
     pub tracker_deliveries: Arc<Mutex<Vec<std::time::Instant>>>,
-    pub pairing_failures: Arc<Mutex<PairingFailures>>,
-    pub push: Arc<dyn PushTransport>,
     /// Outside servers (connectors) and the key that seals their credentials.
     pub connectors: Arc<connectors::ConnectorRuntime>,
     /// Sign-ins to an app on their way, and the locks that keep them signed in (`plan/52`).
@@ -172,8 +154,6 @@ pub(crate) struct AppState {
     pub openrouter: Arc<openrouter::OpenRouterRuntime>,
     /// Chat-app bridge (`plan/35`, API level 40): Telegram, Slack, WhatsApp.
     pub chat: Arc<chat::ChatRuntime>,
-    /// Standalone continuous chat (`plan/42`, API level 42).
-    pub standalone_chat: Arc<standalone_chat::StandaloneChatRuntime>,
     pub install_events: broadcast::Sender<zerohead_core::InstallEvent>,
     pub personal_skills: Arc<StdMutex<Option<zerohead_memory::MemoryRepo>>>,
     /// Last usage-limit push per adapter, so one transition notifies once.
@@ -197,8 +177,6 @@ pub(crate) struct AppState {
     pub telemetry: Arc<telemetry::Telemetry>,
     /// Install-wide settings (`max_runs`, `runs_per_hour`, `run_minutes`) and live `instance.settings_changed` broadcasts.
     pub instance_settings: Arc<instance_settings::InstanceSettingsRuntime>,
-    /// Ephemeral HMAC key for local `/api/attachments/*` session cookies (`plan/44`).
-    pub media_cookie_key: [u8; 32],
     /// In-progress owner photo and video uploads.
     pub uploads: Arc<attachments::AttachmentUploadManager>,
     /// Shared install-level voice transcription runtime (`voice.changed`).
@@ -207,41 +185,6 @@ pub(crate) struct AppState {
     pub captures: Arc<capture::CaptureUploadManager>,
     /// Native managed browser coordinator (`plan/49`, API level 62).
     pub browser: Arc<browser::BrowserRuntime>,
-}
-
-pub(crate) struct PairingFailures {
-    attempts: std::collections::VecDeque<std::time::Instant>,
-    blocked_until: Option<std::time::Instant>,
-}
-
-impl PairingFailures {
-    fn new() -> Self {
-        Self {
-            attempts: std::collections::VecDeque::new(),
-            blocked_until: None,
-        }
-    }
-
-    /// Records a failed redemption; `true` means the caller must return 429.
-    pub(crate) fn failed(&mut self, now: std::time::Instant) -> bool {
-        self.attempts
-            .retain(|attempt| now.duration_since(*attempt) < Duration::from_secs(60));
-        if self.blocked_until.is_some_and(|until| now < until) {
-            return true;
-        }
-        self.blocked_until = None;
-        if self.attempts.len() >= 10 {
-            self.blocked_until = Some(now + Duration::from_secs(60));
-            return true;
-        }
-        self.attempts.push_back(now);
-        false
-    }
-
-    pub(crate) fn succeeded(&mut self) {
-        self.attempts.clear();
-        self.blocked_until = None;
-    }
 }
 
 /// A running server.
@@ -559,7 +502,6 @@ impl Server {
             runs_per_hour_source,
             run_minutes_source,
         ));
-        let chat_mcp_url = engine_config.mcp_url.clone();
         let engine = Engine::new(store.clone(), engine_config);
         engine.set_time_zones(zerohead_engine::time_zone::TimeZones::load(&store)?);
         store.recover_orphaned_operators()?;
@@ -591,20 +533,11 @@ impl Server {
         // A server that just updated starts no run until the update says it is done. Decided
         // before the scheduler starts, so not even the first pass can claim a wakeup.
         let on_trial = updates.on_start()?;
-        let push = config
-            .push
-            .clone()
-            .unwrap_or_else(|| Arc::new(push::UreqPush) as Arc<dyn PushTransport>);
 
         let openrouter =
             Arc::new(openrouter::OpenRouterRuntime::new().map_err(ServerError::Connectors)?);
         let chat = Arc::new(chat::ChatRuntime::new());
 
-        let standalone_chat = Arc::new(standalone_chat::StandaloneChatRuntime::new(
-            chat_mcp_url,
-            run_timeout,
-            install_events.clone(),
-        ));
         let browser_config = store.get_browser_config()?;
         let browser = Arc::new(browser::BrowserRuntime::new(
             config.home.clone(),
@@ -618,13 +551,11 @@ impl Server {
             engine,
             revoked: broadcast::channel(16).0,
             shutdown,
-            push,
             connectors,
             app_sign_ins: Arc::new(app_sign_in::AppSignIns::new()),
             composio,
             openrouter,
             chat,
-            standalone_chat,
             install_events,
             personal_skills: Arc::new(StdMutex::new(None)),
             usage_notices: Arc::new(StdMutex::new(HashMap::new())),
@@ -642,7 +573,6 @@ impl Server {
             port: address.port(),
             unauthenticated_sockets: Arc::new(AtomicUsize::new(0)),
             tracker_deliveries: Default::default(),
-            pairing_failures: Arc::new(Mutex::new(PairingFailures::new())),
             connect: Arc::new(connect::Connect::new(
                 config.home.clone(),
                 connect_store,
@@ -657,7 +587,6 @@ impl Server {
             updates: updates.clone(),
             telemetry: Arc::new(telemetry::Telemetry::new(config.telemetry)),
             instance_settings,
-            media_cookie_key: attachments::new_media_cookie_key(),
             uploads: Arc::new(attachments::AttachmentUploadManager::new()),
             voice: Arc::new(voice::VoiceRuntime::new()),
             captures: Arc::new(capture::CaptureUploadManager::new()),
@@ -745,12 +674,16 @@ impl Server {
         } else {
             state.engine.start();
         }
-        let app = router(state.clone(), config.web_dir.as_deref());
+        let app = router(state.clone());
         let stop = state.shutdown.clone();
         let serving_lock = server_lock.clone();
         let serving = tokio::spawn(async move {
             let _lock = serving_lock;
-            let serve = axum::serve(listener, app).with_graceful_shutdown(stop.cancelled_owned());
+            let serve = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(stop.cancelled_owned());
             if let Err(error) = serve.await {
                 tracing::error!(%error, "the server stopped");
             }
@@ -880,6 +813,12 @@ impl Server {
         &self.state.store
     }
 
+    /// A separate, revocable, non-owner session for integration tests of this server only.
+    #[cfg(feature = "test-devices")]
+    pub fn test_device(&self, name: &str) -> zerohead_store::Result<String> {
+        self.state.account.access.fixture(self.store(), name)
+    }
+
     /// The agent harnesses of this server, as `harness.*` and `zerohead harness` use them.
     pub fn harnesses(&self) -> &Arc<harness::Harnesses> {
         &self.state.harnesses
@@ -936,7 +875,6 @@ impl Server {
         self.state.backup.shutdown().await;
         self.state.voice.cancel_active_install();
         self.state.captures.shutdown();
-        self.state.standalone_chat.cancel_all();
         let _ = self.serving.await;
         // Closes the relay connection and every Connect session.
         let _ = self.connect.await;
@@ -972,10 +910,6 @@ impl Server {
             bridge.stop().await;
         }
         self.state.engine.shutdown().await;
-        self.state
-            .standalone_chat
-            .shutdown(Duration::from_secs(10))
-            .await;
         drop(self.bridge_state);
         drop(self.state);
         // Given back here and not only by closing the file: a program that is just starting has a
@@ -1127,35 +1061,28 @@ fn local_address(address: SocketAddr) -> SocketAddr {
     SocketAddr::new(ip, address.port())
 }
 
-fn router(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
+fn router(state: AppState) -> Router {
     let api = Router::new()
         .route(
             "/api/webhooks/trackers/{webhook_token}",
             post(http::tracker_webhook).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
         )
         .route("/api/health", get(http::health))
-        .route("/api/pair", post(http::pair))
         .route(
             zerohead_connectors::LOOPBACK_RETURN_PATH,
             get(app_sign_in::return_route),
-        )
-        .route("/api/attachments/session", post(attachments::post_session))
-        .route(
-            "/api/attachments/company/{company_id}/{attachment_id}",
-            get(attachments::get_company_attachment),
-        )
-        .route(
-            "/api/attachments/chat/{chat_id}/{attachment_id}",
-            get(attachments::get_chat_attachment),
         );
     #[cfg(feature = "test-composio")]
     let api = api.route("/api/test/composio_hook", post(triggers::test_hook_route));
     let api = api
+        .route("/api", any(http::not_found))
+        .route("/api/", any(http::not_found))
         .route("/api/{*rest}", any(http::not_found))
         .route("/ws", get(ws::upgrade))
         .route("/mcp", post(mcp::handle))
         .with_state(state.clone());
-    http::with_web_app(api, web_dir).layer(middleware::from_fn_with_state(state, check_host_origin))
+    api.fallback(http::download)
+        .layer(middleware::from_fn_with_state(state, check_host_origin))
 }
 
 async fn check_host_origin(
@@ -1231,21 +1158,6 @@ fn host_port_matches(authority: &Authority, server_port: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pairing_failures_lock_out_then_clear_after_a_minute_or_success() {
-        let start = std::time::Instant::now();
-        let mut failures = PairingFailures::new();
-        for n in 0..10 {
-            assert!(!failures.failed(start + Duration::from_secs(n)));
-        }
-        assert!(failures.failed(start + Duration::from_secs(10)));
-        assert!(failures.failed(start + Duration::from_secs(20)));
-        assert!(!failures.failed(start + Duration::from_secs(70)));
-
-        failures.succeeded();
-        assert!(!failures.failed(start + Duration::from_secs(71)));
-    }
 
     #[test]
     fn an_omitted_host_port_is_allowed_only_on_80_and_443() {

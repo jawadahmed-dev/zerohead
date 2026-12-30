@@ -7,17 +7,12 @@ export {
   type ComputerRecord,
   type DeviceClientOptions,
   type DeviceRecord,
-  type PairedComputerRecord,
-  type PairedSession,
   type WebSocketLike,
 } from "./client.js";
 export {
-  IndexedDbKeyStore,
-  IndexedDbPinStore,
   MemoryKeyStore,
   MemoryPinStore,
   createDeviceKeyPair,
-  deleteDeviceStorage,
   type ComputerPinStore,
   type DeviceKeyPair,
   type KeyStore,

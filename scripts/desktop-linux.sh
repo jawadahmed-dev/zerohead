@@ -6,7 +6,7 @@ mkdir -p "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/pixmaps
 cp -a "$images/zerohead" "$app"
 chmod 755 "$app/lib/app/resources/"zerohead*
 ln -s /opt/zerohead/bin/zerohead "$root/usr/bin/zerohead-desktop"
-cp desktop/icons/icon.png "$root/usr/share/pixmaps/zerohead.png"
+cp mobile/desktopApp/icons/icon.png "$root/usr/share/pixmaps/zerohead.png"
 cp "$bundle/zerohead.desktop" "$root/usr/share/applications/"
 mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<EOF
@@ -27,7 +27,7 @@ cp "$stage"/rpm/RPMS/x86_64/*.rpm "$release/$prefix.rpm"
 curl -fsSL --retry 3 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$stage/runtime"
 test "$(sha "$stage/runtime")" = 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 cp "$bundle/zerohead.desktop" "$app/"
-cp desktop/icons/icon.png "$app/zerohead.png"
+cp mobile/desktopApp/icons/icon.png "$app/zerohead.png"
 ln -s zerohead.png "$app/.DirIcon"
 sed -i 's/^Exec=zerohead-desktop /Exec=AppRun /' "$app/zerohead.desktop"
 ln -s bin/zerohead "$app/AppRun"

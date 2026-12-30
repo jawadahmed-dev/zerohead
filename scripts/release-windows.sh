@@ -13,11 +13,8 @@
 #
 # `site/public/install.ps1` reads `latest/windows-x86_64`. The program carries the C runtime
 # inside it (a static CRT), so it runs on any 64-bit x86 Windows 10 or 11 without the Visual C++
-# runtime, with the built web app inside it (the `embedded-web` feature). It is not signed with a
-# code-signing certificate (plan/19 §2). Needs: Windows with Git Bash, the MSVC build tools, Node 24
-# and pnpm, Rust with `x86_64-pc-windows-msvc` and the `llvm-tools` component (or another
-# llvm-objdump, for scripts/check-windows-imports.sh), curl, and python or python3 (for the check that it
-# serves the web app). The archive is made by Windows' own tar.exe, which writes a plain deflate
+# runtime. Needs Windows with Git Bash, the MSVC build tools, Rust with `x86_64-pc-windows-msvc`
+# and `llvm-tools` (or another llvm-objdump), curl and Python. Windows' tar.exe writes a plain deflate
 # .zip with forward slashes, as zerohead's updater reads it.
 set -euo pipefail
 
@@ -35,25 +32,13 @@ esac
 wintar="$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32/tar.exe"
 [ -x "$wintar" ] || { echo "Windows' own tar.exe is missing ($wintar)" >&2; exit 1; }
 
-if [ -n "${ZEROHEAD_EMBED_WEB_DIR:-}" ]; then
-  [ -f "$ZEROHEAD_EMBED_WEB_DIR/index.html" ] || {
-    echo "ZEROHEAD_EMBED_WEB_DIR ($ZEROHEAD_EMBED_WEB_DIR) has no index.html" >&2
-    exit 1
-  }
-  echo "== using prebuilt web app from $ZEROHEAD_EMBED_WEB_DIR"
-else
-  echo "== the web app"
-  pnpm --dir web install --frozen-lockfile
-  pnpm --dir web build
-fi
-
 # The same features as the Linux release, checked the same way before building
 # (scripts/check-release-features.sh, plan/10 §8).
-features="embedded-web,updater"
+features=updater
 echo "== the features of the release program"
 scripts/check-release-features.sh "$features" "$target"
 
-echo "== zerohead $version for $target, with the web app and the C runtime inside and the updater on"
+echo "== zerohead $version for $target with the C runtime and updater"
 # The static C runtime for the program only (with --target, build scripts are not given these flags).
 CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static" \
   CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols \
@@ -64,8 +49,7 @@ bin="${CARGO_TARGET_DIR:-target}/$target/release/zerohead.exe"
 # must run.
 scripts/check-windows-imports.sh "$bin"
 [ "$("$bin" --version | tr -d '\r')" = "zerohead $version" ] || { echo "$bin --version is wrong" >&2; exit 1; }
-# And it must serve the web app that was built into it, not the placeholder page.
-scripts/serves-web-app.sh "$bin"
+scripts/check-server.sh "$bin"
 # And it must have the updater: a build from source refuses `update --mode`, which writes only to
 # the temporary data folder given (and asks nothing of the network).
 updater_home="$(mktemp -d)"
@@ -94,10 +78,9 @@ To install it from this archive instead, put zerohead.exe in a folder on your PA
 
   zerohead service install
 
-That starts zerohead in the background, at log-on, as a scheduled task of your own, and prints a
-link to pair your browser. The program is not signed with a code-signing certificate yet, so
-Windows may warn about a file downloaded by a browser; the install command above does not leave
-that mark.
+That starts zerohead in the background at log-on. Open the zerohead app on this computer.
+Without a screen, run \`zerohead sign-in\`.
+Windows may warn about the unsigned program if you downloaded it in a browser.
 
 Docs: https://zerohead.app/docs
 License: MIT (LICENSE)

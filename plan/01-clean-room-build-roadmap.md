@@ -1,5 +1,7 @@
 # 01 — Clean-Room Build Roadmap
 
+> For the apps, installation and sign-in, [plan 61](61-three-apps-and-sign-in.md) replaces this roadmap.
+
 > **zerohead note (2026-11-28):** where this roadmap conflicts with `plan/03` (stack, database, packaging, layout), `plan/04` (first-build scope, order, agents and connectors) or zerohead's answers in `plan/02` §4, those win. In particular: a Rust server instead of the TypeScript monorepo below, and SQLite instead of Postgres.
 
 This roadmap turns the full reference-system architecture specification (`docs/01`–`docs/11`) into a pragmatic, **6-phase clean-room implementation plan**. It preserves every core invariant that makes the reference system reliable while avoiding upstream legacy bloat and real production defects discovered in the reference system's issue history.

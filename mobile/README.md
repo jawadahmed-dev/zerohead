@@ -1,8 +1,8 @@
 # zerohead for phones and computers (`mobile/`)
 
-The Android and iPhone apps and the new desktop app. One Kotlin Multiplatform code base with one set of Compose screens. The phones reach the computer the way the hosted web app does: through zerohead Connect, end-to-end encrypted ([`connect/PROTOCOL.md`](../connect/PROTOCOL.md)). Why it is built like this, and what is still to do: [`plan/53-mobile-apps.md`](../plan/53-mobile-apps.md).
+The Android, iPhone and desktop apps share one Kotlin Multiplatform code base and one set of Compose screens. They reach other computers through zerohead Connect, end-to-end encrypted ([`connect/PROTOCOL.md`](../connect/PROTOCOL.md)). See [`plan/61-three-apps-and-sign-in.md`](../plan/61-three-apps-and-sign-in.md).
 
-The desktop app reaches the zerohead on the same computer without the internet, and is tried beside the one in `desktop/` ([`plan/61`](../plan/61-three-apps-and-sign-in.md)).
+The desktop app reaches zerohead on the same computer without the internet.
 
 | Folder | Contents |
 |---|---|
@@ -19,7 +19,7 @@ You need Java 17 or newer and the Android SDK (Android Studio brings both). The 
 
 1. On the phone, turn on **Developer options → USB debugging**, and connect it.
 2. Run `./gradlew :androidApp:installDebug` here. Or open this folder in Android Studio and press Run.
-3. In the app, make an account or sign in. The first device begins the account's list of devices, and each other one is approved on it. For a computer whose zerohead is from before accounts were needed, choose **I have one**, then **I have a pairing code from an older zerohead**.
+3. In the app, make an account or sign in. The first device begins the account's list of devices, and each other one is approved on it. For an older computer, update zerohead and sign in there first. An already paired phone keeps its sign-in.
 
 It needs Android 12 or newer, and zerohead 0.32 or newer on the computer. The debug app is called "zerohead debug" and can stand beside the released one.
 
@@ -35,7 +35,7 @@ It needs iOS 17 or newer.
 
 ## The desktop app
 
-It is called "zerohead trial" while it stands beside today's app, with a folder and settings of its own (`DesktopProduct` in `shared/`).
+Development builds are called "zerohead trial" and use their own settings folder (`DesktopProduct` in `shared/`). The release build uses `-PdesktopShipping=true`. Its icons are in `desktopApp/icons/`.
 
 - **Where it finds zerohead:** `<data folder>/access.json`, which a running server writes and removes (`plan/61-build-plan.md` §2). On Windows it also asks the zerohead inside each running WSL distribution with `zerohead access --json`. It never opens the database. A server that was killed leaves its file, so whoever answers there first has to prove that it wrote it, and is told nothing before (`LocalChannel.kt`).
 - **Run it:** `ZEROHEAD_HOME=<folder> ZEROHEAD_APP_HOME=<folder> ./gradlew :desktopApp:run`. Set both to folders of a test server on a computer where you use zerohead: without them it opens your own.
@@ -80,6 +80,7 @@ packed. The trial lives in `~/zerohead-trial` and its own folder under `%LOCALAP
 |---|---|
 | Tests: encryption vectors, requests, every screen | `./gradlew :shared:jvmTest` (pictures of the screens: set `ZEROHEAD_SCREENSHOTS=<folder>`) |
 | Only the desktop app's | `./gradlew :shared:jvmTest --tests '*mobile.desktop.*'` |
+| Update from 0.41.0 on clean GitHub runners | Run `desktop-build.yml` for all three systems. Give its run ID to `branch-tests.yml` as `bridge`. This also tests open and reopened tabs in Chromium. `bridge=tabs` runs those alone. |
 | The same code against a real service and computer | `pnpm --dir connect interop:mobile`, from the repository's root. For the managed browser stage first run `pnpm --dir site install --frozen-lockfile` and `pnpm --dir site exec playwright install chromium` |
 | Accounts from end to end: the apps' account code, `zerohead serve` with its commands, and the real service | `pnpm --dir connect interop:accounts`, or with the beginning of a step's name, such as `step07` |
 | The whole way of a person, with the desktop app's own screens, a real background service and the last releases (Linux with `systemd --user`) | `pnpm --dir connect interop:accounts journey`, or one of them, such as `journey3` |
@@ -92,7 +93,7 @@ The tests in `contract/` fail when a field, method, event, level or colour used 
 
 `androidApp/google-services.json` names the Firebase project for both app IDs. Git ignores it: get it from the Firebase console (Project settings, Your apps), and never commit it. Without it the app builds and has no notifications, so check that it is there before a release. GitHub builds with the repository secret `GOOGLE_SERVICES_JSON`. The key that may *send* is another file, a secret of the Connect service (`connect/README.md`). Never put it here.
 
-An emulator needs a system image with Google Play. `pnpm --dir connect interop:mobile --hold` sends real ones when `ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE` names a service account file. Without it, turning them on there says that it is not possible yet.
+`pnpm --dir connect interop:mobile --hold` uses a temporary account. Follow the computer's sign-in, then sign in on the phone with the printed details and use the approval command it prints. Notifications are off in this fixture. `pnpm --dir connect interop` checks encrypted delivery with a local Firebase stand-in.
 
 ## Release builds
 

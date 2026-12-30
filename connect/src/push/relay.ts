@@ -1,12 +1,10 @@
-import { base64UrlDecode, toArrayBuffer } from "../crypto/encoding.js";
-import { signVapidAuthorizationHeader } from "../crypto/vapid.js";
+import { base64UrlDecode } from "../crypto/encoding.js";
 import {
   deletePushSubscription,
   getPushSubscriptionForUserDevice,
 } from "../db/repository.js";
 import type { Env } from "../env.js";
 import { ConnectError } from "../errors.js";
-import { allowPushLoopback, validatePushEndpoint } from "./endpoint.js";
 import { fidOf, sendFcm } from "./fcm.js";
 
 export type PushFetch = (
@@ -104,7 +102,10 @@ export async function sendPushNotification(
     input.deviceId,
     input.computerId,
   );
-  if (!sub) {
+  const fid = sub && fidOf(sub.endpoint);
+  if (!sub || !fid) {
+    // A URL left by a browser is never contacted. Don't remove a newer phone registration.
+    if (sub) await deletePushSubscription(input.env.DB, input.userId, input.deviceId, sub.endpoint);
     throw new ConnectError(
       404,
       "push_subscription_not_found",
@@ -114,7 +115,7 @@ export async function sendPushNotification(
 
   const outboundFetch: PushFetch = input.pushFetch ?? ((req, init) => fetch(req, init));
   const gone = async (status: number) => {
-    await deletePushSubscription(input.env.DB, input.userId, input.deviceId as string);
+    await deletePushSubscription(input.env.DB, input.userId, input.deviceId as string, sub.endpoint);
     return new ConnectError(
       410,
       "push_subscription_gone",
@@ -123,76 +124,20 @@ export async function sendPushNotification(
     );
   };
 
-  const fid = fidOf(sub.endpoint);
-  if (fid) {
-    const sent = await sendFcm(
-      input.env,
-      { fid, ciphertext: input.ciphertext, ttl, urgency: urgency as PushUrgency, replaces: input.replaces === true },
-      outboundFetch,
-    );
-    if (sent.gone) throw await gone(sent.status);
-    if (sent.status < 200 || sent.status >= 300) {
-      throw new ConnectError(
-        502,
-        "push_delivery_failed",
-        `Push service returned status ${sent.status}`,
-        { upstream_status: sent.status },
-      );
-    }
-    return { delivered: true, status: sent.status };
-  }
-
-  // Re-validate the stored endpoint at send time to prevent SSRF via
-  // tampered or legacy database rows.
-  const validatedEndpoint = validatePushEndpoint(
-    sub.endpoint,
-    input.env.PUSH_ALLOWED_EXTRA_HOSTS,
-    allowPushLoopback(input.env.PUSH_ALLOW_LOOPBACK),
+  const sent = await sendFcm(
+    input.env,
+    { fid, ciphertext: input.ciphertext, ttl, urgency: urgency as PushUrgency, replaces: input.replaces === true },
+    outboundFetch,
   );
-
-  const { authorization } = await signVapidAuthorizationHeader({
-    vapidPrivateKeyJwkJson: input.env.VAPID_PRIVATE_KEY_JWK,
-    subject: input.env.VAPID_SUBJECT,
-    endpoint: validatedEndpoint,
-  });
-
-  const upstream = await outboundFetch(validatedEndpoint, {
-    method: "POST",
-    redirect: "manual",
-    headers: {
-      Authorization: authorization,
-      "Content-Encoding": "aes128gcm",
-      "Content-Type": "application/octet-stream",
-      TTL: String(ttl),
-      Urgency: urgency,
-    },
-    body: toArrayBuffer(rawCiphertext),
-  });
-
-  if (
-    upstream.type === "opaqueredirect" ||
-    (upstream.status >= 300 && upstream.status < 400)
-  ) {
+  if (sent.gone) throw await gone(sent.status);
+  if (sent.status < 200 || sent.status >= 300) {
     throw new ConnectError(
       502,
       "push_delivery_failed",
-      `Push service returned redirect status ${upstream.status}; redirects are not followed`,
-      { upstream_status: upstream.status },
+      `Push service returned status ${sent.status}`,
+      { upstream_status: sent.status },
     );
   }
 
-  if (upstream.status === 404 || upstream.status === 410) {
-    throw await gone(upstream.status);
-  }
-
-  if (!upstream.ok) {
-    throw new ConnectError(
-      502,
-      "push_delivery_failed",
-      `Push service returned status ${upstream.status}`,
-      { upstream_status: upstream.status },
-    );
-  }
-
-  return { delivered: true, status: upstream.status };
+  return { delivered: true, status: sent.status };
 }

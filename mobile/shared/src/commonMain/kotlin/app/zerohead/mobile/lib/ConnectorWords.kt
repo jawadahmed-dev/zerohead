@@ -6,7 +6,7 @@ import app.zerohead.mobile.model.ConnectorTestError
 import app.zerohead.mobile.model.Trigger
 import app.zerohead.mobile.model.TriggerEvent
 
-/* What an app may do, what became of its calls and events: `web/src/lib/{connectors,appSignIn,triggers}.ts`. */
+/* What an app may do and what became of its calls and events. */
 
 /** What bots may do with an app, as facts. [asks] is the company's own rule for everything outside. */
 fun whatBotsMay(connector: Connector, asks: Boolean?): List<Pair<String, String>> {

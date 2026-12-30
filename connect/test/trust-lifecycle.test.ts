@@ -1,4 +1,5 @@
 import { applyD1Migrations } from "cloudflare:test";
+import { oldDevice } from "./before.js";
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { base64UrlDecode, generateRandomToken, hexDecode, sha256Hex, toArrayBuffer } from "../src/crypto/encoding.js";
@@ -214,8 +215,7 @@ it("signs out a phone from before when another device is removed, and keeps a br
   const pc = await f.host(f.session);
   const session = await f.login();
   const phone = (await f.call(session, "devices", { name: "Old phone", public_key: await key() }, 201)).device;
-  const { pairing } = await f.call(pc.credential, "computers/me/pairing-codes", {}, 201);
-  const { device: browser, credential } = await f.call("", "pairing/redeem", { code: pairing.code, name: "Old browser", public_key: await key() }, 201);
+  const { device: browser, credential } = await oldDevice(pc.id);
   const opens = (token: string, device_id: string, status = 200) => f.call(token, `computers/${pc.id}/access-pass`, { device_id }, status);
   await f.begin(pc.credential);
   const laptop = await identity();

@@ -297,7 +297,7 @@ test('desktop: the files as what they are', async () => {
   assert.equal(await type('latest/desktop-linux-x86_64'), 'text/plain; charset=utf-8')
   const update = await get('/download/latest/desktop-windows-x86_64.json')
   assert.equal(update.headers.get('content-type'), 'application/json; charset=utf-8')
-  assert.equal(update.headers.get('cache-control'), 'public, max-age=300')
+  assert.equal(update.headers.get('cache-control'), 'no-cache')
 })
 
 test('desktop: downloads are counted as platforms of their own', async () => {

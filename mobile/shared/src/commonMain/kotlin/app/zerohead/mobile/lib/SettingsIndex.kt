@@ -4,17 +4,17 @@ package app.zerohead.mobile.lib
 data class SettingEntry(val section: String, val card: String, val label: String, val words: String)
 
 /**
- * What the search in Settings knows: `SETTINGS_INDEX` in `contract/settingsIndex.ts`, and [appSettings],
- * which the web app does not have. A new setting goes in here too.
+ * Search covers `SETTINGS_INDEX` in `contract/settingsIndex.ts` and [appSettings].
+ * A new setting goes in here too.
  */
-val settingsIndex: List<SettingEntry> get() = webSettings + appSettings
+val settingsIndex: List<SettingEntry> get() = contractSettings + appSettings
 
 internal val appSettings = listOf(
     SettingEntry("general", "time-zone", "Time zone", "timezone city clock automatic local time UTC routines"),
     SettingEntry("devices", "account", "Account and devices", "email password recovery code device remove sign out delete approve phone computer news newsletter"),
 )
 
-internal val webSettings = listOf(
+internal val contractSettings = listOf(
     SettingEntry("general", "appearance", "Appearance", "theme look dark light colour color night ashfall photocopy"),
     SettingEntry("general", "concurrency", "Runs at once", "same time parallel limit speed faster"),
     SettingEntry("general", "runs-per-hour", "Runs per agent per hour", "limit hourly speed"),
@@ -44,9 +44,7 @@ internal val webSettings = listOf(
     SettingEntry("notifications", "chat-bridge", "Telegram, Slack and WhatsApp", "chat bridge message phone"),
     SettingEntry("devices", "connection", "Connection", "server computer offline"),
     SettingEntry("devices", "this-device", "This phone", "name sign out"),
-    SettingEntry("devices", "pair-device", "Pair a device", "phone code add mobile"),
     SettingEntry("devices", "remote-access", "Remote access", "connect away internet account"),
-    SettingEntry("devices", "other-computers", "Other computers", "switch remote"),
     SettingEntry("devices", "paired-devices", "Paired devices", "phone revoke remove"),
 )
 

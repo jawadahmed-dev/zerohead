@@ -4,18 +4,17 @@
  *
  *   pnpm --dir connect interop:mobile          runs `LiveTest` of the shared code
  *   pnpm --dir connect interop:mobile --hold   keeps both running, to try an app by hand:
- *                                              press Enter for a pairing code, Ctrl-C to stop.
- *                                              ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE=<service account
- *                                              .json> also sends real notifications through Google
+ *                                              sign in to the test account, Ctrl-C to stop.
  *
  * The bots' browser is part of it when the site's Playwright and Chromium are installed.
  *
  * Needs, for the first, what `mobile/README.md` lists. Local only, not part of CI.
- * Nothing is deployed, nothing outside this machine is contacted (without that file), and no real agent runs: every
+ * Nothing is deployed, nothing outside this machine is contacted, and no real agent runs: every
  * agent is the stand-in program, in a home folder of its own.
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { Local } from "./interop-local.js";
 import fs from "node:fs";
 import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -23,54 +22,19 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline";
-import WebSocket from "ws";
-import { assert, connectDir, exited, freePort, isolatedPath, repoRoot, run, sleep, startService, until } from "./interop-support.js";
+import { linkedBefore } from "./interop-before.js";
+import { assert, exited, freePort, isolatedPath, repoRoot, run, sleep, startResendStandIn, startService, until } from "./interop-support.js";
 
 type Json = Record<string, unknown>;
 
-/** The computer's own client: a paired device on loopback, as the app in its browser is. */
-class Local {
-  private next = 0;
-  private readonly waiting = new Map<string, { resolve: (value: Json) => void; reject: (error: Error) => void }>();
-
-  private constructor(private readonly socket: WebSocket) {
-    socket.on("message", (data) => {
-      const answer = JSON.parse(String(data)) as { id?: string; ok?: boolean; result?: Json; error?: { message: string } };
-      const call = answer.id ? this.waiting.get(answer.id) : undefined;
-      if (!call) return;
-      this.waiting.delete(answer.id!);
-      if (answer.ok) call.resolve(answer.result ?? {});
-      else call.reject(new Error(answer.error?.message ?? "refused"));
-    });
-  }
-
-  static async open(url: string, token: string): Promise<Local> {
-    const socket = new WebSocket(`${url.replace("http", "ws")}/ws`);
-    await new Promise<void>((resolve, reject) => {
-      socket.once("open", () => resolve());
-      socket.once("error", reject);
-    });
-    const local = new Local(socket);
-    await local.call("auth.login", { token });
-    return local;
-  }
-
-  call(method: string, params?: Json): Promise<Json> {
-    const id = String((this.next += 1));
-    return new Promise((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, ...(params ? { params } : {}) }));
-    });
-  }
-
-  close(): void {
-    this.socket.close();
-  }
-}
-
 /** Playwright's Chromium, or nothing when it is not installed. */
 function chromium(): string | undefined {
+  // Ubuntu's runner grants the system Chrome profile access to its sandbox.
+  if (process.env["GITHUB_ACTIONS"] === "true") {
+    const chrome = "/opt/google/chrome/chrome";
+    assert(fs.existsSync(chrome), "the runner has no system Chrome");
+    return chrome;
+  }
   const site = path.join(repoRoot, "site");
   if (!fs.existsSync(path.join(site, "node_modules/playwright"))) return undefined;
   const { chromium } = createRequire(path.join(site, "package.json"))("playwright") as { chromium: { executablePath(): string } };
@@ -86,7 +50,10 @@ async function signInPage(cleanups: Array<() => Promise<void>>): Promise<string>
   const site = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     response.setHeader("content-type", "text/html; charset=utf-8");
-    if (url.pathname === "/say") said.push(decodeURIComponent(url.search.slice(1)));
+    if (url.pathname === "/say") {
+      said.push(decodeURIComponent(url.search.slice(1)));
+      console.log("Test shop:", said.at(-1)?.split(" ")[0]);
+    }
     if (url.pathname === "/say" || url.pathname === "/said") return void response.end(said.join("\n"));
     response.end(url.pathname === "/in"
       ? page("Signed in", `<body style="height:5000px"><script>say("signed in"); onscroll = () => say("scrolled")</script>`)
@@ -112,11 +79,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
   const fakeAgent = path.join(target, "debug", "zerohead-fake-agent");
 
   console.log("starting the service and the computer");
-  // Real notifications in the Android app, when a file with the Firebase project's key is named.
-  const firebase = process.env["ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE"];
-  const { origin } = await startService(tmp, cleanups, firebase
-    ? [`FCM_SERVICE_ACCOUNT='${JSON.stringify(JSON.parse(fs.readFileSync(firebase, "utf8")))}'`]
-    : [], ["--assets", path.join(connectDir, "test", "app-fixture")]);
+  const mailKey = randomUUID();
+  const mail = await startResendStandIn(mailKey, cleanups);
+  const { origin } = await startService(tmp, cleanups, [
+    `RESEND_API_KEY=${mailKey}`, "RESEND_FROM='zerohead <account@interop.test>'", `RESEND_API_URL=${mail.url}`,
+  ]);
   const home = path.join(tmp, "zerohead-home");
   const userHome = path.join(tmp, "user-home");
   fs.mkdirSync(userHome, { recursive: true });
@@ -132,6 +99,10 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
   const args = (...rest: string[]) => ["--home", home, "--port", String(port), ...rest];
   const zerohead = (...rest: string[]) => run(zhBin, args(...rest), { cwd: tmp, env });
   await zerohead("harness", "connect", "claude_code", "--path", fakeAgent);
+  const email = `owner-${randomUUID()}@interop.test`;
+  const password = randomUUID();
+  // Only a computer with an existing link may begin the list from the commands.
+  await linkedBefore(origin, home, "Studio Mac", email, password);
   let log = "";
   const serve = spawn(zhBin, args("serve", "--tick-ms", "200"), { cwd: tmp, env, stdio: ["ignore", "pipe", "pipe"] });
   serve.stdout.on("data", (chunk: Buffer) => (log += chunk));
@@ -148,19 +119,9 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
     return fetch(`${url}/api/health`).then((r) => r.ok, () => false);
   });
 
-  const pairCode = /Pairing code:\s*([A-Z0-9-]+)/.exec(await zerohead("pair"))?.[1];
-  const paired = await fetch(`${url}/api/pair`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code: pairCode, device_name: "owner's browser" }),
-  });
-  const local = await Local.open(url, ((await paired.json()) as { token: string }).token);
+  const local = await Local.open(url, home);
   cleanups.push(async () => local.close());
 
-  // Made up for this run only, on a service that is gone when it ends.
-  const email = `owner-${randomUUID()}@interop.test`;
-  const password = randomUUID();
-  await local.call("connect.account", { mode: "sign_up", name: "Owner", email, password });
   const company = ((await local.call("companies.create", { name: "Acme Robotics" }))["company"] as { id: string }).id;
   const agent = (name: string, title: string, scenarioName: string, command = fakeAgent, more: Json = {}) =>
     local.call("agents.create", {
@@ -179,8 +140,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
     // Opens a page and asks the owner to take over, then answers as the others do.
     const command = path.join(tmp, "opens-a-page.sh");
     const asks = `"$ZEROHEAD_BIN" agent browser`;
+    // Hand back resumes the task. The second run must not open another tab or ask again.
     fs.writeFileSync(command, `#!/bin/sh
-{ ${asks} open '${page}' && ${asks} request-takeover 'The shop asks for a code'; } </dev/null >'${tmp}/browser.log' 2>&1
+if [ ! -e '${tmp}/browser.log' ]; then
+  { ${asks} open '${page}' && ${asks} request-takeover 'The shop asks for a code'; } </dev/null >'${tmp}/browser.log' 2>&1
+fi
 exec '${fakeAgent}' "$@"
 `, { mode: 0o755 });
     await local.call("browser.config_set", { binary_path: browser });
@@ -189,18 +153,23 @@ exec '${fakeAgent}' "$@"
   } else {
     console.log("Playwright's Chromium is not installed, so the bots' browser is left out");
   }
-  const newCode = async () => {
-    await until("the computer to reach the relay", 60_000, async () => {
-      const status = (await local.call("connect.status"))["status"] as { relay: string };
-      return status.relay === "online";
-    });
-    return (await local.call("connect.pair_start"))["code"] as string;
-  };
+  await until("the computer to reach the relay", 60_000, async () => {
+    const status = (await local.call("connect.status"))["status"] as { relay: string };
+    return status.relay === "online";
+  });
 
   if (hold) {
     console.log(`\nservice    ${origin}\naccount    ${email}\npassword   ${password}`);
-    console.log("Press Enter for a pairing code (it lasts 10 minutes and works once), Ctrl-C to stop.");
-    for await (const _line of createInterface({ input: process.stdin })) console.log(`code       ${await newCode()}`);
+    mail.onMail = (call) => {
+      if (call.body?.to === email && process.stdout.isTTY) console.log(`\nTest mailbox: ${call.body.subject}`);
+    };
+    const signIn = spawn(zhBin, args("sign-in", "--url", origin), { cwd: tmp, env, stdio: "inherit" });
+    cleanups.push(async () => { signIn.kill(); });
+    await exited(signIn);
+    assert(signIn.exitCode === 0, "computer sign-in failed");
+    console.log("Sign in on the phone. Run the devices command in this test home to approve it. Ctrl-C stops the service.");
+    console.log(`${zhBin} --home ${home} --port ${port} devices approve --may-approve`);
+    await exited(serve);
     return;
   }
 
@@ -214,7 +183,6 @@ exec '${fakeAgent}' "$@"
       env: {
         ...process.env,
         ZEROHEAD_LIVE_URL: origin,
-        ZEROHEAD_LIVE_CODE: await newCode(),
         ZEROHEAD_LIVE_EMAIL: email,
         ZEROHEAD_LIVE_PASSWORD: password,
         ...(page ? { ZEROHEAD_LIVE_BROWSER: page } : {}),

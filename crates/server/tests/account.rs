@@ -710,7 +710,7 @@ async fn devices_from_before_go_on_and_none_is_added_to_them() {
     }
     for method in ["connect.pair_start", "connect.account"] {
         let refused = client.call(method, json!({ "password": "x" })).await;
-        assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict, "{method}");
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Invalid, "{method}");
     }
 
     // Removed at the computer it is gone for good.
@@ -1555,7 +1555,7 @@ async fn an_old_link_never_brings_the_old_rule_back() {
     let mut paired = a.server.client().await;
     for method in ["connect.pair_start", "connect.account"] {
         let refused = paired.call(method, json!({ "password": "x" })).await;
-        assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict, "{method}");
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Invalid, "{method}");
     }
     let (server, _client) = restart(a.server).await;
     tokio::time::sleep(Duration::from_secs(1)).await;

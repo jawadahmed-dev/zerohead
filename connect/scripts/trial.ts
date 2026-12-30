@@ -44,11 +44,10 @@ async function mail() {
   if (!fs.existsSync(keys)) fs.writeFileSync(keys, [
     `BETTER_AUTH_SECRET=${random()}`,
     `ACCESS_PASS_PRIVATE_KEY_JWK='${await es256PrivateJwk(`trial-${randomUUID()}`)}'`,
-    `VAPID_PRIVATE_KEY_JWK='${await es256PrivateJwk()}'`,
   ].join("\n"), { mode: 0o600, flag: "wx" });
   fs.writeFileSync("../service.env", [
     fs.readFileSync(keys, "utf8"), "BETTER_AUTH_URL=http://127.0.0.1:47932",
-    "VAPID_SUBJECT=mailto:trial@zerohead.example", `RESEND_API_KEY=${key}`,
+    `RESEND_API_KEY=${key}`,
     "RESEND_FROM='zerohead <account@trial.test>'", `RESEND_API_URL=http://${host}`, "",
   ].join("\n"), { mode: 0o600 });
   fs.writeFileSync("../mail.url", `http://${host}${page}`, { mode: 0o600 });

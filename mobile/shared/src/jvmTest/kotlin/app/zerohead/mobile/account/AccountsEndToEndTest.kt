@@ -351,8 +351,7 @@ class AccountsEndToEndTest {
     }
 
     /** The old way to link a computer: the server signs up and keeps a link without a list. */
-    private suspend fun LiveWorld.linkedBefore(name: String): LiveServer = server(name).also {
-        it.change("connect.account", "mode" to "sign_up", "name" to "Owner", "email" to email, "password" to password)
+    private suspend fun LiveWorld.linkedBefore(name: String): LiveServer = server(name, linkedBefore = true).also {
         assertEquals("none", it.state())
         it.online()
     }
@@ -406,8 +405,7 @@ class AccountsEndToEndTest {
         assertIs<ConnectionState.Connected>(opens(browser))
         works(company, company.give("Ada", "Sort the letters"))
 
-        // The ways from before are over: no code, and no device with nothing but the password.
-        assertFailsWith<ApiError> { pc.change("connect.pair_start") }
+        // No device with nothing but the password.
         val thief = ConnectService(MemoryPlatform(app.account.connect.address))
         assertEquals("approval_needed", assertFailsWith<ServiceError> { thief.registerDevice(thief.signIn(email, password).token) }.code)
 
@@ -440,8 +438,7 @@ class AccountsEndToEndTest {
         paired("Never opened", pc)
         assertIs<ConnectionState.Connected>(opens(browser))
         val phone = device("Pixel 9")
-        phone.account.start()
-        phone.account.pair(checkNotNull(pc.change("connect.pair_start").jsonObject.text("code")))
+        openPairedPhone(phone, pc.name)
         assertIs<ConnectionState.Connected>(phone.account.settled())
         assertTrue("There is only one version" in pc.run("devices", "choose").ends())
 

@@ -1,5 +1,7 @@
 # 03 — Delivery Architecture
 
+> [Plan 61](61-three-apps-and-sign-in.md) replaces the browser and home network setup with desktop and phone apps. Other devices use Connect.
+
 How zerohead is installed, run and reached on every desktop OS, on phones, and in the cloud.
 
 > **Status (2026-11-28):** the decisions table below is agreed. Sections marked **Proposed** or **Open** still need a decision.

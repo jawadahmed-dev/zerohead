@@ -20,19 +20,10 @@ use zerohead_link::testing::FakeService;
 use zerohead_link::{
     CloseFrame, ComputerKeys, ComputerLink, ConnectConfig, DEVICE_PACE_LIMIT, DEVICE_PACE_WINDOW,
     DEVICE_REFUSED, DeviceChannel, DeviceCrypto, DeviceError, DeviceKeys, DeviceLink, DevicePacer,
-    DevicePins, Link, LinkError, LinkStatus, MAX_DEVICE_PLAINTEXT_BYTES, PairingOutcome,
-    create_pairing_code, delete_paired_device_self, fetch_access_pass, generate_computer_keys,
-    generate_device_keys, pairing_status, redeem_pairing_code, register_computer,
-    remove_paired_device, sign_out, sign_up_with_password,
+    DevicePins, Link, LinkError, LinkStatus, LoginPoll, MAX_DEVICE_PLAINTEXT_BYTES,
+    delete_paired_device_self, fetch_access_pass, generate_computer_keys, generate_device_keys,
+    poll_device_login, register_computer, sign_out, start_device_login,
 };
-
-fn made_up_password() -> String {
-    ["pw", "test", &std::process::id().to_string()].join("-")
-}
-
-fn made_up_code() -> String {
-    ["ABCDE", "FGHJK"].join("-")
-}
 
 fn made_up_credential() -> String {
     ["zh", "d_", "madeup", &std::process::id().to_string()].join("")
@@ -77,15 +68,10 @@ impl DevicePins for TestPins {
 
 async fn link_computer(service: &FakeService) -> (ConnectConfig, ComputerLink, ComputerKeys) {
     let cfg = ConnectConfig::new(service.url.clone()).unwrap();
-    let session = sign_up_with_password(
-        &cfg,
-        "Owner",
-        "owner@example.test",
-        &made_up_password(),
-        false,
-    )
-    .await
-    .unwrap();
+    let login = start_device_login(&cfg).await.unwrap();
+    let LoginPoll::Approved(session) = poll_device_login(&cfg, &login).await.unwrap() else {
+        panic!("expected approval")
+    };
     let keys = generate_computer_keys();
     let link = register_computer(&cfg, &session, "Home Desk", &keys)
         .await
@@ -339,12 +325,8 @@ async fn full_session_through_fake_service_exchanges_json_both_ways_and_deletes_
     let (link, mut sessions) = Link::start(cfg.clone(), computer_link.clone(), computer_keys, pins);
     wait_online(&link).await;
 
-    // 1. Computer creates a pairing code; device redeems it over HTTP.
-    let code = create_pairing_code(&cfg, &computer_link).await.unwrap();
     let device_keys = generate_device_keys();
-    let device_link = redeem_pairing_code(&cfg, &code.code, "Work Laptop", &device_keys)
-        .await
-        .unwrap();
+    let device_link = service.legacy_device(&computer_link, "Work Laptop", &device_keys);
     assert_eq!(device_link.computer_id, computer_link.computer_id);
     assert_eq!(device_link.computer_name, "Home Desk");
     assert_eq!(
@@ -352,12 +334,6 @@ async fn full_session_through_fake_service_exchanges_json_both_ways_and_deletes_
         service.computer_public_key()
     );
     assert!(device_link.credential.starts_with("zhd_"));
-
-    let status = pairing_status(&cfg, &computer_link, &code.id)
-        .await
-        .unwrap();
-    assert_eq!(status.status, PairingOutcome::Redeemed);
-    assert_eq!(status.device.unwrap().id, device_link.device_id);
 
     // 2. Device opens the relay socket and sends Message 0.
     let channel = DeviceChannel::connect(&cfg, &device_link, &device_keys)
@@ -453,11 +429,8 @@ async fn pin_mismatch_and_invalid_computer_key_fail_before_opening_socket() {
     let service = FakeService::start().await;
     let (cfg, computer_link, _computer_keys) = link_computer(&service).await;
 
-    let code = create_pairing_code(&cfg, &computer_link).await.unwrap();
     let device_keys = generate_device_keys();
-    let device_link = redeem_pairing_code(&cfg, &code.code, "Laptop", &device_keys)
-        .await
-        .unwrap();
+    let device_link = service.legacy_device(&computer_link, "Laptop", &device_keys);
 
     // Substitute another valid P-256 public key in the access-pass response.
     let rogue_computer_keys = generate_computer_keys();
@@ -508,11 +481,8 @@ async fn refused_device_receives_4401_device_refused() {
     );
     wait_online(&link).await;
 
-    let code = create_pairing_code(&cfg, &computer_link).await.unwrap();
     let device_keys = generate_device_keys();
-    let device_link = redeem_pairing_code(&cfg, &code.code, "Refused Laptop", &device_keys)
-        .await
-        .unwrap();
+    let device_link = service.legacy_device(&computer_link, "Refused Laptop", &device_keys);
 
     pins.refuse(&device_link.device_id);
 
@@ -537,11 +507,8 @@ async fn unlinked_computer_closes_live_channel_4003_and_rejects_new_passes() {
     let (link, mut sessions) = Link::start(cfg.clone(), computer_link.clone(), computer_keys, pins);
     wait_online(&link).await;
 
-    let code = create_pairing_code(&cfg, &computer_link).await.unwrap();
     let device_keys = generate_device_keys();
-    let device_link = redeem_pairing_code(&cfg, &code.code, "Laptop", &device_keys)
-        .await
-        .unwrap();
+    let device_link = service.legacy_device(&computer_link, "Laptop", &device_keys);
 
     let mut channel = DeviceChannel::connect(&cfg, &device_link, &device_keys)
         .await
@@ -568,15 +535,6 @@ async fn unlinked_computer_closes_live_channel_4003_and_rejects_new_passes() {
         DeviceChannel::connect(&cfg, &device_link, &device_keys).await,
         Err(DeviceError::Link(LinkError::Unlinked))
     ));
-    // A pairing code issued for an unlinked computer is rejected with invalid_pairing_code.
-    let other_keys = generate_device_keys();
-    assert_eq!(
-        redeem_pairing_code(&cfg, &code.code, "Late Laptop", &other_keys)
-            .await
-            .unwrap_err(),
-        LinkError::Refused("invalid_pairing_code".into())
-    );
-
     link.shutdown().await;
 }
 
@@ -585,11 +543,8 @@ async fn offline_computer_closes_device_channel_with_4002() {
     let service = FakeService::start().await;
     let (cfg, computer_link, _computer_keys) = link_computer(&service).await;
 
-    let code = create_pairing_code(&cfg, &computer_link).await.unwrap();
     let device_keys = generate_device_keys();
-    let device_link = redeem_pairing_code(&cfg, &code.code, "Laptop", &device_keys)
-        .await
-        .unwrap();
+    let device_link = service.legacy_device(&computer_link, "Laptop", &device_keys);
 
     // No Link::start -> computer is offline.
     match DeviceChannel::connect(&cfg, &device_link, &device_keys).await {
@@ -607,68 +562,6 @@ async fn offline_computer_closes_device_channel_with_4002() {
         }
         Err(other) => panic!("unexpected error for offline computer: {other:?}"),
     }
-}
-
-#[tokio::test]
-async fn too_many_paired_devices_and_expired_or_used_codes_are_refused() {
-    let service = FakeService::start().await;
-    let (cfg, computer_link, _computer_keys) = link_computer(&service).await;
-    service.set_max_paired_devices(1);
-
-    // Pair the first device up to the cap.
-    let code1 = create_pairing_code(&cfg, &computer_link).await.unwrap();
-    let keys1 = generate_device_keys();
-    let link1 = redeem_pairing_code(&cfg, &code1.code, "First", &keys1)
-        .await
-        .unwrap();
-
-    // Used code returns invalid_pairing_code.
-    let keys_dup = generate_device_keys();
-    assert_eq!(
-        redeem_pairing_code(&cfg, &code1.code, "Second", &keys_dup)
-            .await
-            .unwrap_err(),
-        LinkError::Refused("invalid_pairing_code".into())
-    );
-
-    // Expired code returns invalid_pairing_code.
-    let code_exp = create_pairing_code(&cfg, &computer_link).await.unwrap();
-    service.expire_pairing_code();
-    assert_eq!(
-        redeem_pairing_code(&cfg, &code_exp.code, "Late", &keys_dup)
-            .await
-            .unwrap_err(),
-        LinkError::Refused("invalid_pairing_code".into())
-    );
-
-    // Wrong code returns invalid_pairing_code.
-    assert_eq!(
-        redeem_pairing_code(&cfg, &made_up_code(), "Wrong", &keys_dup)
-            .await
-            .unwrap_err(),
-        LinkError::Refused("invalid_pairing_code".into())
-    );
-
-    // Full computer returns too_many_paired_devices and does NOT burn the code.
-    let code2 = create_pairing_code(&cfg, &computer_link).await.unwrap();
-    let keys2 = generate_device_keys();
-    assert_eq!(
-        redeem_pairing_code(&cfg, &code2.code, "Second", &keys2)
-            .await
-            .unwrap_err(),
-        LinkError::Refused("too_many_paired_devices".into())
-    );
-
-    // Removing the first device frees the slot; the same code2 now works!
-    assert!(
-        remove_paired_device(&cfg, &computer_link, &link1.device_id)
-            .await
-            .unwrap()
-    );
-    let link2 = redeem_pairing_code(&cfg, &code2.code, "Second", &keys2)
-        .await
-        .unwrap();
-    assert_eq!(link2.computer_id, computer_link.computer_id);
 }
 
 // ---------------------------------------------------------------------------
@@ -986,11 +879,8 @@ async fn close_finishes_when_sixty_five_frames_are_unread() {
     let (link, mut sessions) = Link::start(cfg.clone(), computer_link.clone(), computer_keys, pins);
     wait_online(&link).await;
 
-    let code = create_pairing_code(&cfg, &computer_link).await.unwrap();
     let device_keys = generate_device_keys();
-    let device_link = redeem_pairing_code(&cfg, &code.code, "Inbox Laptop", &device_keys)
-        .await
-        .unwrap();
+    let device_link = service.legacy_device(&computer_link, "Inbox Laptop", &device_keys);
 
     let channel = DeviceChannel::connect(&cfg, &device_link, &device_keys)
         .await
@@ -1041,11 +931,8 @@ async fn send_finishes_while_incoming_frames_keep_arriving() {
     let (link, mut sessions) = Link::start(cfg.clone(), computer_link.clone(), computer_keys, pins);
     wait_online(&link).await;
 
-    let code = create_pairing_code(&cfg, &computer_link).await.unwrap();
     let device_keys = generate_device_keys();
-    let device_link = redeem_pairing_code(&cfg, &code.code, "Flood Laptop", &device_keys)
-        .await
-        .unwrap();
+    let device_link = service.legacy_device(&computer_link, "Flood Laptop", &device_keys);
 
     let channel = DeviceChannel::connect(&cfg, &device_link, &device_keys)
         .await
@@ -1164,11 +1051,8 @@ async fn device_channel_paces_outbound_frames_including_message_0() {
     let (link, mut sessions) = Link::start(cfg.clone(), computer_link.clone(), computer_keys, pins);
     wait_online(&link).await;
 
-    let code = create_pairing_code(&cfg, &computer_link).await.unwrap();
     let device_keys = generate_device_keys();
-    let device_link = redeem_pairing_code(&cfg, &code.code, "Paced Laptop", &device_keys)
-        .await
-        .unwrap();
+    let device_link = service.legacy_device(&computer_link, "Paced Laptop", &device_keys);
 
     // Limit to 3 frames per 150ms (Message 0 + 2 data frames immediately, 3rd data frame waits).
     let pacer = DevicePacer::new(3, Duration::from_millis(150));
@@ -1208,7 +1092,7 @@ async fn device_channel_paces_outbound_frames_including_message_0() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn no_key_code_credential_or_pass_in_debug_or_errors() {
+async fn no_key_credential_or_pass_in_debug_or_errors() {
     let device_keys = generate_device_keys();
     let priv_hex = hex::encode(device_keys.private_key_bytes());
     let pub_hex = hex::encode(&device_keys.public_key);
@@ -1253,17 +1137,8 @@ async fn no_key_code_credential_or_pass_in_debug_or_errors() {
         computer_keys.public_key
     );
 
-    // Test errors do not leak pairing codes, credentials, or keys.
     let service = FakeService::start().await;
     let cfg = ConnectConfig::new(service.url.clone()).unwrap();
-    let secret_code = made_up_code();
-    let err = redeem_pairing_code(&cfg, &secret_code, "Laptop", &device_keys)
-        .await
-        .unwrap_err();
-    let err_text = format!("{err} {err:?}");
-    assert!(!err_text.contains(&secret_code));
-    assert!(!err_text.contains(&priv_hex));
-
     let pass_err = fetch_access_pass(&cfg, &device_link).await.unwrap_err();
     let pass_err_text = format!("{pass_err} {pass_err:?}");
     assert!(!pass_err_text.contains(&cred));
@@ -1278,10 +1153,7 @@ async fn no_key_code_credential_or_pass_in_debug_or_errors() {
 
     // Also verify AccessPass Debug redacts token and computer_public_key.
     let (cfg2, computer_link, _) = link_computer(&service).await;
-    let live_code = create_pairing_code(&cfg2, &computer_link).await.unwrap();
-    let live_link = redeem_pairing_code(&cfg2, &live_code.code, "Laptop", &device_keys)
-        .await
-        .unwrap();
+    let live_link = service.legacy_device(&computer_link, "Laptop", &device_keys);
     let pass = fetch_access_pass(&cfg2, &live_link).await.unwrap();
     let pass_dbg = format!("{pass:?}");
     assert!(!pass_dbg.contains(&pass.token));

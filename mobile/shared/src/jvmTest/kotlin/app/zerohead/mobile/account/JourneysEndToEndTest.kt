@@ -366,7 +366,7 @@ class JourneysEndToEndTest {
 
         /**
          * Somebody has used [version] for a while: linked the old way, with a company, an agent, a routine and
-         * [phone], which was paired with a code. Everything is made by the released program itself.
+         * [phone], which was paired with a code. Restore its earlier registration in the service.
          */
         suspend fun LiveWorld.usedSince(version: String, pc: Pc, phone: LiveDevice): Used {
             ask("install_released", "server" to pc.name, "version" to version)
@@ -386,8 +386,7 @@ class JourneysEndToEndTest {
                 old(pc, "routines.create", "company_id" to company, "title" to "Daily prices", "instructions" to "Look at the prices.", "agent_id" to ada, "schedule" to of("kind" to "daily", "at" to at), "time_zone" to "UTC"),
                 "routine",
             )
-            phone.account.start()
-            phone.account.pair(checkNotNull(old(pc, "connect.pair_start").text("code")))
+            openPairedPhone(phone, pc.name)
             assertIs<ConnectionState.Connected>(phone.account.settled())
             return Used(company, task, routine, due)
         }

@@ -88,7 +88,7 @@ private const val MISSING = "This did not arrive. Send it again if you still wan
 private const val LEFT = "This may not have been sent. Sending it again does not write it twice."
 
 /**
- * The owner's messages on their way to one computer, as `lib/botChats/outbox.ts` of the web app. A
+ * The owner's messages on their way to one computer. A
  * message is on the screen from the press on and goes on when its chat is left. It keeps its key and
  * its files for its whole life, also after a restart, so none is written twice: the computer looks at
  * the key before anything else. What was on its way when the app ended waits for the owner's press.

@@ -22,8 +22,7 @@ use crate::{Result, StoreError};
 
 pub(super) mod conversations;
 
-/// The engine's note on a task it marked done after a run. The app and the terminal say it as
-/// it is (`web/src/lib/whatHappened.ts`, `crates/tui/src/what_happened.rs`).
+/// The engine's note on a task it marked done after a run. The apps show it as written.
 pub const AUTO_DONE_NOTE: &str = "Marked done: the run finished and nothing was left to do.";
 /// The same end of a run in which the agent's tool was not allowed to do something.
 pub const NOT_ALLOWED_NOTE: &str = "Not marked done: something the agent wanted to do was not \

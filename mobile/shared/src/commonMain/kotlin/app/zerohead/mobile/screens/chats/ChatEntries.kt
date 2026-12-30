@@ -98,7 +98,7 @@ import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
-/** What can be put on a reply, with the words a screen reader says. The same as in the web app. */
+/** What can be put on a reply, with the words a screen reader says. */
 private val EMOJIS = listOf(
     "👍" to "Thumbs up", "❤️" to "Heart", "😂" to "Laughing", "🎉" to "Party", "🤔" to "Thinking", "👎" to "Thumbs down",
     "🙏" to "Thank you", "👏" to "Clapping", "🔥" to "Fire", "👀" to "Looking", "😮" to "Surprised", "😢" to "Sad",

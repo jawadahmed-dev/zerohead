@@ -98,7 +98,7 @@ describe("A signed list at Connect", () => {
     expect((await call(session, "trust/start", { ...input, entry: wrong.entry }, 400)).error.code).toBe("entry_refused");
     const host = await f.host(session, first);
     const old = await call(session, "devices", { name: "Old phone", public_key: (await generateP256PublicKey()).base64url }, 201);
-    await call(host.credential, "computers/me/pairing-codes", {}, 201);
+    await call(host.credential, "computers/me/pairing-codes", {}, 410);
     expect((await call(session, "trust/start", input, 403)).error.code).toBe("computer_credential_needed");
     const start = await f.begin(host.credential);
     expect(start.list).toEqual(f.list);
@@ -108,7 +108,7 @@ describe("A signed list at Connect", () => {
     await call(first.token, "trust/entries", { entries: [next.entry] });
     expect((await call(first.token, "devices")).devices).toContainEqual(expect.objectContaining({ id: old.device.id, from_before: true }));
     expect((await call(first.token, "me")).usage.devices).toBe(1);
-    expect((await call(host.credential, "computers/me/pairing-codes", {}, 409)).error.code).toBe("approval_needed");
+    expect((await call(host.credential, "computers/me/pairing-codes", {}, 410)).error.code).toBe("update_required");
     await call(session, `computers/${host.id}/access-pass`, { device_id: old.device.id });
     await call(session, `computers/${host.id}/access-pass`, { device_id: start.device.id }, 401);
     await call(first.token, `computers/${host.id}/access-pass`, { device_id: start.device.id });
@@ -300,7 +300,9 @@ describe("A signed list at Connect", () => {
     const phone = await identity();
     const added = await add(linked.list, phone);
     const device = (await call(phone.token, "devices")).devices.find(d => d.key_id === phone.id)!;
-    await call(phone.token, `devices/${device.id}/push-subscription`, { endpoint: "https://fcm.googleapis.com/test" }, 200, "PUT");
+    await call(phone.token, `devices/${device.id}/push-subscription`, { fid: crypto.randomUUID() }, 503, "PUT");
+    await env.DB.prepare(`INSERT INTO push_subscriptions(device_id,user_id,endpoint,created_at,updated_at)
+      SELECT id,user_id,?,1,1 FROM devices WHERE id = ?`).bind(`fcm:${crypto.randomUUID()}`, device.id).run();
     const comp = await connectTestWebSocket("/v1/relay/computer", { Authorization: `Bearer ${h.credential}`, "X-Zerohead-Account": "1" });
     const sock = await connectTestWebSocket(`/v1/relay/device/${h.id}?device_id=${device.id}`, { Authorization: `Bearer ${phone.token}` });
     expect(comp.status).toBe(101);

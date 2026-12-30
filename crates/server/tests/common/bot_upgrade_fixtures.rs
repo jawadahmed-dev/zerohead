@@ -43,9 +43,7 @@ use zerohead_core::{
 use zerohead_engine::EngineConfig;
 use zerohead_memory::{Author, MemoryRepo};
 use zerohead_runner::{AgentAdapter, RunHandle, RunSpec, RunnerError};
-use zerohead_server::{
-    Config, PushMessage, PushTransport, RunsPerHourOverride, Server, harness::HarnessOptions,
-};
+use zerohead_server::{Config, RunsPerHourOverride, Server, harness::HarnessOptions};
 use zerohead_store::{BotEntryKind, BotEntryRef, ChatCursor, RunFilter, Store, TaskFilter};
 
 use crate::common::{Client, post};
@@ -180,15 +178,6 @@ impl BaselineHome {
 
     pub fn instance_db_path(&self) -> PathBuf {
         self.home.join("instance.sqlite")
-    }
-}
-
-/// Push sender that fails if a test ever tries to reach a push service.
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("upgrade tests must not contact push services".into())
     }
 }
 
@@ -447,13 +436,12 @@ fn write_file(path: &Path, bytes: &[u8]) {
 /// - `PanicAdapter` (so any accidental run launch panics and increments `starts`)
 /// - `runs_per_hour_override = Flag(0)` and a 1-hour tick (holding the scheduler, matching
 ///   `instance_settings` tests, so pending wakeups stay pending across opens)
-/// - `NoPush` and isolated harness search path (never touches real tools or services).
+/// - Isolated harness search path (never touches real tools or services).
 pub async fn start_baseline_server(home: &BaselineHome) -> (Server, Arc<AtomicUsize>) {
     let mut config = Config {
         home: home.home.clone(),
         bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port: 0,
-        web_dir: Some(home.dir.path().join("no-web-app")),
         allowed_hosts: Vec::new(),
         engine: EngineConfig {
             tick: Duration::from_secs(3600),
@@ -462,7 +450,6 @@ pub async fn start_baseline_server(home: &BaselineHome) -> (Server, Arc<AtomicUs
         max_runs_override: None,
         runs_per_hour_override: Some(RunsPerHourOverride::Flag(0)),
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         harness: HarnessOptions {
@@ -575,17 +562,29 @@ pub fn capture_counts(store: &Store) -> BaselineCounts {
     }
 }
 
-/// Connects and authenticates a `/ws` client using the pre-seeded Laptop device token.
-pub async fn ws_client_with_seeded_device(server: &Server) -> Client {
+/// Only update status survives on the old socket. Use a fresh device for the readback.
+async fn readback_device(server: &Server) -> (Client, DeviceId) {
     let url = format!("ws://{}/ws", server.address());
     let (socket, _) = tokio_tungstenite::connect_async(url)
         .await
         .expect("connect ws");
     let mut client = Client::from_socket(socket);
     client
-        .ok("auth.login", json!({"token": DEVICE_LAPTOP_TOKEN}))
+        .ok("auth.login", json!({"token":DEVICE_LAPTOP_TOKEN}))
         .await;
-    client
+    client.ok("update.status", json!({})).await;
+    assert_eq!(client.fails("companies.list", json!({})).await, "forbidden");
+    client.close().await;
+    let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws", server.address()))
+        .await
+        .unwrap();
+    let mut client = Client::from_socket(socket);
+    let token = server.test_device("Readback").unwrap();
+    let login = client.ok("auth.login", json!({"token":token})).await;
+    (
+        client,
+        DeviceId::from(login["device"]["id"].as_str().unwrap()),
+    )
 }
 
 // =============================================================================
@@ -1345,7 +1344,7 @@ pub fn check_files_and_attachments(store: &Store, home: &BaselineHome) {
 
 /// Invariant 9: `/ws` readback of key collections, 320-message order, and binary `attachments.read`.
 pub async fn check_ws_readback_and_attachments(server: &Server) {
-    let mut client = ws_client_with_seeded_device(server).await;
+    let (mut client, fixture) = readback_device(server).await;
 
     let companies = client.ok("companies.list", json!({})).await;
     assert_eq!(companies["companies"].as_array().unwrap().len(), 1);
@@ -1432,16 +1431,17 @@ pub async fn check_ws_readback_and_attachments(server: &Server) {
             .contains("five bullets")
     );
 
-    // Ensure seeded device token still works via HTTP media session cookie too.
+    // A saved browser can no longer start a media session.
     let (status, _) = post(
         &format!("http://{}/api/attachments/session", server.address()),
         Some(DEVICE_LAPTOP_TOKEN),
         json!({}),
     )
     .await;
-    assert_eq!(status, 204, "seeded device token must obtain media session");
+    assert_eq!(status, 404);
 
     client.close().await;
+    assert!(server.store().delete_device(&fixture).unwrap());
 }
 
 /// Every value of every table, in the columns the old schema has. Taken before the first open, it

@@ -3,7 +3,7 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Team
 
-/* Where an agent can be dragged on the page of the teams, as `web/src/components/team/useArrange.tsx`. */
+/* Where an agent can be dragged on the page of the teams. */
 
 private fun bossOf(agent: Agent, agents: List<Agent>) = agent.reportsTo?.takeIf { id -> agents.any { it.id == id } }
 

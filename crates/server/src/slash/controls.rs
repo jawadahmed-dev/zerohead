@@ -2,22 +2,15 @@
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
-use zerohead_core::{
-    Actor, EffortLevel, Event, InstallEvent, RunStatus, StandaloneChatId, UsageWindow, parse_enum,
-};
+use zerohead_core::{Actor, EffortLevel, Event, RunStatus, UsageWindow};
 use zerohead_engine::{agent_config, fallback::overlay_task_overrides, openrouter};
-use zerohead_store::{RunFilter, StandaloneChatPatch, StoreError};
+use zerohead_store::{RunFilter, StoreError};
 
 use super::*;
 
 pub(super) enum ControlStep {
     Done(SlashOutcome),
     DispatchReady,
-    CompactChat {
-        chat_id: StandaloneChatId,
-        focus: Option<String>,
-        invocation: SlashInvocation,
-    },
 }
 
 const COMMANDS: &[(&str, &[&str], &str)] = &[
@@ -211,44 +204,6 @@ fn plain_notice(notice: String) -> ControlStep {
     })
 }
 
-fn emit_chat_notice(
-    state: &AppState,
-    chat_id: &StandaloneChatId,
-    notice: String,
-    invocation: &SlashInvocation,
-) -> Outcome<ControlStep> {
-    let (summary, msg) = state
-        .store
-        .append_standalone_chat_notice(chat_id, &notice, invocation)
-        .map_err(map_store)?;
-    state
-        .standalone_chat
-        .emit(InstallEvent::StandaloneChatUpdated {
-            chat: Box::new(summary.clone()),
-            message: Some(msg.clone()),
-        });
-    Ok(ControlStep::Done(SlashOutcome::ControlNotice {
-        notice,
-        updated_chat: Some(Box::new(summary)),
-        message: Some(Box::new(msg)),
-        created_thread_id: None,
-    }))
-}
-
-fn finish_notice(
-    state: &AppState,
-    ctx: &Context,
-    notice: String,
-    invocation: &SlashInvocation,
-) -> Outcome<ControlStep> {
-    if ctx.surface == SlashSurface::Chat
-        && let Some(chat) = &ctx.chat
-    {
-        return emit_chat_notice(state, &chat.id, notice, invocation);
-    }
-    Ok(plain_notice(notice))
-}
-
 fn format_cost(
     input_tokens: u64,
     output_tokens: u64,
@@ -433,7 +388,6 @@ pub(super) fn resolve(
     p: &SlashExecuteParams,
     name: &str,
     args: &str,
-    invocation: &SlashInvocation,
 ) -> Outcome<ControlStep> {
     let cmd = canonical(name);
     // Built-in bridge commands are executed by `crate::chat::router`.
@@ -450,38 +404,12 @@ pub(super) fn resolve(
     match cmd {
         "skills" => {
             let text = format_skills_list(state, ctx, args)?;
-            return finish_notice(state, ctx, text, invocation);
+            return Ok(plain_notice(text));
         }
         "compact" if ctx.surface == SlashSurface::Assistants => {
             return in_bot_chat(state, ctx, ChatCommand::Compact);
         }
-        "compact" => {
-            let Some(chat) = &ctx.chat else {
-                return Err(RpcError::invalid("Choose a chat first.").into());
-            };
-            let focus = (!args.trim().is_empty()).then(|| args.trim().to_owned());
-            return Ok(ControlStep::CompactChat {
-                chat_id: chat.id.clone(),
-                focus,
-                invocation: invocation.clone(),
-            });
-        }
         "new" => {
-            if ctx.surface == SlashSurface::Chat {
-                let Some(chat) = &ctx.chat else {
-                    return Err(RpcError::invalid("Choose a chat first.").into());
-                };
-                state
-                    .store
-                    .reset_standalone_chat_context(&chat.id)
-                    .map_err(map_store)?;
-                return emit_chat_notice(
-                    state,
-                    &chat.id,
-                    "New context started.".into(),
-                    invocation,
-                );
-            }
             if ctx.surface == SlashSurface::Assistants {
                 let company_id = ctx
                     .company
@@ -519,24 +447,6 @@ pub(super) fn resolve(
                 .into_iter()
                 .filter(|w| ctx.adapter.is_some_and(|a| w.adapter == a))
                 .collect();
-            if ctx.surface == SlashSurface::Chat {
-                let Some(chat) = &ctx.chat else {
-                    return Err(RpcError::invalid("Choose a chat first.").into());
-                };
-                let totals = state
-                    .store
-                    .standalone_chat_cost(&chat.id)
-                    .map_err(map_store)?;
-                let text = format_cost(
-                    totals.input_tokens,
-                    totals.output_tokens,
-                    totals.cost_e7,
-                    totals.priced_count,
-                    totals.unpriced_count,
-                    &windows,
-                );
-                return emit_chat_notice(state, &chat.id, text, invocation);
-            }
             let company_id = ctx
                 .company
                 .as_ref()
@@ -561,18 +471,6 @@ pub(super) fn resolve(
                 && state.store.company(company)?.bot_chats_on()?
             {
                 return in_bot_chat(state, ctx, ChatCommand::Stop);
-            }
-            if ctx.surface == SlashSurface::Chat {
-                let Some(chat) = &ctx.chat else {
-                    return Err(RpcError::invalid("Choose a chat first.").into());
-                };
-                let cancelled = state.standalone_chat.cancel_chat(&chat.id);
-                let text = if cancelled {
-                    "Stopping the active reply."
-                } else {
-                    "No reply is currently running."
-                };
-                return emit_chat_notice(state, &chat.id, text.into(), invocation);
             }
             if ctx.task.is_none() && ctx.agent.is_none() {
                 return Err(RpcError::invalid("Choose a task or agent to stop.").into());
@@ -615,107 +513,10 @@ pub(super) fn resolve(
             };
             return Ok(plain_notice(text));
         }
-        "harness" => {
-            if args.is_empty() {
-                let names: Vec<_> = state
-                    .store
-                    .list_harness_connections()?
-                    .iter()
-                    .map(|c| enum_str(&c.harness))
-                    .collect();
-                let text = if names.is_empty() {
-                    "No connected agent tools.".into()
-                } else {
-                    names.join(", ")
-                };
-                return finish_notice(state, ctx, text, invocation);
-            }
-            let adapter = parse_enum::<AdapterKind>(args)
-                .filter(|k| zerohead_runner::harness::HARNESSES.contains(k))
-                .ok_or_else(|| RpcError::invalid("Unknown harness."))?;
-            if state.store.harness_connection(adapter)?.is_none() {
-                return Err(RpcError::invalid("Connect this tool first.").into());
-            }
-            let Some(chat) = &ctx.chat else {
-                return Ok(ControlStep::DispatchReady);
-            };
-            let changing = adapter != chat.adapter;
-            state
-                .store
-                .update_standalone_chat(
-                    &chat.id,
-                    StandaloneChatPatch {
-                        adapter: Some(adapter),
-                        model: changing.then_some(None),
-                        effort: changing.then_some(None),
-                        ..Default::default()
-                    },
-                )
-                .map_err(map_store)?;
-            let text = format!("Switched tool to {}.", enum_str(&adapter));
-            return emit_chat_notice(state, &chat.id, text, invocation);
-        }
-        "company" => {
-            let companies = state.store.list_companies()?;
-            if args.is_empty() {
-                let current = ctx
-                    .chat
-                    .as_ref()
-                    .and_then(|c| c.company_id.as_ref())
-                    .and_then(|id| companies.iter().find(|co| &co.id == id))
-                    .map(|co| co.name.as_str())
-                    .unwrap_or("Independent (no company)");
-                let text = if companies.is_empty() {
-                    format!("Company: {current}")
-                } else {
-                    let names: Vec<_> = companies.iter().map(|c| c.name.as_str()).collect();
-                    format!("Company: {current} · Available: {}", names.join(", "))
-                };
-                return finish_notice(state, ctx, text, invocation);
-            }
-            let target = if args.eq_ignore_ascii_case("off") {
-                None
-            } else {
-                let matches: Vec<_> = companies
-                    .iter()
-                    .filter(|c| c.name.eq_ignore_ascii_case(args))
-                    .collect();
-                if matches.len() != 1 {
-                    return Err(RpcError::invalid("Choose one existing company or off.").into());
-                }
-                Some(matches[0].clone())
-            };
-            let Some(chat) = &ctx.chat else {
-                return Ok(ControlStep::DispatchReady);
-            };
-            state
-                .store
-                .update_standalone_chat(
-                    &chat.id,
-                    StandaloneChatPatch {
-                        company_id: Some(target.as_ref().map(|c| c.id.clone())),
-                        ..Default::default()
-                    },
-                )
-                .map_err(map_store)?;
-            let text = match target {
-                Some(co) => format!("Attached read-only company context: {}.", line(&co.name)),
-                None => "Switched to independent chat (no company context).".into(),
-            };
-            return emit_chat_notice(state, &chat.id, text, invocation);
-        }
         "model" | "effort" | "mode" => {}
         _ => return Ok(ControlStep::DispatchReady),
     }
 
-    if cmd == "mode" && ctx.surface == SlashSurface::Chat {
-        return finish_notice(
-            state,
-            ctx,
-            "Standalone Chat always runs read-only and sandboxed.".into(),
-            invocation,
-        );
-    }
     let Some(adapter) = ctx.adapter else {
         if args.is_empty() {
             return Ok(plain_notice("Choose a chat or agent first.".into()));
@@ -727,11 +528,6 @@ pub(super) fn resolve(
     }
     let (mut config, overridden) = if let Some(agent) = &ctx.agent {
         overlay_task_overrides(agent, ctx.task.as_ref())
-    } else if let Some(chat) = &ctx.chat {
-        (
-            crate::standalone_chat::build_config_json(adapter, chat.model.as_deref(), chat.effort),
-            false,
-        )
     } else {
         return Err(RpcError::invalid("Choose a chat or agent first.").into());
     };
@@ -763,7 +559,7 @@ pub(super) fn resolve(
                 ""
             }
         );
-        return finish_notice(state, ctx, text, invocation);
+        return Ok(plain_notice(text));
     }
     if ctx.bots
         && let Some(task) = ctx
@@ -819,30 +615,6 @@ pub(super) fn resolve(
     let config = agent_config::prepare(adapter, existing, &config).map_err(RpcError::invalid)?;
     if cmd != "mode" {
         validate_model(state, adapter, &config, cmd)?;
-    }
-
-    if let Some(chat) = &ctx.chat {
-        let patch = match cmd {
-            "model" => StandaloneChatPatch {
-                model: Some(Some(value.to_owned())),
-                ..Default::default()
-            },
-            "effort" => StandaloneChatPatch {
-                effort: Some(EffortLevel::from_name(value)),
-                ..Default::default()
-            },
-            _ => StandaloneChatPatch::default(),
-        };
-        state
-            .store
-            .update_standalone_chat(&chat.id, patch)
-            .map_err(map_store)?;
-        let text = match cmd {
-            "model" => format!("Model switched to {}.", line(value)),
-            "effort" => format!("Effort set to {}.", line(value)),
-            _ => format!("Updated {cmd} to {}.", line(value)),
-        };
-        return emit_chat_notice(state, &chat.id, text, invocation);
     }
 
     if let Some(agent) = &ctx.agent {

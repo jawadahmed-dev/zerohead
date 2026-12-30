@@ -9,7 +9,6 @@ import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Tone
 
-/* A port of `taskState` and `groupByState` in `web/src/lib/tasks.ts`. */
 
 data class TaskState(val text: String, val tone: Tone = Tone.NONE, val failed: Boolean = false)
 

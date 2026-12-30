@@ -1,5 +1,7 @@
 # 42. Standalone Chat (Continuous, Company-Independent)
 
+> [Plan 61](61-removal.md) keeps old chats as history. Continue creates a thread with an agent.
+
 Status: design (targets `API_LEVEL = 42`, instance migration `0019_standalone_chat.sql`; Plan 41 reserves `API_LEVEL = 41`). Builds on `plan/07` (app shell & design system), `plan/15` (install-level OpenRouter key), `plan/30` (model discovery & unified effort), and `plan/31` (Personal Assistants).
 
 ## 1. Why

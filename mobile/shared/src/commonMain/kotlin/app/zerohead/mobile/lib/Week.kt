@@ -17,7 +17,7 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
 /*
- * A port of `web/src/lib/week.ts`: the regular work of the next days. A routine is worked out in its
+ * Regular work for the next few days. A routine is worked out in its
  * own time zone, as the computer does it, and shown on the days and at the times of this phone.
  */
 

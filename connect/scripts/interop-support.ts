@@ -16,7 +16,6 @@ import { RecordingProxy } from "./interop-proxy.js";
 
 export const connectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const repoRoot = path.resolve(connectDir, "..");
-export const webDir = path.join(repoRoot, "web");
 
 export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -94,6 +93,7 @@ export interface ResendCall {
 /** Resend, as far as the service calls it: takes every call that carries the key, and keeps it. */
 export async function startResendStandIn(apiKey: string, cleanups: Array<() => Promise<void>>) {
   const calls: ResendCall[] = [];
+  const mailbox: { url: string; calls: ResendCall[]; onMail?: (call: ResendCall) => void } = { url: "", calls };
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -115,13 +115,15 @@ export async function startResendStandIn(apiKey: string, cleanups: Array<() => P
         body,
       });
       const status = authorization !== `Bearer ${apiKey}` ? 401 : req.headers["user-agent"] ? 200 : 403;
+      if (status === 200 && req.url === "/emails") mailbox.onMail?.(calls.at(-1)!);
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ id: randomUUID() }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
   server.unref();
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls };
+  mailbox.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return mailbox;
 }
 
 export async function es256PrivateJwk(kid?: string): Promise<string> {
@@ -151,8 +153,8 @@ export interface RunningService {
 }
 
 /**
- * The service in the local Workers runtime (`wrangler dev`), serving the hosted app from
- * `web/dist-hosted`, with a fresh database and fresh keys in `tmp`, behind a recording proxy.
+ * The service in the local Workers runtime (`wrangler dev`), with a fresh database and fresh keys
+ * in `tmp`, behind a recording proxy.
  * Nothing is read from or written to `connect/.dev.vars`, the user's wrangler login or their
  * Cloudflare account.
  */
@@ -181,10 +183,7 @@ export async function startService(
       `BETTER_AUTH_SECRET=${randomBytes(32).toString("hex")}`,
       `BETTER_AUTH_URL=${origin}`,
       `ACCESS_PASS_PRIVATE_KEY_JWK='${await es256PrivateJwk(`interop-${randomUUID()}`)}'`,
-      `VAPID_PRIVATE_KEY_JWK='${await es256PrivateJwk()}'`,
-      "VAPID_SUBJECT=mailto:interop@zerohead.example",
       "DEVICE_AUTH_POLL_INTERVAL=1s",
-      "PUSH_ALLOW_LOOPBACK=1",
       ...extraEnv,
       "",
     ].join("\n"),

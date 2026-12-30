@@ -94,7 +94,7 @@ class SettingsTest {
         scrollTo("Operator")
         scrollTo("Settings")
         press("Account and devices")
-        for (label in listOf("Connection", "This phone", "Pair a device", "Remote access", "Other computers", "Paired devices")) scrollTo(label)
+        for (label in listOf("Connection", "This phone", "Remote access", "Paired devices")) scrollTo(label)
         see("Studio tablet")
     }
 

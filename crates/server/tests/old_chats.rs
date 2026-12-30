@@ -29,7 +29,7 @@ async fn read_an_archived_chat_and_its_file_then_delete_both() {
         .begin_standalone_chat_turn(&chat.id, "Where?", None)
         .unwrap();
     store
-        .finish_standalone_chat_turn(
+        .finish_standalone_chat_turn_and_ui_block(
             &chat.id,
             &reply.id,
             StandaloneChatFinish {
@@ -40,6 +40,10 @@ async fn read_an_archived_chat_and_its_file_then_delete_both() {
                 output_tokens: None,
                 cost_e7: None,
             },
+            &[zerohead_core::StandaloneChatUiBlockRecord {
+                id:zerohead_core::UiBlockId::new(),chat_id:chat.id.clone(),turn_id:reply.id.clone(),kind:zerohead_core::UiBlockKind::ChecklistCard,status:zerohead_core::UiBlockStatus::Active,
+                payload:serde_json::from_value(json!({"kind":"checklist_card","title":"Steps","interactive":true,"items":[{"label":"Read","checked":false}]})).unwrap(),resolution:None, created_at:1,resolved_at:None,
+            }],
         )
         .unwrap();
     let dir = store.standalone_chat_attachments_dir(&chat.id).unwrap();
@@ -81,7 +85,18 @@ async fn read_an_archived_chat_and_its_file_then_delete_both() {
     assert_eq!(data["messages"][0]["content"], "Where?");
     assert_eq!(data["messages"][1]["content"], "North");
     let cards = client.ok("standalone_chat.ui_blocks", one.clone()).await;
-    assert_eq!(cards, json!([]));
+    assert_eq!(cards[0]["payload"]["items"][0]["checked"], false);
+    let answer = json!({"chat_id":chat.id,"block_id":cards[0]["id"],"action":"toggle_check","item_index":0,"checked":true});
+    assert_eq!(
+        client
+            .fails("standalone_chat.resolve_ui_block", answer)
+            .await,
+        "invalid"
+    );
+    assert_eq!(
+        client.ok("standalone_chat.ui_blocks", one.clone()).await,
+        cards
+    );
     let files = client.ok("standalone_chat.attachments", one.clone()).await;
     assert_eq!(files["attachments"][0]["id"], id.as_str());
     let part = client.ok("attachments.read", file.clone()).await;
@@ -113,7 +128,7 @@ async fn read_an_archived_chat_and_its_file_then_delete_both() {
 }
 
 #[tokio::test]
-async fn old_apps_get_the_same_refusal_without_changing_history() {
+async fn old_apps_cannot_write_or_cancel_history() {
     let server = TestServer::start_unconnected().await;
     let store = server.server.store();
     let chat = store
@@ -131,6 +146,12 @@ async fn old_apps_get_the_same_refusal_without_changing_history() {
     let list = client.ok("standalone_chat.list", all.clone()).await;
     let saved = client.ok("standalone_chat.get", one.clone()).await;
     for (method, params) in [
+        ("standalone_chat.cancel", one.clone()),
+        ("assistants.list_threads", json!({})),
+        ("assistants.create_thread", json!({})),
+        ("assistants.send_message", json!({})),
+        ("assistants.update_thread", json!({})),
+        ("assistants.promote_to_task", json!({})),
         (
             "standalone_chat.create",
             json!({"adapter":"pi","initial_message":"/cost"}),
@@ -179,11 +200,19 @@ async fn old_apps_get_the_same_refusal_without_changing_history() {
         ),
     ] {
         let error = client.call(method, params).await.unwrap_err();
-        assert_eq!(error.code, ErrorCode::Conflict, "{method}");
-        assert_eq!(
-            error.message, "This chat can be read. Go on with a bot in Chats.",
-            "{method}"
-        );
+        if method.starts_with("standalone_chat.") || method.starts_with("assistants.") {
+            assert_eq!(error.code, ErrorCode::Invalid, "{method}");
+            assert!(
+                error.message.contains("unknown method"),
+                "{method}: {error:?}"
+            );
+        } else {
+            assert_eq!(error.code, ErrorCode::Conflict, "{method}");
+            assert_eq!(
+                error.message, "This chat can be read. Go on with a bot in Chats.",
+                "{method}"
+            );
+        }
         assert_eq!(
             client.ok("standalone_chat.list", all.clone()).await,
             list,

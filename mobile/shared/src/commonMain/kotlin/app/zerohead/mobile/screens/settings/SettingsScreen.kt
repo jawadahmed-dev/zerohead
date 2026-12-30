@@ -101,7 +101,7 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
 private class SettingsItem(val id: String, val also: Set<String> = emptySet(), val draw: @Composable () -> Unit)
 
 /** What **Account and devices** took the place of. Links and the search still name them. */
-private val OLD_DEVICE_CARDS = setOf("connection", "this-device", "pair-device", "remote-access", "other-computers", "paired-devices")
+private val OLD_DEVICE_CARDS = setOf("connection", "this-device", "remote-access", "paired-devices")
 
 /** What most owners never need. */
 @Composable
@@ -189,10 +189,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             SettingsItem("account") { JoinCard(here) }.takeIf { !desk },
             SettingsItem("connection") { ConnectionCard(here) },
             SettingsItem("this-device") { ThisPhoneCard(here) }.takeIf { !desk },
-            // The desktop app has no pairing codes, and its sidebar switches between computers.
-            SettingsItem("pair-device") { PairDeviceCard() }.takeIf { !desk },
             SettingsItem("remote-access") { RemoteAccessCard(here) },
-            SettingsItem("other-computers") { OtherComputersCard() }.takeIf { !desk },
             SettingsItem("paired-devices") { PairedDevicesCard(here) },
         )
     }
@@ -203,7 +200,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         if (left.isEmpty()) add("subscriptions")
         if (here.phone.account.member != null || localSignIn != null) addAll(OLD_DEVICE_CARDS)
         if (desk) {
-            addAll(listOf("this-device", "pair-device", "other-computers"))
+            add("this-device")
             if (here.phone.account.member == null && localSignIn == null) add("account")
         }
     }, if (yourData) settingsIndex + yourDataIndex else settingsIndex)

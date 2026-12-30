@@ -1,5 +1,7 @@
 # 53 — Mobile apps for Android and iPhone
 
+> [Plan 61](61-three-apps-and-sign-in.md) replaces pairing and the web parity list. Phone and desktop now share the screens in `mobile/shared/`.
+
 > **Status (2026-12-28):** the apps have the web app's screens (`mobile/`), up to 0.34.0, and every change of the web app comes to them in the same pull request (`AGENTS.md`). Android gets notifications. Nothing is in a store. The owner chose Kotlin Multiplatform with shared Compose screens. This replaces "Native mobile apps: deferred" in `plan/03`.
 
 ## 1. Decisions

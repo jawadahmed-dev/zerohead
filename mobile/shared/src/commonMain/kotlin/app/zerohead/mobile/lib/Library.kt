@@ -3,7 +3,6 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.model.MediaItem
 import app.zerohead.mobile.model.MemoryPageInfo
 
-/* A port of `web/src/lib/library.ts`. */
 
 /** What the Library holds: a page the team wrote, or a file it made or was given. */
 sealed interface LibraryItem {

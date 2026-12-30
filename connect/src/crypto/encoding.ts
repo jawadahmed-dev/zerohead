@@ -100,7 +100,7 @@ export function generateRandomToken(prefix: string, byteLength = 32): string {
 
 /**
  * HMAC-SHA-256 of `message` under `secret`, in hex. Keyed hashes are for values that are not
- * long enough to survive a bare hash if the database leaks: a pairing code, an address.
+ * long enough to survive a bare hash if the database leaks: a short code, an address.
  */
 export async function hmacSha256Hex(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey(

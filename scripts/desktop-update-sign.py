@@ -12,9 +12,7 @@ own command is not used because the job that holds the key runs no code but ours
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password, may be empty
     ZEROHEAD_DESKTOP_UPDATE_KEY         the public key the apps are built with
 
-With no private key it says so, writes nothing and succeeds: the installers are published all the same and
-no app is offered an update. A private key that does not belong to the public one is an error and writes
-nothing, as every app would refuse the update.
+The transition requires both keys. A missing or mismatched key stops publication.
 """
 import base64
 import hashlib
@@ -80,8 +78,7 @@ def main():
     dist, system = pathlib.Path(sys.argv[1]), sys.argv[2]
     private = os.environ.get("TAURI_SIGNING_PRIVATE_KEY", "")
     if not private.strip():
-        print("TAURI_SIGNING_PRIVATE_KEY is not set: no app is offered this version as an update.")
-        return
+        fail("TAURI_SIGNING_PRIVATE_KEY is required for the update from 0.41.0")
     fields = dict(line.split("=", 1) for line in (dist / "latest" / f"desktop-{system}").read_text().splitlines())
     file = dist / "releases" / fields["version"] / f"zerohead-desktop-{fields['version']}-{UPDATER_FILES[system]}"
     number, seed, public = read_private(private, os.environ.get("TAURI_SIGNING_PRIVATE_KEY_PASSWORD", ""))

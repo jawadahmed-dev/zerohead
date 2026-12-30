@@ -24,15 +24,12 @@ async function main() {
   crypto.getRandomValues(authSecretBytes);
 
   const accessPassJwk = await generateEs256PrivateJwk(`dev-${Date.now()}`);
-  const vapidJwk = await generateEs256PrivateJwk();
 
   const content = [
     "# Generated locally for `wrangler dev`. Do not commit.",
     `BETTER_AUTH_SECRET=${hexEncode(authSecretBytes)}`,
     `BETTER_AUTH_URL=http://127.0.0.1:8787`,
     `ACCESS_PASS_PRIVATE_KEY_JWK=${accessPassJwk}`,
-    `VAPID_PRIVATE_KEY_JWK=${vapidJwk}`,
-    `VAPID_SUBJECT=mailto:push@zerohead.example`,
     "",
   ].join("\n");
 

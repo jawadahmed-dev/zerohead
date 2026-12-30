@@ -68,14 +68,13 @@ class LiveTest {
     }
 
     @Test
-    fun aPairedPhoneDoesWhatTheScreensDo() = runBlocking {
+    fun aSignedInPhoneDoesWhatTheScreensDo() = runBlocking {
         assumeTrue("no computer to test against", url != null)
         val phone = MemoryPlatform(url!!)
         val service = ConnectService(phone)
 
-        assertEquals("invalid_pairing_code", assertFailsWith<ServiceError> { service.pair("AAAAA-AAAAA") }.code)
-        val signIn = service.pair(live("CODE"))
-        assertTrue(signIn.paired)
+        val session = service.signIn(live("EMAIL"), live("PASSWORD"))
+        val signIn = session.copy(device = service.registerDevice(session.token), computer = service.computers(session.token).single())
         assertEquals("Studio Mac", signIn.computer?.name)
 
         val (rpc, disconnect) = connect(service, signIn)
@@ -132,6 +131,7 @@ class LiveTest {
         val (removed, stopRemoved) = connect(service, signIn)
         withTimeout(30.seconds) { removed.state.first { it is ConnectionState.Blocked } }
         stopRemoved()
+        service.signOut(session.token)
     }
 
     /** A bot opens a page and asks. The owner sees it, takes over, does his part on it and hands it back. */

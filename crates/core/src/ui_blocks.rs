@@ -462,15 +462,6 @@ pub enum UiBlockAction {
     Dismiss,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum StandaloneChatUiBlockAction {
-    Submit,
-    Dismiss,
-    ToggleCheck,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export, optional_fields)]
@@ -523,19 +514,4 @@ pub struct UiBlocksToggleCheckParams {
 #[ts(export)]
 pub struct StandaloneChatUiBlocksParams {
     pub chat_id: StandaloneChatId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-#[ts(export, optional_fields)]
-pub struct StandaloneChatResolveUiBlockParams {
-    pub chat_id: StandaloneChatId,
-    pub block_id: UiBlockId,
-    pub action: StandaloneChatUiBlockAction,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answers: Option<DecisionAnswers>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub item_index: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checked: Option<bool>,
 }

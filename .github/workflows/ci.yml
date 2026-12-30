@@ -1,9 +1,6 @@
 name: CI
 
-# Fast checks only: format, lint, types and builds, on Linux. The tests are not run here; they
-# run on the developer's machine before a pull request is opened (AGENTS.md, "Commands": cargo
-# test, pnpm test, the browser tests), because on GitHub they took up to 15 minutes a pull
-# request. Windows and macOS are linted from Linux (scripts/cross-lint.sh, locally). The full
+# Fast checks on Linux. Run related tests and cross-platform lint with branch-tests.yml. The full
 # test run on all three systems is one click away: the "Tests" workflow (tests.yml).
 #
 # Changes that only touch Markdown files don't run CI, except DESIGN.md: the design check
@@ -63,11 +60,8 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # Release builds put the web app inside the program (feature embedded-web).
-      - name: Clippy with the web app inside the program (embedded-web)
-        env:
-          ZEROHEAD_EMBED_WEB_DIR: ${{ github.workspace }}/crates/server/tests/web-fixture
-        run: cargo clippy -p zerohead --features embedded-web --all-targets -- -D warnings
+      - name: Clippy with the release features
+        run: cargo clippy -p zerohead --features updater --all-targets -- -D warnings
 
       # The TypeScript types are written by zerohead-core's ts-rs exports. Writing them from
       # nothing must give exactly what is committed.
@@ -90,38 +84,6 @@ jobs:
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color -shellcheck= -pyflakes=
-
-  web:
-    name: Web
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Build
-        run: pnpm build
-
-      - name: Build the hosted app
-        run: pnpm build:hosted
 
   design:
     name: Design package

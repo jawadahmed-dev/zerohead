@@ -99,7 +99,7 @@ internal fun RemoteAccessCard(here: Here, linkedOnly: Boolean = false) {
     removing?.let { device ->
         val own = if (thisDevice == device.connectId) "This is the device you are using: removing it ends your session. " else ""
         ConfirmSheet("Remove ${device.name}?",
-            "${own}Removing keeps this device out and, if it was paired with a code, deletes it at the service. To use it again it has to be paired again.",
+            "${own}Removing keeps this device out and, if it was paired with a code, deletes it at the service. To use it again, sign in and get it approved.",
             "Remove for good", { removing = null }, calm = true,
         ) {
             here.computer.deviceSettings.remove(device.connectId)

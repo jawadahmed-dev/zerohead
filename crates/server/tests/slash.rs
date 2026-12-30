@@ -109,89 +109,8 @@ async fn discovery_refreshes_only_changed_commands_and_merges_passive_observatio
 }
 
 #[tokio::test]
-async fn chat_allows_reasoning_blocks_native_writes_and_keeps_literal_slashes() {
-    let server = TestServer::start_unconnected().await;
-    server.server.enable_old_chat_for_test();
-    let mut client = server.client().await;
-    let create = client
-        .ok("standalone_chat.create", json!({"adapter":"antigravity"}))
-        .await;
-    let ctx = json!({"surface":"chat","chat_id":create["chat"]["id"]});
-    let catalog = client.ok("slash.catalog", ctx.clone()).await;
-    for unsafe_name in ["goal", "learn", "boost", "schedule", "browser", "teamwork"] {
-        assert!(
-            !catalog["entries"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|e| e["name"] == unsafe_name)
-        );
-        refused(&mut client, &ctx, &format!("/{unsafe_name}")).await;
-        refused(&mut client, &ctx, &format!("/agy:{unsafe_name}")).await;
-    }
-    for input in ["/plan", "/agy:grill-me now"] {
-        let outcome = run(&mut client, &ctx, input).await;
-        assert_eq!(
-            outcome["invocation"]["execution_mode"],
-            "native_passthrough"
-        );
-        assert_eq!(
-            outcome["expanded_prompt_preview"],
-            input.replace("agy:", "")
-        );
-    }
-    for input in ["/usr/local/bin/foo", "/", "/unknown foo", "ordinary text"] {
-        let outcome = run(&mut client, &ctx, input).await;
-        assert_eq!(outcome["expanded_prompt_preview"], input);
-        assert!(outcome.get("invocation").is_none());
-    }
-    for input in [
-        "/model invalid-id",
-        "/m --help",
-        "/thinking ultra",
-        "/new extra",
-        "/adapter process",
-        "/claude:review",
-    ] {
-        refused(&mut client, &ctx, input).await;
-    }
-    assert_eq!(
-        run(&mut client, &ctx, "/mode auto").await["kind"],
-        "control_notice"
-    );
-    assert_eq!(
-        run(&mut client, &ctx, "/company OFF").await["kind"],
-        "control_notice"
-    );
-    let id = company(&mut client, "Other").await;
-    refused(
-        &mut client,
-        &json!({"surface":"chat","chat_id":ctx["chat_id"],"company_id":id}),
-        "/company:review",
-    )
-    .await;
-    let chat = client
-        .ok("standalone_chat.create", json!({"adapter":"claude_code"}))
-        .await;
-    let claude = json!({"surface":"chat","chat_id":chat["chat"]["id"]});
-    for name in [
-        "login",
-        "config",
-        "vim",
-        "terminal-setup",
-        "permissions",
-        "mcp",
-        "init",
-    ] {
-        refused(&mut client, &claude, &format!("/{name}")).await;
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn qualified_commands_preserve_scope_and_recheck_membership_and_frontmatter() {
     let server = TestServer::start_unconnected().await;
-    server.server.enable_old_chat_for_test();
     let mut client = server.client().await;
     let id = company(&mut client, "Example").await;
     let other = company(&mut client, "Other").await;
@@ -299,7 +218,15 @@ async fn qualified_commands_preserve_scope_and_recheck_membership_and_frontmatte
     );
     refused(&mut client, &bridge, "/personal:review").await;
     refused(&mut client, &bridge, "/codex:review").await;
-    refused(&mut client, &json!({"surface":"chat"}), "/personal:review").await;
+    assert_eq!(
+        client
+            .fails(
+                "slash.execute",
+                json!({"surface":"chat","input":"/personal:review"})
+            )
+            .await,
+        "conflict"
+    );
     assert_eq!(
         run(
             &mut client,
@@ -484,270 +411,6 @@ async fn wait_for_run_started(db: &zerohead_store::CompanyDb, run_id: &zerohead_
     }
 }
 
-async fn wait_for_standalone_done(client: &mut Client, chat_id: &str) -> Value {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let frame = tokio::time::timeout(remaining, client.frame())
-            .await
-            .expect("timed out waiting for standalone_chat.updated")
-            .expect("socket closed");
-        if frame["event"] == "standalone_chat.updated"
-            && frame["data"]["chat"]["id"] == chat_id
-            && let Some(msg) = frame["data"].get("message")
-            && msg["role"] == "assistant"
-            && msg["status"] != "running"
-        {
-            return msg.clone();
-        }
-    }
-}
-
-#[tokio::test]
-async fn standalone_chat_control_commands_persist_notices_and_reset_context() {
-    assert_eq!(zerohead_core::SLASH_DISPATCH_API_LEVEL, 59);
-    const { assert!(zerohead_core::API_LEVEL >= zerohead_core::SLASH_DISPATCH_API_LEVEL) };
-
-    let server = TestServer::start().await;
-    server.server.enable_old_chat_for_test();
-    let mut client = server.client().await;
-    let co_id = company(&mut client, "Acme").await;
-    let created = client
-        .ok("standalone_chat.create", json!({"adapter":"claude_code"}))
-        .await;
-    let chat_id = created["chat"]["id"].as_str().unwrap().to_owned();
-    let ctx = json!({"surface":"chat","chat_id":chat_id});
-
-    // Save a personal skill so /skills finds it.
-    client
-        .ok(
-            "personal_skills.save",
-            json!({"path":"skills/hello.md","frontmatter":{"name":"Hello skill","description":"Say hi"},"body":"Greet $ARGUMENTS"}),
-        )
-        .await;
-
-    // /model via slash.execute
-    let out = run(&mut client, &ctx, "/model sonnet").await;
-    assert_eq!(out["kind"], "control_notice");
-    assert_eq!(out["updated_chat"]["model"], "sonnet");
-    assert_eq!(out["message"]["role"], "assistant");
-    assert_eq!(out["message"]["status"], "complete");
-    assert!(out["message"]["adapter"].is_null());
-    assert_eq!(out["message"]["message_kind"], "command_notice");
-    assert_eq!(out["message"]["invocation"]["command"], "/model");
-
-    // /effort via standalone_chat.send behaves identically
-    let sent = client
-        .ok(
-            "standalone_chat.send",
-            json!({"chat_id":chat_id,"content":"/effort high"}),
-        )
-        .await;
-    assert_eq!(sent["assistant_message"]["message_kind"], "command_notice");
-    assert_eq!(sent["user_message"]["id"], sent["assistant_message"]["id"]);
-
-    // /company attach & detach
-    let out = run(&mut client, &ctx, "/company Acme").await;
-    assert_eq!(out["kind"], "control_notice");
-    assert_eq!(out["updated_chat"]["company_id"], co_id);
-    let out = run(&mut client, &ctx, "/company off").await;
-    assert_eq!(out["kind"], "control_notice");
-    assert!(out["updated_chat"]["company_id"].is_null());
-
-    // /cost, /skills, /stop (idle), /harness
-    assert!(
-        run(&mut client, &ctx, "/cost").await["notice"]
-            .as_str()
-            .unwrap()
-            .contains("Tokens:")
-    );
-    assert!(
-        run(&mut client, &ctx, "/skills").await["notice"]
-            .as_str()
-            .unwrap()
-            .contains("/hello")
-    );
-    assert!(
-        run(&mut client, &ctx, "/stop").await["notice"]
-            .as_str()
-            .unwrap()
-            .contains("No reply")
-    );
-    let out = run(&mut client, &ctx, "/harness codex").await;
-    assert_eq!(out["kind"], "control_notice");
-    assert_eq!(out["updated_chat"]["adapter"], "codex");
-    // Model/effort cleared on harness switch.
-    assert!(out["updated_chat"]["model"].is_null());
-    assert!(out["updated_chat"]["effort"].is_null());
-
-    // /new clears session and sets context_reset_before_message_id
-    let cid = zerohead_core::StandaloneChatId::from(chat_id.clone());
-    server
-        .server
-        .store()
-        .set_standalone_chat_session(&cid, Some("sess-old"))
-        .unwrap();
-    let out = run(&mut client, &ctx, "/new").await;
-    assert_eq!(out["kind"], "control_notice");
-    let stored = server
-        .server
-        .store()
-        .get_standalone_chat_internal(&cid)
-        .unwrap();
-    assert!(stored.harness_session_id.is_none());
-    assert!(stored.context_reset_before_message_id.is_some());
-
-    // Command notices are excluded from prompt history loading.
-    let (_s, u, a, _) = server
-        .server
-        .store()
-        .begin_standalone_chat_turn(&cid, "After reset", None)
-        .unwrap();
-    let prior = server
-        .server
-        .store()
-        .recent_standalone_chat_messages(&cid, &u.id, 50)
-        .unwrap();
-    assert!(
-        prior.is_empty(),
-        "expected empty prior after /new, got {prior:?}"
-    );
-
-    // /stop while a turn is running does not collide with the partial unique index.
-    let stop_out = run(&mut client, &ctx, "/stop").await;
-    assert_eq!(stop_out["kind"], "control_notice");
-    assert_eq!(stop_out["message"]["message_kind"], "command_notice");
-    let _ = server.server.store().finish_standalone_chat_turn(
-        &cid,
-        &a.id,
-        zerohead_store::StandaloneChatFinish {
-            content: String::new(),
-            status: zerohead_core::StandaloneChatMessageStatus::Cancelled,
-            error: None,
-            input_tokens: None,
-            output_tokens: None,
-            cost_e7: None,
-        },
-    );
-
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn standalone_chat_compact_and_skill_expansion_and_literal_slash() {
-    let server = TestServer::start().await;
-    server.server.enable_old_chat_for_test();
-    let mut client = server.client().await;
-    let created = client
-        .ok("standalone_chat.create", json!({"adapter":"claude_code"}))
-        .await;
-    let chat_id = created["chat"]["id"].as_str().unwrap().to_owned();
-    let cid = zerohead_core::StandaloneChatId::from(chat_id.clone());
-    let ctx = json!({"surface":"chat","chat_id":chat_id});
-
-    // Empty chat /compact short-circuits synchronously.
-    let empty_compact = run(&mut client, &ctx, "/compact").await;
-    assert_eq!(empty_compact["kind"], "control_notice");
-    assert!(
-        empty_compact["notice"]
-            .as_str()
-            .unwrap()
-            .contains("Nothing to compact")
-    );
-
-    // Save a personal skill and invoke it via standalone_chat.send.
-    client
-        .ok(
-            "personal_skills.save",
-            json!({
-                "path":"skills/greet.md",
-                "frontmatter":{"name":"Greet","description":"Greeting"},
-                "body":"SUPER_SECRET_SKILL_BODY_MARKER for $ARGUMENTS"
-            }),
-        )
-        .await;
-    let sent = client
-        .ok(
-            "standalone_chat.send",
-            json!({"chat_id":chat_id,"content":"/greet Alice"}),
-        )
-        .await;
-    // Visible user bubble stores compact text, NOT raw skill Markdown.
-    assert_eq!(sent["user_message"]["content"], "/greet Alice");
-    assert!(
-        !sent["user_message"]["content"]
-            .as_str()
-            .unwrap()
-            .contains("SUPER_SECRET_SKILL_BODY_MARKER")
-    );
-    assert_eq!(sent["user_message"]["invocation"]["kind"], "skill");
-    assert_eq!(
-        sent["user_message"]["invocation"]["skill_scope"],
-        "personal"
-    );
-    let done = wait_for_standalone_done(&mut client, &chat_id).await;
-    assert_eq!(done["status"], "complete");
-    // Normal assistant replies never carry invocation or command_notice.
-    assert!(done.get("invocation").is_none());
-    assert!(done.get("message_kind").is_none());
-
-    // Personal skill use was logged.
-    let stats = server.server.store().personal_skill_stats_map().unwrap();
-    assert_eq!(stats.get("skills/greet.md").map(|s| s.uses), Some(1));
-
-    // Literal slash passes through verbatim with no invocation.
-    let lit = client
-        .ok(
-            "standalone_chat.send",
-            json!({"chat_id":chat_id,"content":"/usr/local/bin/foo"}),
-        )
-        .await;
-    assert_eq!(lit["user_message"]["content"], "/usr/local/bin/foo");
-    assert!(lit["user_message"].get("invocation").is_none());
-    let _ = wait_for_standalone_done(&mut client, &chat_id).await;
-
-    // Now /compact runs a single compaction turn and stores compaction_summary.
-    server
-        .server
-        .store()
-        .set_standalone_chat_session(&cid, Some("sess-before-compact"))
-        .unwrap();
-    let comp = run(&mut client, &ctx, "/compact focus on greeting").await;
-    assert_eq!(comp["kind"], "control_notice");
-    assert_eq!(comp["message"]["status"], "running");
-    let comp_done = wait_for_standalone_done(&mut client, &chat_id).await;
-    assert_eq!(comp_done["status"], "complete");
-    assert_eq!(comp_done["message_kind"], "command_notice");
-    assert_eq!(comp_done["adapter"], "claude_code");
-    assert!(comp_done["content"].as_str().unwrap().contains("Compacted"));
-    let stored = server
-        .server
-        .store()
-        .get_standalone_chat_internal(&cid)
-        .unwrap();
-    assert!(
-        stored
-            .compaction_summary
-            .as_deref()
-            .is_some_and(|s| !s.is_empty())
-    );
-    assert!(stored.compacted_up_to_message_id.is_some());
-    assert!(stored.harness_session_id.is_none());
-
-    // Immediate second `/compact` with no new messages returns "Nothing new to compact." synchronously.
-    let noop_compact = run(&mut client, &ctx, "/compact").await;
-    assert_eq!(noop_compact["kind"], "control_notice");
-    assert_eq!(noop_compact["message"]["status"], "complete");
-    assert!(
-        noop_compact["notice"]
-            .as_str()
-            .unwrap()
-            .contains("Nothing new to compact")
-    );
-
-    server.stop().await;
-}
-
 #[tokio::test]
 async fn assistants_and_tasks_inject_invoked_skill_and_log_uses_and_controls() {
     let mut specs = None;
@@ -924,12 +587,12 @@ async fn assistants_and_tasks_inject_invoked_skill_and_log_uses_and_controls() {
     assert_eq!(new_out["kind"], "control_notice");
     let thread_id = new_out["created_thread_id"].as_str().unwrap().to_owned();
 
-    // assistants.send_message with /personal:my-personal stores invocation and injects into prompt.
+    // tasks.comment with /personal:my-personal stores invocation and injects into prompt.
     let msg_res = client
         .ok(
-            "assistants.send_message",
+            "tasks.comment",
             json!({
-                "company_id":co_id,"thread_id":thread_id,
+                "company_id":co_id,"task_id":thread_id,
                 "body":"/personal:my-personal help"
             }),
         )
@@ -949,8 +612,8 @@ async fn assistants_and_tasks_inject_invoked_skill_and_log_uses_and_controls() {
     // A model is chosen for this chat alone, so nobody has to confirm it.
     client
         .ok(
-            "assistants.send_message",
-            json!({"company_id":co_id,"thread_id":thread_id,"body":"/model sonnet"}),
+            "tasks.comment",
+            json!({"company_id":co_id,"task_id":thread_id,"body":"/model sonnet"}),
         )
         .await;
     let bot = zerohead_core::AgentId::from(assistant_id.as_str().unwrap());
@@ -973,9 +636,9 @@ async fn assistants_and_tasks_inject_invoked_skill_and_log_uses_and_controls() {
     // What would delete messages is never done by a command sent as a message.
     let err = client
         .call(
-            "assistants.send_message",
+            "tasks.comment",
             json!({
-                "company_id":co_id,"thread_id":thread_id,
+                "company_id":co_id,"task_id":thread_id,
                 "body":"/clear"
             }),
         )
@@ -1059,19 +722,13 @@ async fn creation_requests_block_control_commands_without_side_effects_and_stop_
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Invalid);
-    let threads = client
+    let bots = client
         .ok(
-            "assistants.list_threads",
-            json!({"company_id":co_id,"agent_id":assistant_id}),
+            "bot_chats.list",
+            json!({"company_id":co_id,"agent_ids":[assistant_id]}),
         )
-        .await["threads"]
-        .as_array()
-        .unwrap()
-        .clone();
-    assert!(
-        threads.is_empty(),
-        "rejected assistants.create_thread /new must create zero threads"
-    );
+        .await;
+    assert_eq!(bots["bots"][0]["threads"], json!([]));
 
     server.stop().await;
 }
@@ -1083,7 +740,6 @@ async fn skills_command_never_discloses_personal_skill_bodies_or_company_notices
         specs = Some(common::HoldingAdapter::install(config));
     })
     .await;
-    server.server.enable_old_chat_for_test();
     let mut specs = specs.unwrap();
     let mut client = server.client().await;
 
@@ -1109,20 +765,7 @@ async fn skills_command_never_discloses_personal_skill_bodies_or_company_notices
         )
         .await["task"]["id"]
         .clone();
-    let thread_id = client
-        .ok(
-            "assistants.create_thread",
-            json!({"company_id":co_id,"agent_id":assistant_id,"message":"Hello"}),
-        )
-        .await["thread"]["id"]
-        .clone();
-    let chat_id = client
-        .ok("standalone_chat.create", json!({"adapter":"claude_code"}))
-        .await["chat"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-
+    let thread_id = client.thread(&co_id, &assistant_id, "Hello").await["chat"]["task_id"].clone();
     // Descriptionless personal skill whose body holds a unique private marker.
     const PRIVATE_MARKER: &str = "PRIVATE_PERSONAL_BODY_SECRET_98765";
     client
@@ -1160,11 +803,11 @@ async fn skills_command_never_discloses_personal_skill_bodies_or_company_notices
     assert!(!task_comment.contains("diary"));
     assert!(!task_comment.contains(PRIVATE_MARKER));
 
-    // 2. assistants.send_message /skills omits personal skills completely.
+    // 2. tasks.comment /skills omits personal skills completely.
     let asst_comment = client
         .ok(
-            "assistants.send_message",
-            json!({"company_id":co_id,"thread_id":thread_id,"body":"/skills"}),
+            "tasks.comment",
+            json!({"company_id":co_id,"task_id":thread_id,"body":"/skills"}),
         )
         .await["comment"]["body"]
         .as_str()
@@ -1172,31 +815,6 @@ async fn skills_command_never_discloses_personal_skill_bodies_or_company_notices
         .to_owned();
     assert!(!asst_comment.contains("diary"));
     assert!(!asst_comment.contains(PRIVATE_MARKER));
-
-    // 3. standalone_chat.send /skills lists /diary WITHOUT leaking its body-derived when_to_use.
-    let chat_notice = client
-        .ok(
-            "standalone_chat.send",
-            json!({"chat_id":chat_id,"content":"/skills"}),
-        )
-        .await["assistant_message"]["content"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(chat_notice.contains("/diary"));
-    assert!(!chat_notice.contains(PRIVATE_MARKER));
-
-    // Filtering by private body text must not match either.
-    let filter_notice = client
-        .ok(
-            "standalone_chat.send",
-            json!({"chat_id":chat_id,"content": format!("/skills {PRIVATE_MARKER}")}),
-        )
-        .await["assistant_message"]["content"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(!filter_notice.contains("/diary"));
 
     // 4. Subsequent agent wakeup prompt never sees the private marker.
     client
@@ -1358,83 +976,6 @@ async fn wakeup_enforces_applies_to_for_all_scopes_and_exact_originating_surface
 }
 
 #[tokio::test]
-async fn standalone_chat_create_initial_message_routes_through_slash_dispatch() {
-    // Zero-token `/cost` works on unconnected server via `standalone_chat.create`.
-    let unconnected = TestServer::start_unconnected().await;
-    unconnected.server.enable_old_chat_for_test();
-    let mut uclient = unconnected.client().await;
-    let cost_create = uclient
-        .ok(
-            "standalone_chat.create",
-            json!({"adapter":"claude_code","initial_message":"/cost"}),
-        )
-        .await;
-    assert!(cost_create.get("user_message").is_none());
-    assert_eq!(
-        cost_create["assistant_message"]["message_kind"],
-        "command_notice"
-    );
-    assert!(
-        cost_create["assistant_message"]["content"]
-            .as_str()
-            .unwrap()
-            .contains("Tokens:")
-    );
-    // Invalid slash command on create fails and cleans up the empty chat (no ghost chat).
-    let before_count = uclient.ok("standalone_chat.list", json!({})).await["chats"]
-        .as_array()
-        .unwrap()
-        .len();
-    let err = uclient
-        .call(
-            "standalone_chat.create",
-            json!({"adapter":"claude_code","initial_message":"/personal:does-not-exist"}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::Invalid);
-    let after_count = uclient.ok("standalone_chat.list", json!({})).await["chats"]
-        .as_array()
-        .unwrap()
-        .len();
-    assert_eq!(
-        before_count, after_count,
-        "no ghost chat may be left behind"
-    );
-    unconnected.stop().await;
-
-    // Connected server: `/<skill>` on `standalone_chat.create` expands, stores compact bubble, logs usage.
-    let server = TestServer::start().await;
-    server.server.enable_old_chat_for_test();
-    let mut client = server.client().await;
-    client
-        .ok(
-            "personal_skills.save",
-            json!({
-                "path":"skills/init-skill.md",
-                "frontmatter":{"name":"Init Skill","description":"Init"},
-                "body":"INIT_EXPANDED_BODY $ARGUMENTS"
-            }),
-        )
-        .await;
-    let created = client
-        .ok(
-            "standalone_chat.create",
-            json!({"adapter":"claude_code","initial_message":"/init-skill world"}),
-        )
-        .await;
-    let chat_id = created["chat"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(created["user_message"]["content"], "/init-skill world");
-    assert_eq!(created["user_message"]["invocation"]["kind"], "skill");
-    let done = wait_for_standalone_done(&mut client, &chat_id).await;
-    assert_eq!(done["status"], "complete");
-    let stats = server.server.store().personal_skill_stats_map().unwrap();
-    assert_eq!(stats.get("skills/init-skill.md").map(|s| s.uses), Some(1));
-
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn tasks_and_assistants_expand_harness_commands_and_reject_native_passthrough() {
     let mut specs = None;
     let server = TestServer::start_with(|config| {
@@ -1555,138 +1096,16 @@ async fn tasks_and_assistants_expand_harness_commands_and_reject_native_passthro
         .await["agent"]["id"]
         .clone();
 
+    let claude_thread =
+        client.thread(&co_id, &claude_assistant, "Hello").await["chat"]["task_id"].clone();
     let err = client
         .call(
-            "assistants.create_thread",
-            json!({"company_id":co_id,"agent_id":claude_assistant,"message":"/claude:review"}),
+            "tasks.comment",
+            json!({"company_id":co_id,"task_id":claude_thread,"body":"/claude:review"}),
         )
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Invalid);
-
-    let claude_thread = client
-        .ok(
-            "assistants.create_thread",
-            json!({"company_id":co_id,"agent_id":claude_assistant,"message":"Hello"}),
-        )
-        .await["thread"]["id"]
-        .clone();
-    let err = client
-        .call(
-            "assistants.send_message",
-            json!({"company_id":co_id,"thread_id":claude_thread,"body":"/claude:review"}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::Invalid);
-
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn standalone_chat_send_compact_returns_distinct_pair_and_preserves_unsummarized_tail() {
-    let server = TestServer::start().await;
-    server.server.enable_old_chat_for_test();
-    let mut client = server.client().await;
-    let created = client
-        .ok("standalone_chat.create", json!({"adapter":"opencode"}))
-        .await;
-    let chat_id = created["chat"]["id"].as_str().unwrap().to_owned();
-    let cid = zerohead_core::StandaloneChatId::from(chat_id.clone());
-
-    // Seed 4 large messages (~7 KB each) directly in store so OpenCode's 20 KB byte budget
-    // only fits the first 2 messages during `/compact`.
-    let mut msg_ids = Vec::new();
-    for (idx, ch) in ['A', 'B', 'C', 'D'].into_iter().enumerate() {
-        let (_, u, a, _) = server
-            .server
-            .store()
-            .begin_standalone_chat_turn(
-                &cid,
-                &format!("u{idx} {}", ch.to_string().repeat(6_800)),
-                None,
-            )
-            .unwrap();
-        let (_, done_a) = server
-            .server
-            .store()
-            .finish_standalone_chat_turn(
-                &cid,
-                &a.id,
-                zerohead_store::StandaloneChatFinish {
-                    content: format!("a{idx} {}", ch.to_string().repeat(6_800)),
-                    status: zerohead_core::StandaloneChatMessageStatus::Complete,
-                    error: None,
-                    input_tokens: Some(10),
-                    output_tokens: Some(10),
-                    cost_e7: Some(100),
-                },
-            )
-            .unwrap();
-        msg_ids.push(u.id);
-        msg_ids.push(done_a.id);
-    }
-
-    // N1: `standalone_chat.send` with `/compact` returns the actual (user_message, assistant_message) pair.
-    let sent = client
-        .ok(
-            "standalone_chat.send",
-            json!({"chat_id":chat_id,"content":"/compact"}),
-        )
-        .await;
-    assert_eq!(sent["user_message"]["role"], "user");
-    assert_eq!(sent["user_message"]["content"], "/compact");
-    assert_eq!(sent["assistant_message"]["role"], "assistant");
-    assert_eq!(sent["assistant_message"]["status"], "running");
-    assert_ne!(sent["user_message"]["id"], sent["assistant_message"]["id"]);
-
-    let comp_done = wait_for_standalone_done(&mut client, &chat_id).await;
-    assert_eq!(comp_done["status"], "complete");
-    assert!(
-        comp_done["content"]
-            .as_str()
-            .unwrap()
-            .contains("Compacted 2 earlier messages"),
-        "expected exact covered count of 2, got: {}",
-        comp_done["content"]
-    );
-
-    // Checkpoint advanced ONLY through message #2 (`msg_ids[1]`), preserving later unsummarized messages!
-    let stored = server
-        .server
-        .store()
-        .get_standalone_chat_internal(&cid)
-        .unwrap();
-    assert_eq!(
-        stored.compacted_up_to_message_id.as_ref(),
-        Some(&msg_ids[1])
-    );
-
-    // Subsequent turn's recent history includes the 6 unsummarized messages and excludes the `/compact` trigger & notice!
-    let (_, next_u, next_a, _) = server
-        .server
-        .store()
-        .begin_standalone_chat_turn(&cid, "Next question", None)
-        .unwrap();
-    let prior = server
-        .server
-        .store()
-        .recent_standalone_chat_messages(&cid, &next_u.id, 50)
-        .unwrap();
-    assert_eq!(prior.len(), 6);
-    assert!(prior.iter().all(|m| m.content != "/compact"));
-    let _ = server.server.store().finish_standalone_chat_turn(
-        &cid,
-        &next_a.id,
-        zerohead_store::StandaloneChatFinish {
-            content: "ok".into(),
-            status: zerohead_core::StandaloneChatMessageStatus::Complete,
-            error: None,
-            input_tokens: None,
-            output_tokens: None,
-            cost_e7: None,
-        },
-    );
 
     server.stop().await;
 }
@@ -1790,22 +1209,19 @@ async fn failed_run_retains_task_skill_and_coalesced_comments_preserve_invoked_s
         )
         .await;
     let thread_id = client
-        .ok(
-            "assistants.create_thread",
-            json!({"company_id":co_id,"agent_id":assistant_id,"message":"/personal:p-audit coalesced"}),
-        )
-        .await["thread"]["id"]
+        .thread(&co_id, &assistant_id, "/personal:p-audit coalesced")
+        .await["chat"]["task_id"]
         .clone();
     client
         .ok(
-            "assistants.send_message",
-            json!({"company_id":co_id,"thread_id":thread_id,"body":"also check edge cases"}),
+            "tasks.comment",
+            json!({"company_id":co_id,"task_id":thread_id,"body":"also check edge cases"}),
         )
         .await;
     client
         .ok(
-            "assistants.send_message",
-            json!({"company_id":co_id,"thread_id":thread_id,"body":"/cost"}),
+            "tasks.comment",
+            json!({"company_id":co_id,"task_id":thread_id,"body":"/cost"}),
         )
         .await;
     client
@@ -1908,7 +1324,6 @@ async fn failed_before_launch_run_does_not_record_skill_usage() {
 #[tokio::test]
 async fn cost_command_distinguishes_unpriced_and_mixed_usage() {
     let server = TestServer::start_unconnected().await;
-    server.server.enable_old_chat_for_test();
     let mut client = server.client().await;
 
     let co_id = company(&mut client, "Example").await;
@@ -1983,75 +1398,6 @@ async fn cost_command_distinguishes_unpriced_and_mixed_usage() {
     assert!(
         mixed_notice.contains("Cost: $0.2500 (+ 1 unpriced)"),
         "expected mixed cost notice, got: {mixed_notice}"
-    );
-
-    // Standalone chat: unpriced turn, then mixed priced + unpriced.
-    let chat_id = client
-        .ok("standalone_chat.create", json!({"adapter":"claude_code"}))
-        .await["chat"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let chat_id_typed = zerohead_core::StandaloneChatId::from(chat_id.clone());
-    let (_, _, a1, _) = server
-        .server
-        .store()
-        .begin_standalone_chat_turn(&chat_id_typed, "q1", None)
-        .unwrap();
-    server
-        .server
-        .store()
-        .finish_standalone_chat_turn(
-            &chat_id_typed,
-            &a1.id,
-            zerohead_store::StandaloneChatFinish {
-                content: "a1".into(),
-                status: zerohead_core::StandaloneChatMessageStatus::Complete,
-                error: None,
-                input_tokens: Some(50),
-                output_tokens: Some(20),
-                cost_e7: None,
-            },
-        )
-        .unwrap();
-    let chat_ctx = json!({"surface":"chat","chat_id":chat_id});
-    let chat_unpriced = run(&mut client, &chat_ctx, "/cost").await["notice"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(
-        chat_unpriced.contains("Cost: unavailable (unpriced)"),
-        "got: {chat_unpriced}"
-    );
-
-    let (_, _, a2, _) = server
-        .server
-        .store()
-        .begin_standalone_chat_turn(&chat_id_typed, "q2", None)
-        .unwrap();
-    server
-        .server
-        .store()
-        .finish_standalone_chat_turn(
-            &chat_id_typed,
-            &a2.id,
-            zerohead_store::StandaloneChatFinish {
-                content: "a2".into(),
-                status: zerohead_core::StandaloneChatMessageStatus::Complete,
-                error: None,
-                input_tokens: Some(30),
-                output_tokens: Some(10),
-                cost_e7: Some(1_000_000),
-            },
-        )
-        .unwrap();
-    let chat_mixed = run(&mut client, &chat_ctx, "/cost").await["notice"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(
-        chat_mixed.contains("Cost: $0.1000 (+ 1 unpriced)"),
-        "got: {chat_mixed}"
     );
 
     server.stop().await;
@@ -2365,13 +1711,12 @@ async fn disk_codex_command_beats_builtin_and_catalog_omits_native_passthrough_o
 }
 
 #[tokio::test]
-async fn cancelled_skill_run_consumes_invocation_and_unpriced_compaction_shows_unavailable() {
+async fn cancelled_skill_run_consumes_invocation() {
     let mut specs = None;
     let server = TestServer::start_with(|config| {
         specs = Some(common::HoldingAdapter::install(config));
     })
     .await;
-    server.server.enable_old_chat_for_test();
     let mut specs = specs.unwrap();
     let mut client = server.client().await;
 
@@ -2438,66 +1783,6 @@ async fn cancelled_skill_run_consumes_invocation_and_unpriced_compaction_shows_u
         !second_spec.prompt.contains("## Invoked skill")
             && !second_spec.prompt.contains("CANCELLED_ONCE_BODY"),
         "cancelled skill run must consume the invocation so ordinary follow-up does not replay it"
-    );
-
-    // Standalone Chat: completed model-backed compaction with no cost/token telemetry reports
-    // `Cost: unavailable (unpriced)`.
-    let chat_id = client
-        .ok("standalone_chat.create", json!({"adapter":"claude_code"}))
-        .await["chat"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let chat_id_typed = zerohead_core::StandaloneChatId::from(chat_id.clone());
-    let compact_inv = zerohead_core::SlashInvocation {
-        kind: zerohead_core::SlashKind::SessionCommand,
-        execution_mode: zerohead_core::SlashExecutionMode::ControlPlane,
-        command: "/compact".into(),
-        label: "compact".into(),
-        surface: Some(zerohead_core::SlashSurface::Chat),
-        args: None,
-        skill_path: None,
-        skill_scope: None,
-        scope_agent_id: None,
-        harness: None,
-    };
-    let (_, u1, a1, _) = server
-        .server
-        .store()
-        .begin_standalone_chat_turn_with_invocation(
-            &chat_id_typed,
-            "/compact",
-            Some(&compact_inv),
-            None,
-        )
-        .unwrap();
-    server
-        .server
-        .store()
-        .finish_standalone_chat_compaction(
-            &chat_id_typed,
-            &a1.id,
-            "Summary",
-            &u1.id,
-            "Compacted 1 earlier message into a summary checkpoint.",
-            &compact_inv,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-    let cost_notice = run(
-        &mut client,
-        &json!({"surface":"chat","chat_id":chat_id}),
-        "/cost",
-    )
-    .await["notice"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(
-        cost_notice.contains("Cost: unavailable (unpriced)"),
-        "expected unpriced compaction notice, got: {cost_notice}"
     );
 
     server.stop().await;

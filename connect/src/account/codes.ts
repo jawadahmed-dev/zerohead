@@ -327,5 +327,7 @@ export async function dropOldCodes(db: D1Database, now = Date.now()): Promise<vo
     // A day longer, so that a command that still waits hears that its code ran out.
     db.prepare(`DELETE FROM deviceCode WHERE expiresAt < ?`).bind(new Date(now - DAY_MS).toISOString()),
     db.prepare(`DELETE FROM pairing_attempts WHERE window_start < ?`).bind(now - DAY_MS),
+    // Drain the last obsolete codes in bounded batches. Device records live independently.
+    db.prepare(`DELETE FROM pairing_codes WHERE id IN (SELECT id FROM pairing_codes LIMIT 500)`),
   ]);
 }

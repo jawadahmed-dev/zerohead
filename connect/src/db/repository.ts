@@ -6,7 +6,6 @@ import {
 } from "../crypto/encoding.js";
 import { validateP256PublicKey } from "../crypto/p256.js";
 import { ConnectError } from "../errors.js";
-import { validatePushEndpoint } from "../push/endpoint.js";
 
 export interface PlanRecord {
   id: string;
@@ -495,25 +494,16 @@ export async function deleteDevice(
   return true;
 }
 
-export { validatePushEndpoint };
-
 export async function upsertPushSubscription(
   db: D1Database,
   input: {
     userId: string;
     deviceId: string;
-    endpoint: unknown;
-    /** The address of a phone app, already checked, in place of `endpoint`. */
-    app?: string;
-    extraAllowedHosts?: string;
-    allowLoopback?: boolean;
+    /** Already checked by fcmAddress. */
+    endpoint: string;
   },
 ): Promise<PushSubscriptionRecord> {
-  const endpoint = input.app ?? validatePushEndpoint(
-    input.endpoint,
-    input.extraAllowedHosts,
-    input.allowLoopback === true,
-  );
+  const endpoint = input.endpoint;
   const device = await getDeviceForUser(db, input.userId, input.deviceId);
   if (!device) {
     throw new ConnectError(404, "device_not_found", "Device not found");
@@ -568,10 +558,11 @@ export async function deletePushSubscription(
   db: D1Database,
   userId: string,
   deviceId: string,
+  observedEndpoint?: string,
 ): Promise<boolean> {
   const res = await db
-    .prepare(`DELETE FROM push_subscriptions WHERE device_id = ? AND user_id = ?`)
-    .bind(deviceId, userId)
+    .prepare(`DELETE FROM push_subscriptions WHERE device_id = ? AND user_id = ? AND (?3 IS NULL OR endpoint = ?3)`)
+    .bind(deviceId, userId, observedEndpoint ?? null)
     .run();
 
   return (res.meta.changes ?? 0) > 0;

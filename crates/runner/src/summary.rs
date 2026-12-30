@@ -217,7 +217,7 @@ pub(crate) fn tool_input(name: &str, input: &serde_json::Value) -> String {
     one_line(&input.to_string())
 }
 
-/// What the parsers say about each captured fixture, as JSON the web app's "What happened" tests
+/// What the parsers say about each captured fixture, as JSON the apps' "What happened" tests
 /// read (`contract/fixtures/events/<name>.json`). The file is checked against the parser here,
 /// so the app's tests always run on what the parsers really emit. Run the tests with
 /// `ZEROHEAD_UPDATE_FIXTURES=1` to rewrite the files after a parser or fixture changes.

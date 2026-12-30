@@ -12,8 +12,7 @@
 #   3. Downloads that release and checks its SHA-256. On a mismatch it stops and installs nothing.
 #   4. Puts the program in ~/.local/bin (or $ZEROHEAD_INSTALL_DIR), after checking that it runs.
 #   5. Runs `zerohead service install`, which starts zerohead in the background as your own
-#      service (a systemd user unit on Linux, a LaunchAgent on macOS) and prints its address and a
-#      link to pair your browser.
+#      service (a systemd user unit on Linux, a LaunchAgent on macOS) and prints its address.
 #
 # It needs no sudo, and sends nothing anywhere except the download requests (https only). Run it
 # again to update to the latest release; the service restarts with it and keeps its data folder
@@ -133,13 +132,14 @@ main() {
   esac
   say ""
 
-  # 5. The service. It keeps the data folder and port it had, and prints the address and the
-  # pairing link.
+  # 5. The service keeps the data folder and port it had.
   if ! "$install_dir/zerohead" service install </dev/null; then
     say ""
     fail "zerohead is installed, but its service did not start (see above). You can start it yourself with: $install_dir/zerohead serve"
   fi
   offer_composio_cli
+  say "Open the zerohead app on this computer."
+  say "On a computer without a screen, run: zerohead sign-in"
 }
 
 # Asks, only on a terminal, whether to install Composio's CLI as well. The default is no.

@@ -796,7 +796,7 @@ async fn an_agent_on_its_own_runs_its_introduction_once_and_writes_its_instructi
     assert_eq!(intro_task["title"], "Bo");
     assert_eq!(intro_task["kind"], "chat");
     assert_eq!(intro_task["assignee_agent_id"], agent_id);
-    // The app finds the introduction by this (`introductionUnderway` in `web/src/lib/team.ts`).
+    // The app finds the introduction by this (AgentHolds.kt).
     assert_eq!(intro_task["created_at"], created["agent"]["created_at"]);
     assert_eq!(intro_task["created_by"], "user");
 

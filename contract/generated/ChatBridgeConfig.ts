@@ -26,7 +26,7 @@ titles_only: boolean,
 confirm_approvals: boolean, 
 /**
  * When true, `delete_agent` approvals can be confirmed by replying `DELETE <agent name>`.
- * Otherwise they are web-app / TUI only. One-tap Approve is never offered for `delete_agent`.
+ * Otherwise they are app only. One-tap Approve is never offered for `delete_agent`.
  */
 confirm_delete_by_reply: boolean, 
 /**

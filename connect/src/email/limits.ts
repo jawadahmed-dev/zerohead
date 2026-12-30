@@ -1,5 +1,5 @@
 import { hmacSha256Hex } from "../crypto/encoding.js";
-import { bump, clientOfAddress, giveBack } from "../db/pairing.js";
+import { bump, clientOfAddress, giveBack } from "../db/attempts.js";
 import type { Env } from "../env.js";
 
 export interface SendAllowance {
@@ -13,7 +13,7 @@ export interface SendAllowance {
 /** How many may go in a window, counted in `bucket`. */
 export type SendLimit = [bucket: string, windowMs: number, most: number];
 
-/** A network address as a limit's key: only a keyed hash of it is kept, as for pairing codes. */
+/** A network address as a limit's key: only a keyed hash of it is kept. */
 export function addressKey(env: Env, purpose: string, address: string): Promise<string> {
   return hmacSha256Hex(env.BETTER_AUTH_SECRET, `${purpose}:${clientOfAddress(address)}`);
 }

@@ -6,7 +6,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 
-/** The cases of `web/src/lib/subscriptions.test.ts`. */
 class SubscriptionsTest {
     private fun at(text: String) = Instant.parse("$text:00Z").toEpochMilliseconds()
     private val now = at("2026-01-14T10:00")

@@ -2,7 +2,7 @@
  * statement reserving the attempt; a successful operation returns its own place. */
 import { APIError } from "better-auth/api";
 import { hmacSha256Hex } from "../crypto/encoding.js";
-import { bump } from "../db/pairing.js";
+import { bump } from "../db/attempts.js";
 import { addressKey } from "../email/limits.js";
 import type { Env } from "../env.js";
 

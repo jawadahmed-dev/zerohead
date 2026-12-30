@@ -10,7 +10,6 @@ import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.rpc.RpcClient
-import app.zerohead.mobile.screens.start.PairScreen
 import app.zerohead.mobile.screens.start.ReachScreen
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Appearance
@@ -38,10 +37,9 @@ class StartTest {
     }
 
     @Test
-    fun aCodeOfAnOlderComputer() = everyLook("pair", { PairScreen(account, "Test phone") {} }) {
-        see("Enter your pairing code")
-        press("Pair this phone")
-        see("Type the code your computer shows.")
+    fun anOlderComputer() = everyLook("older", { ReachScreen(phone(true), ConnectionState.Blocked(Problem.SERVER_OUTDATED)) }) {
+        see("Update zerohead on your computer and sign in there first.")
+        assertFalse(has("pairing code"))
     }
 
     private fun phone(paired: Boolean): Phone {
@@ -78,7 +76,7 @@ class StartTest {
         picture("offline")
         assertFalse(has("Choose another computer"))
         press("Forget this computer")
-        see("To come back you need a new code from the computer.")
+        see("To come back, update zerohead on your computer and sign in on both devices.")
         picture("forget-sheet")
         check("forget")
     }

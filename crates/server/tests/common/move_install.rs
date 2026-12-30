@@ -34,10 +34,6 @@ fn samples() -> [(&'static str, &'static str, Vec<u8>); 4] {
 async fn uploads(client: &mut Client, target: Value) -> Vec<Value> {
     let mut ids = vec![];
     for (kind, name, bytes) in samples() {
-        // Old chats predate document support. Their table allows image/video/audio only.
-        if target.get("chat_id").is_some() && kind == "document" {
-            continue;
-        }
         let mut params = target.clone();
         params["kind"] = json!(kind);
         params["title"] = json!(name);
@@ -75,7 +71,6 @@ async fn until(client: &mut Client, phase: &str) {
 async fn move_save_on_linux() {
     let Some(file) = test_path() else { return };
     let server = TestServer::start().await;
-    server.server.enable_old_chat_for_test();
     let mut client = local(&server).await;
     let company = client
         .ok("companies.create", json!({"name":"Sample company"}))
@@ -92,39 +87,63 @@ async fn move_save_on_linux() {
             json!({"company_id":company,"title":"Review these files","staged_upload_ids":ids}),
         )
         .await;
-    let chat = client
-        .ok(
-            "standalone_chat.create",
-            json!({"adapter":"pi","company_id":company}),
+    // Rows and bytes left by a version that could write standalone chats.
+    let store = server.server.store();
+    let chat = store
+        .create_standalone_chat(zerohead_store::NewStandaloneChat {
+            title: "Saved".into(),
+            adapter: zerohead_core::AdapterKind::Pi,
+            model: None,
+            effort: None,
+            company_id: Some(zerohead_core::CompanyId::from(company.as_str().unwrap())),
+        })
+        .unwrap();
+    let (_, owner, answer, _) = store
+        .begin_standalone_chat_turn(&chat.id, "Read these", None)
+        .unwrap();
+    store
+        .finish_standalone_chat_turn(
+            &chat.id,
+            &answer.id,
+            zerohead_store::StandaloneChatFinish {
+                content: "Done".into(),
+                status: zerohead_core::StandaloneChatMessageStatus::Complete,
+                error: None,
+                input_tokens: None,
+                output_tokens: None,
+                cost_e7: None,
+            },
         )
-        .await["chat"]["id"]
-        .clone();
-    let ids = uploads(&mut client, json!({"chat_id":chat})).await;
-    client
-        .ok(
-            "standalone_chat.send",
-            json!({"chat_id":chat,"content":"","staged_upload_ids":ids}),
-        )
-        .await;
-    tokio::time::timeout(Duration::from_secs(90), async {
-        let mut tick = tokio::time::interval(Duration::from_millis(100));
-        loop {
-            tick.tick().await;
-            let chat = client
-                .ok("standalone_chat.get", json!({"chat_id":chat}))
-                .await;
-            if chat["messages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|m| m["status"] != "running")
-            {
-                break;
-            }
-        }
-    })
-    .await
-    .unwrap();
+        .unwrap();
+    let dir = store.standalone_chat_attachments_dir(&chat.id).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    for (kind, name, bytes) in samples().into_iter().take(3) {
+        let id = zerohead_core::AttachmentId::new();
+        let file = format!("{id}.{}", name.rsplit('.').next().unwrap());
+        std::fs::write(dir.join(&file), &bytes).unwrap();
+        store
+            .insert_standalone_chat_attachment(zerohead_store::NewStandaloneChatAttachment {
+                id,
+                chat_id: chat.id.clone(),
+                message_id: owner.id.clone(),
+                kind: zerohead_core::parse_enum(kind).unwrap(),
+                title: name.into(),
+                caption: None,
+                mime_type: Some(
+                    match kind {
+                        "image" => "image/png",
+                        "video" => "video/mp4",
+                        _ => "audio/flac",
+                    }
+                    .into(),
+                ),
+                file_name: Some(file),
+                bytes: Some(bytes.len() as _),
+                sha256: None,
+                url: None,
+            })
+            .unwrap();
+    }
     client
         .ok(
             "backup.start",
