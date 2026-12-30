@@ -6,10 +6,17 @@
 -- One row for each task made from now on. A task from before has none, so it never gets a card.
 -- `due`: something about it changed and nobody has looked yet. Whatever changes a task looks in its
 -- own transaction, and the scheduler's pass looks at what is left.
+-- `thread_id`: the owner made it in this thread, so it is told there and nowhere else. Otherwise it
+-- is told in the main chat of the bot that has it.
 CREATE TABLE task_marks (
-    task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
-    due     INTEGER NOT NULL DEFAULT 1 CHECK (due IN (0, 1))
+    task_id   TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    due       INTEGER NOT NULL DEFAULT 1 CHECK (due IN (0, 1)),
+    thread_id TEXT REFERENCES bot_chats(task_id)
 ) WITHOUT ROWID;
+
+-- What the press that made a task stood for. A task the owner made in a chat has `seq` 0, because no
+-- message of it was quoted.
+ALTER TABLE chat_tasks ADD COLUMN payload TEXT;
 CREATE INDEX task_marks_due ON task_marks (task_id) WHERE due = 1;
 
 -- A task and a bot that has it, or had it.

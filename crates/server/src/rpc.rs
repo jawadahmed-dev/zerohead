@@ -1567,6 +1567,30 @@ pub(crate) fn tasks_create(
             RpcError::invalid("Use assistants.create_thread to start a chat thread.").into(),
         );
     }
+    let payload =
+        serde_json::to_string(&p).map_err(|error| RpcError::invalid(error.to_string()))?;
+    let (chat, key) = (p.chat_task_id.clone(), p.key.clone());
+    let made = match (&chat, &key) {
+        (None, None) => None,
+        (Some(chat), Some(key)) if proposal.is_none() => {
+            let made = zerohead_store::MadeIn {
+                chat,
+                key,
+                payload: &payload,
+            };
+            let db = crate::bot_chats::ready(state, &p.company_id)?;
+            // Its files are placed already, so nothing may be looked at again.
+            if let Some(task) = db.task_made_in_chat(&made)? {
+                return Ok(TaskResult { task });
+            }
+            Some(made)
+        }
+        _ => {
+            return Err(
+                RpcError::invalid("A task made in a chat needs the chat and a key.").into(),
+            );
+        }
+    };
     let title = p.title.trim().to_owned();
     let (invoked_skill_path, invocation) =
         if p.kind != Some(TaskKind::Personal) && title.starts_with('/') {
@@ -1622,11 +1646,18 @@ pub(crate) fn tasks_create(
     };
     let staged =
         crate::attachments::StagedUploads::prepare(state, &p.company_id, p.staged_upload_ids)?;
-    let task = match proposal {
-        Some(run) => state.engine.create_task_for_tool(&p.company_id, new, run)?,
-        None => state
-            .engine
-            .create_task_with_uploads(&p.company_id, new, &staged.uploads)?,
+    let task = match (proposal, &made) {
+        (Some(run), _) => state.engine.create_task_for_tool(&p.company_id, new, run)?,
+        (None, Some(made)) => {
+            state
+                .engine
+                .create_task_in_chat(&p.company_id, new, &staged.uploads, made)?
+        }
+        (None, None) => {
+            state
+                .engine
+                .create_task_with_uploads(&p.company_id, new, &staged.uploads)?
+        }
     };
     staged.commit();
     Ok(TaskResult { task })

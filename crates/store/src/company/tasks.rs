@@ -186,6 +186,48 @@ type CommentBundle = (
     Vec<Attachment>,
 );
 
+/// The chat the owner made a task in, and the press he made it with.
+#[derive(Debug, Clone, Copy)]
+pub struct MadeIn<'a> {
+    pub chat: &'a TaskId,
+    /// The same key gives the same task.
+    pub key: &'a str,
+    /// Everything that was asked for. Something else under the same key is refused.
+    pub payload: &'a str,
+}
+
+fn made_before(
+    conn: &Connection,
+    made: &MadeIn<'_>,
+) -> Result<(super::bot_chats::BotChat, Option<Task>)> {
+    if made.key.trim().is_empty() || made.key.len() > 200 {
+        return Err(StoreError::Invalid("Missing request key.".into()));
+    }
+    let chat = super::bot_chats::chat_in(conn, made.chat)?;
+    let before: Option<(Option<String>, TaskId)> = conn
+        .query_row(
+            "SELECT payload, task_id FROM chat_tasks WHERE chat_task_id = ?1 AND key = ?2",
+            params![made.chat.as_str(), made.key],
+            |row| Ok((row.get(0)?, get_id(row, "task_id")?)),
+        )
+        .optional()?;
+    if let Some((payload, task)) = before {
+        if payload.as_deref() != Some(made.payload) {
+            return Err(StoreError::Conflict(
+                "This request key was already used for something else.".into(),
+            ));
+        }
+        return Ok((chat, Some(get_task(conn, &task)?)));
+    }
+    if chat.archived_at.is_some() {
+        return Err(StoreError::Conflict(
+            "This thread is archived. Restore it first.".into(),
+        ));
+    }
+    super::assistants::ensure_can_chat(conn, &chat.agent_id)?;
+    Ok((chat, None))
+}
+
 impl CompanyDb {
     /// Creates a task and records its activity and assignment wakeup atomically.
     pub fn create_task_with_side_effects(&self, new: NewTask) -> Result<Task> {
@@ -202,6 +244,55 @@ impl CompanyDb {
         uploads: &[OwnerUpload],
     ) -> Result<(Task, Vec<Attachment>)> {
         self.create_task_bundle(new, None, uploads)
+    }
+
+    /// The task the same press made before, or `None` when it is new and could be made now. Ask
+    /// before anything else has an effect, such as uploads that are placed.
+    pub fn task_made_in_chat(&self, made: &MadeIn<'_>) -> Result<Option<Task>> {
+        made_before(&self.conn(), made).map(|(_, before)| before)
+    }
+
+    /// Makes a task where the owner pressed: in a chat of the agent that gets it. In a thread it
+    /// belongs to that thread, as everything else said there. Says whether it is new.
+    pub fn create_task_in_chat(
+        &self,
+        new: NewTask,
+        uploads: &[OwnerUpload],
+        made: &MadeIn<'_>,
+    ) -> Result<(Task, Vec<Attachment>, bool)> {
+        self.chat_tx(|tx, now| {
+            let (chat, before) = made_before(tx, made)?;
+            if let Some(task) = before {
+                return Ok((task, Vec::new(), false));
+            }
+            if new.assignee_agent_id.as_ref() != Some(&chat.agent_id)
+                || new.assignee_team_id.is_some()
+                || new.kind != TaskKind::Work
+                || new.created_by != Actor::User
+            {
+                return Err(StoreError::Invalid(
+                    "A task made in a chat is work for the agent of that chat.".into(),
+                ));
+            }
+            let start = Start::OwnerTask;
+            let (task, files) =
+                insert_task_bundle_with_uploads(tx, &new, None, start, now, uploads)?;
+            if !chat.is_main {
+                super::bot_chats::adopt_task(tx, &chat.task_id, &task.id)?;
+                super::task_entries::made_in(tx, &task.id, &chat.task_id)?;
+            }
+            tx.execute(
+                "INSERT INTO chat_tasks (chat_task_id, key, seq, task_id, payload)
+                 VALUES (?1, ?2, 0, ?3, ?4)",
+                params![
+                    chat.task_id.as_str(),
+                    made.key,
+                    task.id.as_str(),
+                    made.payload
+                ],
+            )?;
+            Ok((get_task(tx, &task.id)?, files, true))
+        })
     }
 
     fn create_task_bundle(

@@ -40,7 +40,7 @@ pub use chat::{
     NewChatCallback, NewChatDelivery, StoredChatBridge, StoredChatCallback, StoredChatDelivery,
     generate_callback_token, generate_chat_pair_code,
 };
-pub use company::{AboutTask, GivenResult, RESULT_CHARS, RESULTS_GIVEN, TaskCardView};
+pub use company::{AboutTask, GivenResult, MadeIn, RESULT_CHARS, RESULTS_GIVEN, TaskCardView};
 pub use company::{
     Admission, Admitted, BudgetRoom, LaneBlock, MAX_THREADS_AT_ONCE, OwnerLimit, RunLane,
     TALK_LIMIT_MS, WaitingInput,

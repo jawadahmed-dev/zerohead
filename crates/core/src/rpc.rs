@@ -1024,6 +1024,15 @@ pub struct TasksCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub staged_upload_ids: Option<Vec<String>>,
+    /// The chat the owner makes it in (`plan/63` §3a, API level 90): the main chat or a thread of
+    /// `assignee_agent_id`, which is not archived. Its card stands there at once, and its result
+    /// comes there. Needs `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_task_id: Option<TaskId>,
+    /// The same key in the same chat gives the same task, so a request whose answer was lost can be
+    /// sent again as it was. With other words under it the request is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
