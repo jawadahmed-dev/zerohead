@@ -94,7 +94,9 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
                 val before = belongs
                 check(before == null || before.first == account && (before.second == null || before.second == given.id) || accepted == account to given.id) { "This computer was used with another account or list. Accept the new one first." }
                 check(service.computers.any { it.id == word("computer_id") && it.credential == word("credential") }) { "not its credential" }
-                check(given.host(word("computer_id"))?.record?.hostKey.let { it == key.toHex() || it == anew?.toHex() }) { "The list does not have this computer." }
+                // The key of a link from before counts only for the place of that link.
+                val own = key.takeIf { linked == null || linked?.first == word("computer_id") }?.toHex()
+                check(given.host(word("computer_id"))?.record?.hostKey.let { it != null && (it == own || it == anew?.toHex()) }) { "The list does not have this computer." }
                 anew?.takeIf { given.host(word("computer_id"))?.record?.hostKey == it.toHex() }?.let {
                     key = it
                     anew = null

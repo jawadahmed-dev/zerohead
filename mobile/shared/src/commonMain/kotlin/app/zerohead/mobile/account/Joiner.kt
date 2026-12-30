@@ -267,7 +267,8 @@ class Joiner internal constructor(
             null
         }
         val known = said?.let { joined(sound.list, it) }
-        val anew = accepted && known == null && said?.computerId != null
+        // Whatever it had in another account stays there, also a link from before there were lists.
+        val anew = accepted && known == null
         if (known != null && accepted) {
             val _ = checkNotNull(beside).offer(service.address, id)
         }

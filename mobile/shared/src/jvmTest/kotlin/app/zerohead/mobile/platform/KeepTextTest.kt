@@ -11,7 +11,11 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 
 class KeepTextTest {
     @Test
@@ -26,6 +30,30 @@ class KeepTextTest {
         code.put()
         clipboard.setContents(StringSelection("something else"), null)
         code.clearAfter(20.milliseconds)
+        assertEquals("something else", now())
+    }
+
+    /** The page says 2 minutes, and that counts from the last time that **Copy** was pressed. */
+    @Test
+    fun copyingAgainStartsTheTimeAgain() = runTest {
+        val clipboard = Clipboard("test")
+        fun now() = clipboard.getContents(null).getTransferData(DataFlavor.stringFlavor)
+        val copying = Copying(backgroundScope, 2.minutes) { clipboard }
+        copying.copy("the code")
+        delay(90.seconds)
+        copying.copy("the code")
+        delay(119.seconds)
+        assertEquals("the code", now())
+        delay(2.seconds)
+        assertEquals("", now())
+
+        // Quitting does not wait for it.
+        copying.copy("another code")
+        copying.clear()
+        assertEquals("", now())
+        copying.copy("the last code")
+        clipboard.setContents(StringSelection("something else"), null)
+        delay(3.minutes)
         assertEquals("something else", now())
     }
 

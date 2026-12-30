@@ -131,6 +131,7 @@ private fun WhichLost(account: Account, platform: Platform, entering: Entering, 
                 lost = lost + more.devices
                 if (more.computers) gone = true
                 if (more.stopsAgents) stop = true
+                if (more.leavesAgents) stop = false
                 throw more
             }
         }

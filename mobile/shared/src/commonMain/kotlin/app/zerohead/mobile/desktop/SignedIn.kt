@@ -328,7 +328,7 @@ class SignedIn(
                     // What it is linked to is the proof that the sign-in waited for.
                     entering.withComputer = checkNotNull(account).bringsComputer()
                     checkNotNull(account).stay { entering.begin() }
-                } else if (there == null && said.belongsTo == null && said.state == "none") {
+                } else if ((there == null || there is Already.InLinux) && said.belongsTo == null && said.state == "none") {
                     // One that was here before is only added after its own question.
                     step = SetUpStep.Working("Adding this computer to your account…")
                     addNow()
@@ -499,7 +499,7 @@ class SignedIn(
                 val there = already
                 when {
                     canSetUp && !lookedHere -> Opening("Looking for zerohead on this computer…")
-                    there != null -> AlreadyScreen(this, there, now.saved.email, others) { PlainButton("Account and devices", icon = Lucide.Shield) { account.showing = true } }
+                    there != null -> AlreadyScreen(this, there, now.saved.email, others, setsUp = true) { PlainButton("Account and devices", icon = Lucide.Shield) { account.showing = true } }
                     else -> WhereScreen(this, account, now, others)
                 }
             }

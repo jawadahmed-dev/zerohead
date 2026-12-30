@@ -202,7 +202,7 @@ class Member internal constructor(
      */
     suspend fun remove(devices: Set<Hex>, computers: Set<String> = emptySet(), stopAgents: Boolean = true, seen: TrustList? = null) {
         change(if (devices.size + computers.size == 1) "Remove ${nameOf(devices.firstOrNull() ?: computers.first())}" else "Remove devices") { list ->
-            if (seen != null && (list.letInBy(devices).any { it != self && seen.device(it) == null } || list.hosts.any { it.record.app in devices && seen.host(it.record.computerId) == null })) throw ListChanged(list)
+            if (seen != null && list.broughtBy(devices, seen).let { (new, hosts) -> new.isNotEmpty() || hosts.isNotEmpty() }) throw ListChanged(list)
             computers.filter { list.host(it) != null }.map { Body.RemoveHost(it, stopAgents) } +
                 devices.filter { list.device(it) != null }.map { Body.RemoveDevice(it) }
         }
@@ -210,20 +210,22 @@ class Member internal constructor(
 
     /**
      * After a way back in: takes away the lost [devices] and [computers], and with them whatever a lost device let in
-     * after [seen], the list that the person chose from. The names of those are added to [met].
+     * after [seen], the list that the person chose from. The names of those are added to [met]. True when one of them
+     * made the recovery code that counts now.
      */
-    internal suspend fun removeLost(devices: Set<Hex>, computers: Set<String>, stopAgents: Boolean, seen: TrustList, met: MutableSet<String>) = change("Remove devices") { list ->
-        val gone = devices.toMutableSet()
-        do {
-            val new = list.devices.filter { it.id != self && it.id !in gone && it.addedBy in gone && seen.device(it.id) == null }
-            gone += new.map { it.id }
-            met += new.map { shown(it.record.name) }
-        } while (new.isNotEmpty())
-        val hosts = list.hosts.map { it.record }.filter { it.computerId in computers || (it.app in gone && seen.host(it.computerId) == null) }
-        met += hosts.filter { seen.host(it.computerId) == null }.map { shown(it.name) }
-        // The devices first: after that they let nothing more in.
-        gone.filter { list.device(it) != null }.map { Body.RemoveDevice(it) } + hosts.map { Body.RemoveHost(it.computerId, stopAgents) }
+    internal suspend fun removeLost(devices: Set<Hex>, computers: Set<String>, stopAgents: Boolean, seen: TrustList, met: MutableSet<String>): Boolean {
+        change("Remove devices") { list ->
+            val (new, hosts) = list.broughtBy(devices, seen)
+            met += new.map { shown(it.record.name) } + hosts.map { shown(it.record.name) }
+            // The devices first: after that they let nothing more in.
+            (devices.filter { list.device(it) != null } + new.map { it.id }).map { Body.RemoveDevice(it) } +
+                (computers.filter { list.host(it) != null } + hosts.map { it.record.computerId }).distinct().map { Body.RemoveHost(it, stopAgents) }
+        }
+        return state.value.list.run { recoveryBy in devices + letInBy(devices, seen) }
     }
+
+    /** Whoever made the code that counts now has a lost device. Until there is a new one the person is asked for it. */
+    internal suspend fun distrustCode() = lock.withLock { keep { it.copy(recovery = SavedRecovery(state.value.list.recoveryKey, now(), remindAt = now())) } }
 
     suspend fun mayApprove(device: Hex, may: Boolean) = change(if (may) "Let ${nameOf(device)} approve others" else "Take a right away") { list ->
         if (list.device(device)?.mayApprove == !may) listOf(Body.Right(device, may)) else emptyList()
@@ -233,14 +235,20 @@ class Member internal constructor(
     private var refusedCode: FreshCode? = null
 
     /** Makes a new recovery code. The one before stops working. Gives the new one, which is kept nowhere. */
-    suspend fun newRecoveryCode(): String {
-        val code = refusedCode ?: freshCode(state.value.saved.accountId, state.value.list.firstDevice).also { refusedCode = it }
-        // When the answer is lost for long, nobody sees this code. So it is asked for again at once then.
-        change("Make a new recovery code", recovery = SavedRecovery(code.key, now(), remindAt = now())) { if (it.recoveryKey == code.key) emptyList() else listOf(Body.Recovery(code.key)) }
-        refusedCode = null
-        remindOfRecoveryLater()
-        putTurnedUpAway { it.recovery != null }
-        return code.words
+    internal suspend fun newRecoveryCode(): FreshCode {
+        repeat(3) {
+            // One that counted for a moment and was replaced by another device never counts again.
+            val code = refusedCode?.takeIf { state.value.list.run { recoveryKey == it.key || !wasUsed(it.key) } } ?: freshCode(state.value.saved.accountId, state.value.list.firstDevice).also { refusedCode = it }
+            // When the answer is lost for long, nobody sees this code. So it is asked for again at once then.
+            change("Make a new recovery code", recovery = SavedRecovery(code.key, now(), remindAt = now())) { if (it.wasUsed(code.key)) emptyList() else listOf(Body.Recovery(code.key)) }
+            if (state.value.list.recoveryKey == code.key) {
+                refusedCode = null
+                remindOfRecoveryLater()
+                putTurnedUpAway { it.recovery != null }
+                return code
+            }
+        }
+        throw AccountProblem("Another device of your account keeps making recovery codes. Look at your devices, remove what you do not know, and try again.")
     }
 
     /** The person read that something refused is in the list after all. */
@@ -285,19 +293,17 @@ class Member internal constructor(
         // The other account's place of it does not hear of this app.
         val app = self.takeIf { !accepted }
         var offer = beside.offer(service.address, app)
-        if (offer.computerId == null && platform.secrets.get(OFFERED) != null) {
-            platform.takeBack(beside, service.address)
-            offer = beside.offer(service.address, app)
-        }
-        fun isElsewhere() = offer.computerId != null && joined(state.value.list, offer) == null
         // It can know a newer list than this app.
-        if (isElsewhere()) sync()
-        if (isElsewhere() && accepted) {
-            if (platform.secrets.get(OFFERED) != null) platform.takeBack(beside, service.address, anew = true)
-            offer = beside.offer(service.address, null, anew = true)
+        if (offer.computerId != null && joined(state.value.list, offer) == null) sync()
+        val isHere = joined(state.value.list, offer) != null
+        if (!isHere) {
+            if (offer.computerId != null && !accepted) throw AccountProblem(NOT_THIS_ACCOUNT)
+            val again = platform.secrets.get(OFFERED) != null
+            if (again) platform.takeBack(beside, service.address, anew = accepted)
+            // Whatever it had in another account stays there: its place, its key, and a link from before there were lists.
+            if (again || accepted) offer = beside.offer(service.address, app, anew = accepted)
         }
-        if (isElsewhere()) throw AccountProblem(NOT_THIS_ACCOUNT)
-        if (joined(state.value.list, offer) != null) {
+        if (isHere) {
             if (accepted) {
                 val _ = beside.offer(service.address, self)
             }
@@ -315,7 +321,7 @@ class Member internal constructor(
         }
         val before = placeBefore(beside)?.computerId
         // From before there were lists it has its place at the service already.
-        val linked = beside.linkCredential(service.address)?.let { SavedAttach(service.ownComputer(it).id, it, linked = true) }?.takeIf { state.value.list.host(it.computerId) == null }
+        val linked = if (accepted) null else beside.linkCredential(service.address)?.let { SavedAttach(service.ownComputer(it).id, it, linked = true) }?.takeIf { state.value.list.host(it.computerId) == null }
         val computer = linked ?: service.registerComputer(credential, offer.serverId, offer.hostKey, recordName(offer.name)).let { SavedAttach(it.id, it.credential) }
         val record = HostRecord(offer.serverId, offer.hostKey.toHex(), computer.computerId, offer.epoch, recordName(offer.name), offer.platform, self)
         adding = true
@@ -578,13 +584,23 @@ internal suspend fun SavedMembership.settled(list: TrustList): SavedMembership {
     return copy(refused = open.filter { list.size <= it.number }, turnedUp = turnedUp + there, recovery = unseen ?: recovery)
 }
 
-/** Everything that [devices] let in, and what those let in after them. */
-internal fun TrustList.letInBy(devices: Set<Hex>): Set<Hex> {
+/**
+ * Everything that [devices] let in, and what those let in after them, also through ones that are gone again. What the
+ * list [kept] has is not among them, and neither is what that let in.
+ */
+internal fun TrustList.letInBy(devices: Set<Hex>, kept: TrustList? = null): Set<Hex> {
     val by = devices.toMutableSet()
     do {
-        val more = by.addAll(this.devices.filter { it.addedBy in by }.map { it.id })
+        val more = by.addAll(letIn.filter { (id, who) -> who in by && kept?.device(id) == null }.keys)
     } while (more)
     return by - devices
+}
+
+/** What [devices], and whatever they let in, brought into the list after it was [seen] and is still there. */
+internal fun TrustList.broughtBy(devices: Set<Hex>, seen: TrustList): Pair<List<TrustDevice>, List<TrustHost>> {
+    val new = letInBy(devices, seen)
+    val by = devices + new
+    return new.mapNotNull(::device) to hosts.filter { seen.host(it.record.computerId) == null && (it.record.app in by || it.addedBy in by) }
 }
 
 /** The name of the device or the computer that these entries put into the list, if they do. */

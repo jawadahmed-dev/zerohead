@@ -84,7 +84,7 @@ private fun Layer(account: Account, platform: Platform, watches: Boolean, conten
         state.standing == Standing.REMOVED || state.standing == Standing.CLOSED || (state.standing != Standing.IN && platform.beside == null) -> OutScreen(account, platform, member, state.standing)
         code != null -> SaveCodeScreen(code, state.saved.email) { saved ->
             if (saved) member.recoverySaved()
-            account.newCode = null
+            account.putCodeAway()
         }
         account.looking && approver != null -> RequestScreen(account, platform, member, approver)
         account.showing -> AccountScreen(account, platform, member) { account.showing = false }
@@ -155,7 +155,7 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
             val name by produceState<String?>(null, turnedUp) { value = turnedUp.letIn()?.let(::shown) }
             when {
                 turnedUp.recovery != null -> Line("A new recovery code counts now, although making it had failed. Nobody saw that code, and the one you have stopped working.", work.error) {
-                    if (state.mayApprove) Button("Make one now", enabled = !work.busy) { work.run { account.newCode = account.stay { member.newRecoveryCode() } } }
+                    if (state.mayApprove) Button("Make one now", enabled = !work.busy) { work.run { account.makeCode() } }
                     Button("I have read it", enabled = !work.busy) { work.run { member.putTurnedUpAway { it == turnedUp } } }
                 }
                 else -> Line(
@@ -184,7 +184,7 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
             Button("Stop it", enabled = !work.busy) { work.run { account.stay { account.connect.stopDeletion(member.credential); member.sync() } } }
         }
         state.remindOfRecovery(now) -> Line("You have not saved your recovery code. Without it you cannot get back in when your devices are lost.", work.error) {
-            Button("Make one now", enabled = !work.busy) { work.run { account.newCode = account.stay { member.newRecoveryCode() } } }
+            Button("Make one now", enabled = !work.busy) { work.run { account.makeCode() } }
             Button("In a week", enabled = !work.busy) { work.run { member.remindOfRecoveryLater() } }
         }
         else -> return false

@@ -4,6 +4,7 @@ import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.ZeroheadApp
 import app.zerohead.mobile.account.Computers
 import app.zerohead.mobile.account.Decision
+import app.zerohead.mobile.account.ENTERING
 import app.zerohead.mobile.account.EnterStep
 import app.zerohead.mobile.account.JoinStep
 import app.zerohead.mobile.account.Joiner
@@ -41,6 +42,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
@@ -80,7 +82,7 @@ class AccountScreensTest {
             does {
                 account.signUp(EMAIL, PASSWORD)
                 account.entering().confirmEmail("123456")
-                account.newCode = null
+                account.putCodeAway()
             }
         }
 
@@ -551,6 +553,77 @@ class AccountScreensTest {
         }
     }
 
+    /**
+     * The same on the page **Getting back in**. One device signed with the recovery code and was refused. The other
+     * was in the account before, and the service does not know it any more.
+     */
+    @Test
+    fun nothingIsForgottenOnTheWayBackInBecauseTheAccountIsSaidToBeGone() {
+        for (wasIn in listOf(false, true)) {
+            val world = World(dark = true)
+            try {
+                val service = world.service
+                val old = world.account(world.device("Old phone"))
+                world.does {
+                    old.signUp(EMAIL, PASSWORD)
+                    old.entering().confirmEmail("123456")
+                }
+                val platform = world.device("Pixel 9")
+                val phone = world.account(platform)
+                world.does { phone.signIn(EMAIL, PASSWORD) }
+                if (wasIn) {
+                    val joiner = world.joiner(phone)
+                    world.scope.launch { joiner.run() }
+                    world.does {
+                        joiner.until(JoinStep.WAITING)
+                        old.look(old.member!!)
+                    }
+                    world.lets(old, joiner, phone)
+                    world.does {
+                        service.unknown = true
+                        val _ = runCatching { phone.look(phone.member!!) }
+                        phone.signInAgain()
+                        service.unknown = false
+                        phone.signIn(EMAIL, PASSWORD)
+                    }
+                } else world.does {
+                    service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+                    assertNotNull(runCatching { phone.entering().recover(checkNotNull(old.newCode), emptySet(), stopAgents = true) }.exceptionOrNull())
+                    service.refuseWith = null
+                }
+                service.lie = { path, answer -> if (path == "POST /v1/me/deletion") JsonObject(answer + ("deletion" to JsonNull)) else answer }
+                val where = if (wasIn) MEMBERSHIP else ENTERING
+                var before: String? = null
+                var key: String? = null
+                world.does {
+                    before = platform.secrets.get(where)
+                    key = platform.signingKeys.load("test")?.publicKey?.toHex()
+                }
+                assertNotNull(before)
+                assertNotNull(key)
+                shows("account-not-gone-lost-$wasIn", 360, phone, platform, 1f) {
+                    press("I cannot use any of my other devices")
+                    press("Delete the account instead")
+                    press("Email me the digits")
+                    type("The 8 digits", "12345678")
+                    press("Delete the account")
+                    waitFor("the answer") { "POST /v1/me/deletion" in service.asked }
+                    if (!wasIn) {
+                        see("none of your devices signed that. So nothing was deleted on this phone.")
+                        check("not gone")
+                    } else gone("Delete the account by email")
+                }
+                world.does {
+                    val after = platform.secrets.get(where)
+                    if (wasIn) assertNotNull(after, "the list of this phone is deleted, and nobody signed that") else assertEquals(before, after)
+                    assertEquals(key, platform.signingKeys.load("test")?.publicKey?.toHex())
+                }
+            } finally {
+                world.scope.cancel()
+            }
+        }
+    }
+
     /** Lets [other] in, which waits with [joiner], and puts the request away. */
     private fun World.lets(on: Account, joiner: Joiner, other: Account, decision: Decision = Decision()) = does {
         on.openRequest()
@@ -561,6 +634,40 @@ class AccountScreensTest {
         eventually("it to be in") { other.member != null }
         on.request(RequestStep.DONE)
         on.approver!!.close()
+    }
+
+    /** "No code?", so the person starts again and types the digits wrongly. Then the old phone is found after all. */
+    @Test
+    fun noRecoveryCodeIsShownThatFitsNothing() {
+        val world = World(dark = true)
+        try {
+            val old = world.first(world.account(world.device("Old phone")))
+            val platform = world.device("Pixel 9")
+            val phone = world.account(platform)
+            world.does { phone.signIn(EMAIL, PASSWORD) }
+            shows("account-code-of-nothing", 360, phone, platform, 1f) {
+                press("I cannot use any of my other devices")
+                press("Start again…")
+                press("Email me the digits")
+                type("The 8 digits", "87654321")
+                press("Start again")
+                see("That code is not right, or it ran out.")
+                press("Back")
+                press("Back")
+                press("Ask again")
+                see("Open zerohead there.")
+                val joiner = world.joiner(phone)
+                world.does {
+                    joiner.until(JoinStep.WAITING)
+                    old.look(old.member!!)
+                }
+                world.lets(old, joiner, phone)
+                waitFor("the next page") { has("Save your recovery code") || has("Install zerohead on a computer next") }
+                assertFalse(has("Save your recovery code"), "it shows the code of the list that never began")
+            }
+        } finally {
+            world.scope.cancel()
+        }
     }
 
     /** The first list was sent, its answer was lost, and then the session ended. */
@@ -679,6 +786,101 @@ class AccountScreensTest {
         }
     }
 
+    /** A first try left the agents of the old PC at work and was refused. The next one should stop them, and cannot. */
+    @Test
+    fun whatTheFirstTryDoesIsOnThePageBeforeItGoesOut() = world { width, scale ->
+        service.now = { Clock.System.now().toEpochMilliseconds() }
+        val old = account(device("Old PC", "windows", StandInBeside("server-a", "Old PC", service)))
+        var code = ""
+        does {
+            old.signUp(EMAIL, PASSWORD)
+            old.entering().confirmEmail("123456")
+            code = checkNotNull(old.newCode)
+            val _ = old.addThisComputer()
+        }
+        val lost = setOf(old.member!!.state.value.saved.keyId)
+        val platform = device("Laptop", "windows")
+        val laptop = account(platform)
+        does {
+            laptop.signIn(EMAIL, PASSWORD)
+            service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+            assertNotNull(runCatching { laptop.entering().recover(code, lost, stopAgents = false) }.exceptionOrNull())
+            service.lie = null
+            service.refuseWith = null
+        }
+        shows("account-lost-before", width, laptop, platform, scale) {
+            press("I cannot use any of my other devices")
+            type("Recovery code", code)
+            press("Go on")
+            see("Which devices did you lose?")
+            assertFalse(ticked("Old PC"))
+            press("Get back in")
+            see("Your last try was signed already")
+            see("takes Old PC out of your account and leaves the agents on the lost computers at work.")
+            see("To stop those agents, remove zerohead on that computer, or switch it off.")
+            assertTrue(ticked("Old PC"))
+            assertTrue(ticked("Their computers are gone as well"))
+            assertFalse(ticked("If one comes online again, its agents should stop"))
+            assertEquals(listOf("Old PC"), service.list!!.devices.map { it.record.name })
+            picture("account-lost-before-said-$width-x$scale")
+            check("said")
+            press("Get back in")
+            // The code of that try was made before the app was opened again, so nobody has it and a new one is asked for.
+            see("You have not saved your recovery code.")
+            press("Make one now")
+            see("Save your recovery code")
+        }
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
+        assertEquals(listOf(false), service.list!!.removedHosts.values.toList())
+    }
+
+    /** Whoever has the lost phone lets another one in between the first try and the last entry. */
+    @Test
+    fun whatALostDeviceLetInIsSaid() = world { width, scale ->
+        service.now = { Clock.System.now().toEpochMilliseconds() }
+        val theirs = device("Pixel 9")
+        val phone = account(theirs)
+        var code = ""
+        does {
+            phone.signUp(EMAIL, PASSWORD)
+            phone.entering().confirmEmail("123456")
+            code = checkNotNull(phone.newCode)
+        }
+        val lost = phone.member!!.state.value.saved.keyId
+        val platform = device("Laptop", "windows")
+        val laptop = account(platform)
+        does {
+            val key = checkNotNull(theirs.signingKeys.load("test"))
+            laptop.signIn(EMAIL, PASSWORD)
+            service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+            assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+            service.refuseWith = null
+            val other = DeviceRecord(Crypto.ephemeralKey().publicKey.toHex(), Crypto.ephemeralKey().publicKey.toHex(), "Cellar", "linux")
+            service.lie = { path, answer ->
+                if (path == "POST /v1/trust/recover") runBlocking {
+                    val entry = checkNotNull(service.list).next(lost, 1, Body.Device(other, true)).sign(key)
+                    service.list = checkNotNull(service.list).add(entry)
+                    service.entries += entry.toBase64Url()
+                }
+                answer
+            }
+        }
+        shows("account-lost-let-in", width, laptop, platform, scale) {
+            press("I cannot use any of my other devices")
+            type("Recovery code", code)
+            press("Go on")
+            press("Pixel 9")
+            press("Get back in")
+            see("While you were getting back in, a device that you lost let in Cellar. That was taken out of your account again.")
+            picture("account-lost-let-in-said-$width-x$scale")
+            check("said")
+            press("I have read it")
+            gone("While you were getting back in")
+            see("You have not saved your recovery code.")
+        }
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
+    }
+
     /** An app is set up again on the same computer. The other computer of the one before stays, by its name. */
     @Test
     fun computersThatStayAreNamed() = world { width, scale ->
@@ -717,7 +919,7 @@ class AccountScreensTest {
     fun whatIsNewIsMarkedBeforeAnythingIsSigned() = world { width, scale ->
         val theirs = device("Pixel 9")
         val phone = first(account(theirs))
-        val code = checkNotNull(phone.member).let { var made = ""; does { made = it.newRecoveryCode() }; made }
+        val code = checkNotNull(phone.member).let { var made = ""; does { made = it.newRecoveryCode().words }; made }
         val (tablet, joiner) = asks(phone, "Tablet")
         lets(phone, joiner, tablet, Decision(mayApprove = true))
 
