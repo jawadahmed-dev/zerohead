@@ -11,6 +11,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import app.zerohead.mobile.data.AgentChanges
 import app.zerohead.mobile.data.ChatBridgeSettingsChanges
+import app.zerohead.mobile.data.DeviceSettingsChanges
+import app.zerohead.mobile.data.deviceSettings
 import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.chatBridge
 import app.zerohead.mobile.data.rememberLive
@@ -60,6 +62,13 @@ internal fun ChatBridgeCard(here: Here) {
         Tabs(platforms.map { it to null }, tab, { tab = it })
         Loaded(channels, "Checking the chat bridge…") {
             key(tab) {
+                if (tab == "whatsapp" && app.zerohead.mobile.desktop.LocalPlaces.current?.now?.here == true) {
+                    val link = rememberLive(here.computer, "remote-access", DeviceSettingsChanges::connected) { here.computer.deviceSettings.status() }
+                    if (link.value?.linked == false) {
+                        NeedsAccount("To receive WhatsApp messages, add this computer to a free zerohead account.")
+                        if (channel?.tokenSet != true) return@key
+                    }
+                }
                 val work = rememberWork()
                 var notice by remember { mutableStateOf<String?>(null) }
                 val api = here.computer.chatBridge

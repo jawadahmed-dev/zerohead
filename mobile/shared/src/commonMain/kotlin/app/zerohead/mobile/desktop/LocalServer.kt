@@ -1,6 +1,7 @@
 package app.zerohead.mobile.desktop
 
 import androidx.compose.runtime.Stable
+import app.zerohead.mobile.account.MemberState
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.WireJson
@@ -49,6 +50,7 @@ internal data class ServerAccount(
     val branches: List<Branch> = emptyList(),
     /** The list says that another computer runs this data now. */
     @SerialName("runs_elsewhere") val runsElsewhere: Boolean = false,
+    @SerialName("agents_held") val agentsHeld: Boolean = false,
     /** They opened this computer before it had a list, and still can, with every right. */
     @SerialName("devices_from_before") val fromBefore: List<OldDevice> = emptyList(),
     /** Every program of this user could let devices in, until a real device may approve. */
@@ -56,6 +58,9 @@ internal data class ServerAccount(
     /** `missing`: it is in the account, and its own sign-in is gone. `left_over`: it is signed out, and the file of it is still there. */
     @SerialName("link_problem") val linkProblem: String? = null,
 ) {
+    val unclaimed get() = state == "none" && belongsTo == null && computerId == null && linkProblem == null
+    val removal get() = if (state == "removed" && branches.isEmpty()) "$serverId/$listId/$computerId/$head" else null
+
     @Serializable
     data class OldDevice(@SerialName("connect_device_id") val id: String, val name: String)
 
@@ -96,6 +101,7 @@ internal class LocalServer(val place: Place) : ServerBeside {
 
     /** It is from before there were accounts, so it has to be updated first. */
     val old: StateFlow<Boolean> = _old.asStateFlow()
+    val failed = MutableStateFlow(false)
 
     suspend fun run(): Nothing = coroutineScope {
         launch {
@@ -111,13 +117,22 @@ internal class LocalServer(val place: Place) : ServerBeside {
 
     private suspend fun quietly() = try {
         val _ = look()
+        failed.value = false
     } catch (error: CancellationException) {
         throw error
     } catch (_: Exception) {
-        // The next event or the next connection asks again.
+        failed.value = true
     }
 
     suspend fun look(): ServerAccount = take(ask("account.status"))
+
+    /** The computer verifies the same signed close, also while it cannot reach Connect. */
+    suspend fun followEnd(now: MemberState) {
+        val _ = change("trust.follow") {
+            putJsonArray("entries") { now.saved.entries.forEach { add(it) } }
+        }
+        val _ = look()
+    }
 
     private fun take(answer: JsonElement): ServerAccount = WireJson.decodeFromJsonElement<ServerAccount>(answer).also { _account.value = it }
 

@@ -47,8 +47,8 @@ private const val PAIR = "pair"
 
 /** The first screen: an account, new or known. A phone can still use a code of an older computer. */
 @Composable
-fun WelcomeScreen(account: Account, platform: Platform) {
-    var place by rememberSaveable { mutableStateOf(NEW) }
+fun WelcomeScreen(account: Account, platform: Platform, returning: Boolean = false, skip: (() -> Unit)? = null) {
+    var place by rememberSaveable { mutableStateOf(if (returning) KNOWN else NEW) }
     var email by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(account) {
         val known = account.knownEmail()
@@ -69,14 +69,15 @@ fun WelcomeScreen(account: Account, platform: Platform) {
             PlainButton("Back to sign in", icon = Lucide.ArrowLeft) { place = KNOWN }
         }
         PAIR -> PairScreen(account, platform.deviceName) { place = KNOWN }
-        else -> SignInPage(account, platform, email, { email = it }, place == NEW, { place = it })
+        else -> SignInPage(account, platform, email, { email = it }, place == NEW, { place = it }, skip)
     }
 }
 
 @Composable
-private fun SignInPage(account: Account, platform: Platform, email: String, onEmail: (String) -> Unit, new: Boolean, go: (String) -> Unit) = Frame("zerohead", "One account for all your devices") {
+private fun SignInPage(account: Account, platform: Platform, email: String, onEmail: (String) -> Unit, new: Boolean, go: (String) -> Unit, skip: (() -> Unit)?) = Frame("zerohead", "One account for all your devices") {
     val work = rememberWork { it.accountTrouble() }
     var options by remember { mutableStateOf(SignInOptions()) }
+    var checked by remember { mutableStateOf(false) }
     var hasOld by remember { mutableStateOf(false) }
     var unfinished by remember { mutableStateOf<String?>(null) }
     var givingUp by remember { mutableStateOf(false) }
@@ -85,6 +86,7 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
     LaunchedEffect(account) {
         hasOld = account.hasOld()
         unfinished = account.unfinished()
+        checked = true
         try {
             options = account.connect.options()
         } catch (error: CancellationException) {
@@ -121,7 +123,8 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
     Card(pad = 20.dp) {
         Head(
             if (new) "Create your account" else "Sign in",
-            "You sign in once on each device. Your agents and everything they make stay on your own computers.",
+            if (platform.noun == "phone") "You need zerohead on a computer. Use the same account on this phone and that computer."
+            else "You need a free account only to open zerohead from your phone or another computer. Your agents and their work stay on your computer.",
         )
         if (options.google && platform.browser != null) {
             Button("Continue with Google", Modifier.fillMaxWidth(), enabled = !work.busy, icon = Lucide.Globe) {
@@ -143,6 +146,7 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
         Button(if (new) "Create account" else "Sign in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.LogIn, work.busy, { send() })
         if (!new && options.emailCodes) TextLink("I forgot my password") { go(FORGOT) }
     }
+    if (skip != null && checked && !hasOld && unfinished == null) PlainButton(if (new) "Skip sign-up" else "Skip sign-in", enabled = !work.busy, onClick = skip)
     Note("A password alone opens none of your computers. A new device also has to be approved on one you already have. What your devices say to each other is encrypted, and zerohead cannot read it.")
     if (platform.noun == "phone") TextLink("I have a pairing code from an older zerohead") { go(PAIR) }
     if (hasOld) PlainButton("Go back to what was here", icon = Lucide.ArrowLeft) { work.run { account.start() } }

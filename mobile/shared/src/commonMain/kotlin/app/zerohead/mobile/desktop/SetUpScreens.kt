@@ -70,6 +70,42 @@ internal fun WhereScreen(gate: SignedIn, account: Account, now: MemberState, oth
     }
 
 @Composable
+internal fun LocalSetup(gate: SignedIn) = Frame("zerohead", "This computer") {
+    Card(pad = 20.dp) {
+        Head("Set up zerohead on this computer", "Your agents work here even when you close the window. Everything they make stays on this computer.")
+        if (gate.canSetUp) SetUpButtons(gate, ButtonKind.PRIMARY)
+        else Note("Start zerohead on this computer. This page opens it as soon as it runs.")
+        gate.trouble?.let { Alert(it) }
+    }
+    OtherComputerButton(gate)
+}
+
+@Composable
+internal fun OtherComputerButton(gate: SignedIn) {
+    PlainButton("My agents are on another computer") { gate.signIn() }
+}
+
+@Composable
+internal fun RemovedHere(again: () -> Unit) = Frame("zerohead", "This computer") {
+    Card(pad = 20.dp) {
+        Head("This computer was removed from your account", "Sign in again to open zerohead here.")
+        Button("Sign in again", kind = ButtonKind.PRIMARY, onClick = again)
+    }
+}
+
+@Composable
+internal fun LocalUnavailable(gate: SignedIn, repair: (suspend () -> Unit)?, retry: () -> Unit) = Frame("zerohead", "This computer") {
+    val work = rememberWork { it.accountTrouble() }
+    Card(pad = 20.dp) {
+        Head("zerohead is not answering", "Try again or start zerohead on this computer.")
+        work.error?.let { Alert(it) }
+        Button("Try again", enabled = !work.busy, onClick = retry)
+        if (repair != null) Button("Repair zerohead", enabled = !work.busy) { work.run { repair(); retry() } }
+    }
+    OtherComputerButton(gate)
+}
+
+@Composable
 private fun SetUpButtons(gate: SignedIn, kind: ButtonKind) {
     Button("Set up zerohead here", Modifier.fillMaxWidth(), kind, onClick = { gate.setUpHere() })
     val data = LocalDesk.current?.data ?: return
@@ -89,7 +125,7 @@ private fun OtherCard(gate: SignedIn, place: Place, kind: ButtonKind) = Card(pad
  * Windows itself, and [setsUp] says whether that is of use now.
  */
 @Composable
-internal fun AlreadyScreen(gate: SignedIn, there: Already, email: String, others: List<Place> = emptyList(), setsUp: Boolean = false, last: @Composable () -> Unit) = Frame("zerohead", "This computer", email) {
+internal fun AlreadyScreen(gate: SignedIn, there: Already, email: String?, others: List<Place> = emptyList(), setsUp: Boolean = false, last: @Composable () -> Unit) = Frame("zerohead", "This computer", email) {
     val kept = "Your companies and everything your agents made stay as they are."
     Card(pad = 20.dp) {
         when (there) {

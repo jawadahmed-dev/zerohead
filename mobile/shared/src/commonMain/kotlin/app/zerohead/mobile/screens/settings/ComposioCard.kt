@@ -142,14 +142,15 @@ internal fun ComposioCard(here: Here) {
         }
         status?.objectAt("triggers")?.takeIf { keySet }?.let { triggers ->
             Hairline()
-            if (triggers.flag("on")) {
+            if (!triggers.flag("linked")) {
+                NeedsAccount("To receive events from Composio, add this computer to a free zerohead account.")
+                if (mayChange && triggers.flag("on")) PlainButton("Turn off triggers", enabled = !work.busy) { confirm = "triggers" }
+            } else if (triggers.flag("on")) {
                 Note("Triggers are on. Composio sends events, such as a new email, to zerohead Connect, which keeps them encrypted for the computer until it takes them.")
                 if (mayChange) PlainButton("Turn off triggers", enabled = !work.busy) { confirm = "triggers" }
-            } else if (triggers.flag("linked")) {
+            } else {
                 Note("Triggers are off. Turned on, Composio sends events, such as a new email, to zerohead Connect, which keeps them encrypted for the computer. Add triggers on each app's page.")
                 if (mayChange) Button("Turn on triggers", enabled = !work.busy) { act { data.value = api.triggers(true) } }
-            } else {
-                Note("Triggers need the computer linked to zerohead Connect, which receives events while it sleeps.")
                 TextLink("Link it in Settings → Remote access") { here.go(SettingsRoute("devices", "remote-access")) }
             }
         }

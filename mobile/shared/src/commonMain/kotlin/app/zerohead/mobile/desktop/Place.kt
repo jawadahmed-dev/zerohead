@@ -10,6 +10,7 @@ import app.zerohead.mobile.screens.data.DataAccount
 
 /** The [Place] whose zerohead runs on the same system as this app, so both name a folder alike. */
 internal const val THIS_SYSTEM = "here"
+internal const val USE_ELSEWHERE = "Use on other devices"
 
 /**
  * A zerohead that this app can show: the one on this computer, one in Linux on Windows, or another
@@ -48,7 +49,7 @@ interface AccountGate {
     @Composable
     fun Gate(here: Place?, app: @Composable () -> Unit)
 
-    /** Opens "Account and devices", for the last line of the switcher. Null while there is none. */
+    /** Opens the account or its sign-in from the last line of the switcher. */
     val manage: (() -> Unit)? get() = null
 
     /** Who is signed in, for the screens of a computer. Null while there are no accounts. */
