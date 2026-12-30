@@ -212,7 +212,8 @@ def smooth_once(app, screen, name, flags):
     from pynput.mouse import Button, Controller
     mouse, keys = Controller(), Keys()
     held = OUT / f"held-{name.replace(' ', '-')}.txt"
-    app.env["JAVA_TOOL_OPTIONS"] = f"-Dzerohead.held={held.as_posix()} {flags}"
+    # This one counts after the app's own settings, which name a collector already.
+    app.env["_JAVA_OPTIONS"] = f"-Dzerohead.held={held.as_posix()} {flags}"
     measure(app, screen, f"{name}-start")
     left, top = screen.all["left"] + app.corner[0], screen.all["top"] + app.corner[1]
     command = Key.cmd if MAC else Key.ctrl
@@ -258,7 +259,7 @@ def smooth_once(app, screen, name, flags):
                 screen.save(screen.grab(), f"{name}-{turn}-{what}")
     time.sleep(2)
     app.stop()
-    del app.env["JAVA_TOOL_OPTIONS"]
+    del app.env["_JAVA_OPTIONS"]
     spent = [tuple(map(float, line.split())) for line in held.read_text().splitlines() if line.count(" ") == 1]
     return {(what, turn): [took for at, took in spent if begin <= at <= end and took > 2] for what, turn, begin, end in marks}
 
