@@ -130,11 +130,40 @@ with tempfile.TemporaryDirectory() as tmp:
             run('codesign', '--verify', '--strict', resources / name)
         status = run(resources / 'zerohead-presence', input='{"id":1,"command":"status"}\n', capture_output=True, text=True)
         print('Approval methods:', json.loads(status.stdout)['ways'])
+        # The runner advertises Mac password but nobody is there to answer.
+        # Model a Mac without an enclave for the setup test only. The packed
+        # helper still creates, protects and uses the real approval-password key.
+        helpers = work / 'helpers'
+        helpers.mkdir()
+        for name in ('zerohead', 'sample.zip'):
+            (helpers / name).symlink_to(resources / name)
+        fixture = helpers / 'zerohead-presence'
+        fixture.write_text('''#!/usr/bin/env python3
+import sys, json, os, subprocess
+line = sys.stdin.buffer.readline()
+child = subprocess.Popen([os.environ['TRIAL_APPROVAL_PROGRAM']], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+try:
+    while line:
+        child.stdin.write(line)
+        child.stdin.flush()
+        answer = json.loads(child.stdout.readline())
+        if 'ways' in answer and not answer.get('key'):
+            assert 'password' in answer['ways']
+            answer['ways'] = ['password']
+        print(json.dumps(answer), flush=True)
+        if 'need' not in answer: break
+        line = sys.stdin.buffer.readline()
+finally:
+    child.stdin.close()
+    child.wait()
+''')
+        fixture.chmod(0o700)
         (work / 'test-connect').write_text('http://127.0.0.1:47936')
         approval = secrets.token_urlsafe(24)
         for step in ('start', 'remove'):
             run('./gradlew', '--no-configuration-cache', ':shared:jvmTest', '--tests', '*MacTrialJourneyTest', '--rerun',
-                cwd=repo / 'mobile', timeout=800, env=dict(os.environ, ZEROHEAD_MAC_JOURNEY=str(work), ZEROHEAD_PACKED_HELPERS=str(resources),
+                cwd=repo / 'mobile', timeout=800, env=dict(os.environ, ZEROHEAD_MAC_JOURNEY=str(work), ZEROHEAD_PACKED_HELPERS=str(helpers),
+                TRIAL_APPROVAL_PROGRAM=str(resources / 'zerohead-presence'),
                 ZEROHEAD_TRIAL_APPROVAL=approval, ZEROHEAD_TRIAL_STEP=step))
             if step == 'start':
                 reopen()
