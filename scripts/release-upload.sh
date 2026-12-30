@@ -168,6 +168,12 @@ for p in "${platforms[@]}"; do
     if [ -n "$cur" ] && later "$cur" "$version"; then
       fail "latest/$p names $cur, later than $version; nothing uploaded"
     fi
+    # An interruption between the two pointers leaves the JSON ahead.
+    if [[ "$p" == desktop-* ]] && there "latest/$p.json"; then
+      bridge="$(s3 cp "s3://$bucket/latest/$p.json" - | jq -er '.zerohead')" || fail "unreadable latest/$p.json"
+      [[ "$bridge" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "invalid latest/$p.json"
+      if later "$bridge" "$version"; then fail "latest/$p.json names $bridge, later than $version"; fi
+    fi
     printf '%s' "$cur" >"$work/current-$p"
   ) &
   pids+=("$!")

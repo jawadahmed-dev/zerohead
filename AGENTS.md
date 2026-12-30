@@ -171,6 +171,8 @@ admission counts toward the rolling install limit, including cancellation.
 
 ## Release and deployment
 
+- `release-build.yml -f stage=true` stages the three servers, tested installers and unsigned Android for 21 days. `scripts/release_stage.py` accepts a complete stage under 14 days old by Git trees and immutable artifact IDs. See `plan/61-release.md` before staging or publishing.
+- Rehearse on a branch with `release-build.yml -f rehearse=<stage run ID>`. Keep it read-only, with disposable keys and local stand-ins. `branch-tests.yml -f release_scripts=true` tests the scripts. `release_deploy.py` checks full push trees (GitHub path filters stop at 300 files) and requires the named live checks of changed services before publication.
 - **Releases:** only `.github/workflows/release.yml` and `release-android.yml` upload to the R2 bucket `zerohead-downloads`. **A change of
   `version` in `Cargo.toml` that reaches `main` publishes a release**, so change it only in a release pull request
   the owner asked for, and never as part of other work. An agent never writes to the bucket (`wrangler r2 object

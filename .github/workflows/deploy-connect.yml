@@ -17,8 +17,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - "connect/**"
 
 # A newer change waits for the deploy in progress, then deploys after it.
 concurrency:
@@ -29,7 +27,25 @@ permissions:
   contents: read
 
 jobs:
+  changed:
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.paths.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: paths
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/release_deploy.py connect
+
   deploy:
+    needs: changed
+    if: github.event_name == 'workflow_dispatch' || needs.changed.outputs.deploy == 'true'
     name: Deploy
     runs-on: ubuntu-latest
     timeout-minutes: 15

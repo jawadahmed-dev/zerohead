@@ -128,7 +128,9 @@ jobs:
           name: desktop-${{ matrix.system }}
           path: dist
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 21
+          compression-level: 0
+          overwrite: true
 
   # Both apps on one clean machine, by the pictures on its screen (scripts/desktop-start.py).
   start:

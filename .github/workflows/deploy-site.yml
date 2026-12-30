@@ -31,9 +31,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - "site/**"
-      - "design/**"
 
 # A newer change waits for the deploy in progress, then deploys after it.
 concurrency:
@@ -51,7 +48,18 @@ jobs:
     outputs:
       deploy: ${{ steps.may.outputs.deploy }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: paths
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/release_deploy.py site
       - name: From main or a version tag, and with the secrets set
+        if: github.event_name == 'workflow_dispatch' || steps.paths.outputs.changed == 'true'
         id: may
         env:
           OPTIONAL: ${{ github.event_name == 'push' }}
