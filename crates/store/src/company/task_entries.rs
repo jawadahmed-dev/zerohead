@@ -1468,6 +1468,22 @@ impl CompanyDb {
     /// Of a part, that is the task he is waiting for.
     pub fn place_of_task(&self, task: &TaskId) -> Result<Option<(BotChat, i64)>> {
         let conn = self.conn();
+        // The worker's read copy is not the place where the owner is asked.
+        if let Some(place) = conn
+            .prepare_cached(
+                "SELECT c.*, e.seq FROM handoffs h JOIN bot_chats c ON c.task_id=h.source_chat_id
+             JOIN bot_chat_entries e ON e.chat_task_id=c.task_id AND e.kind='work'
+                 AND e.ref_type='handoffs' AND e.ref_id=h.asking_run_id
+             WHERE h.task_id=?1 AND h.id=h.task_id AND h.kind='self_work'
+               AND h.state!='replaced' AND c.deleted_at IS NULL",
+            )?
+            .query_row([task.as_str()], |row| {
+                Ok((chat_from_row(row)?, row.get("seq")?))
+            })
+            .optional()?
+        {
+            return Ok(Some(place));
+        }
         if let Some((top, ..)) = top_of(&conn, task)?
             && let Some(place) = place_in(&conn, &top)?
         {

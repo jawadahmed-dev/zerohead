@@ -659,6 +659,35 @@ pub(super) fn retarget(tx: &Transaction<'_>, task: &Task) -> Result<()> {
     Ok(())
 }
 
+/// A manager that gave work to its own team cannot wake itself to pick a member.
+/// If it ended the reply without picking, the owner gets the usual team question.
+fn release_picks(tx: &Transaction<'_>, run: Option<&RunId>, now: i64) -> Result<()> {
+    let mut picks = tx.prepare_cached(&format!(
+        "{RELEASE_PICKS} {}",
+        if run.is_some() {
+            "AND h.asking_run_id=?1"
+        } else {
+            ""
+        }
+    ))?;
+    let picks = picks
+        .query_map(rusqlite::params_from_iter(run.map(RunId::as_str)), |row| {
+            Ok((get_id(row, "task_id")?, get_id(row, "asking_agent_id")?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (task, agent) in picks {
+        CompanyDb::release_ask(tx, &task, &agent, now)?;
+    }
+    Ok(())
+}
+
+const RELEASE_PICKS: &str = "SELECT h.task_id, h.asking_agent_id FROM handoffs h
+    JOIN tasks t ON t.id=h.task_id JOIN runs r ON r.id=h.asking_run_id
+    WHERE h.state='open' AND h.kind='self_work' AND h.id=h.task_id
+      AND t.assignee_team_id IS NOT NULL AND t.asked_agent_id=h.asking_agent_id
+      AND r.status NOT IN ('queued','running') AND t.status NOT IN ('done','cancelled')
+      AND NOT EXISTS (SELECT 1 FROM wakeups WHERE task_id=t.id AND status IN ('pending','claimed'))";
+
 /// Writes the task of work a bot gave itself, its one wake-up and its row. The caller has bound
 /// the start and says which conversation it belongs to.
 fn hand_off(
@@ -921,6 +950,9 @@ fn still_known(conn: &Connection, work: &Handoff) -> Result<bool> {
 
 /// The run has ended: its own work may be over, and what it asked for can come back now.
 pub(super) fn after_run(tx: &Transaction<'_>, run: &Run, now: i64) -> Result<()> {
+    if run.purpose == Some(Purpose::Chat) {
+        release_picks(tx, Some(&run.id), now)?;
+    }
     if let Some(task) = &run.task_id {
         settle(tx, task, now)?;
     }
@@ -986,6 +1018,7 @@ fn due(conn: &Connection, most: i64) -> Result<(Vec<TaskId>, Vec<RunId>)> {
 
 /// Settles whatever ended without anybody noticing. Repeating it changes nothing.
 pub(super) fn settle_all(tx: &Transaction<'_>, now: i64) -> Result<()> {
+    release_picks(tx, None, now)?;
     settle_due(tx, -1, now).map(|_| ())
 }
 
@@ -1561,9 +1594,9 @@ fn view(conn: &Connection, work: Handoff) -> Result<WorkView> {
         held: work.state == State::Held,
         task: Some(task),
         answer,
+        waits: waits || (delegated && work.ended.is_none() && running.is_none()),
         running,
         asks: asks && work.ended.is_none(),
-        waits: waits || (delegated && work.ended.is_none()),
         cost_e7,
         unpriced,
     })

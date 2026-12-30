@@ -820,6 +820,8 @@ async fn work_given_from_a_thread_returns_only_there() {
     w.end(talk, "On it.").await;
     let work = w.run(task["id"].as_str().unwrap()).await;
     assert!(!work.prompt.contains("zqparty"));
+    let bots = w.ok("bot_chats.list", json!({})).await;
+    assert!(!bots.to_string().contains("zqroom"), "{bots}");
     w.end(work, "Booked zqhotel.").await;
     let reply = w.run(thread.as_str()).await;
     assert!(reply.prompt.contains("zqhotel"));

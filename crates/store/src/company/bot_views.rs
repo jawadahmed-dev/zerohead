@@ -193,6 +193,16 @@ impl Open {
                 // What a part needs is said once, by the agent the owner gave the whole to.
                 let from = match &item.task_id {
                     Some(task) if chat.is_none() => super::task_entries::heard_from(conn, task)?,
+                    Some(task) => conn
+                        .prepare_cached(
+                            "SELECT asking_agent_id FROM handoffs WHERE task_id=?1 AND id=task_id
+                             AND kind='self_work' AND state!='replaced' AND source_chat_id=?2",
+                        )?
+                        .query_row(
+                            params![task.as_str(), chat.as_ref().map(TaskId::as_str)],
+                            |row| get_id(row, "asking_agent_id"),
+                        )
+                        .optional()?,
                     _ => None,
                 };
                 places.push((chat, from.or_else(|| item.agent_id.clone())));
@@ -760,17 +770,16 @@ impl CompanyDb {
                 &[],
             )?,
         };
-        // Threads of the agent they are asked for. Work of another bot that came from one of them
-        // is that bot's ordinary work.
-        let threads: std::collections::HashSet<(AgentId, TaskId)> = conn
+        // A thread's task title is not a line in anybody's main chat, including its worker's.
+        let threads: std::collections::HashMap<TaskId, AgentId> = conn
             .prepare("SELECT agent_id, task_id FROM bot_chats WHERE is_main = 0")?
             .query_map([], |row| {
-                Ok((get_id(row, "agent_id")?, get_id(row, "task_id")?))
+                Ok((get_id(row, "task_id")?, get_id(row, "agent_id")?))
             })?
             .collect::<rusqlite::Result<_>>()?;
         let in_thread = |agent: &AgentId, chat: &Option<TaskId>| {
             chat.as_ref()
-                .is_some_and(|chat| threads.contains(&(agent.clone(), chat.clone())))
+                .is_some_and(|chat| threads.get(chat) == Some(agent))
         };
         let mut views = Vec::with_capacity(agents.len());
         for agent in agents {
@@ -813,7 +822,18 @@ impl CompanyDb {
                     .iter()
                     .filter(|run| run.agent == id && !in_thread(&id, &run.chat))
                     .min_by_key(|run| run.summary)
-                    .map(|run| run.doing.clone()),
+                    .map(|run| {
+                        let mut doing = run.doing.clone();
+                        if run
+                            .chat
+                            .as_ref()
+                            .is_some_and(|chat| threads.contains_key(chat))
+                            && let BotDoing::Run { task, .. } = &mut doing
+                        {
+                            *task = None;
+                        }
+                        doing
+                    }),
                 asks: open
                     .asks
                     .iter()

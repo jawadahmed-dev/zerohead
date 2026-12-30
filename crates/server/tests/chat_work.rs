@@ -415,6 +415,49 @@ async fn three_tasks_in_a_reply_come_back_together_even_if_one_failed() {
 }
 
 #[tokio::test]
+async fn giving_work_to_ones_own_team_does_not_ask_oneself_twice() {
+    let mut w = World::new().await;
+    let main = w.main.clone();
+    let team = w
+        .ok(
+            "teams.create",
+            json!({"name":"Art","place":{"agent_id":w.ada}}),
+        )
+        .await["team"]["id"]
+        .clone();
+    let bo = w.report("Bo").await;
+    w.ok("agents.update", json!({"agent_id":bo,"team_id":team}))
+        .await;
+    let before = w.runs();
+    w.say(&main, "Ask Art.").await;
+    let talk = w.run(&main).await;
+    let made = w
+        .tool(
+            &talk.token,
+            "task_create",
+            json!({"title":"Pictures","assignee_team_id":team}),
+        )
+        .await
+        .unwrap();
+    assert!(text(&made["note"]).contains("task_assign"));
+    w.end(talk, GOOD, "Asked.").await;
+    assert_eq!(w.card().await[0]["state"], "needs");
+    assert_eq!(w.runs() - before, 1);
+    w.ok(
+        "tasks.update",
+        json!({"task_id":made["id"],"assignee_agent_id":bo}),
+    )
+    .await;
+    let worker = w.run(&text(&made["id"])).await;
+    w.end(worker, GOOD, "Two pictures.").await;
+    let answer = w.run(&main).await;
+    assert!(answer.prompt.contains("Two pictures."));
+    w.end(answer, GOOD, "Done.").await;
+    assert_eq!(w.runs() - before, 3);
+    w.server.stop().await;
+}
+
+#[tokio::test]
 async fn a_team_and_its_member_return_to_the_chat_after_all_the_parts() {
     let mut w = World::new().await;
     let main = w.main.clone();
