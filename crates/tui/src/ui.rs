@@ -2899,6 +2899,7 @@ mod tests {
             delete: None,
             handoff: None,
             ask: None,
+            routine_times: None,
             created_at: 1_000,
             updated_at: 1_000,
         };
@@ -7460,6 +7461,7 @@ mod tests {
             delete: None,
             handoff: None,
             ask: None,
+            routine_times: None,
             created_at: NOW_2026 - 5_000,
             updated_at: NOW_2026 - 5_000,
         };

@@ -474,6 +474,10 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
             json!({"company_id":c,"approval_id":steps[2]["approval_id"]}),
         )
         .await;
+    assert_eq!(
+        review["approval"]["routine_times"],
+        "Every day at 08:00, 10:00, 13:15"
+    );
     assert!(
         review["approval"]["details"]
             .as_str()

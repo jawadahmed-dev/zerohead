@@ -3241,6 +3241,7 @@ mod tests {
             delete: None,
             handoff: None,
             ask: None,
+            routine_times: None,
             created_at: 102,
             updated_at: 102,
         };
@@ -3291,6 +3292,7 @@ mod tests {
                 delete: None,
                 handoff: None,
                 ask: None,
+                routine_times: None,
                 created_at: 103,
                 updated_at: 103,
             };

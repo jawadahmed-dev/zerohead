@@ -1923,6 +1923,7 @@ mod tests {
             delete: None,
             handoff: None,
             ask: None,
+            routine_times: None,
             created_at: 1_000,
             updated_at: 1_000,
         }
