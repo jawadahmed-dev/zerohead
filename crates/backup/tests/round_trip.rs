@@ -126,6 +126,8 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     }
     for part in [
         "attachments/images/test.png",
+        "attachments/pages/sample/source",
+        "attachments/pages/sample/360-dark.png",
         "runs/one.ndjson",
         "browser/profile",
     ] {
@@ -310,6 +312,12 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         "bad name"
     );
     assert!(company.join("attachments/images/test.png").is_file());
+    assert!(company.join("attachments/pages/sample/source").is_file());
+    assert!(
+        company
+            .join("attachments/pages/sample/360-dark.png")
+            .is_file()
+    );
     assert!(company.join("agents/ada/empty").is_dir());
     assert!(
         company

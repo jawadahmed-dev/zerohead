@@ -69,6 +69,54 @@ fn decision() -> Value {
     ]})
 }
 
+#[tokio::test]
+async fn page_source_is_read_apart_and_can_never_answer() {
+    let (server, mut client, c, _, t, token) = setup(false).await;
+    let page =
+        |html: &str| json!({"kind":"page","title":"Calendar","about":"Three days","html":html});
+    let text = "<p>private page source</p>";
+    for bad in [
+        page(" "),
+        page(&"é".repeat(zerohead_core::PAGE_BYTES / 2 + 1)),
+        json!({"kind":"page","title":"A","about":"B","path":"../outside"}),
+        json!({"kind":"page","title":"A","about":"B","html":text,"pictures":[]}),
+        json!({"kind":"page","title":"A","about":"B","html":text,"path":"test"}),
+    ] {
+        assert!(emit(&server, &token, bad, false).await.is_err());
+    }
+    assert!(emit(&server, &token, page(text), true).await.is_err());
+    emit(&server, &token, page(text), false).await.unwrap();
+    let card = event(&mut client, "ui_block.created").await;
+    assert_eq!(card["task_id"], t);
+    assert!(!card.to_string().contains("private page source"));
+    assert_eq!(
+        client
+            .ok("ui_blocks.list", json!({"company_id":c,"task_id":t}))
+            .await,
+        json!([card])
+    );
+    let read =
+        |width| json!({"company_id":c,"block_id":card["id"],"width":width,"dark":false,"offset":0});
+    let response = client.ok("ui_blocks.read_page", read(0)).await;
+    assert_eq!(response["total_bytes"], text.len());
+    assert_eq!(response["mime_type"], "application/octet-stream");
+    client.fails("ui_blocks.read_page", read(999)).await;
+    for action in ["dismiss", "apply", "submit"] {
+        client
+            .fails(
+                "ui_blocks.resolve",
+                json!({"company_id":c,"block_id":card["id"],"action":action}),
+            )
+            .await;
+    }
+    assert!(
+        client.ok("inbox.list", json!({"company_id":c})).await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
 fn checklist() -> Value {
     json!({"kind":"checklist_card","title":"Steps","interactive":true,
            "items":[{"label":"Read","checked":false}]})

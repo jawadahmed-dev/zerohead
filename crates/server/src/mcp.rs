@@ -773,7 +773,7 @@ const TOOLS: [Tool; 50] = [
         properties: r#"{
             "block":{"type":"object","required":["kind"],"properties":{
                 "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","checklist_card","page"]},
-                "html":{"type":"string","maxLength":524288},
+                "html":{"type":"string","maxLength":524288,"description":"Use inline CSS, simple inline SVG and controls with IDs. Inline scripts run in a worker: document.getElementById(id) or querySelector('#id'), value, checked, textContent, onclick/oninput/onchange or addEventListener. No window, arbitrary DOM, event attributes, or external resources."},
                 "path":{"type":"string","description":"HTML file in this run's folder"},
                 "about":{"type":"string","maxLength":600},
                 "title":{"type":"string","maxLength":140},

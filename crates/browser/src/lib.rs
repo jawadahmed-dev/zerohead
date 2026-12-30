@@ -16,6 +16,7 @@ pub mod cdp;
 pub mod diagnostics;
 pub mod discovery;
 pub mod input;
+pub mod page;
 pub mod runtime;
 pub mod security;
 

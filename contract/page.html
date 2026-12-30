@@ -1,0 +1,147 @@
+<!doctype html>
+<html data-theme="%THEME%" data-design="%LOOK%">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-pageHost'; style-src 'unsafe-inline'; worker-src blob:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page from an agent</title>
+<style>%TOKENS%
+body { margin:0; font:15px var(--font-body); color:var(--text) }
+iframe { display:block; border:0; width:100%; height:100vh }
+dialog { max-width:min(80%,40rem); overflow-wrap:anywhere; font:inherit }
+button { padding:10px; font:inherit }
+</style>
+<body>
+<iframe title="Page from an agent" sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe>
+<dialog><p>Open this address in your browser?</p><p dir="ltr"></p><button>Go back</button> <button>Open address</button></dialog>
+<script nonce="pageHost">
+// The source is always base64, never HTML in either parser's input stream. The outer
+// document owns the confirmation and never accepts a navigation instruction.
+const frame = document.querySelector('iframe'), question = document.querySelector('dialog');
+const [back, openAddress] = question.querySelectorAll('button');
+back.onclick = () => question.close();
+window.pageReady = new Promise(resolve => {
+  addEventListener('message', event => {
+    if (event.source !== frame.contentWindow) return;
+    const data = event.data;
+    if (Number.isFinite(data.height)) resolve({height:data.height, errors:data.errors});
+    if (typeof data.link !== 'string' || question.open) return;
+    let url;
+    try { url = new URL(data.link); } catch { return; }
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.href.length > 2048) return;
+    question.querySelector('[dir]').textContent = url.href;
+    openAddress.onclick = e => { if (e.isTrusted) { question.close(); location.assign(url.href); } };
+    question.showModal();
+  });
+});
+
+function draw(source) {
+  const errors = [];
+  const problem = text => { if (errors.length < 4) errors.push(String(text).slice(0,160)); };
+  addEventListener('securitypolicyviolation', e => problem('Blocked ' + e.effectiveDirective));
+  // Parse in inert template contents. Never adopt or serialize a supplied node. Neither
+  // arbitrary JS nor event attributes run in a Window; even a sandbox permits self-navigation.
+  const template = document.createElement('template');
+  template.innerHTML = new TextDecoder().decode(Uint8Array.from(atob(source), c => c.charCodeAt(0)));
+  const html = new Set('article aside b blockquote br button caption code dd details div dl dt em fieldset figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i input label legend li main mark nav ol option output p pre section select small span strong sub summary sup table tbody td tfoot th thead time tr ul'.split(' '));
+  const svg = new Set('svg g title desc defs rect path text tspan line circle polygon polyline ellipse linearGradient radialGradient stop clipPath marker'.split(' '));
+  const attrs = new Set('id class style role aria-label aria-hidden title dir lang colspan rowspan open disabled selected checked value min max step placeholder width height viewBox preserveAspectRatio x y dx dy x1 y1 x2 y2 r rx ry cx cy d points fill fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-linecap stroke-linejoin opacity transform text-anchor dominant-baseline font-size font-family font-weight offset stop-color stop-opacity clip-path marker-start marker-end refX refY orient markerWidth markerHeight'.split(' '));
+  const scripts = [], ids = new Map();
+  let left = 12000;
+  function copy(node, into, depth) {
+    if (--left < 0 || depth > 80) return;
+    if (node.nodeType === 3) { into.append(node.data); return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.localName;
+    if (tag === 'script') { if (!node.hasAttribute('src')) scripts.push(node.textContent); return; }
+    if (tag === 'style') {
+      const sheet = document.createElement('style');
+      sheet.textContent = node.textContent;
+      document.head.append(sheet);
+      return;
+    }
+    let el;
+    if (tag === 'a') {
+      el = document.createElement('button');
+      const href = node.getAttribute('href');
+      el.onclick = e => { if (href && e.isTrusted) parent.postMessage({link:href}, '*'); };
+    } else if (html.has(tag)) el = document.createElement(tag);
+    else if (svg.has(tag)) el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    else { problem('Omitted ' + tag); return; }
+    if (tag === 'input') {
+      el.type = ['number','range','checkbox','radio','button'].includes(node.type) ? node.type : 'text';
+      el.autocomplete = 'off';
+    }
+    for (const attr of node.attributes) if (attrs.has(attr.name)) el.setAttribute(attr.name, attr.value);
+    if (el.id && ids.size < 512) ids.set(el.id, el);
+    into.append(el);
+    for (const child of node.childNodes) copy(child, el, depth+1);
+  }
+  for (const node of template.content.childNodes) copy(node, document.body, 0);
+  if (left < 0) problem('Too many elements');
+
+  // The worker has an opaque origin, inherits connect-src none and gets only plain data.
+  // Its output can change text and control values, never markup, CSS, URLs or attributes.
+  function controls(values) {
+    const items = new Map();
+    for (const [id,value,checked,text] of values) {
+      const item = {id, addEventListener(type, fn) { item['on'+type] = fn; }};
+      for (const [key,start] of Object.entries({value,checked,textContent:text,innerText:text})) {
+        let current = start;
+        Object.defineProperty(item,key,{get:()=>current,set:v=>{ current=v; postMessage({id,key,value:String(v)}); }});
+      }
+      items.set(id,item);
+    }
+    self.document = { getElementById:id=>items.get(id), querySelector:q=>items.get(q.slice(1)) };
+    self.console.error = (...args) => postMessage({error:args.join(' ')});
+    self.onmessage = ({data}) => {
+      const item = items.get(data.id);
+      item.value=data.value; item.checked=data.checked;
+      item['on'+data.type]?.({target:item,currentTarget:item});
+      postMessage({ready:true});
+    };
+  }
+  let reported = false;
+  function ready() {
+    if (reported) return;
+    reported = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage({
+      height:Math.ceil(Math.max(document.body.scrollHeight,document.body.getBoundingClientRect().bottom)), errors
+    }, '*')));
+  }
+  if (!scripts.length) { ready(); return; }
+  const values = Array.from(ids, ([id,el])=>[id,el.value,el.checked,el.firstChild?.nodeValue?.slice(0,2048)]);
+  const blob = new Blob(['(',controls.toString(),')(',JSON.stringify(values),');\n',scripts.join('\n;\n'),'\n;postMessage({ready:true})'],{type:'text/javascript'});
+  const src = URL.createObjectURL(blob);
+  let worker;
+  try { worker = new Worker(src); } catch { problem('Script unavailable'); ready(); return; }
+  finally { URL.revokeObjectURL(src); }
+  let remaining = 65536, ticks = 1024, timer;
+  function stop(reason) { clearTimeout(timer); worker.terminate(); problem(reason); ready(); }
+  function deadline() { clearTimeout(timer); timer = setTimeout(()=>stop('Script took too long'),1200); }
+  deadline();
+  worker.onerror = e => stop(e.message);
+  worker.onmessage = ({data}) => {
+    if (--ticks < 0) { stop('Too many updates'); return; }
+    if (!data) return;
+    if (typeof data.error === 'string') problem(data.error);
+    if (data.ready) { clearTimeout(timer); ready(); }
+    const el = ids.get(data.id);
+    if (!el || typeof data.value !== 'string') return;
+    remaining -= data.value.length;
+    if (remaining < 0) { stop('Too much output'); return; }
+    if (data.key === 'textContent' || data.key === 'innerText') el.textContent = data.value;
+    if (data.key === 'value' && 'value' in el) el.value = data.value;
+    if (data.key === 'checked' && el.localName === 'input') el.checked = data.value === 'true';
+  };
+  for (const [id,el] of ids) for (const type of ['click','input','change']) {
+    el.addEventListener(type,e => {
+      if (!e.isTrusted) return;
+      deadline(); worker.postMessage({id,type,value:el.value,checked:el.checked});
+    });
+  }
+}
+frame.srcdoc = '<!doctype html><html data-theme="%THEME%" data-design="%LOOK%"><head><style>' + document.querySelector('style').textContent +
+  ':root{--background:var(--raised);--foreground:var(--text);--muted:var(--text-muted);--radius:var(--rounded-card);--font-sans:var(--font-body);--font-mono:var(--font-code)} *{box-sizing:border-box}body{display:flow-root;overflow-wrap:anywhere}button,input,select{font:inherit;color:inherit;background:var(--raised);border:1px solid var(--field-line);border-radius:var(--radius)}svg{max-width:100%}code,pre{font-family:var(--font-code)}h1,h2,h3{font-family:var(--font-title)}' +
+  '</style></head><body><script nonce="pageHost">(' + draw.toString() + ')("%SOURCE%")<\/script>';
+</script>

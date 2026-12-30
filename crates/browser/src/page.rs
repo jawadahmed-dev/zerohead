@@ -1,0 +1,278 @@
+//! A throwaway renderer, never a BrowserManager session. The same offline viewer is shipped
+//! with the apps. Its only substitutions are trusted constants and a base64 string.
+use crate::{
+    BrowserError, CdpClient, LaunchOptions, Result, build_chromium_launch_args,
+    detect_browser_binary,
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use process_wrap::tokio::{CommandWrap, KillOnDrop};
+use serde_json::{Value, json};
+use std::{collections::HashSet, process::Stdio, time::Duration};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+    sync::Semaphore,
+    time::timeout,
+};
+use zerohead_core::PagePicture;
+
+static SLOT: Semaphore = Semaphore::const_new(1);
+const HEIGHT: u64 = 4000;
+const MAX_RSS: u64 = 1024 * 1024 * 1024;
+
+pub struct Picture {
+    pub size: PagePicture,
+    pub png: Vec<u8>,
+    pub errors: Vec<String>,
+}
+
+fn document(html: &str, dark: bool) -> String {
+    include_str!("../../../contract/page.html")
+        .replace("%TOKENS%", include_str!("../../../design/tokens.css"))
+        .replace("%THEME%", if dark { "dark" } else { "light" })
+        .replace("%LOOK%", "ashfall")
+        .replace("%SOURCE%", &STANDARD.encode(html))
+}
+
+fn failed() -> BrowserError {
+    BrowserError::LaunchFailed("Cannot make a page picture.".into())
+}
+
+/// Bound total resident memory as well as the heaps (a canvas is not a JS allocation).
+async fn watch_memory(pid: u32) -> Result<Vec<Picture>> {
+    let mut clock = tokio::time::interval(Duration::from_millis(150));
+    let mut system = System::new();
+    loop {
+        clock.tick().await;
+        system = tokio::task::spawn_blocking(move || {
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::All,
+                true,
+                ProcessRefreshKind::nothing().with_memory(),
+            );
+            system
+        })
+        .await
+        .map_err(|_| failed())?;
+        let mut family = HashSet::from([Pid::from_u32(pid)]);
+        loop {
+            let before = family.len();
+            for (id, p) in system.processes() {
+                if p.parent().is_some_and(|parent| family.contains(&parent)) {
+                    family.insert(*id);
+                }
+            }
+            if before == family.len() {
+                break;
+            }
+        }
+        if family
+            .iter()
+            .filter_map(|id| system.process(*id))
+            .map(|p| p.memory())
+            .sum::<u64>()
+            > MAX_RSS
+        {
+            return Err(failed());
+        }
+    }
+}
+
+pub async fn pictures(
+    html: &str,
+    configured: Option<String>,
+) -> std::result::Result<Vec<Picture>, &'static str> {
+    let _slot = SLOT
+        .try_acquire()
+        .map_err(|_| "Another page is being drawn.")?;
+    timeout(Duration::from_secs(20), async {
+        let binary =
+            tokio::task::spawn_blocking(move || detect_browser_binary(configured.as_deref()))
+                .await
+                .ok()
+                .and_then(std::result::Result::ok)
+                .ok_or("No Chromium available.")?;
+        launch(&binary.path, html)
+            .await
+            .map_err(|_| "Chromium could not draw this page within its limits.")
+    })
+    .await
+    .unwrap_or(Err("Drawing the page took too long."))
+}
+
+async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
+    // A WSL path is not a Windows profile directory. Never risk a fallback profile.
+    if crate::discovery::is_wsl() && crate::discovery::is_windows_exe(binary.as_ref()) {
+        return Err(failed());
+    }
+    let profile = tempfile::Builder::new()
+        .prefix("zerohead-page-")
+        .tempdir()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(profile.path(), std::fs::Permissions::from_mode(0o700))?;
+    }
+    let options = LaunchOptions { headless:true, extra_args:[
+        "--host-resolver-rules=MAP * ~NOTFOUND", "--disable-background-timer-throttling",
+        "--proxy-server=http://0.0.0.0:0", "--proxy-bypass-list=<-loopback>",
+        "--disable-quic", "--disable-notifications", "--disable-gpu", "--disable-breakpad",
+        "--deny-permission-prompts", "--no-pings",
+        "--disable-client-side-phishing-detection", "--disable-domain-reliability",
+        "--disable-features=MediaRouter,OptimizationHints,AutofillServerCommunication,Translate",
+        "--js-flags=--max-old-space-size=64", "--renderer-process-limit=2",
+    ].into_iter().map(String::from).collect() };
+    let mut cmd = Command::new(binary);
+    cmd.args(build_chromium_launch_args(
+        profile.path().to_str().ok_or_else(failed)?,
+        &options,
+    ))
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let mut wrap = CommandWrap::from(cmd);
+    wrap.wrap(KillOnDrop);
+    #[cfg(unix)]
+    wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+    #[cfg(windows)]
+    wrap.wrap(process_wrap::tokio::JobObject);
+    let mut child = wrap.spawn()?;
+    let pid = child.id().ok_or_else(failed)?;
+    let stderr = child.inner_mut().stderr().take().ok_or_else(failed)?;
+    let mut lines = BufReader::new(stderr).lines();
+    let capture = async {
+        let url = loop {
+            let line = lines.next_line().await?.ok_or_else(failed)?;
+            if let Some(url) = line.strip_prefix("DevTools listening on ws://127.0.0.1:") {
+                break format!("ws://127.0.0.1:{url}");
+            }
+        };
+        let cdp = CdpClient::connect(&url).await?;
+        let result = draw(&cdp, html).await;
+        cdp.close().await;
+        result
+    };
+    let result =
+        tokio::select! { result = capture => result, result = watch_memory(pid) => result };
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    result
+}
+
+async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
+    cdp.send("Browser.setDownloadBehavior", json!({"behavior":"deny"}))
+        .await?;
+    cdp.send("Browser.grantPermissions", json!({"permissions":[]}))
+        .await?;
+    let mut output = vec![];
+    for width in [360, 728] {
+        for dark in [false, true] {
+            let target = cdp
+                .send("Target.createTarget", json!({"url":"about:blank"}))
+                .await?["targetId"]
+                .clone();
+            let attached = cdp
+                .send(
+                    "Target.attachToTarget",
+                    json!({"targetId":target,"flatten":true}),
+                )
+                .await?;
+            let session = attached["sessionId"].as_str().ok_or_else(failed)?;
+            let mut events = cdp.subscribe();
+            let guard = async {
+                loop {
+                    let e = events.recv().await.map_err(|_| failed())?;
+                    if e.session_id.as_deref() != Some(session) {
+                        continue;
+                    }
+                    match e.method.as_str() {
+                        "Fetch.requestPaused" => {
+                            cdp.send_to_session(session,"Fetch.failRequest", json!({"requestId":e.params["requestId"],"errorReason":"BlockedByClient"})).await?;
+                        }
+                        "Page.javascriptDialogOpening" | "Page.windowOpen" => return Err(failed()),
+                        _ => {}
+                    }
+                }
+            };
+            let picture =
+                tokio::select! { p = shot(cdp,session,html,width,dark) => p?, err = guard => err? };
+            output.push(picture);
+            cdp.send("Target.closeTarget", json!({"targetId":target}))
+                .await?;
+        }
+    }
+    Ok(output)
+}
+
+async fn shot(
+    cdp: &CdpClient,
+    session: &str,
+    html: &str,
+    width: u32,
+    dark: bool,
+) -> Result<Picture> {
+    let send = |method: &'static str, params| cdp.send_to_session(session, method, params);
+    send("Page.enable", json!({})).await?;
+    send("Network.enable", json!({})).await?;
+    send("Network.setBypassServiceWorker", json!({"bypass":true})).await?;
+    send(
+        "Network.emulateNetworkConditions",
+        json!({"offline":true,"latency":0,"downloadThroughput":0,"uploadThroughput":0}),
+    )
+    .await?;
+    send("Fetch.enable", json!({"patterns":[{"urlPattern":"*"}]})).await?;
+    let resize = |height| {
+        send(
+            "Emulation.setDeviceMetricsOverride",
+            json!({"width":width,"height":height,"deviceScaleFactor":1,"mobile":false}),
+        )
+    };
+    resize(480).await?;
+    send(
+        "Emulation.setDefaultBackgroundColorOverride",
+        json!({"color":{"r":0,"g":0,"b":0,"a":0}}),
+    )
+    .await?;
+    send("Emulation.setEmulatedMedia",json!({"features":[{"name":"prefers-color-scheme","value":if dark {"dark"} else {"light"}}]})).await?;
+    let frame = send("Page.getFrameTree", json!({})).await?["frameTree"]["frame"]["id"].clone();
+    send(
+        "Page.setDocumentContent",
+        json!({"frameId":frame,"html":document(html,dark)}),
+    )
+    .await?;
+    let ready = send(
+        "Runtime.evaluate",
+        json!({"expression":"window.pageReady","awaitPromise":true,"returnByValue":true}),
+    )
+    .await?;
+    let value = &ready["result"]["value"];
+    let height = value["height"]
+        .as_u64()
+        .ok_or_else(failed)?
+        .clamp(1, HEIGHT) as u32;
+    let errors = serde_json::from_value(value["errors"].clone())?;
+    resize(height).await?;
+    let result = send(
+        "Page.captureScreenshot",
+        json!({"format":"png","fromSurface":true,"captureBeyondViewport":false}),
+    )
+    .await?;
+    let png = STANDARD
+        .decode(result["data"].as_str().ok_or_else(failed)?)
+        .map_err(|_| failed())?;
+    if png.len() > 12 * 1024 * 1024 || crate::image_dimensions(&png) != Some((width, height)) {
+        return Err(failed());
+    }
+    Ok(Picture {
+        size: PagePicture {
+            width,
+            height,
+            dark,
+        },
+        png,
+        errors,
+    })
+}
