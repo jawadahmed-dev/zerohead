@@ -1,0 +1,36 @@
+# Going out: the first release with the new apps (plan 61, stage E)
+
+Written on 2026-12-30. **Nothing here is approved by being written down: the owner says when.** The removal of the old apps (`feature/remove-old-apps`) goes out in the release after this one.
+
+## Before
+
+| | Who | Done |
+|---|---|---|
+| The owner tries the new app on Windows with a copy of his company | Owner | 2026-12-30: "looks good". One company with 23 agents and 635 tasks came over from 0.41.0, on hold, with no run. Windows Hello protects the key |
+| He sees one agent work in it | Owner | |
+| Start time and memory on a real Mac, Touch ID, the unsigned app after a download | Somebody with a Mac | GitHub's Mac: 5.4 s until Today (the old app 6.5 s), the first start 14.5 s. The limit is 3 s |
+| The phone app on a real Android phone: sign in, approve a device, open a page of an agent once | Somebody with an Android phone | |
+| The rules for the list of devices read by somebody who knows encryption (`PROTOCOL.md` §17, §18) | If possible | |
+| Google sign-in | Owner, can come later | Off until its two settings are there (`connect/README.md`), then `google: true` in `site/content/connect.yml` |
+
+The iPhone app is not published, so nothing of it holds up this release. Before it is published, a page of an agent has to be opened once on a real iPhone.
+
+## On the day
+
+1. **The owner's account to `unlimited`**, by hand in the live database (`connect/README.md`, migration 0004). First, because from the deploy on a list counts devices.
+2. **One pull request from `feature/three-apps` to `main`** with, in a commit of its own:
+   - `version` in `Cargo.toml`, then `cargo update --workspace`. `NEXT` in `connect/scripts/interop-homes.ts` is the version after it.
+   - `zerohead.version` and `zerohead.build` in `mobile/gradle.properties`. This publishes the Android app.
+   - `[RELEASE DATE]` in `site/content/privacy.md`.
+   - `CHANGELOG.md`: **Unreleased** becomes the version with its date. At most 200 lines and 16 KB are shown.
+3. **Run on that commit:** whole server and engine, `gradle=all`, accounts, journeys, service, move, the three installers, the website, lint with `cross`.
+4. **Merging starts four things at once:** Connect with migration 0009, the website, the release and the Android app. Connect and the website are there after minutes, the programs after about an hour. This order is right: today's apps work with the new Connect (journey 2), the new apps need it, and the website has to know the new tools before the first usage message comes. For that hour the website describes an app that is not there yet.
+5. **After migration 0009 there is no way back to the old Connect.** A fault is fixed forward.
+
+## After
+
+- `https://connect.zerohead.app/health` answers, a sign-in with an address of the owner gets its six digits by email, and the installed zerohead still connects.
+- Each `latest/desktop-<system>.json` names the new app and carries its signature: this is the bridge from the installed Tauri app, and it can fail while the rest is published (`plan/61-removal.md`). GitHub has no Mac for some runs: `release-retry.yml` starts those again.
+- The owner's PC updates by itself, he signs in, and lets his phone in.
+- He uses it for a day or two. The old web app is there as a way back. Then `feature/remove-old-apps` goes out as the next release.
+- PRs #342, #346 and #347 are contained in this one and are closed.
