@@ -16,7 +16,7 @@ The background program that runs the agents stays. So does zerohead Connect, whi
 
 Everyone signs in, with Google or with email and password. A new device then has to be approved on a device you already trust. There are no pairing codes any more.
 
-The order: 0.41.0, then sign-in, then a **trial** of the new desktop app that can still be stopped, then the rest of it. The old apps are removed only after you have used the new one for a day or two. Until then you keep today's app.
+The order: 0.41.0, then sign-in, then a **trial** of the new desktop app that can still be stopped, then the rest of it. The old apps go in the same release (the owner, 2026-12-30: "the webapp goes away right away with this release, no need for intermediary step"). Until then you keep today's app.
 
 **Two things to know:**
 
@@ -660,14 +660,14 @@ The commands use the local connection. They refuse inside a run (`ZEROHEAD_AGENT
 | I2 | The tools as buttons under Agent tools and in the New agent steps, in the desktop and phone apps, `zerohead harness` and the docs | Kotlin tests. Install, sign-in and check with the stand-in |
 | I3 | The list of tools: how each is installed, started and signed in to, from the registry and the maker's own docs. **No real run is needed before a release** (the owner, 2026-12-29) | The stand-in, started the way each tool on the list is |
 
-**Stage E: the changeover**
+**Stage E: the changeover.** On 2026-12-30 the owner decided that there is no release in between: E and F go out together. E2 is dropped. Before the release he tries the new apps on his own devices (`plan/61-release.md`).
 
 | | Contents |
 |---|---|
-| E1 | A release in which the new app is the desktop app. Website and docs. The web app is still served as a way back |
-| E2 | **The owner uses it for a day or two.** Not a pull request. A serious problem: open the old address, and fix |
+| E1 | A release in which the new app is the desktop app. Website and docs. ~~The web app is still served as a way back~~ |
+| ~~E2~~ | ~~The owner uses it for a day or two~~ |
 
-**Stage F: removal.** Three pull requests, merged together, one release:
+**Stage F: removal.** Three branches, merged together into `feature/three-apps`, in the same release as E:
 
 | | Contents |
 |---|---|
@@ -675,7 +675,7 @@ The commands use the local connection. They refuse inside a run (`ZEROHEAD_AGENT
 | F2 | `web/`, `desktop/`, `crates/tui`, `zerohead pair`, `/api/pair`, `remotes.*`, the proxy, embedded files, old chat and assistant methods |
 | F3 | Website, privacy page, AGENTS.md, plans |
 
-Before it, a command goes over the repository for each name that is gone. After it: a fresh install on three systems, and an update from the release before.
+Before it, a command goes over the repository for each name that is gone. After it: a fresh install on three systems, and an update from 0.41.0, also of its desktop app (`plan/61-removal.md`, "The installed desktop app").
 
 **Stage G: after.** Automatic saving to a folder. The move (§12). Document preview. `mobile/` becomes `apps/`. Ideas that nobody has approved yet are in [plan 62](62-future-ideas.md).
 
