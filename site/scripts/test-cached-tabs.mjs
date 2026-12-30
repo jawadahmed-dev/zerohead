@@ -20,7 +20,7 @@ await once(listener, 'close')
 assert(![4747, 47932].includes(port))
 const origin = `http://127.0.0.1:${port}`
 const home = await mkdtemp(join(tmpdir(), 'zerohead-tabs-'))
-const browser = await chromium.launch({ channel: 'chromium' })
+const contexts = []
 const http = await request.newContext({ baseURL: origin })
 let server
 
@@ -46,14 +46,9 @@ async function stop () {
 }
 
 async function cached () {
-  const context = await browser.newContext()
-  const page = await context.newPage()
-  const session = await context.newCDPSession(page)
-  session.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
-    for (const worker of versions) console.log(worker.versionId, worker.status, worker.runningStatus, worker.controlledClients?.length)
-  })
-  session.on('ServiceWorker.workerErrorReported', ({ errorMessage }) => console.log(errorMessage))
-  await session.send('ServiceWorker.enable')
+  const context = await chromium.launchPersistentContext('', { channel: 'chromium' })
+  contexts.push(context)
+  const page = context.pages()[0]
   await page.goto(origin)
   await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active))
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => localStorage.setItem('draft-test', 'keep')))
@@ -65,7 +60,6 @@ async function cached () {
     const r = await navigator.serviceWorker.getRegistration()
     return navigator.serviceWorker.controller && r?.active && !r.waiting && !r.installing
   })
-  await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update() })
   return page
 }
 
@@ -92,16 +86,17 @@ try {
   const open = await cached()
   const closed = await cached()
   const context = closed.context()
+  const blank = await context.newPage()
   await closed.close()
   await stop()
   await start(next)
   assert.match(await (await http.get('/sw.js')).text(), /skipWaiting/)
-  const reopened = await context.newPage()
+  const reopened = blank
   await reopened.goto(origin, { waitUntil: 'commit' })
   await open.reload({ waitUntil: 'commit' })
   await Promise.all([retired(open, 'open tab after one reload'), retired(reopened, 'reopened tab')])
 } finally {
-  await browser.close()
+  await Promise.all(contexts.map(context => context.close()))
   await http.dispose()
   await stop()
   await rm(home, { recursive: true, force: true })

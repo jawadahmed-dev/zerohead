@@ -42,7 +42,11 @@ const RETIRE: &str = "async function dropCache() {
   await Promise.allSettled((await caches.keys()).map(name => caches.delete(name)));
 }
 self.addEventListener('install', event => event.waitUntil(Promise.all([self.skipWaiting(), dropCache()])));
+self.addEventListener('fetch', event => {
+  if (event.request.mode === 'navigate') event.respondWith(fetch(event.request));
+});
 self.addEventListener('activate', event => event.waitUntil((async () => {
+  await self.clients.claim();
   const windows = await self.clients.matchAll({type: 'window'});
   await dropCache();
   await self.registration.unregister();
