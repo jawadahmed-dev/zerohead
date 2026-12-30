@@ -23,16 +23,13 @@ pub(crate) fn shorten(text: &str) -> String {
 /// `name` may carry an `mcp__<server>__` prefix (Claude Code, Codex, Cursor); only the tool's own
 /// name decides. Upper and lower case are the same: Claude Code says `Read`, Pi `read`.
 pub(crate) fn tool_input(name: &str, input: &serde_json::Value) -> String {
-    if input["block"]["kind"] == "page" {
-        return one_line(input["block"]["title"].as_str().unwrap_or("Page"));
-    }
     let tool = name
         .rsplit("__")
         .next()
         .unwrap_or(name)
         .to_ascii_lowercase();
     let fields: &[&str] = match tool.as_str() {
-        name if name.ends_with("present_ui") => {
+        "present_ui" | "zerohead_present_ui" => {
             return one_line(input["block"]["title"].as_str().unwrap_or("Card"));
         }
         "bash" | "shell" | "command_execution" | "exec" | "execute" | "run_command" => {

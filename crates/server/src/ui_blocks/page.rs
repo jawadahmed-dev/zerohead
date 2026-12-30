@@ -15,13 +15,6 @@ fn source(
     let text = match (html, path) {
         (Some(Value::String(text)), None) => text,
         (None, Some(Value::String(path))) => {
-            if path.is_empty()
-                || path.contains('\0')
-                || path.starts_with("\\\\")
-                || path.starts_with("//")
-            {
-                return Err("Expected a local file in the run folder.".into());
-            }
             let root_dir = ctx
                 .cwd
                 .as_deref()
@@ -58,7 +51,7 @@ fn source(
             if !checked.symlink_metadata().is_ok_and(|m| m.is_file()) {
                 return Err("Expected a regular file inside the run folder.".into());
             }
-            let file = attachments::open_regular_nofollow(&checked)?;
+            let file = attachments::open_checked(&checked)?;
             if !file
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.len() <= PAGE_BYTES as u64)
@@ -145,8 +138,13 @@ pub(crate) fn read(state: &AppState, p: UiBlocksReadPageParams) -> Outcome<Attac
         }
         _ => return Err(missing().into()),
     };
+    let base = std::fs::canonicalize(state.store.root()).map_err(|_| missing())?;
+    let relative = file
+        .strip_prefix(state.store.root())
+        .map_err(|_| missing())?;
+    let opened = attachments::open_checked(&base.join(relative)).map_err(|_| missing())?;
     attachments::read_chunk(
-        &file,
+        opened,
         mime.into(),
         p.offset,
         MAX_ATTACHMENT_CHUNK_BYTES as usize,

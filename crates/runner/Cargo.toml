@@ -42,6 +42,7 @@ windows-sys = { version = "0.61", features = [
 # macOS only: the bookmark that finds a moved app again (`platform::app_place`). Already in the tree
 # through sysinfo.
 [target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "CFArray",

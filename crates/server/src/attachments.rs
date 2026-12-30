@@ -501,7 +501,7 @@ pub fn ingest_media_file(
     }
 
     // Open with O_NOFOLLOW | O_NONBLOCK on Unix to prevent symlink swap races and FIFO hangs.
-    let mut file = open_regular_nofollow(&resolved)?;
+    let mut file = open_checked(&resolved)?;
     let meta = file
         .metadata()
         .map_err(|_| "could not inspect file".to_owned())?;
@@ -698,11 +698,37 @@ pub fn ingest_media_bytes(
     })
 }
 
+fn local_path(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    if matches!(bytes, [b'/' | b'\\', b'/' | b'\\', ..]) {
+        return false;
+    }
+    #[cfg(windows)]
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        return matches!(prefix.kind(), std::path::Prefix::Disk(_)) && path.has_root();
+    }
+    true
+}
+
+fn local_folder(path: &Path) -> bool {
+    // A folder supplied by the server itself can be a canonicalized local drive.
+    local_path(&zerohead_runner::platform::plain_path(path.to_owned()))
+}
+
 pub(crate) fn resolve_and_check_path(
     raw_path: &str,
     policy: &PathPolicy<'_>,
 ) -> Result<PathBuf, String> {
     let input = Path::new(raw_path);
+    let local = match policy {
+        PathPolicy::Confined { root_dir } => local_folder(root_dir),
+        PathPolicy::Company {
+            data_dir, run_cwd, ..
+        } => local_folder(data_dir) && run_cwd.is_none_or(local_folder),
+    };
+    if raw_path.is_empty() || raw_path.contains('\0') || !local_path(input) || !local {
+        return Err("Expected a local file in the run folder.".into());
+    }
     match policy {
         PathPolicy::Confined { root_dir } => {
             if input
@@ -751,6 +777,9 @@ pub(crate) fn resolve_and_check_path(
 
             // Explicit sensitive-directory deny-list.
             for denied in sensitive_denied_dirs() {
+                if !local_folder(&denied) {
+                    continue;
+                }
                 if let Ok(canon_denied) = std::fs::canonicalize(&denied)
                     && canonical_parent.starts_with(&canon_denied)
                 {
@@ -766,6 +795,7 @@ pub(crate) fn resolve_and_check_path(
             if canonical_parent.starts_with(&canon_data_dir) {
                 let allowed = allowed_in_data_dir.iter().any(|dir| {
                     !dir.as_os_str().is_empty()
+                        && local_folder(dir)
                         && std::fs::canonicalize(dir).ok().is_some_and(|canon| {
                             !canon.as_os_str().is_empty() && canonical_parent.starts_with(&canon)
                         })
@@ -804,7 +834,17 @@ fn sensitive_denied_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-pub(crate) fn open_regular_nofollow(path: &Path) -> Result<File, String> {
+pub(crate) fn open_checked(path: &Path) -> Result<File, String> {
+    let file = open_regular_nofollow(path)?;
+    let opened = zerohead_runner::platform::opened_path(&file)
+        .map_err(|_| "Cannot verify the opened file.")?;
+    if opened != path || !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("The file changed while it was opening.".into());
+    }
+    Ok(file)
+}
+
+fn open_regular_nofollow(path: &Path) -> Result<File, String> {
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -1963,20 +2003,20 @@ pub(crate) async fn rpc_read(
         };
         let path = stored_path(&dir, stored.attachment.kind, &file_name)
             .ok_or_else(|| RpcError::not_found("attachment file missing"))?;
-        read_chunk(&path, mime_type, offset, limit)
+        let file = open_regular_nofollow(&path)
+            .map_err(|_| RpcError::not_found("attachment file not found on disk"))?;
+        read_chunk(file, mime_type, offset, limit)
     })
     .await?;
     Ok(serde_json::to_value(result).unwrap())
 }
 
 pub(crate) fn read_chunk(
-    path: &Path,
+    mut file: File,
     mime_type: String,
     offset: u64,
     limit: usize,
 ) -> Outcome<AttachmentsReadResult> {
-    let mut file = open_regular_nofollow(path)
-        .map_err(|_| Failure::from(RpcError::not_found("attachment file not found on disk")))?;
     let total_bytes = file
         .metadata()
         .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?
@@ -2519,6 +2559,44 @@ fn parse_media_cursor(cursor: &str) -> Result<(i64, &str), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review2_local_files_only_before_any_lookup() {
+        let root = tempfile::tempdir().unwrap();
+        for policy in [
+            PathPolicy::Confined {
+                root_dir: root.path(),
+            },
+            PathPolicy::Company {
+                data_dir: root.path(),
+                run_cwd: Some(root.path()),
+                allowed_in_data_dir: vec![root.path().to_owned()],
+            },
+        ] {
+            for name in [
+                r"\\host\file",
+                r"//host/file",
+                r"/\host\file",
+                r"\/host/file",
+                r"\\?\UNC\host\file",
+                r"\\.\device",
+                r"\\?\C:\file",
+            ] {
+                assert!(
+                    resolve_and_check_path(name, &policy)
+                        .unwrap_err()
+                        .contains("local file")
+                );
+            }
+            std::fs::write(root.path().join("local"), "data").unwrap();
+            let checked = resolve_and_check_path("local", &policy).unwrap();
+            let file = open_checked(&checked).unwrap();
+            assert_eq!(
+                zerohead_runner::platform::opened_path(&file).unwrap(),
+                checked
+            );
+        }
+    }
 
     #[test]
     fn audio_signatures_are_bounded_and_reject_spoofs() {

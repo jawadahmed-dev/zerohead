@@ -441,8 +441,13 @@ pub(crate) fn redact_event(event: &mut RunEvent, secrets: &[String]) {
         }
         RunEvent::ToolResult { name, summary, .. } => {
             // Only the caller gets to see the local preview paths and page diagnostics.
-            if name.to_ascii_lowercase().ends_with("present_ui")
-                || summary.contains("Presented card ")
+            let tool = name
+                .rsplit("__")
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if matches!(tool.as_str(), "present_ui" | "zerohead_present_ui")
+                || (name.is_empty() && summary.starts_with("Presented card "))
             {
                 summary.clear();
             }
