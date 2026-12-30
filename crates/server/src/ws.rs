@@ -1378,6 +1378,10 @@ async fn handle(
         .map_err(|_| RpcError::conflict("Wait for zerohead to finish saving your data."))?;
     match method.as_str() {
         "auth.login" => Err(RpcError::invalid("already logged in").into()),
+        // A paired device can also reach this socket directly over the local network.
+        "instance.update_settings" if !session.local && raw.get("desktop_time_zone").is_some() => {
+            Err(RpcError::conflict("Do this on the computer itself.").into())
+        }
         "events.subscribe" => {
             let EventsSubscribeParams { company_id } = params(raw)?;
             let found = company_id.clone();

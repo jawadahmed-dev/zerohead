@@ -31,6 +31,7 @@ class Levels(val level: Int) {
 
     /** Work that reaches its time limit goes on by itself once. */
     val hasTimeLimit: Boolean get() = level >= TIME_LIMIT_API_LEVEL
+    val hasTimeZone: Boolean get() = level >= TIME_ZONE_API_LEVEL
 
     /** Steps that follow each other, on routines and triggers. */
     val hasSteps: Boolean get() = level >= STEPS_API_LEVEL
@@ -53,6 +54,7 @@ class Levels(val level: Int) {
         const val NOTICE_CONTROLS_API_LEVEL = 85
         const val AGENT_ORDER_API_LEVEL = 86
         const val TIME_LIMIT_API_LEVEL = 87
+        const val TIME_ZONE_API_LEVEL = 90
         const val DOCUMENT_ATTACHMENTS_API_LEVEL = 88
         const val STEPS_API_LEVEL = 89
         const val ACCOUNT_API_LEVEL = 90

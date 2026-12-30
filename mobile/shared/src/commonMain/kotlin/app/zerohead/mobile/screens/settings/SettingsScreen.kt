@@ -132,6 +132,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val cards = when (section) {
         SettingsSection.GENERAL -> buildList {
             add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance) })
+            if (here.levels.hasTimeZone) add(SettingsItem("time-zone") { SettingLines { TimeZoneCard(here) } })
             if (oldChats.value == true) add(SettingsItem("old-chats") { OldChatsLink(here) })
             add(SettingsItem("concurrency", setOf("runs-per-hour", "time-limit", "continue-by-itself")) {
                 SettingLines {
@@ -186,6 +187,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val visible = SettingsSection.entries.filter { it != SettingsSection.COMPANY || here.company.id.isNotEmpty() }
     val found = if (search.isBlank()) null else findSettings(search, visible.associate { it.id to it.label }, buildSet {
         if (!here.levels.hasTelemetry) add("usage-statistics")
+        if (!here.levels.hasTimeZone) add("time-zone")
         if (left.isEmpty()) add("subscriptions")
         if (here.phone.account.member != null) addAll(OLD_DEVICE_CARDS)
         if (desk) {

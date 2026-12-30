@@ -10,6 +10,7 @@ use zerohead_core::{
 use super::CompanyDb;
 use super::roots::{self, Start};
 use super::run_lanes::{self, Admission, Admitted};
+use super::task_entries::ONLY_ANSWERS_FAILURES;
 use super::tasks::checkout;
 use super::time_limit::CONTINUES;
 use super::wakeups::{self, Eligibility, Input};
@@ -649,6 +650,7 @@ impl CompanyDb {
             "SELECT *, {CONTINUES} AS continues FROM runs
              WHERE (?1 IS NULL OR agent_id = ?1) AND (?2 IS NULL OR task_id = ?2)
                AND (?4 = 0 OR (status = 'failed' AND seen_at IS NULL AND purpose IS NOT 'summary'
+                   AND NOT {ONLY_ANSWERS_FAILURES}
                    AND NOT EXISTS (SELECT 1 FROM part_failures f WHERE f.run_id=runs.id
                      AND NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.cause_key='failed_run:'||runs.id))))
                AND (?5 IS NULL OR status = ?5)

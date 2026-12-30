@@ -1,5 +1,8 @@
 package app.zerohead.mobile.desktop
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -65,6 +68,9 @@ class Desk internal constructor(
 
     /** One for each computer, which stays while another one is shown. */
     internal fun outbox(place: String): Outbox = outboxes.getOrPut(place) { Outbox(settings, place, waiting) }
+
+    /** The window is drawn without a graphics card, so nothing in it moves by itself. */
+    var slow by mutableStateOf(false)
 
     /** What was written belongs to who was signed in. After a sign-out nothing of it is on this computer. */
     internal suspend fun forgetUnsent() {

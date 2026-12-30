@@ -2,6 +2,7 @@ package app.zerohead.mobile.desktop
 
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.TestPhone
+import app.zerohead.mobile.screens.zoneAnswers
 import app.zerohead.mobile.screens.taskJson
 import app.zerohead.mobile.screens.agentJson
 import app.zerohead.mobile.screens.NOW
@@ -198,6 +199,10 @@ private val PARTS = mapOf(
     "settings" to Part(
         listOf("screens/settings"),
         listOf("general", "company").map { Opening(Section.SETTINGS, SettingsRoute(it)) },
+        listOf(Shown(Opening(Section.SETTINGS, SettingsRoute("general"), zoneAnswers)) {
+            press("Change time zone")
+            type("Search time zones", "London")
+        }),
     ),
     "tools" to Part(
         listOf("BrowserCard", "TrackerPolicyEditor").map { "screens/settings/$it.kt" },

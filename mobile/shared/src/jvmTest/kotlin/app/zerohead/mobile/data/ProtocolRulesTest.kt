@@ -47,6 +47,7 @@ class ProtocolRulesTest {
             assertEquals(level >= 87, hasTimeLimit)
             assertEquals(level >= 88, hasDocumentAttachments)
             assertEquals(level >= 89, hasSteps)
+            assertEquals(level >= 90, hasTimeZone)
         }
     }
 

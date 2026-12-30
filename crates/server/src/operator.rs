@@ -548,7 +548,7 @@ mod tests {
         let private = task(&db, TaskKind::Personal);
         let foreign = task(&other, TaskKind::Work);
         let turn = RunId::new();
-        let plan = |payload| Plan::new(&db, &company, &turn, payload).map_err(|e| e.0);
+        let plan = |payload| Plan::new(&db, &company, &turn, payload, "UTC").map_err(|e| e.0);
         let snapshot = |id: &TaskId| UiBlockPayload::EntitySnapshot {
             title: None,
             refs: vec![EntityRef::Task { id: id.clone() }],

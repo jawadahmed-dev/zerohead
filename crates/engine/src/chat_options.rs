@@ -143,6 +143,10 @@ impl Engine {
         };
         let handoffs = db.handoff_settings()?;
         let draft = Conversation {
+            clock: crate::time_zone::Clock {
+                zone: &self.time_zone(),
+                now: zerohead_core::now_ms(),
+            },
             voice: &db.bot(&agent.id)?.voice,
             // They are in the prompt whatever its length, so they count here too.
             asks: &db.asks_of_chat(&read.chat.task_id)?,

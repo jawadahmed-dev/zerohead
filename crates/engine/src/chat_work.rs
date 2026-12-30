@@ -113,6 +113,7 @@ impl Engine {
         let db = self.inner.store.company(&context.company_id)?;
         let main = db.threads_from(&context.run_id)?;
         let threads = db.thread_views(&main, archived, LISTED)?;
+        let zone = self.time_zone();
         Ok(threads
             .into_iter()
             .map(|thread| {
@@ -129,7 +130,7 @@ impl Engine {
                         .running
                         .as_ref()
                         .and_then(|run| self.step_of_run(run)),
-                    last_active: Self::time_in_words(thread.last_at),
+                    last_active: crate::time_zone::time_in_words(&zone, thread.last_at),
                     cost: thread_cost(&thread),
                     thread: thread.number,
                     result_waits_for_owner: thread.held,

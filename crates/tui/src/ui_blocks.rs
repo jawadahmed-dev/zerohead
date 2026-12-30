@@ -1786,12 +1786,13 @@ pub fn describe_action(op: &ProposedAction, data: Option<&CompanyData>) -> Strin
         ProposedAction::CreateRoutine {
             name,
             schedule,
+            time_zone,
             assignee_agent_id,
             notify,
             ..
         } => {
             let mut bits = vec![
-                schedule_label(schedule),
+                schedule_label(schedule, time_zone.as_deref().unwrap_or("UTC")),
                 agent_name(assignee_agent_id.as_str()),
             ];
             if let Some(n) = notify {
@@ -1933,9 +1934,10 @@ fn format_cents(cents: i64) -> String {
     }
 }
 
-fn schedule_label(schedule: &RoutineSchedule) -> String {
+fn schedule_label(schedule: &RoutineSchedule, zone: &str) -> String {
+    let zone = sanitize_terminal_text(zone);
     match schedule {
-        RoutineSchedule::Daily { at } => format!("daily at {} UTC", sanitize_terminal_text(at)),
+        RoutineSchedule::Daily { at } => format!("daily at {} {zone}", sanitize_terminal_text(at)),
         RoutineSchedule::Weekdays { days, at } => {
             let ds: Vec<&str> = days
                 .iter()
@@ -1949,7 +1951,7 @@ fn schedule_label(schedule: &RoutineSchedule) -> String {
                     Weekday::Sun => "Sun",
                 })
                 .collect();
-            format!("{} at {} UTC", ds.join(", "), sanitize_terminal_text(at))
+            format!("{} at {} {zone}", ds.join(", "), sanitize_terminal_text(at))
         }
         RoutineSchedule::EveryHours { hours } => {
             if *hours == 1 {
@@ -3504,6 +3506,7 @@ mod tests {
                 },
                 ProposedAction::CreateRoutine {
                     name: "Daily".into(),
+                    time_zone: None,
                     schedule: RoutineSchedule::Daily { at: "09:00".into() },
                     prompt: "Literal routine prompt text".into(),
                     assignee_agent_id: agent_id.clone(),
