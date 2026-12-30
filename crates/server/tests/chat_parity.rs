@@ -481,3 +481,57 @@ printf '{"type":"agent_settled","aborted":false}\n'
     assert!(page.to_string().contains("[redacted]"));
     server.stop().await;
 }
+
+// PAGE2-6: a run was stopped while Chromium drew its page, and the owner deleted the messages of the
+// chat. The page still comes into the empty chat afterwards, with its words and its files.
+#[cfg(unix)]
+#[tokio::test]
+async fn review2_a_page_of_a_stopped_run_does_not_come_into_a_cleared_chat() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = Chat::open().await;
+    let store = w.server.server.store().clone();
+    let at = |name: &str| w.server.dir.path().join(name);
+    let (browser, started, go) = (at("browser"), at("started"), at("go"));
+    for pipe in [&started, &go] {
+        let made = std::process::Command::new("mkfifo").arg(pipe).status();
+        assert!(made.unwrap().success());
+    }
+    // A stand-in for Chromium that says when it was started and ends when it is told to.
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *remote-debugging-port*) echo x > '{}'; read x < '{}';; esac\n",
+        started.display(),
+        go.display()
+    );
+    std::fs::write(&browser, script).unwrap();
+    std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = store.get_browser_config().unwrap();
+    config.binary_path = Some(browser.display().to_string());
+    store.set_browser_config(&config).unwrap();
+
+    w.send("page", "Show a page").await;
+    let spec = next_run(&mut w.specs).await;
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"present_ui","arguments":{"block":{"kind":"page","title":"Private title","about":"B","html":"<p>private</p>"}}}});
+    let (url, token) = (w.server.url("/mcp"), spec.mcp.unwrap().token);
+    let drawing = tokio::spawn(async move { common::post(&url, Some(&token), body).await });
+    tokio::task::spawn_blocking(move || std::fs::read_to_string(started))
+        .await
+        .unwrap()
+        .unwrap();
+    w.c.ok(
+        "runs.cancel",
+        json!({"company_id":w.company,"run_id":spec.run_id}),
+    )
+    .await;
+    w.c.event_named("run.finished").await;
+    w.ok("bot_chats.clear", json!({"generation":1,"confirm":true}))
+        .await;
+    tokio::task::spawn_blocking(move || std::fs::write(go, "x\n"))
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, result) = drawing.await.unwrap();
+    let cards =
+        w.c.ok("ui_blocks.list", json!({"company_id":w.company}))
+            .await;
+    assert_eq!(cards, json!([]), "after {result}");
+}

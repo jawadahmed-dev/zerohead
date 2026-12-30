@@ -610,6 +610,20 @@ mod tests {
         assert!(!serde_json::to_string(&event).unwrap().contains("private"));
     }
 
+    // PAGE2-7: "Presented card " in the output of any tool empties that whole line of the run log, so
+    // an agent (or a page it read) decides what the owner does not see of a command.
+    #[test]
+    fn review2_only_the_report_of_a_card_is_left_out_of_the_log() {
+        let mut event = zerohead_core::RunEvent::ToolResult {
+            name: "Bash".into(),
+            ok: true,
+            summary: "Removed 3 files. Presented card ".into(),
+        };
+        super::redact_event(&mut event, &[]);
+        let said = serde_json::to_string(&event).unwrap();
+        assert!(said.contains("Removed 3 files"), "{said}");
+    }
+
     use std::time::{Duration, Instant};
 
     use tokio::io::AsyncWriteExt;

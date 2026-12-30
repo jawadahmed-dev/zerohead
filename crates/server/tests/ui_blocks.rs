@@ -1018,3 +1018,63 @@ async fn save_lens_requires_review_tracks_teams_and_rechecks_capacity() {
         );
     }
 }
+
+// PAGE2-4: at most four cards in one run. The fifth is refused only after Chromium has drawn it, so
+// one run can keep the one place for drawing busy for all companies, for as long as it goes on.
+#[cfg(unix)]
+#[tokio::test]
+async fn review2_a_page_over_the_limit_of_cards_starts_no_browser() {
+    use std::os::unix::fs::PermissionsExt;
+    let (server, _client, _, _, _, token) = setup(false).await;
+    let started = server.dir.path().join("started");
+    let browser = server.dir.path().join("browser");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *remote-debugging-port*) echo x >> '{}';; esac\n",
+        started.display()
+    );
+    std::fs::write(&browser, script).unwrap();
+    std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let store = server.server.store().clone();
+    let mut config = store.get_browser_config().unwrap();
+    config.binary_path = Some(browser.display().to_string());
+    store.set_browser_config(&config).unwrap();
+    let page = json!({"kind":"page","title":"Calendar","about":"Three days","html":"<p>Mon</p>"});
+    emit(&server, &token, page.clone(), false).await.unwrap();
+    assert!(started.exists(), "the stand-in for Chromium was not used");
+    std::fs::remove_file(&started).unwrap();
+    for _ in 0..3 {
+        emit(&server, &token, checklist(), false).await.unwrap();
+    }
+    let refused = emit(&server, &token, page, false).await.unwrap_err();
+    assert!(refused.contains("four cards"), "{refused}");
+    assert!(!started.exists(), "Chromium was started for a refused card");
+}
+
+// PAGE2-5: zerohead writes the words of a page before Chromium draws it, and its card after that.
+// When it ends in between (an update, a restart), the words stay. No card names them, so they do
+// not go away with the chat or the task, and they travel with every export.
+#[tokio::test]
+async fn review2_a_page_that_was_cut_off_is_gone_after_the_next_start() {
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path().join("data");
+    let at = data.clone();
+    let server = TestServer::start_with(|config| config.home = at).await;
+    let mut client = server.client().await;
+    let company =
+        client.ok("companies.create", json!({"name":"Cards"})).await["company"]["id"].clone();
+    let company = zerohead_core::CompanyId::from(company.as_str().unwrap());
+    let cut = server
+        .server
+        .store()
+        .company_attachments_dir(&company)
+        .join("pages")
+        .join(zerohead_core::UiBlockId::new().as_str());
+    // As `ui_blocks::page::present` leaves it until the pictures are there.
+    std::fs::create_dir_all(&cut).unwrap();
+    std::fs::write(cut.join("source"), "<p>private page source</p>").unwrap();
+    client.close().await;
+    server.stop().await;
+    let server = TestServer::start_with(|config| config.home = data).await;
+    assert!(!cut.exists(), "the words of a page without a card stayed");
+    server.stop().await;
+}
