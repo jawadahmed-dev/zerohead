@@ -240,6 +240,15 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         ui.waitForIdle()
     }
 
+    /** Esc until only [floor] layers are left. One that never closes ends the test and is named. */
+    private fun escTo(floor: Int) {
+        var tries = 0
+        while (layers().size > floor) {
+            check(tries++ < 12) { "“${title(layers().last())}” does not close with Esc. Pressed last: $trail. In it: ${layers().last().there().map(::name)}" }
+            esc()
+        }
+    }
+
     /** Presses each of [names] with Enter. [back] makes the screen what it was. */
     private fun press(where: String, names: Iterable<String>, deep: Int = 0, direct: Boolean = false, back: () -> Unit) {
         val floor = layers().size
@@ -283,7 +292,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                 // Dialogs behind a menu, and what a dialog opens itself.
                 if (new && deep < 2) {
                     val again = {
-                        if (instead || place() != stood) back() else while (layers().size > floor) esc()
+                        if (instead || place() != stood) back() else escTo(floor)
                         // A dialog that was left for another screen is there again with that screen, and nothing was pressed for it.
                         byItself = layers().size > floor && title(layers().last()) == title
                         if (!byItself) {
@@ -294,7 +303,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                     press(inner, within, deep + 1, direct, again)
                     if (layers().size <= under || title(layers().last()) != title) again()
                 }
-                while (layers().size > under + 1) esc()
+                escTo(under + 1)
                 if (layers().size == under + 1) {
                     val over = place()
                     val inIt = layers().last().used().map(::name)
@@ -344,10 +353,10 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         val began = System.currentTimeMillis()
         val names = only ?: (around(where) - but)
         press(where, names, if (over) 1 else 0, over) {
-            while (layers().size > floor) esc()
+            escTo(floor)
             open(opening)
         }
-        while (layers().size > floor) esc()
+        escTo(floor)
         println("walked $where: ${names.size} things in ${(System.currentTimeMillis() - began) / 1000} s, ${wrong.size} wrong so far, not found again: $missed")
         return names
     }

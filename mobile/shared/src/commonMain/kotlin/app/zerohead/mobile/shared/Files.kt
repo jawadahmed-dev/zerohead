@@ -30,7 +30,6 @@ import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.WaitingFile
 import app.zerohead.mobile.desktop.WaitingFiles
 import app.zerohead.mobile.lib.mediaKind
-import app.zerohead.mobile.lib.documentLabel
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.words
