@@ -1058,6 +1058,47 @@ async fn a_computer_can_come_back_to_an_account_that_still_knows_it() {
     a.server.stop().await;
 }
 
+/// The number of an entry counts within its list. Data from a saved file may still run where it
+/// was saved, so there it counts in every list.
+#[tokio::test]
+async fn an_older_entry_is_refused_within_its_list_and_after_a_saved_file() {
+    let mut a = Account::new().await;
+    let leave = json!({ "stop_agents": false });
+    a.client.ok("account.detach", leave).await;
+    let store = a.server.server.store().clone();
+    let (host, credential) = reserve(&a.service, &mut a.client).await;
+    let id = host.computer_id.clone();
+    let list = a.service.trust_list();
+    let epoch = list.next_epoch(&host.server_id).unwrap();
+    let host = HostRecord { epoch, ..host };
+    a.service.sign(&a.phone, Body::Host(host));
+    let same = attach_params(&a.service, &id, &credential);
+
+    let desk = TestApp::new("Desk");
+    let mut offer = host_offer(&a.service, &mut a.client).await;
+    offer["epoch"] = json!(1);
+    let other = attach_other(&a.service, &desk, &offer, "there");
+    let start = from_base64url(other["entries"][0].as_str().unwrap()).unwrap();
+    let list_id = hex(&list_of(&[start]).id());
+    let trusts = json!({ "account_id": "another", "list_id": list_id });
+
+    store.set_epoch(epoch + 1).unwrap();
+    let refused = a.client.call("account.attach", same).await.unwrap_err();
+    assert!(refused.message.contains("older record"), "{refused:?}");
+
+    a.client.ok("account.trust_new_list", trusts).await;
+    let restored = zerohead_core::HoldReason::Restored;
+    store.hold_agents(restored, None).unwrap();
+    let refused = a.client.call("account.attach", other.clone()).await;
+    let refused = refused.unwrap_err();
+    assert!(refused.message.contains("older record"), "{refused:?}");
+    assert!(store.release_hold(restored).unwrap());
+    let now = a.client.ok("account.attach", other).await;
+    assert_eq!(now["account_id"], "another");
+    assert_eq!(now["epoch"], 1);
+    a.server.stop().await;
+}
+
 /// Its place and key in that list are over too, so the next account gets new ones.
 #[tokio::test]
 async fn a_computer_of_a_deleted_account_offers_itself_anew() {
