@@ -1,8 +1,10 @@
 package app.zerohead.mobile.desktop
 
 import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.word
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -68,6 +70,28 @@ class UnsentTest {
         }
     }
 
+    /** To take words away is a change like any other, and the app says that there is one. */
+    @Test
+    fun aFieldThatWasEmptiedIsStillEmptyAfterARestart() {
+        val skill = "skill//skills/weekly.md"
+        val kept = mutableMapOf<String, String>()
+        openDesk(KNOWLEDGE) { at ->
+            weekly()
+            press("Edit")
+            type("Instructions", "")
+            waitFor("the change to be kept") { kept(at, "$skill/from") == "s1" }
+            assertTrue(at.desk.finished, "an update does not wait for it")
+            for (field in listOf("instructions", "from")) kept(at, "$skill/$field")?.let { kept["zerohead.draft.c1/$skill/$field"] = it }
+        }
+        openDesk(KNOWLEDGE, chosen = kept) {
+            weekly()
+            see("You changed this skill and did not save it.")
+            press("Go on writing")
+            see("Edit skill")
+            assertEquals("", written("Instructions"), "what was taken away is back")
+        }
+    }
+
     /** What cannot be kept is not lost without a word either. */
     @Test
     fun quitAsksOnceWhenSomethingWouldBeLost() = openDesk(OFFICE) { at ->
@@ -106,6 +130,27 @@ class UnsentTest {
         waitFor("the update to wait") { !at.desk.finished }
         type("OpenRouter key", "")
         waitFor("it to go on") { at.desk.finished }
+    }
+
+    /** Signing in again as the same person keeps everything, also what has not arrived. Another one finds nothing of it. */
+    @Test
+    fun anotherAccountFindsNothingOfTheOneBefore() = openDesk(OFFICE) { at ->
+        val settings = at.platform.settings
+        val files = at.desk.waiting
+        val outbox = at.desk.outbox("there")
+        fun signIn(account: String) = main { runBlocking { at.desk.wordsBelongTo(account) } }
+        signIn("one")
+        settings.set("zerohead.draft.c1/chat/ch1", "Half a thought")
+        val plan = runBlocking { files.put(PhoneFile("plan.png", "image/png", ByteArray(3))) }
+        main { outbox.add(Outgoing("k1", "c1/chat/ch1", "c1", "ch1", 4, "Order the parts", 1, 3)) }
+        signIn("one")
+        assertEquals("Half a thought", settings.get("zerohead.draft.c1/chat/ch1"))
+        assertEquals("k1", outbox.messages.single().key)
+        signIn("two")
+        assertNull(settings.get("zerohead.draft.c1/chat/ch1"))
+        assertNull(runBlocking { files.get(plan) })
+        assertTrue(outbox.messages.isEmpty(), "it would be written down again with the next message")
+        assertNull(settings.get("zerohead.outbox.there"))
     }
 
     @Test

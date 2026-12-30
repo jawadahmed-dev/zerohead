@@ -109,6 +109,9 @@ class Account(
     private var connection: Job? = null
     private var loop: Pair<Any, Job>? = null
 
+    /** The person signed out, or a signed order ended this device. Signing in again is neither. */
+    internal var signedOut: () -> Unit = {}
+
     /** Null where the app cannot get notifications. */
     val notifications: Notifications? = platform.notifications?.let { Notifications(platform, it) { service } }
 
@@ -476,6 +479,7 @@ class Account(
         platform.keys(spare = true).delete()
         forgetScreens()
         stage = Stage.SignedOut
+        signedOut()
     }
 
     private fun forgetScreens() {
