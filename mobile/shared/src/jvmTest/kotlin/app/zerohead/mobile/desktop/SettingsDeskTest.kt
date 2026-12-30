@@ -144,7 +144,7 @@ class SettingsDeskTest {
             val system = object : DeskSystem by DeskSystem.None {
                 override val appUpdate = AppUpdate.ByHand("0.42.0", why, { downloads++ }, { later = true })
             }
-            openDesk(answers, system = system) {
+            openDesk(SETTINGS_DESK, system = system) {
                 see("zerohead 0.42.0")
                 see(words)
                 check("the update line, $why")
@@ -162,13 +162,13 @@ class SettingsDeskTest {
         val system = object : DeskSystem by DeskSystem.None {
             override val repairApp = { downloads++; Unit }
         }
-        openDesk(answers, system = system) {
+        openDesk(SETTINGS_DESK, system = system) {
             settings()
             scrollLast("A part of the app is missing.")
             press("Download")
             assertEquals(1, downloads)
         }
-        openDesk(answers) {
+        openDesk(SETTINGS_DESK) {
             settings()
             scrollLast("How zerohead updates")
             assertFalse(has("A part of the app is missing."))
