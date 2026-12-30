@@ -113,8 +113,30 @@ internal fun AppUpdateRow(settings: Boolean) {
                 Text("The app is updated when you quit it.", Modifier.weight(1f), Zh.type.small)
                 QuietButton("Restart now", enabled = desk.canRestart) { if (desk.canRestart) update.restart() }
             }
+            is AppUpdate.ByHand -> {
+                Text(byHandWords(update), Modifier.weight(1f), Zh.type.small)
+                PlainButton("Not now", onClick = update.later)
+                QuietButton("Download", onClick = update.download)
+            }
             is AppUpdate.Service -> Unit
         }
+    }
+}
+
+private fun byHandWords(update: AppUpdate.ByHand) = when (update.why) {
+    AppUpdate.Why.FOLDER -> "zerohead ${update.version} is out. The app cannot update itself, because your account may not change the folder it is in. Download it, or ask whoever set up this computer."
+    AppUpdate.Why.DISK -> "zerohead ${update.version} is out. The app cannot update itself on the disk it is on. Download it instead."
+    AppUpdate.Why.COPY -> "zerohead ${update.version} is out. This copy of the app cannot update itself. Download it instead."
+    AppUpdate.Why.FAILED -> "zerohead ${update.version} did not work on this computer, so the app stays as it is. You can download it and try it yourself."
+}
+
+/** A virus scanner can take a program out of the app, and then it is never updated, or cannot sign. */
+@Composable
+internal fun BrokenApp() {
+    val repair = LocalDesk.current?.system?.repairApp ?: return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("A part of the app is missing. Download the app and install it again. Your companies stay as they are.", Modifier.weight(1f), Zh.type.small)
+        QuietButton("Download", onClick = repair)
     }
 }
 

@@ -237,11 +237,13 @@ class SignedInTest {
             bring("you can unsubscribe at any time")
             picture("desk-account-news")
             check("news by email")
+            platform.settings.set("zerohead.draft.c1/chat/ch1", "Half a thought")
             press("Sign out this computer")
             see("Your agents are still working. What should they do?")
             press("Stop them and sign out")
             see("Create your account")
             assertEquals(true, pc.stopped)
+            waitFor("what was written to be forgotten") { platform.settings.get("zerohead.draft.c1/chat/ch1") == null }
         }
     }
 

@@ -214,6 +214,7 @@ class SignedIn(
             server?.run()
         }
         val account = account ?: return
+        LaunchedEffect(account.stage) { if (account.stage == Stage.SignedOut) desk.settings.forgetUnsent() }
         val server by servers.collectAsState()
         LaunchedEffect(server) { server?.let { noticeRemoval(it, desk) } }
         val said = server?.account?.collectAsState()?.value

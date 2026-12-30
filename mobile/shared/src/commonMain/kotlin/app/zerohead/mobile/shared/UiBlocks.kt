@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.uiBlocks
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.lib.UPDATE_TO_ANSWER
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.taskLabel
@@ -126,6 +127,7 @@ private fun DecisionBlock(here: Here, block: UiBlock, old: Boolean) {
             }
         }
     }
+    HoldRestart { fields.any { it.text("input") == "text" && values[it.text("key")]?.words().orEmpty() != it.text("default_value").orEmpty() } }
     for (field in fields) {
         val fieldKey = field.text("key") ?: continue
         val label = field.text("label") ?: fieldKey

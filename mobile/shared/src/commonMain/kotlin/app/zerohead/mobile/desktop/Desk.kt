@@ -51,6 +51,9 @@ class Desk internal constructor(
 
     internal val drafts = Drafts(settings)
     internal val holds = androidx.compose.runtime.mutableStateListOf<() -> Boolean>()
+
+    /** Quit was pressed while something was not finished, and that is asked about (`Unsent.kt`). */
+    internal val quitting = androidx.compose.runtime.mutableStateOf<(() -> Unit)?>(null)
     internal val canRestart: Boolean get() = keys.dialogs == 0 && !data.busy && holds.none { it() }
 
     /** Whether somebody can see the window. The screens take it for a phone's "in the foreground". */

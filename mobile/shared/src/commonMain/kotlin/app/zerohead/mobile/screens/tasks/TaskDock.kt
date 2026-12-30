@@ -22,6 +22,7 @@ import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.desktop.dropFiles
 import app.zerohead.mobile.desktop.pasteFiles
+import app.zerohead.mobile.desktop.rememberDraft
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.teamPath
 import app.zerohead.mobile.model.Agent
@@ -75,7 +76,8 @@ class Assignee private constructor(val key: String) {
 fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null, skills: Boolean = false) {
     val all = here.all
     val files = rememberFiles(here, "new-task-dock/${fixed?.id.orEmpty()}")
-    var draft by rememberSaveable { mutableStateOf("") }
+    val words = rememberDraft(here, "new-task/${fixed?.id.orEmpty()}")
+    var draft by words
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     // Null: not chosen, so the agent's own default holds. Empty: none.
     var project by rememberSaveable { mutableStateOf<String?>(null) }
@@ -93,7 +95,7 @@ fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null, skills
     fun give(title: String) = work.run {
         made = here.api.tasks.create(Assignee.of(target).give(NewTask(title.trim(), files = files.ids), project?.ifEmpty { null }, chosen = project != null))
         files.clear()
-        draft = ""
+        words.clear()
         all.tasks.refresh()
     }
 
@@ -149,7 +151,7 @@ fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null, skills
     }
     if (details) TaskCreateForm(here, draft.trim(), target, null, project, files, { details = false }) {
         made = it
-        draft = ""
+        words.clear()
         details = false
     }
 }

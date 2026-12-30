@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import app.zerohead.mobile.data.TrackerSettingsChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.trackerSettings
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.parts.*
@@ -90,6 +91,7 @@ private fun ConnectTrackerForm(here: Here, onCancel: () -> Unit, onCreated: (Jso
     val work = rememberWork()
     val test = rememberWork()
     val busy = work.busy || test.busy
+    HoldRestart { name.isNotBlank() }
     val create: () -> Unit = {
         if (!busy && secret.text.isNotBlank()) {
             val token = secret.text.toString().trim()

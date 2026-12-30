@@ -36,7 +36,7 @@ class SettingsDeskTest {
                 override val followsUpdates = true
                 override val appUpdate = AppUpdate.Service("0.36.0")
                 var heard: Boolean? = null
-                override fun service(version: String, automatic: Boolean): Boolean {
+                override fun service(version: String, automatic: Boolean, oldest: String): Boolean {
                     heard = automatic
                     return true // Even a mistaken request must not override the owner's choice.
                 }
@@ -72,6 +72,38 @@ class SettingsDeskTest {
         }
     }
 
+    /** What is typed here is kept as in a chat, so an update may come at any time, and the words are there again. */
+    private fun keptOverTheUpdate(field: String, words: String, name: String, open: TestPhone.() -> Unit) {
+        val system = object : DeskSystem by DeskSystem.None {
+            override val appUpdate = AppUpdate.Ready { }
+        }
+        val key = "zerohead.draft.c1/$name"
+        openDesk(OFFICE, system = system) { at ->
+            see("The app is updated when you quit it.")
+            open()
+            type(field, words)
+            waitFor("the words to be kept") { at.platform.settings.get(key) == words }
+            assertTrue(enabled("Restart now"))
+        }
+        openDesk(OFFICE, chosen = mapOf(key to words)) { at ->
+            open()
+            waitFor("the words again") { written(field) == words }
+            type(field, "")
+            waitFor("nothing to be kept") { at.platform.settings.get(key) == null }
+        }
+    }
+
+    @Test
+    fun anAnswerThatIsNotSentIsThereAfterTheAppUpdate() = keptOverTheUpdate("Your answer", "Blue, but only for the first thirty", "answer/i2") {
+        see("Spent this month")
+        press("More")
+        press("Inbox")
+        see("Which colour should the housing be?")
+    }
+
+    @Test
+    fun aTaskThatIsNotSentIsThereAfterTheAppUpdate() = keptOverTheUpdate("New task", "Ask the supplier for a second offer", "new-task/") { press("Tasks") }
+
     @Test
     fun aPackageIsDownloadedOnlyOnAPress() {
         var downloads = 0
@@ -86,6 +118,49 @@ class SettingsDeskTest {
             assertEquals(1, downloads)
             press("Not now")
             assertTrue(later)
+        }
+    }
+
+    /** When the app cannot do it, it says why, and where the new version is. */
+    @Test
+    fun whyTheAppCannotUpdateItselfIsSaid() {
+        for ((why, words) in mapOf(
+            AppUpdate.Why.FOLDER to "your account may not change the folder it is in", AppUpdate.Why.DISK to "on the disk it is on",
+            AppUpdate.Why.COPY to "This copy of the app", AppUpdate.Why.FAILED to "did not work on this computer",
+        )) {
+            var downloads = 0
+            var later = false
+            val system = object : DeskSystem by DeskSystem.None {
+                override val appUpdate = AppUpdate.ByHand("0.42.0", why, { downloads++ }, { later = true })
+            }
+            openDesk(answers, system = system) {
+                see("zerohead 0.42.0")
+                see(words)
+                check("the update line, $why")
+                press("Download")
+                assertEquals(1, downloads)
+                press("Not now")
+                assertTrue(later)
+            }
+        }
+    }
+
+    @Test
+    fun anAppWithAMissingPartSaysSoInSettings() {
+        var downloads = 0
+        val system = object : DeskSystem by DeskSystem.None {
+            override val repairApp = { downloads++; Unit }
+        }
+        openDesk(answers, system = system) {
+            settings()
+            scrollLast("A part of the app is missing.")
+            press("Download")
+            assertEquals(1, downloads)
+        }
+        openDesk(answers) {
+            settings()
+            scrollLast("How zerohead updates")
+            assertFalse(has("A part of the app is missing."))
         }
     }
 

@@ -40,6 +40,7 @@ import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.desktop.Near
+import app.zerohead.mobile.desktop.rememberDraft
 import app.zerohead.mobile.desktop.shyly
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.Ring
@@ -368,7 +369,8 @@ private fun ChatWorkCard(here: Here, item: BotWork, bot: String, together: Boole
 
 @Composable
 internal fun ChatQuestion(here: Here, ask: InboxItem, bot: String, refresh: () -> Unit) {
-    var answer by rememberSaveable(ask.id) { mutableStateOf("") }
+    val draft = rememberDraft(here, "answer/${ask.id}")
+    var answer by draft
     var choice by rememberSaveable(ask.id) { mutableStateOf<String?>(null) }
     var settled by rememberSaveable(ask.id) { mutableStateOf(false) }
     val work = rememberWork()
@@ -389,6 +391,7 @@ internal fun ChatQuestion(here: Here, ask: InboxItem, bot: String, refresh: () -
                 MainButton("Answer", enabled = !work.busy && answer.isNotBlank()) {
                     work.run {
                         here.api.inbox.answer(ask.id, null, answer.trim())
+                        draft.clear()
                         settled = true
                         refresh()
                     }

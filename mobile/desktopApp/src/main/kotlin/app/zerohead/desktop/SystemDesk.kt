@@ -4,6 +4,7 @@ import app.zerohead.mobile.desktop.BoardWords
 import app.zerohead.mobile.desktop.DeskSystem
 import app.zerohead.mobile.desktop.DesktopProduct
 import app.zerohead.mobile.desktop.Os
+import app.zerohead.mobile.desktop.ownAppImage
 import java.awt.AlphaComposite
 import java.awt.CheckboxMenuItem
 import java.awt.Color
@@ -32,7 +33,8 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
     val updates = AppUpdates(platform, quit)
     override val followsUpdates get() = DesktopProduct.shipping
     override val appUpdate get() = updates.notice
-    override fun service(version: String, automatic: Boolean): Boolean = updates.follow(version, automatic)
+    override val repairApp get() = updates.repair
+    override fun service(version: String, automatic: Boolean, oldest: String): Boolean = updates.follow(version, automatic, oldest)
     private val login = LoginEntry.find()
     private val state = MenuItem("Starting").apply { isEnabled = false }
     private val starts = CheckboxMenuItem("Start at login")
@@ -40,6 +42,9 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
 
     /** What a press on the first line does, and on a notification of the tray's own. */
     var leads: () -> Unit = openWindow
+
+    /** What Quit does. It can ask first. */
+    var leave: () -> Unit = quit
     private var alertLeads: () -> Unit = openWindow
 
     /** The app can go on without its window. */
@@ -77,7 +82,7 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
             add(starts)
         }
         addSeparator()
-        add(MenuItem("Quit (your agents keep working)").apply { addActionListener { quit() } })
+        add(MenuItem("Quit (your agents keep working)").apply { addActionListener { leave() } })
     }
 
     override fun say(board: BoardWords) = EventQueue.invokeLater {
@@ -194,7 +199,7 @@ internal class LoginEntry(
 
         /** Null in a run from source, which has no program that could be started. */
         fun find(): LoginEntry? = System.getProperty("jpackage.app-path")?.let { path ->
-            LoginEntry(if (Os.now == Os.LINUX) System.getenv("APPIMAGE") ?: path else path).also {
+            LoginEntry(if (Os.now == Os.LINUX) ownAppImage(path)?.toString() ?: path else path).also {
                 if (DesktopProduct.shipping && it.on) it.set(true)
             }
         }

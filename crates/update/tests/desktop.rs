@@ -1,8 +1,9 @@
 mod common;
 
-use common::{Bucket, Fields, Server, sha256_hex};
+use common::{Behaviour, Bucket, Fields, Server, sha256_hex};
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use zerohead_update::{Outcome, PLATFORM};
 
 #[test]
@@ -25,7 +26,7 @@ fn cleanup_matches_the_installation_and_never_follows_a_sibling_link() {
     fs::write(ours.join(marker), app.as_os_str().as_encoded_bytes()).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&unknown, ours.join("nested")).unwrap();
-    clean(&app).unwrap();
+    clean(&app, "1.2.3").unwrap();
     assert!(!ours.exists());
     assert!(unknown.exists() && foreign.exists());
     assert_eq!(fs::read_to_string(launcher(&app)).unwrap(), "working");
@@ -53,6 +54,61 @@ fn interrupted_move_is_repaired_once_and_never_over_an_installed_app() {
     repair(&app, &work).unwrap();
     assert_eq!(fs::read_to_string(launcher(&app)).unwrap(), "old");
     assert!(!work.exists());
+}
+
+/// The setup unpacks beside the app, so what was there starts until the very end, and also when the
+/// computer was switched off between the two moves.
+#[cfg(windows)]
+#[test]
+fn a_setup_that_was_cut_short_leaves_the_app_that_was_there() {
+    use zerohead_update::desktop::{launcher, registers, repair, setup};
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead-desktop");
+    let work = root.path().join(".zerohead-setup1");
+    // As Tauri's setup leaves it: the server beside the launcher, and an uninstaller of its own.
+    fs::create_dir(&app).unwrap();
+    for file in ["zerohead.exe", "uninstall.exe"] {
+        fs::write(app.join(file), "old").unwrap();
+    }
+    fs::write(launcher(&app), "old").unwrap();
+    // That uninstaller must never be started by a repair: it would remove the app and the service.
+    assert!(!registers(&app));
+    let old = || fs::read_to_string(launcher(&app)).unwrap() == "old" && !registers(&app);
+    let unpack = || {
+        setup::begin(&app).unwrap();
+        fs::create_dir(work.join("new")).unwrap();
+        fs::write(work.join("new/part"), "half").unwrap();
+    };
+
+    // While it unpacks. The next setup starts afresh.
+    unpack();
+    assert!(old());
+    unpack();
+    // Between the moves. The next login puts it back, and so does the next setup.
+    for next_setup in [false, true] {
+        fs::rename(&app, work.join("previous")).unwrap();
+        if next_setup {
+            setup::begin(&app).unwrap();
+            assert!(work.exists() && !work.join("new").exists());
+        } else {
+            repair(&app, &work).unwrap();
+            assert!(!work.exists());
+            unpack();
+        }
+        assert!(old());
+    }
+    // What does not open is thrown away, and nothing was moved for it.
+    unpack();
+    assert!(!setup::finish(&app, "1.2.3", |_| panic!("moved")).unwrap());
+    assert!(old() && !work.exists());
+    // A folder that this setup did not make is none of its business.
+    fs::create_dir_all(work.join("new")).unwrap();
+    assert!(setup::finish(&app, "1.2.3", |_| Ok(())).is_err());
+    assert!(old() && work.exists());
+    // The app since then is told apart by where its updater is.
+    fs::create_dir_all(app.join("app/resources")).unwrap();
+    fs::write(app.join("app/resources/zerohead-app-update.exe"), "").unwrap();
+    assert!(registers(&app));
 }
 
 fn publish(bucket: &Bucket, system: &str, version: &str, payload: &[u8]) -> PathBuf {
@@ -115,8 +171,60 @@ fn only_the_signed_update_payload_of_this_system() {
     }
 }
 
+/// The size is judged by what the server announces, before anything of it is on the disk. Installed apps
+/// keep their limit for ever, so it is well above what a release may be today.
+#[test]
+fn a_large_release_is_taken_and_a_dead_line_is_not_its_fault() {
+    use zerohead_update::Tuning;
+    use zerohead_update::desktop::{APPIMAGE_MARK, cut_off, launcher};
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    publish(&bucket, PLATFORM, "1.2.3", b"the first of many bytes");
+    let desktop = || {
+        server
+            .updater("1.2.2", &[bucket.key.public])
+            .on_platform(PLATFORM)
+            .desktop()
+    };
+    let Outcome::Available(found) = desktop().check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead");
+    fs::create_dir_all(launcher(&app).parent().unwrap()).unwrap();
+    fs::write(launcher(&app), APPIMAGE_MARK).unwrap();
+    let path = format!("releases/1.2.3/{}", found.file());
+    let fetch = |updater: zerohead_update::Updater, behaviour| {
+        server.behave(&path, behaviour);
+        let error = updater.fetch_app(&found, &app).unwrap_err();
+        let left = fs::read_dir(root.path()).unwrap().count();
+        assert_eq!(left, 1, "nothing is left beside the app");
+        error
+    };
+
+    // Each ends early, but only the last was refused for its size.
+    for length in [160_000_000, 250_000_000, 500_000_000] {
+        assert!(cut_off(&fetch(desktop(), Behaviour::Promise(length))));
+    }
+    let refused = fetch(desktop(), Behaviour::Promise(500_000_001));
+    assert!(!cut_off(&refused) && refused.to_string().contains("size limit"));
+
+    let wait = Duration::from_secs(20);
+    let quick = Tuning {
+        archive_silence: Some(Duration::from_millis(200)),
+        ..server.quick()
+    };
+    let begun = Instant::now();
+    let patient = Tuning {
+        archive_total: wait,
+        ..quick
+    };
+    let silent = fetch(desktop().with_tuning(patient), Behaviour::Silent(wait));
+    assert!(cut_off(&silent) && begun.elapsed() < wait / 2);
+}
+
 /// Only in desktop-build.yml. Apply the actual installer twice. A signed release whose
-/// window reports the wrong version must give us back the exact original installation.
+/// window reports the wrong version must not touch the installation.
 #[test]
 #[ignore = "needs a packaged app and a display on a clean runner"]
 fn installed_app() {
@@ -136,19 +244,208 @@ fn installed_app() {
             panic!()
         };
         let before = app.metadata().unwrap().modified().unwrap();
-        let staged = updater.stage_app(&found, &app).unwrap();
+        let staged = updater.stage_app(&found, &app);
         assert_eq!(app.metadata().unwrap().modified().unwrap(), before);
-        let result = staged.replace();
         if target == version {
-            result.unwrap();
+            staged.unwrap().replace().unwrap();
         } else {
-            assert_eq!(
-                result.unwrap_err().to_string(),
-                "the new window did not open"
-            );
-            assert_eq!(app.metadata().unwrap().modified().unwrap(), before);
+            let error = staged.err().unwrap().to_string();
+            assert_eq!(error, "the new window did not open");
         }
         fs::write(file, b"bad download").unwrap();
         assert!(updater.stage_app(&found, &app).is_err());
     }
+}
+
+/// The app that a browser's AppImage starts (a pressed `zerohead://` link) finds that browser's path in
+/// `APPIMAGE`, and hands it on as its own. On Windows and a Mac the helper sees that it is not its app.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_helper_refuses_an_appimage_of_another_program() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("zerohead-desktop");
+    fs::create_dir(&home).unwrap();
+    let browser = root.path().join("Browser.AppImage");
+    fs::write(&browser, OTHER_PROGRAM).unwrap();
+    let accepts = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_zerohead-app-update"))
+            .arg("--clean")
+            .arg(&browser)
+            .current_dir(&home)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(!accepts(), "a browser passes for the zerohead app");
+    // The mark counts only at the very end, so a file that was cut off has none.
+    for (end, ours) in [("", true), ("x", false)] {
+        fs::write(&browser, marked(OTHER_PROGRAM, end)).unwrap();
+        assert_eq!(accepts(), ours);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn marked(program: &[u8], end: &str) -> Vec<u8> {
+    [
+        program,
+        zerohead_update::desktop::APPIMAGE_MARK,
+        end.as_bytes(),
+    ]
+    .concat()
+}
+
+#[cfg(target_os = "linux")]
+const OTHER_PROGRAM: &[u8] = b"\x7fELF\x02\x01\x01\0AI\x02a browser";
+
+/// A release whose program says at once that its window opened.
+#[cfg(target_os = "linux")]
+const QUICK_APP: &[u8] = b"#!/bin/sh\nprintf 1.2.3 > \"$ZEROHEAD_APP_HOME/ready\"\nexit\n";
+
+/// What that costs: the browser is gone, and nobody was asked.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_update_never_replaces_the_appimage_of_another_program() {
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    publish(&bucket, PLATFORM, "1.2.3", &marked(QUICK_APP, ""));
+    let updater = server.updater("1.2.2", &[bucket.key.public]).desktop();
+    let Outcome::Available(found) = updater.check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let browser = root.path().join("Browser.AppImage");
+    fs::write(&browser, OTHER_PROGRAM).unwrap();
+    let _ = updater
+        .stage_app(&found, &browser)
+        .and_then(|staged| staged.replace());
+    assert!(
+        fs::read(&browser).unwrap() == OTHER_PROGRAM,
+        "the browser was replaced with zerohead"
+    );
+    // A release without the mark would be the last update, so it is refused too.
+    fs::write(&browser, marked(OTHER_PROGRAM, "")).unwrap();
+    updater
+        .stage_app(&found, &browser)
+        .unwrap()
+        .replace()
+        .unwrap();
+    assert_eq!(fs::read(&browser).unwrap(), marked(QUICK_APP, ""));
+    publish(&bucket, PLATFORM, "1.2.4", QUICK_APP);
+    let Outcome::Available(unmarked) = updater.check() else {
+        panic!()
+    };
+    assert!(updater.stage_app(&unmarked, &browser).is_err());
+}
+
+/// Most people never quit an app in the tray: they switch the computer off. The helper is ended with
+/// everything else then, and the next start may not fetch the same 100 MB again, every day.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_checked_download_is_not_fetched_again_after_the_computer_was_switched_off() {
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    let file = publish(&bucket, PLATFORM, "1.2.3", &marked(QUICK_APP, ""));
+    let updater = server.updater("1.2.2", &[bucket.key.public]).desktop();
+    let Outcome::Available(found) = updater.check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead.AppImage");
+    fs::write(&app, marked(b"old", "")).unwrap();
+    // A signal runs no destructor.
+    std::mem::forget(updater.stage_app(&found, &app).unwrap());
+    zerohead_update::desktop::clean(&app, "1.2.2").unwrap();
+    drop(updater.stage_app(&found, &app).unwrap());
+    let fetched = || {
+        let all = server.requests();
+        all.iter().filter(|path| file.ends_with(path)).count()
+    };
+    assert_eq!(fetched(), 1, "the same signed file was fetched again");
+
+    // It is looked at again before it is used, and what is not what was signed is not.
+    let kept = || {
+        let beside = fs::read_dir(root.path()).unwrap();
+        let work = beside
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir());
+        work.map(|work| work.join(found.file())).collect::<Vec<_>>()
+    };
+    assert_eq!(kept().len(), 1);
+    fs::write(&kept()[0], marked(b"#!/bin/sh\nexit\n", "")).unwrap();
+    updater.stage_app(&found, &app).unwrap().replace().unwrap();
+    assert_eq!(fetched(), 2);
+    assert_eq!(fs::read(&app).unwrap(), marked(QUICK_APP, ""));
+    assert!(kept().is_empty(), "nothing is left beside the app");
+}
+
+/// One that does not open here is tried again without another download, and goes when it is given up. One
+/// for a version that this app has by now goes at the next start.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_download_stays_only_as_long_as_it_can_be_used() {
+    use zerohead_update::desktop::{clean, discard};
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead.AppImage");
+    let old = marked(b"old", "");
+    fs::write(&app, &old).unwrap();
+    let beside = || fs::read_dir(root.path()).unwrap().count() - 1;
+    let publish = |version: &str, app: &[u8]| {
+        publish(&bucket, PLATFORM, version, &marked(app, ""));
+        let updater = server.updater("0.0.1", &[bucket.key.public]).desktop();
+        let Outcome::Available(found) = updater.check() else {
+            panic!()
+        };
+        (updater, found)
+    };
+
+    let (updater, broken) = publish("999.0.0", b"#!/bin/sh\nexit 1\n");
+    for _ in 0..2 {
+        assert!(updater.stage_app(&broken, &app).is_err());
+        clean(&app, "0.0.1").unwrap();
+        assert_eq!(beside(), 1);
+    }
+    let all = server.requests();
+    let fetched = all.iter().filter(|path| path.ends_with(broken.file()));
+    assert_eq!(fetched.count(), 1);
+    discard(&app).unwrap();
+    assert_eq!(beside(), 0);
+
+    let (updater, past) = publish(
+        "0.0.2",
+        b"#!/bin/sh\nprintf 0.0.2 > \"$ZEROHEAD_APP_HOME/ready\"\nexit\n",
+    );
+    drop(updater.stage_app(&past, &app).unwrap());
+    assert_eq!(beside(), 1);
+    clean(&app, "0.0.2").unwrap();
+    assert_eq!(beside(), 0);
+    assert_eq!(fs::read(&app).unwrap(), old);
+}
+
+/// Said before anything is fetched. An account without administrator rights on a Mac is the usual case.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_this_account_may_not_change_is_an_obstacle() {
+    use std::os::unix::fs::PermissionsExt;
+    use zerohead_update::desktop::{launcher, obstacle};
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead");
+    fs::create_dir_all(launcher(&app).parent().unwrap()).unwrap();
+    fs::write(launcher(&app), "").unwrap();
+    assert_eq!(obstacle(&app), None);
+    let may = |path: &std::path::Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    may(root.path(), 0o555);
+    assert_eq!(obstacle(&app), Some("folder"));
+    may(root.path(), 0o755);
+    if app.is_dir() {
+        // Somebody else installed it.
+        may(&app, 0o555);
+        assert_eq!(obstacle(&app), Some("folder"));
+        may(&app, 0o755);
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 }
