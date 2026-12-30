@@ -448,18 +448,28 @@ fn settle_in(tx: &Transaction<'_>, task: &TaskId, now: i64) -> Result<()> {
 
 /// The cards of the task in the chats of others say that somebody else has it.
 fn leave(tx: &Transaction<'_>, task: &TaskId, bot: Option<&AgentId>) -> Result<()> {
-    let mut left = tx.prepare_cached(&format!(
-        "UPDATE task_cards AS k SET state = 'given', after_run_id = coalesce((SELECT id FROM runs
-             WHERE task_id = k.task_id AND agent_id = k.agent_id
+    let mut left = tx.prepare_cached(
+        "UPDATE task_cards SET state = 'given', after_run_id = coalesce((SELECT id FROM runs
+             WHERE task_id = task_cards.task_id AND agent_id = task_cards.agent_id
              ORDER BY id DESC LIMIT 1), after_run_id)
-         WHERE task_id = ?1 AND agent_id IS NOT ?2 AND state != 'given' RETURNING {HOME} AS home"
-    ))?;
+         WHERE task_id = ?1 AND agent_id IS NOT ?2 AND state != 'given' RETURNING agent_id",
+    )?;
     let left = left
         .query_map(params![task.as_str(), bot.map(AgentId::as_str)], |row| {
-            get_opt_id(row, "home")
+            get_id(row, "agent_id")
         })?
-        .collect::<rusqlite::Result<Vec<Option<TaskId>>>>()?;
-    left.iter().flatten().try_for_each(|chat| changed(tx, chat))
+        .collect::<rusqlite::Result<Vec<AgentId>>>()?;
+    // The place is asked for apart, because RETURNING knows no other name of the table.
+    let mut place = tx.prepare_cached(&format!(
+        "SELECT {HOME} AS home FROM task_cards k WHERE task_id = ?1 AND agent_id = ?2"
+    ))?;
+    for agent in left {
+        let chat = place.query_row([task.as_str(), agent.as_str()], |row| {
+            get_opt_id(row, "home")
+        })?;
+        chat.map_or(Ok(()), |chat: TaskId| changed(tx, &chat))?;
+    }
+    Ok(())
 }
 
 /// Puts the card into the chat, once.
@@ -1319,6 +1329,7 @@ fn place_in(conn: &Connection, task: &TaskId) -> Result<Option<(BotChat, i64)>> 
         })
         .optional()?)
 }
+
 impl CompanyDb {
     /// Writes what is missing about tasks nobody looked at when they changed. It starts nothing.
     /// What it cannot write is an error after everything else is stored.
