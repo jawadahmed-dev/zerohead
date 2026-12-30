@@ -35,11 +35,37 @@ pub(crate) fn error(error: RpcError) -> Response {
     (status, Json(ErrorBody { error })).into_response()
 }
 
+/// The old web app has a service worker, which shows that app from the browser's own cache without
+/// asking this server. A browser keeps such a worker when its file is gone, so this one takes its
+/// place, drops the cache, removes itself and opens the page again. Drafts are left alone.
+const RETIRE: &str =
+    "self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  const windows = await self.clients.matchAll({type: 'window'});
+  await Promise.allSettled((await caches.keys()).map(name => caches.delete(name)));
+  await self.registration.unregister();
+  await Promise.allSettled(windows.map(client => client.navigate(client.url)));
+})()));
+";
+
 /// Never return HTML in place of a stale script or stylesheet. Only navigations
 /// can get the download page, and no part of the address is copied into it.
 pub(crate) async fn download(method: axum::http::Method, uri: Uri) -> Response {
     let path = uri.path();
-    if !matches!(method, axum::http::Method::GET | axum::http::Method::HEAD)
+    let reads = matches!(method, axum::http::Method::GET | axum::http::Method::HEAD);
+    if reads && path == "/sw.js" {
+        return (
+            [
+                (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::CONTENT_SECURITY_POLICY, "default-src 'none'"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            RETIRE,
+        )
+            .into_response();
+    }
+    if !reads
         || path == "/assets"
         || path.starts_with("/assets/")
         || (path != "/index.html"

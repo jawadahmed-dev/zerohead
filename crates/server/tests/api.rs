@@ -95,13 +95,24 @@ async fn health_answers_and_unknown_api_routes_do_not() {
         "/assets/old",
         "/assets/old.js",
         "/old.css",
-        "/sw.js",
+        "/push-sw.js",
         "/manifest.webmanifest",
         "/api/attachments/chat/c/a",
     ] {
         let (status, body) = get(&server.url(path)).await;
         assert_eq!(status, 404, "{path}");
         assert!(!body.contains("<html"));
+    }
+    // A browser that still has the old web app in its cache gets out of it.
+    let (status, body) = get(&server.url("/sw.js")).await;
+    assert_eq!(status, 200);
+    for step in [
+        "skipWaiting",
+        "caches.delete",
+        "registration.unregister",
+        "client.navigate",
+    ] {
+        assert!(body.contains(step), "{step}");
     }
     server.stop().await;
 }
