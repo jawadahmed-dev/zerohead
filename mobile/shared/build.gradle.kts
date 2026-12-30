@@ -143,6 +143,7 @@ tasks.withType<Test>().configureEach {
     if (System.getenv("CI") != null) testLogging { events("passed", "failed", "skipped", "standard_out") }
     // One class after the other took an hour on GitHub, whose machines have four processors. A stage with the real
     // programs is one test in several steps.
+    if (System.getenv("ZEROHEAD_LIVE_URL") != null) testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     if (System.getenv("CI") != null && System.getenv("ZEROHEAD_LIVE_STAGE") == null) maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3)
     // `-Pwithout=*KeyboardTest` leaves tests out. The keyboard walk takes half an hour.
     providers.gradleProperty("without").orNull?.let { filter { excludeTestsMatching(it) } }

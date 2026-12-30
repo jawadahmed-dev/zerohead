@@ -50,7 +50,10 @@ async function signInPage(cleanups: Array<() => Promise<void>>): Promise<string>
   const site = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     response.setHeader("content-type", "text/html; charset=utf-8");
-    if (url.pathname === "/say") said.push(decodeURIComponent(url.search.slice(1)));
+    if (url.pathname === "/say") {
+      said.push(decodeURIComponent(url.search.slice(1)));
+      console.log("Test shop:", said.at(-1)?.split(" ")[0]);
+    }
     if (url.pathname === "/say" || url.pathname === "/said") return void response.end(said.join("\n"));
     response.end(url.pathname === "/in"
       ? page("Signed in", `<body style="height:5000px"><script>say("signed in"); onscroll = () => say("scrolled")</script>`)
@@ -137,8 +140,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
     // Opens a page and asks the owner to take over, then answers as the others do.
     const command = path.join(tmp, "opens-a-page.sh");
     const asks = `"$ZEROHEAD_BIN" agent browser`;
+    // Hand back resumes the task. The second run must not open another tab or ask again.
     fs.writeFileSync(command, `#!/bin/sh
-{ ${asks} open '${page}' && ${asks} request-takeover 'The shop asks for a code'; } </dev/null >'${tmp}/browser.log' 2>&1
+if [ ! -e '${tmp}/browser.log' ]; then
+  { ${asks} open '${page}' && ${asks} request-takeover 'The shop asks for a code'; } </dev/null >'${tmp}/browser.log' 2>&1
+fi
 exec '${fakeAgent}' "$@"
 `, { mode: 0o755 });
     await local.call("browser.config_set", { binary_path: browser });
