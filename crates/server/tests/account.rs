@@ -999,6 +999,57 @@ async fn another_account_gets_an_offer_while_the_one_before_goes_on() {
     a.server.stop().await;
 }
 
+/// The fifth review. Somebody has two accounts. This computer goes to the other one, is signed out
+/// and in there twice, and comes back to the first one, whose list still knows it. The app signs the
+/// number that comes next in that list (`hostEntry` in `mobile/`), because no list takes another one.
+#[tokio::test]
+async fn a_computer_can_come_back_to_an_account_that_still_knows_it() {
+    let mut a = Account::new().await;
+    let desk = TestApp::new("Desk");
+    let anew = json!({ "service": a.service.service(), "anew": true });
+    let mut theirs = other_account(&a.service, &desk);
+    let trusts = json!({ "account_id": "another", "list_id": hex(&list_of(&theirs).id()) });
+    a.client.ok("account.trust_new_list", trusts).await;
+    for round in 1..=3 {
+        let offer = if round == 1 {
+            a.client.ok("account.host_offer", anew.clone()).await
+        } else {
+            let stop = json!({ "stop_agents": false });
+            a.client.ok("account.detach", stop).await;
+            host_offer(&a.service, &mut a.client).await
+        };
+        let id = format!("there-{round}");
+        let host = HostRecord {
+            epoch: round,
+            ..record(&offer, &id)
+        };
+        theirs = grown(&theirs, &desk, Body::Host(host));
+        let mut params = attach_params(&a.service, &id, "zhc_there");
+        params["account_id"] = json!("another");
+        params["entries"] = json!(texts(&theirs));
+        let now = a.client.ok("account.attach", params).await;
+        assert_eq!(
+            (&now["account_id"], &now["epoch"]),
+            (&json!("another"), &json!(round))
+        );
+    }
+
+    let ours = a.service.trust_list();
+    let offer = a.client.ok("account.host_offer", anew).await;
+    let host = record(&offer, "back");
+    let epoch = ours.next_epoch(&host.server_id).unwrap();
+    a.service
+        .sign(&a.phone, Body::Host(HostRecord { epoch, ..host }));
+    let user = a.service.user_id();
+    let trusts = json!({ "account_id": user, "list_id": hex(&ours.id()) });
+    a.client.ok("account.trust_new_list", trusts).await;
+    let back = attach_params(&a.service, "back", "zhc_back");
+    let now = a.client.call("account.attach", back).await;
+    let now = now.expect("the person said yes, and it never comes back");
+    assert_eq!(now["account_id"], user);
+    a.server.stop().await;
+}
+
 /// Its place and key in that list are over too, so the next account gets new ones.
 #[tokio::test]
 async fn a_computer_of_a_deleted_account_offers_itself_anew() {
