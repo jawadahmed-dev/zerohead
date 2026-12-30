@@ -35,7 +35,7 @@ pub(crate) async fn upgrade(
 ) -> Response {
     let session = Session {
         here: loopback_host(&headers),
-        loopback: peer.ip().is_loopback(),
+        loopback: peer.ip().to_canonical().is_loopback(),
         ..Session::default()
     };
     // Reserve a slot unless the cap is reached. A plain compare-and-swap loop: it reads the

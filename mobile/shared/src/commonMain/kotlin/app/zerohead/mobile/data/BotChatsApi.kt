@@ -320,7 +320,7 @@ class OldChatsApi internal constructor(private val computer: Computer) {
 }
 
 object OldChatChanges {
-    fun list(event: ServerEvent) = event.name == "standalone_chat.updated" || event.name == "standalone_chat.deleted"
+    fun list(event: ServerEvent) = event.name == "standalone_chat.deleted"
     fun one(event: ServerEvent, chat: String) = event.name.startsWith("standalone_chat.") &&
-        event.name != "standalone_chat.delta" && (event.id("chat_id") ?: event.idOf("chat")) == chat
+        (event.id("chat_id") ?: event.idOf("chat")) == chat
 }
