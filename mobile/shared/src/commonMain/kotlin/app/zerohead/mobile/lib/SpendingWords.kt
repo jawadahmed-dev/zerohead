@@ -20,6 +20,9 @@ fun utcDate(millis: Long): String = Instant.fromEpochMilliseconds(millis).toLoca
 fun utcWords(millis: Long): String = Instant.fromEpochMilliseconds(millis).toLocalDateTime(TimeZone.UTC)
     .toString().take(16).replace('T', ' ') + " UTC"
 
+/** The time where the owner is, and in UTC as the subscriptions count it. */
+fun resetWords(millis: Long, now: Long): String = "${pointWords(millis, now)} (${utcWords(millis)})"
+
 fun countTokens(tokens: Long): String = tokens.toString().reversed().chunked(3).joinToString(",").reversed()
 
 fun pricedCell(row: CostRow): String = if (row.costE7 == 0L &&

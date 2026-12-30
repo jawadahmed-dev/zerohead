@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -30,8 +29,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.zerohead.mobile.character.AgentFace
-import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.chats
@@ -43,9 +40,7 @@ import app.zerohead.mobile.desktop.Near
 import app.zerohead.mobile.desktop.rememberDraft
 import app.zerohead.mobile.desktop.shyly
 import app.zerohead.mobile.icons.Lucide
-import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.adapterLabel
-import app.zerohead.mobile.lib.askedWords
 import app.zerohead.mobile.lib.asksForBrowser
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.money
@@ -54,7 +49,6 @@ import app.zerohead.mobile.lib.replyEnded
 import app.zerohead.mobile.lib.runModel
 import app.zerohead.mobile.lib.saysSignedOut
 import app.zerohead.mobile.lib.threadState
-import app.zerohead.mobile.model.BotAsk
 import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.model.BotEntry
 import app.zerohead.mobile.model.BotWork
@@ -77,7 +71,7 @@ import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
-import app.zerohead.mobile.parts.Sheet
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
@@ -160,7 +154,7 @@ internal fun ChatEntry(
                 })
                 if (text.isNullOrBlank() && entry.attachments.isEmpty()) Text("Finished without a message.")
                 if (!text.isNullOrBlank()) {
-                    if (owner) SelectionContainer { Text(text) } else MarkdownText(text)
+                    if (owner) Selectable { Text(text) } else MarkdownText(text)
                 }
                 if (entry.more && whole == null) PlainButton("Show the whole message", enabled = !work.busy) {
                     work.run { whole = api.entryText(chat.taskId, entry.seq) }
@@ -234,7 +228,7 @@ internal fun ChatEntry(
         else -> text?.let { Note(it) }
     }
     if (group.isNotEmpty()) HandoffGroup(here, group.mapNotNull { it.handoff }, bot, refresh)
-    else entry.handoff?.let { HandoffCard(here, it, refresh) }
+    else entry.handoff?.let { HandoffCard(here, it, bot, refresh) }
     if (!message) ChatWork(here, entry.work, bot, refresh, bringWork)
     if (entry.asWork && writable) OutlineButton("Continue as work", enabled = !work.busy) {
         work.run { api.continueAsWork(chat.taskId, entry.seq); refresh() }
@@ -263,7 +257,7 @@ internal fun ChatEntry(
 
 /** Work that has several parts: how much of it is done, in words and as a bar, and a row for each (`.parts`). */
 @Composable
-private fun Parts(title: String, done: Int, of: Int, content: @Composable ColumnScope.() -> Unit) =
+internal fun Parts(title: String, done: Int, of: Int, content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxWidth().background(Zh.colors.raised, CardShape).padding(horizontal = 14.dp, vertical = 12.dp)) {
         Column(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp)) {
             Beside {
@@ -277,7 +271,7 @@ private fun Parts(title: String, done: Int, of: Int, content: @Composable Column
 
 /** Done has a check, and everything else its colour. The words beside it say the same. */
 @Composable
-private fun PartMark(state: String, together: Boolean) = Box(if (together) Modifier.size(16.dp) else Modifier, Alignment.Center) {
+internal fun PartMark(state: String, together: Boolean) = Box(if (together) Modifier.size(16.dp) else Modifier, Alignment.Center) {
     if (together && state == "done") Icon(Lucide.Check, size = 16.dp, color = Zh.colors.done)
     else Dot(when (state) {
         "working" -> Tone.ALIVE
@@ -419,71 +413,8 @@ internal fun ChatQuestion(here: Here, ask: InboxItem, bot: String, refresh: () -
     }
 }
 
-/** What one bot asked several others in one reply, with who does what. */
 @Composable
-private fun HandoffGroup(here: Here, asks: List<BotAsk>, bot: String, refresh: () -> Unit) =
-    Parts("$bot asked ${asks.size} bots", asks.count { it.state == "done" }, asks.size) {
-        for (ask in asks) key(ask.id) { HandoffCard(here, ask, refresh, together = true) }
-        if (asks.count { it.state != "refused" } > 1 && asks.any { !it.over }) Note("$bot gets the results together and answers once.", Modifier.padding(top = 4.dp))
-    }
-
-@Composable
-private fun HandoffCard(here: Here, ask: BotAsk, refresh: () -> Unit, together: Boolean = false) {
-    var open by rememberSaveable(ask.id) { mutableStateOf(false) }
-    var stopping by rememberSaveable(ask.id) { mutableStateOf(false) }
-    var more by remember(ask.id) { mutableStateOf(false) }
-    val name = here.all.nameOf(ask.bot)
-    val canStop = ask.state in setOf("working", "waiting", "held", "needs", "review")
-    if (together) Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        AgentFace(ask.bot, name, ring = Ring.WORKING.takeIf { ask.state == "working" }, mood = when (ask.state) {
-            "working" -> null
-            "done" -> Mood.DONE
-            "asking", "needs", "review" -> Mood.NEEDS
-            else -> Mood.IDLE
-        }, size = 40.dp)
-        Column(Modifier.weight(1f).press { open = true }.heightIn(min = 44.dp).semantics(mergeDescendants = true) {}, Arrangement.Center) {
-            Text(ask.what, style = Zh.type.button)
-            Note("$name. ${askedWords(ask, name)}")
-        }
-        PartMark(ask.state, true)
-        if (canStop) Box {
-            IconButton(Lucide.Ellipsis, "More for the work of $name") { more = true }
-            if (more) Menu("More for the work of $name", { more = false }) { MenuItem("Stop the work of $name", { more = false; stopping = true }) }
-        }
-    } else Card(pad = 12.dp) {
-        Text("Asked $name", style = Zh.type.strong)
-        Note(ask.what)
-        Note(askedWords(ask, name))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlainButton("Open") { open = true }
-            if (canStop) PlainButton("Stop") { stopping = true }
-        }
-    }
-    ask.approvalId?.takeIf { ask.state == "asking" }?.let { ChatApproval(here, it, "$name waits for your yes", refresh) }
-    if (open) {
-        val details = rememberLive(here.computer, here.key("handoff/${ask.id}"), { it.name.startsWith("handoff") || it.name.startsWith("bot_chat.") }) {
-            here.api.chats.handoff(ask.id)
-        }
-        Sheet("Asked $name", { open = false }, out = { PlainButton("Close") { open = false } }) {
-            Loaded(details, "Loading the work…") { view ->
-                MarkdownText(view.brief)
-                view.doneWhen?.let { Note("Done when"); MarkdownText(it) }
-                if (view.files.isNotEmpty()) Gallery(here, view.files)
-                view.result?.let { Note("Result"); MarkdownText(it) }
-                for (run in view.runs) PlainButton("Open run · ${run.status}") { open = false; here.go(RunRoute(run.id)) }
-                for (next in view.asked) Note("Asked ${here.all.nameOf(next.bot)} · ${next.what}")
-            }
-        }
-    }
-    if (stopping) ConfirmSheet("Stop this work?", ask.what, "Stop", { stopping = false }, calm = true) {
-        here.api.chats.stopHandoff(ask.id)
-        stopping = false
-        refresh()
-    }
-}
-
-@Composable
-private fun ChatApproval(here: Here, id: String, fallback: String, refresh: () -> Unit) {
+internal fun ChatApproval(here: Here, id: String, fallback: String, refresh: () -> Unit) {
     val pending = here.all.approvals.value?.firstOrNull { it.id == id }
     val read = rememberLive(here.computer, here.key("approval/$id"), { ApprovalChanges.one(it, id) }, ask = pending == null) {
         here.api.approvals.get(id)
@@ -492,7 +423,8 @@ private fun ChatApproval(here: Here, id: String, fallback: String, refresh: () -
     var show by rememberSaveable(id) { mutableStateOf<Boolean?>(null) }
     var decided by rememberSaveable(id) { mutableStateOf<String?>(null) }
     Card(pad = 12.dp) {
-        Text(request?.title?.ifBlank { fallback } ?: fallback, style = Zh.type.strong)
+        // Who wants to ask whom says more than the title that was made for it.
+        Text(request?.takeIf { it.ask == null }?.title?.ifBlank { null } ?: fallback, style = Zh.type.strong)
         if (request == null) {
             Loaded(read, "Loading…") {}
             PlainButton("Look first") { here.go(ApprovalRoute(id)) }

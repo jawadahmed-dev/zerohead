@@ -30,21 +30,21 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+private fun session(state: String) = """{"company_id":"c1","active":true,"watcher_count":1,"takeover_state":"$state","url":"https://nordic.example/login","title":"Sign in",
+    "takeover_agent_id":"a2","takeover_task_id":"t1","takeover_inbox_item_id":"i9","takeover_reason":"The shop asks for a code from your phone",
+    "tabs":[{"tab_id":"x","url":"https://nordic.example/login","title":"Nordic Parts, sign in","active":true},{"tab_id":"y","url":"https://alpine.example/","title":"Alpine Metal","active":false}]}"""
+
+internal fun browserAnswers(state: String) = ANSWERS + mapOf(
+    "browser.sessions" to """{"sessions":[${session(state)}]}""",
+    "browser.watch" to """{"session":${session(state)},"profile":"local","target_fps":12,"quality":70}""",
+    "browser.unwatch" to """{"session":${session(state)}}""",
+    "browser.takeover" to """{"session":${session("active")}}""",
+    "browser.handback" to """{"session":${session("none")}}""",
+    "browser.input" to """{"ok":true}""",
+    "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"i9","kind":"action_needed","title":"Browser takeover needed","body":"Sign in","agent_id":"a2","task_id":"t1","created_at":${System.currentTimeMillis()}}]}""",
+)
+
 class BrowserDeskTest {
-    private fun session(state: String) = """{"company_id":"c1","active":true,"watcher_count":1,"takeover_state":"$state","url":"https://nordic.example/login","title":"Sign in",
-        "takeover_agent_id":"a2","takeover_task_id":"t1","takeover_inbox_item_id":"i9","takeover_reason":"The shop asks for a code from your phone",
-        "tabs":[{"tab_id":"x","url":"https://nordic.example/login","title":"Nordic Parts, sign in","active":true},{"tab_id":"y","url":"https://alpine.example/","title":"Alpine Metal","active":false}]}"""
-
-    private fun answers(state: String) = ANSWERS + mapOf(
-        "browser.sessions" to """{"sessions":[${session(state)}]}""",
-        "browser.watch" to """{"session":${session(state)},"profile":"local","target_fps":12,"quality":70}""",
-        "browser.unwatch" to """{"session":${session(state)}}""",
-        "browser.takeover" to """{"session":${session("active")}}""",
-        "browser.handback" to """{"session":${session("none")}}""",
-        "browser.input" to """{"ok":true}""",
-        "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"i9","kind":"action_needed","title":"Browser takeover needed","body":"Sign in","agent_id":"a2","task_id":"t1","created_at":${System.currentTimeMillis()}}]}""",
-    )
-
     private val page: String by lazy {
         val image = BufferedImage(1280, 720, BufferedImage.TYPE_INT_RGB)
         image.createGraphics().apply {
@@ -71,12 +71,12 @@ class BrowserDeskTest {
 
     @Test
     fun watchingAndInControl() {
-        everyWindow("browser-asked", answers("requested")) { open() }
-        everyWindow("browser-mine", answers("active")) { open() }
+        everyWindow("browser-asked", browserAnswers("requested")) { open() }
+        everyWindow("browser-mine", browserAnswers("active")) { open() }
     }
 
     @Test
-    fun theMouseIsThePages() = openDesk(answers("active")) {
+    fun theMouseIsThePages() = openDesk(browserAnswers("active")) {
         open()
         stage().performMouseInput { click(center, MouseButton.Secondary) }
         waitFor("the click") { inputs().any { it.word("type") == "mouse_up" } }
@@ -91,7 +91,7 @@ class BrowserDeskTest {
     }
 
     @Test
-    fun theKeyboardIsThePagesUntilEsc() = openDesk(answers("active")) { at ->
+    fun theKeyboardIsThePagesUntilEsc() = openDesk(browserAnswers("active")) { at ->
         open()
         assertFalse(at.desk.keys.lent)
         stage().performMouseInput { click(center) }

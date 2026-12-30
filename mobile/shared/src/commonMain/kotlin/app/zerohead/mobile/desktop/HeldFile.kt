@@ -10,6 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.lib.PhoneFile
@@ -68,7 +70,14 @@ internal fun rememberHeld(here: Here, file: Attachment, shows: Boolean = file.ki
 internal fun Modifier.dragOut(held: HeldFile): Modifier {
     val files = LocalDesk.current?.files ?: return this
     val kept = held.kept ?: return this
-    return dragAndDropSource { _ -> files.drag(kept) } // With "_ ->", because Android has another one without.
+    // With a drawing of its own. Without one it draws what is inside from a copy, which does not
+    // follow the hover colour and the line of the focus.
+    return dragAndDropSource({
+        val picture = held.picture ?: return@dragAndDropSource
+        val scale = minOf(size.width / picture.width, size.height / picture.height, 1f)
+        val room = IntSize((picture.width * scale).toInt(), (picture.height * scale).toInt())
+        drawImage(picture, dstOffset = IntOffset((size.width.toInt() - room.width) / 2, (size.height.toInt() - room.height) / 2), dstSize = room, alpha = 0.7f)
+    }) { _ -> files.drag(kept) } // With "_ ->", because Android has another one without.
 }
 
 /** Puts the file on the clipboard. */
