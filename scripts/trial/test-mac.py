@@ -57,8 +57,10 @@ def snapshot():
     pid = next(line.strip() for line in state.splitlines() if line.startswith('\tpid = '))
     with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/health', timeout=5) as answer:
         assert json.load(answer)['version'] == '0.41.0'
-    login = subprocess.check_output(['sfltool', 'dumpbtm'], text=True, stderr=subprocess.DEVNULL)
-    entries = sorted(line.strip() for line in login.splitlines() if 'zerohead' in line.lower())
+    # Both apps implement Start at login with LaunchAgents. sfltool dumpbtm can
+    # wait for a privacy prompt on a runner, so check files and launchd directly.
+    login = subprocess.check_output(['launchctl', 'print-disabled', domain], text=True, timeout=15)
+    entries = sorted(line.strip() for line in login.splitlines() if 'zerohead' in line.lower() and 'trial' not in line.lower())
     return pid, checksum(program), contents(old), contents(legacy), contents(agents), entries
 
 
@@ -110,7 +112,7 @@ with tempfile.TemporaryDirectory() as tmp:
         initial = snapshot()
         mount = work / 'mount'
         mount.mkdir()
-        run('hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', mount, sys.argv[1])
+        run('hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', mount, sys.argv[1], timeout=90)
         try:
             run('ditto', mount / app.name, app)
         finally:
@@ -128,7 +130,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (work / 'test-connect').write_text('http://127.0.0.1:47936')
         for step in ('start', 'remove'):
             run('./gradlew', '--no-configuration-cache', ':shared:jvmTest', '--tests', '*MacTrialJourneyTest', '--rerun',
-                cwd=repo / 'mobile', env=dict(os.environ, ZEROHEAD_MAC_JOURNEY=str(work), ZEROHEAD_PACKED_HELPERS=str(resources), ZEROHEAD_TRIAL_STEP=step))
+                cwd=repo / 'mobile', timeout=800, env=dict(os.environ, ZEROHEAD_MAC_JOURNEY=str(work), ZEROHEAD_PACKED_HELPERS=str(resources), ZEROHEAD_TRIAL_STEP=step))
             if step == 'start':
                 reopen()
                 for file in (trial / 'data/companies').glob('*/company.sqlite'):
