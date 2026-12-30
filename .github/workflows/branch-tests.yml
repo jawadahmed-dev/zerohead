@@ -109,6 +109,20 @@ jobs:
           echo 'b09d3a9f482ff6c20a23616aca6b36dc87e610da1999b3c5787e793e8b0b8c49  old.tar.gz' | sha256sum -c -
           tar -xzf old.tar.gz
           node site/scripts/test-cached-tabs.mjs zerohead-0.41.0-linux-x86_64/zerohead target/debug/zerohead
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: "!cancelled()"
+        with:
+          ref: v0.41.0
+          path: before
+          persist-credentials: false
+      - name: Upgrade from the hosted app of the tag to the local Connect Worker
+        if: "!cancelled()"
+        run: |
+          test "$(git -C before rev-parse HEAD)" = f62bdb0bb28d9c4b494867a67bd291c86cc08122
+          pnpm --dir before/web install --frozen-lockfile
+          pnpm --dir before/web build:hosted
+          pnpm --dir connect install --frozen-lockfile
+          ZEROHEAD_HOSTED_FIXTURE="$PWD/before/web/dist-hosted" pnpm --dir connect exec tsx scripts/interop-email.ts
 
   bridge:
     if: inputs.bridge != '' && inputs.bridge != 'tabs'

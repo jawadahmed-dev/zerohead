@@ -70,10 +70,13 @@ async function hash(source: string) {
 
 // Skip the waiting phase even with an installed window open. Reload only
 // clients of this registration. Leave drafts, keys, cookies and IDB alone.
-const retire = `self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
-self.addEventListener('activate', event => event.waitUntil((async () => {
-  const windows = await self.clients.matchAll({type:'window'});
+const retire = `async function dropCache() {
   await Promise.allSettled((await caches.keys()).map(name => caches.delete(name)));
+}
+self.addEventListener('install', event => event.waitUntil(Promise.all([self.skipWaiting(), dropCache()])));
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+  await dropCache();
   await self.registration.unregister();
   const old = windows.filter(client => ${oldPage}.test(new URL(client.url).pathname));
   await Promise.allSettled(old.map(client => client.navigate(client.url)));

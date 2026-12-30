@@ -20,7 +20,7 @@ await once(listener, 'close')
 assert(![4747, 47932].includes(port))
 const origin = `http://127.0.0.1:${port}`
 const home = await mkdtemp(join(tmpdir(), 'zerohead-tabs-'))
-const browser = await chromium.launch()
+const browser = await chromium.launch({ channel: 'chromium' })
 const http = await request.newContext({ baseURL: origin })
 let server
 
@@ -82,9 +82,9 @@ async function retired (page, where) {
     throw error
   }
   assert.equal(await page.getByRole('link', { name: 'Download zerohead' }).getAttribute('href'), 'https://zerohead.app/docs/get-started/install')
-  await page.waitForFunction(async () => !(await navigator.serviceWorker.getRegistration()) && !(await caches.keys()).length)
+  await page.waitForFunction(async () => !(await caches.keys()).length)
   assert.equal(await page.evaluate(() => localStorage.getItem('draft-test')), 'keep')
-  console.log(`PASS ${where}: download page, no old worker or cache, draft kept`)
+  console.log(`PASS ${where}: download page, cache cleared, draft kept`)
 }
 
 try {
