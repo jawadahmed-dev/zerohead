@@ -244,6 +244,37 @@ async fn tools_and_call_work_as_the_agent_and_a_refusal_is_the_tools_words() {
 }
 
 #[tokio::test]
+async fn task_create_hands_on_a_part_unless_separate() {
+    let held = held().await;
+    let session = Some(held.session.as_path());
+    let mut args = vec![
+        "task",
+        "create",
+        "--title",
+        "Text",
+        "--assignee",
+        held.subordinate_id.as_str(),
+    ];
+    let said = agent(session, &args, "").await;
+    assert!(said.ok, "{}", said.err);
+    let part: Value = serde_json::from_str(&said.out).unwrap();
+    assert_eq!(part["parent_task_id"], held.task_id);
+    args.push("--separate");
+    let said = agent(session, &args, "").await;
+    assert!(said.ok, "{}", said.err);
+    let separate: Value = serde_json::from_str(&said.out).unwrap();
+    assert_eq!(separate["parent_task_id"], Value::Null);
+    assert_eq!(
+        separate["note"],
+        "It is separate: its result does not come back to you."
+    );
+    args.extend(["--parent", &held.task_id]);
+    let said = agent(session, &args, "").await;
+    assert!(!said.ok && said.err.contains("--parent") && said.err.contains("--separate"));
+    held.server.stop().await;
+}
+
+#[tokio::test]
 async fn each_short_form_calls_its_tool() {
     let mut held = held().await;
     let session = Some(held.session.as_path());
