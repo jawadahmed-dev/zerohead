@@ -69,12 +69,13 @@ internal class ChatMediaApi(private val company: CompanyApi) {
         }
     }
 
-    suspend fun page(id: String, width: Int, dark: Boolean): ByteArray {
+    suspend fun page(id: String, width: Int, dark: Boolean, photocopy: Boolean): ByteArray {
         val file = download("Page", if (width == 0) MEDIA_CHUNK else 12 * 1024 * 1024) { offset ->
             company.read("ui_blocks.read_page") {
                 put("block_id", id)
                 put("width", width)
                 put("dark", dark)
+                put("photocopy", photocopy)
                 put("offset", offset)
             }
         }

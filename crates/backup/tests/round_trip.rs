@@ -128,6 +128,7 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         "attachments/images/test.png",
         "attachments/pages/sample/source",
         "attachments/pages/sample/360-dark.png",
+        "attachments/pages/sample/photocopy-728-light.png",
         "runs/one.ndjson",
         "browser/profile",
     ] {
@@ -313,6 +314,11 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     );
     assert!(company.join("attachments/images/test.png").is_file());
     assert!(company.join("attachments/pages/sample/source").is_file());
+    assert!(
+        company
+            .join("attachments/pages/sample/photocopy-728-light.png")
+            .is_file()
+    );
     assert!(
         company
             .join("attachments/pages/sample/360-dark.png")

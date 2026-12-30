@@ -39,7 +39,7 @@ async fn offline_diagram_and_hostile_pages() {
         listener.local_addr().unwrap()
     );
     let (shots, second) = tokio::join!(biased; pictures(&hostile,None),pictures("test",None));
-    assert_eq!(second.unwrap().len(), 4);
+    assert_eq!(second.unwrap().len(), 8);
     for shot in shots.unwrap() {
         assert_eq!(shot.size.height, 4000);
         assert!(
@@ -71,29 +71,38 @@ async fn offline_diagram_and_hostile_pages() {
     try {document.createElement('div');throw Error('missing guidance')} catch (e) {if(!e.message.includes('innerHTML'))throw e;}
     document.getElementById('x').textContent='Three days';console.error('checked')</script>"#;
     let shots = pictures(diagram, None).await.unwrap();
-    assert_eq!(shots.len(), 4);
+    assert_eq!(shots.len(), 8);
     for (i, shot) in shots.iter().enumerate() {
         if let Some(dir) = std::env::var_os("ZEROHEAD_SCREENSHOTS") {
             let name = format!(
-                "page-{}-{}.png",
+                "page-{}-{}-{}.png",
+                if shot.size.photocopy {
+                    "photocopy"
+                } else {
+                    "ashfall"
+                },
                 shot.size.width,
                 if shot.size.dark { "dark" } else { "light" }
             );
             std::fs::write(std::path::Path::new(&dir).join(name), &shot.png).unwrap();
         }
-        assert_eq!(shot.size.width, if i < 2 { 360 } else { 728 });
+        assert_eq!(shot.size.width, if i % 4 < 2 { 360 } else { 728 });
+        assert_eq!(shot.size.photocopy, i >= 4);
         assert_eq!(shot.size.dark, i % 2 == 1);
         assert!((90..200).contains(&shot.size.height));
         assert_eq!(shot.errors, ["checked"]);
     }
     assert_ne!(shots[0].png, shots[1].png);
+    for i in 0..4 {
+        assert_ne!(shots[i].png, shots[i + 4].png);
+    }
     for script in [
         "for(;;){}",
         "let heap=[]; for(;;) heap.push(new Array(100000).fill(1))",
     ] {
         let start = Instant::now();
         let result = pictures(&format!("<p>Limited</p><script>{script}</script>"), None).await;
-        assert!(start.elapsed() < Duration::from_secs(22));
+        assert!(start.elapsed() < Duration::from_secs(32));
         if let Ok(shots) = result {
             assert!(shots.iter().all(|s| !s.errors.is_empty()));
         }
