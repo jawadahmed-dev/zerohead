@@ -191,8 +191,8 @@ Write-Host "The app was opened while the setup unpacked: $there. The setup ended
 if ($first.ExitCode -ne 0) { $problems += 'The app that is opened takes away what the setup unpacks' }
 Window
 
-# The app's own question when somebody uninstalls. Esc is "Keep it". "Remove" is the last button, one Shift+Tab
-# from the start, and it has to be pressed itself (`OnlyByPressing`). Ctrl+Enter is "Finish" after that.
+# The app's own question when somebody uninstalls. Esc is "Keep it". "Remove" has to be pressed itself
+# (`OnlyByPressing`), with the keys of `theKeysOfTheInstallersTestRemoveIt`. Ctrl+Enter is "Finish" after that.
 Add-Type -AssemblyName System.Windows.Forms
 $asked = $false
 function Answer($keys, $programs, $reads = 2) {
@@ -234,7 +234,7 @@ if ($kept -eq 'gone') { $problems += 'The person said Keep it, and the app was t
 Run-App $setup '/S'
 Start-Process "$app\zerohead-desktop.exe"
 $there = Until 90 { Get-Process zerohead-desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } }
-$removed = Answer '+{TAB}{ENTER}^{ENTER}' 3 20
+$removed = Answer '+{TAB}{ENTER}{ENTER}+{TAB}{ENTER}^{ENTER}' 3 20
 Write-Host "The app was open: $there. Remove: the app is $removed"
 if ($removed -ne 'gone') { $problems += "The person said Remove while the app was open, and the app is not gone ($removed)" }
 
