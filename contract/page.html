@@ -526,7 +526,7 @@ function draw(source, preview) {
   for (const name in document.body.style) {
     if (/^[a-z][a-zA-Z]*$/.test(name) && name !== 'cssText' && typeof document.body.style[name] === 'string') properties.push(name);
   }
-  const blob = new Blob(['(',controls.toString(),')(...',JSON.stringify([values,Array.from(attrs),properties]),');\n(function(){\n',scripts.join('\n;\n'),'\n})();postMessage({ready:true})'],{type:'text/javascript'});
+  const blob = new Blob(['(',controls.toString(),')(...',JSON.stringify([values,Array.from(attrs),properties]),');\npostMessage({started:true});(function(){\n',scripts.join('\n;\n'),'\n})();postMessage({ready:true})'],{type:'text/javascript'});
   const src = URL.createObjectURL(blob);
   try { worker = new Worker(src); } catch { problem('Script unavailable'); ready(); return; }
   finally { URL.revokeObjectURL(src); }
@@ -538,13 +538,14 @@ function draw(source, preview) {
     if (preview) parent.postMessage({height:0}, '*'); else ready();
   }
   function deadline() { clearTimeout(timer); timer = setTimeout(()=>stop('Script took too long'),preview ? 100 : 1200); }
-  deadline();
+  if (!preview) deadline();
   worker.onerror = e => stop(e.message);
   worker.onmessage = ({data}) => {
     if (!worker) return;
     if (performance.now() >= until) reset();
     if (--ticks < 0) { stop('Too many updates'); return; }
     if (!data || typeof data !== 'object') return;
+    if (preview && data.started && !timer) deadline();
     if (typeof data.error === 'string') problem(data.error);
     if (data.ready) {
       clearTimeout(timer);

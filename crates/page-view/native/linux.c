@@ -65,12 +65,14 @@ void snapshot(const char *html, int css, int physical) {
     document = html; width = css; pixels = physical;
     g_setenv("GDK_SCALE","1",TRUE);
     if (!gtk_init_check(NULL,NULL)) return;
-    WebKitWebContext *context = webkit_web_context_new_ephemeral();
     WebKitMemoryPressureSettings *memory = webkit_memory_pressure_settings_new();
     webkit_memory_pressure_settings_set_memory_limit(memory,384);
     webkit_memory_pressure_settings_set_kill_threshold(memory,1.0);
     webkit_memory_pressure_settings_set_poll_interval(memory,0.05);
-    webkit_web_context_set_memory_pressure_settings(context,memory);
+    WebKitWebsiteDataManager *manager = webkit_website_data_manager_new_ephemeral();
+    WebKitWebContext *context = g_object_new(WEBKIT_TYPE_WEB_CONTEXT,"website-data-manager",manager,
+                                             "memory-pressure-settings",memory,NULL);
+    g_object_unref(manager);
     webkit_memory_pressure_settings_free(memory);
     webkit_web_context_set_sandbox_enabled(context,TRUE);
     webkit_cookie_manager_set_accept_policy(webkit_web_context_get_cookie_manager(context),WEBKIT_COOKIE_POLICY_ACCEPT_NEVER);
