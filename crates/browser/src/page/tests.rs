@@ -94,18 +94,10 @@ async fn diagram_styles_keep_only_local_references() {
     assert_eq!(shots.len(), 4);
     for shot in shots {
         assert!(shot.errors.is_empty(), "{:?}", shot.errors);
-        let theme = if shot.size.dark { "dark" } else { "light" };
-        for (i, line) in STANDARD
-            .encode(&shot.png)
-            .as_bytes()
-            .chunks(6000)
-            .enumerate()
-        {
-            println!(
-                "BOXES-{}-{theme}-{i}:{}",
-                shot.size.width,
-                std::str::from_utf8(line).unwrap()
-            );
+        if let Some(dir) = std::env::var_os("ZEROHEAD_SCREENSHOTS") {
+            let theme = if shot.size.dark { "dark" } else { "light" };
+            let name = format!("diagram-{}-{theme}.png", shot.size.width);
+            std::fs::write(std::path::Path::new(&dir).join(name), &shot.png).unwrap();
         }
     }
 }
