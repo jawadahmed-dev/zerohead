@@ -26,7 +26,7 @@ What is there already: work a bot starts from its chat is a card in that chat, a
 * Which: work given by the owner (New task, Tasks, capture, a message in another app), by a trigger, a routine, a step or a manager. Not: personal todos, chats, what already belongs to a conversation (`origin_chat_id`: it stays in its thread or chat), and what another bot asked for with `ask_bot`, which has its own card.
 * **Routines** write no card when they start, only the result, and only as their **Tell me** says: each time, only when the owner is needed, or never. Results of one routine that follow each other without a message between them are one card with "3 earlier".
 * A task that gets another agent goes to the other one's chat. The first card says "Given to Milo". A task without an agent, or with one that cannot chat, is only in Tasks.
-* **Nothing starts by it.** An entry wakes nobody and is no cause of a run. A **Reply** to a result in the chat is a message in the chat, which starts one reply as every message does, and the bot is told which task it is about. What is written inside the task goes to the task, as today.
+* **Nothing starts by it,** unless the task itself asked for it (§3c). An entry wakes nobody and is no cause of a run. A **Reply** to a result in the chat is a message in the chat, which starts one reply as every message does, and the bot is told which task it is about. What is written inside the task goes to the task, as today.
 * **What the bot knows.** Its next reply in the main chat gets the results that came since, short (1,500 characters each, the newest 5), quoted as what they are. A result of an agent with low trust never becomes an instruction. The rules of `sight_of_task` stay: nothing from a thread gets in.
 * **Unread and notifications.** A result counts as unread in that chat. There is no second push: the one for the task's end or its question opens the chat at that card. Reading it in one place (chat, task or Inbox) counts everywhere.
 * Tasks and Inbox stay as the overview. A task opens to the same conversation from everywhere, and in a wide window beside the chat it was opened from.
@@ -55,6 +55,19 @@ The owner, 2026-12-30: the hierarchy must not get lost, and delegation has to wo
 * **When all parts are over, the one who handed them on goes on by itself, once,** as today (`ChildrenDone`), also when one failed or was stopped. Then its result comes to the owner's chat.
 * **Stop** on a task with open parts asks whether they stop too. Marking it as done asks as today.
 * Teams, "Reports to", the order of the team, giving a task to a team (its manager is asked), and the filter for parent tasks and subtasks in Tasks stay as they are. In the chat with a manager the panel at the side lists who works for it, with what they do now.
+
+## 3c. A task can let its agent go on in the chat
+
+The owner, 2026-12-30: a task has to be able to start the main chat again, and decides by itself whether to, with a tool for it.
+
+* **The tool `go_on_in_chat`** (one field, `why`: at most 600 characters, what is to be done there) is for a run on a task. It starts nothing at once. It is a note on this turn of the task, and the newest call counts. When the turn ends with an answer (done or in review), the result comes to the chat as always, and **then the agent gets one reply there**, with the result and its own note in front of it. It can answer the owner, put several results together, or start the next thing. When the turn failed or was stopped, nothing follows.
+* **By default nothing follows.** The result stands in the chat by itself. The prompt says when to use the tool: something was promised in the chat that hangs on this result, the next step is the agent's own, or several results make one answer. Not to say that it is done, and not to ask something: for that there are the answer itself and `flag_for_owner`.
+* **Where:** the chat in which the task is told (§3, §3a): the agent's main chat, or the thread the owner made the task in. **A part cannot use it.** Its result goes to the agent that handed it on, which goes on with the whole (§3b), and only the whole can go on in the chat. So the owner hears one voice. Work that came from a chat comes back there anyway (plan 51), so the tool says that and does nothing. The same for an agent without a chat, and for a routine whose **Tell me** says that this end is not told: his setting wins.
+* **It cannot go round for ever.** The reply belongs to the start of the task. When that start is bounded, the reply is one of its runs. When it is not (a task made by the owner, a routine, a trigger), the first reply makes **one bounded start of 12 runs for that start**, and everything it leads to is counted there: another reply of a task it spawned, a task the reply writes to and that comes back again, everything. The last of the 12 only answers, then the owner is asked (**Continue** in the Inbox), as for every start in a chat. His next message or task is a new start. It counts as automatic for the hourly limit, and a pause, a budget, a usage limit and **Stop** hold it as any run.
+* **Once for each end.** Two devices, a restart or a sweep never make two. Results that end while the chat waits or works make one reply together.
+* **The note is the agent's own** and is quoted as that: not the owner's word, it allows nothing, and what a page or a mail wrote into the task does not become an instruction in the chat.
+* **One notification,** not two, for the result and the reply that follows it.
+* What happened in the task says it in plain words ("Goes on in the chat: …"). There is no setting for it.
 
 ## 4. How
 
