@@ -43,15 +43,6 @@ export interface Env {
   RELAY_DEVICE_RATE_LIMIT_WINDOW_MS?: string;
   RELAY_COMPUTER_RATE_LIMIT_MAX?: string;
   RELAY_COMPUTER_RATE_LIMIT_WINDOW_MS?: string;
-  /**
-   * Pairing by code (PROTOCOL.md §10). Failed attempts to use a code that one address may make
-   * in ten minutes, and that all addresses together may make. Both have defaults; a test lowers
-   * them.
-   */
-  PAIRING_ATTEMPTS_PER_ADDRESS?: string;
-  PAIRING_ATTEMPTS_GLOBAL?: string;
-  /** Most paired devices one computer may have. Default 8. */
-  PAIRED_DEVICES_PER_COMPUTER?: string;
 
   /** Hook queue (PROTOCOL.md §12): most deliveries kept per computer (default 1000), how long
    * one is kept (default 72 hours) and how many are handed over before an acknowledgement

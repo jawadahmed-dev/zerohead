@@ -7,8 +7,6 @@ export {
   type ComputerRecord,
   type DeviceClientOptions,
   type DeviceRecord,
-  type PairedComputerRecord,
-  type PairedSession,
   type WebSocketLike,
 } from "./client.js";
 export {

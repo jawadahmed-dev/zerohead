@@ -1,5 +1,5 @@
 import { hmacSha256Hex } from "../crypto/encoding.js";
-import { bump, clientOfAddress, giveBack } from "../db/pairing.js";
+import { bump, clientOfAddress, giveBack } from "../db/attempts.js";
 import type { Env } from "../env.js";
 
 export interface SendAllowance {
