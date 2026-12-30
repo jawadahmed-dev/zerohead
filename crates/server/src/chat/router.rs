@@ -283,10 +283,8 @@ pub(crate) fn format_inbox_outbound(
                         "High-risk action: open zerohead to approve, or reply `DELETE {target_name}`."
                     ));
                 } else {
-                    action_footer = Some(
-                        "High-risk action: open zerohead on your computer or web app to approve or reject."
-                            .into(),
-                    );
+                    action_footer =
+                        Some("High-risk action: open zerohead to approve or reject.".into());
                 }
             } else if bridge.config.confirm_approvals {
                 let code = approval
@@ -1181,7 +1179,7 @@ pub(crate) fn handle_reply_to_delivery(
         match block.kind {
             zerohead_core::UiBlockKind::ActionProposal => {
                 return Ok(plain_reply(
-                    "Action proposals must be reviewed and applied in the zerohead web app.".into(),
+                    "Review and apply this proposal in the zerohead app.".into(),
                     Some(reply_msg_id.to_owned()),
                 ));
             }
@@ -1301,9 +1299,7 @@ pub(crate) fn handle_reply_to_delivery(
         if is_delete {
             if !bridge.config.confirm_delete_by_reply {
                 return Ok(OutboundReply {
-                    text:
-                        "Agent deletion must be approved in zerohead on your computer or web app."
-                            .into(),
+                    text: "Open zerohead to approve deleting this agent.".into(),
                     buttons: vec![],
                     reply_to_message_id: Some(reply_msg_id.to_owned()),
                     link_task: None,
@@ -1312,8 +1308,7 @@ pub(crate) fn handle_reply_to_delivery(
             }
             let Some(target_name) = approval_target_agent_name(&ap) else {
                 return Ok(OutboundReply {
-                    text: "This agent deletion cannot be confirmed by reply — open zerohead on your computer or web app."
-                        .into(),
+                    text: "Open zerohead to approve deleting this agent.".into(),
                     buttons: vec![],
                     reply_to_message_id: Some(reply_msg_id.to_owned()),
                     link_task: None,
@@ -1840,7 +1835,7 @@ fn format_saved_note_reply(
             format!("Note saved ({} {noun}).", confident_names.len())
         };
         if !ambiguous_queries.is_empty() {
-            reply_text.push_str("\nConfirm people in web app.");
+            reply_text.push_str("\nConfirm people in zerohead.");
         }
         return reply_text;
     }
@@ -1851,7 +1846,7 @@ fn format_saved_note_reply(
     }
     if !ambiguous_queries.is_empty() {
         reply_text.push_str(&format!(
-            "\nConfirm in web app: {}",
+            "\nConfirm in zerohead: {}",
             ambiguous_queries.join(", ")
         ));
     }

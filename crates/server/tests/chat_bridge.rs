@@ -2447,7 +2447,7 @@ async fn telegram_voice_notes_routing_confirm_and_slash_note() {
         "reply: {saved_reply}"
     );
     assert!(
-        saved_reply.contains("Confirm in web app: Sam"),
+        saved_reply.contains("Confirm in zerohead: Sam"),
         "reply: {saved_reply}"
     );
     let note_path = extract_note_path(&saved_reply);
@@ -3398,7 +3398,7 @@ async fn telegram_voice_privacy_company_pinning_bare_mention_oversize_and_empty_
         "reply: {saved_reply}"
     );
     assert!(
-        saved_reply.contains("Confirm people in web app."),
+        saved_reply.contains("Confirm people in zerohead."),
         "reply: {saved_reply}"
     );
     let saved_lower = saved_reply.to_lowercase();
@@ -4347,7 +4347,7 @@ async fn telegram_ui_blocks_decision_callback_reply_and_action_proposal_boundary
         "text: {prop_text}"
     );
     assert!(
-        prop_text.contains("Review and apply this proposal in the zerohead web app."),
+        prop_text.contains("Review and apply this proposal in the zerohead app."),
         "text: {prop_text}"
     );
     assert!(
@@ -4369,7 +4369,7 @@ async fn telegram_ui_blocks_decision_callback_reply_and_action_proposal_boundary
     }));
     let refusal = wait_for_reply_text(&standin, 22).await;
     assert!(
-        refusal.contains("reviewed and applied in the zerohead web app"),
+        refusal.contains("Review and apply this proposal in the zerohead app."),
         "refusal: {refusal}"
     );
     let (still_active, _) = db.ui_block(&proposal.id).unwrap();

@@ -585,8 +585,7 @@ impl CompanyDb {
 
     /// Creates the agent, its introduction task (assigned to it and marked on `agents.intro_task_id`),
     /// both activity rows, and one assignment wakeup in a single transaction. The task and the
-    /// agent share one `created_at`: the app finds the introduction by it (`introductionUnderway`
-    /// in `web/src/lib/team.ts`), so keep them equal.
+    /// agent share one `created_at`: the app finds the introduction by it (AgentHolds.kt).
     pub fn create_agent_with_introduction(
         &self,
         new: NewAgent,
