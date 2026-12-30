@@ -371,6 +371,27 @@ fn an_update_never_replaces_the_appimage_of_another_program() {
     assert!(updater.stage_app(&unmarked, &browser).is_err());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_download_changed_while_waiting_for_quit_never_replaces_the_app() {
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    publish(&bucket, PLATFORM, "1.2.3", &marked(QUICK_APP, ""));
+    let updater = server.updater("1.2.2", &[bucket.key.public]).desktop();
+    let Outcome::Available(found) = updater.check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead.AppImage");
+    let old = marked(b"working", "");
+    fs::write(&app, &old).unwrap();
+    let work = updater.fetch_app(&found, &app).unwrap();
+    let staged = updater.stage_app(&found, &app).unwrap();
+    fs::write(work.join(found.file()), marked(b"damaged", "")).unwrap();
+    assert!(staged.replace().is_err());
+    assert_eq!(fs::read(app).unwrap(), old);
+}
+
 /// Most people never quit an app in the tray: they switch the computer off. The helper is ended with
 /// everything else then, and the next start may not fetch the same 100 MB again, every day.
 #[cfg(target_os = "linux")]

@@ -85,6 +85,8 @@ impl Updater {
             new,
             app: app.to_owned(),
             before,
+            #[cfg(target_os = "linux")]
+            sha256: release.sha256.clone(),
         };
         if cfg!(windows) {
             let status = Command::new(archive).args(["/S", "/STAGE"]).status()?;
@@ -306,12 +308,16 @@ pub struct Staged {
     new: PathBuf,
     app: PathBuf,
     before: std::time::SystemTime,
+    #[cfg(target_os = "linux")]
+    sha256: String,
 }
 
 /// What was fetched stays for the next time.
 impl Drop for Staged {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(self.work.join("new"));
+        if belongs(&self.work, &self.app) {
+            let _ = fs::remove_dir_all(self.work.join("new"));
+        }
     }
 }
 
@@ -597,8 +603,19 @@ impl Staged {
 
     /// Called by the separate helper only after the app has closed its pipe.
     pub fn replace(self) -> io::Result<()> {
-        if launcher(&self.app).metadata()?.modified()? != self.before || !is_ours(&self.app)? {
+        if !belongs(&self.work, &self.app)
+            || !plain(&self.app)
+            || !plain(&self.new)
+            || !launcher(&self.new).is_file()
+            || launcher(&self.app).metadata()?.modified()? != self.before
+            || !is_ours(&self.app)?
+        {
             return Err(io::Error::other("the app changed while waiting"));
+        }
+        // The AppImage itself is the download and may have sat in Downloads for days after --check.
+        #[cfg(target_os = "linux")]
+        if checksum(&self.new)? != self.sha256 {
+            return Err(io::Error::other("the download changed while waiting"));
         }
         #[cfg(unix)]
         {

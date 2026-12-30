@@ -312,6 +312,14 @@ Section Uninstall
   SetRegView 64
   StrCmp $INSTDIR "${DIR}" +2
   Abort
+  ; A link in place of the whole installation would make even a named file somebody else's.
+  ClearErrors
+  ${GetFileAttributes} "$INSTDIR" "REPARSE_POINT" $2
+  ${If} ${Errors}
+  ${OrIf} $2 == 1
+    MessageBox MB_OK|MB_ICONEXCLAMATION "zerohead could not find its own folder. Install the app again before you remove it." /SD IDOK
+    Abort
+  ${EndIf}
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/REGISTER" $1
