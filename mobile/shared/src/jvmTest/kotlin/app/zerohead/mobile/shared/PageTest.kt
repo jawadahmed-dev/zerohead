@@ -1,6 +1,7 @@
 package app.zerohead.mobile.shared
 
-import java.nio.file.Files
+import java.net.Socket
+import java.net.URI
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,18 +43,32 @@ class PageTest {
     }
 
     @Test
-    fun theNextStartRemovesOnlyOurCopies() {
-        val home = Files.createTempDirectory("page-test")
-        try {
+    fun onlyTheExactAddressCanReadAPageWhileItIsKept() {
+        PageServer().use { server ->
             val viewer = offlinePage("<p>Sample</p>".encodeToByteArray(), false, false)
-            val copy = pageCopy(home, viewer)
-            val other = Files.writeString(copy.resolveSibling("another.html"), "unchanged")
-            assertEquals(viewer, Files.readString(copy))
-            clearPageCopies(home)
-            assertFalse(Files.exists(copy))
-            assertEquals("unchanged", Files.readString(other))
-        } finally {
-            home.toFile().deleteRecursively()
+            val uri = URI(server.add(viewer))
+            assertEquals("127.0.0.1", uri.host)
+            assertTrue(Regex("/[0-9a-f]{32}").matches(uri.path))
+            fun request(method: String = "GET", path: String = uri.path, host: String = uri.authority, end: String = "\r\n\r\n") =
+                Socket(uri.host, uri.port).use { socket ->
+                    socket.soTimeout = 5000
+                    socket.getOutputStream().write("$method $path HTTP/1.1\r\nHost: $host$end".encodeToByteArray())
+                    socket.getInputStream().bufferedReader().readText()
+                }
+            val response = request()
+            assertEquals(viewer, response.substringAfter("\r\n\r\n"))
+            val headers = response.substringBefore("\r\n\r\n")
+            for (header in listOf("200 OK", "Cache-Control: no-store", "Content-Security-Policy: default-src 'none'", "Referrer-Policy: no-referrer",
+                "X-Content-Type-Options: nosniff", "Cross-Origin-Opener-Policy: same-origin", "frame-ancestors 'none'")) assertTrue(header in headers)
+            for (bad in listOf(request("POST"), request("HEAD"), request(path = uri.path + "?x"), request(host = "localhost:${uri.port}"),
+                request(host = ""), request(host = uri.authority + "\r\nHost: other"), request(end = "\r\nX: " + "x".repeat(8200) + "\r\n\r\n"), request(end = ""))) {
+                assertTrue(bad.startsWith("HTTP/1.1 404"))
+                assertTrue(bad.substringAfter("\r\n\r\n").isEmpty())
+            }
+            val newer = List(12) { server.add(viewer) }
+            assertEquals(12, newer.distinct().size)
+            assertTrue(request().startsWith("HTTP/1.1 404"))
+            assertTrue(request(path = URI(newer.last()).path).startsWith("HTTP/1.1 200"))
         }
     }
 }

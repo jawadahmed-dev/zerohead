@@ -28,7 +28,6 @@ import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.UiBlock
 import app.zerohead.mobile.parts.BackLink
-import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
@@ -91,7 +90,6 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
             }
         }
     }
-    var open by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<String?>(null) }
     val work = rememberWork()
     val load: suspend () -> String = {
@@ -99,14 +97,10 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
         withContext(Dispatchers.Default) { offlinePage(bytes, dark, printed) }
     }
     val desktop = Zh.desk
-    OutlineButton("Open", enabled = !work.busy) {
-        if (desktop) open = true else work.run { page = load() }
+    OutlineButton(if (desktop) "Open in browser" else "Open", enabled = !work.busy) {
+        work.run { if (desktop) browsePage(load()) else page = load() }
     }
     Trouble(work.error)
-    if (open) ConfirmSheet("Open in your browser?", "Your agent made this page. It opens from a private copy on this computer. Changes you make on the page won’t be saved.", "Open page", { open = false }) {
-        browsePage(load())
-        open = false
-    }
     page?.let { html ->
         Dialog({ page = null }, overTheApp()) {
             OverTheApp()
