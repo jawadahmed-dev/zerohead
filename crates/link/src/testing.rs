@@ -208,7 +208,6 @@ struct FakePairedDevice {
     name: String,
     computer_id: String,
     user_id: String,
-    public_key: Vec<u8>,
     public_key_hash: String,
     credential: String,
 }
@@ -799,7 +798,6 @@ impl FakeService {
                 name: name.into(),
                 computer_id: computer_id.clone(),
                 user_id: self.inner.user_id.clone(),
-                public_key: keys.public_key.to_vec(),
                 public_key_hash: crate::crypto::hash_b64(&keys.public_key),
                 credential: credential.clone(),
             });
