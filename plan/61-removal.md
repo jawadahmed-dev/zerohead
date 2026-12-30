@@ -64,12 +64,23 @@ What a person could press or read in the web app and cannot here, with the reaso
 
 ## Order of removal
 
-**2026-12-30:** the owner tried the new app beside his own zerohead, with a copy of his company, and said that it looks good. F is therefore built now, on `feature/remove-old-apps`. **It is not merged into `feature/three-apps` before release E is out.** In the first release the server still serves the old app: an installed Tauri window shows what the server serves, and the server and the window update apart from each other, so a server without it would leave that window empty. F is the release after it, once the owner has used E for a day or two.
+**2026-12-30, decided by the owner: the old apps go in the same release as the new ones, with no release in between.** F is built on `feature/remove-old-apps` and goes into `feature/three-apps` as soon as its three parts are done and tested. This replaces every "after E", "transition" and "fallback" below.
+
+### The installed desktop app
+
+The Tauri app of 0.41.0 replaces itself only after it signed in at the server with **its own paired token** and `update.status` told it that the server runs the version that the new app carries (`desktop/src/updates.rs`: `follow`, `ready`). A server that refuses this token leaves it on "Signed out". It then runs `pair --json`, which is gone, and never learns that there is a new app. So:
+
+- The new server still takes a token from before (`devices.token_hash`) on a local connection, **for `update.status` alone**. Every other method answers `forbidden`, it hears no events, and no new token can be made. Such a session may never count as the owner's: it does not come from `access.json`.
+- `latest/desktop-<system>.json` with the last signature for the Tauri app stays part of this release.
+- With its window closed the old app installs the new one by itself. With the window open it waits until the window is closed. The page at the old addresses therefore says to close the window first, and has the download for everybody else. A `.deb` or `.rpm` cannot replace itself, so there the download is the way.
+- It is tested with the app built from the tag `v0.41.0` with a test key, against the new server.
+
+A phone that was paired keeps working. A phone that used zerohead in its browser needs the Android app. On an iPhone there is only Telegram, Slack or WhatsApp until there is an iPhone app.
 
 1. Finish C1–12 and D, including account approval, the first list of an old account, recovery, local access proof, data export/restore, uninstall and commands. Run account interop (P14). Resolve the missing rules above. `Approval.kind` is open text, because agents name their requests themselves. So `canApprove` goes by the fields: a request with one this app does not know, or an unknown one that no run made, has no Approve and says to update zerohead.
 2. C13/P12 takes over packaging **before** deleting Tauri sources. Keep the Windows installer identity, app directory, uninstall entry, Mac bundle ID `app.zerohead.desktop` and Linux package upgrade paths. Exercise the last Tauri-signed update and manual install fallback. Warn about or recover unsent web-view drafts and outbox before switching. Do not delete old browser storage on visit. Preserve the old database and upgrade backups.
-3. E1 publishes Compose with a server that still serves the old app. E2 is the owner's day or two of use with that fallback. A browser address cannot rescue a trust failure: verify the account and restore paths independently. Do not ship F just because E1 builds.
-4. Prepare F1, F2 and F3 together. Stage F1's plain pages and compatible account routes first, F2's server and release together, F3's links and privacy with them. They deploy independently on main: check both mixed orders, including a cached browser app talking to new Connect. F is one release. Keep old server archive names, latest pointers, signature formats and updater invocation. Test clean install and upgrade from E on Windows, macOS and Linux. Check old browser URLs, stale worker caches, account re-entry, native pushes, downloads, old history and app removal with data retained.
+3. E1 and F are one release. There is no old address to fall back on, so the account, the restore and the updater's own way back to the version before are tested before it.
+4. Prepare F1, F2 and F3 together. Stage F1's plain pages and compatible account routes first, F2's server and release together, F3's links and privacy with them. They deploy independently on main: check both mixed orders, including a cached browser app talking to new Connect. F is one release. Keep old server archive names, latest pointers, signature formats and updater invocation. Test clean install and upgrade from 0.41.0 on Windows, macOS and Linux. Check old browser URLs, stale worker caches, account re-entry, native pushes, downloads, old history and app removal with data retained.
 5. G renames `mobile/` to `apps/` separately (workflows, Gradle paths, scripts, contract test source paths and docs together). Do not conflate this with retiring `desktop/`.
 
 ### F2: local install and server

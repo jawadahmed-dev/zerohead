@@ -7,9 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**What to know before you update**
+
+- **zerohead needs an account now.** It is free. If you have one, sign in with it. Your agents keep working through the update, also before you sign in.
+- **Your companies, agents and files stay on your computer.** The account only says which devices are yours.
+- **Send what you have written in the old desktop window first.** Unsent words there do not come along.
+- **Install the new app on your phone too.** Devices you paired before keep working until you remove them under **Account and devices → From before**.
+- The web app is still there in this version, at the same address, and goes in the next one.
+
 ### Added
 
+- **A new desktop app for Windows, Mac and Linux.** It opens faster on Windows and Mac, works with the keyboard, and has Today, your chats, tasks and the whole team in one window. It takes the place of the old one by itself.
+- **One account for all your devices.** Sign in on a new phone or computer, compare six digits with one you already have, and it is in. No more pairing codes. A password alone opens nothing.
+- **A recovery code** gets you back in when all your devices are lost. We never have it.
+- **Several computers in one window.** Use the agents on one computer from another, and switch between them.
+- **Tasks live in the chat.** Start one with the plus or `/task`. Its card shows who does what, and the result comes back to the chat. Open it to keep talking about it.
+- **Agents follow up by themselves, within limits.** An agent can go on in the chat when its task is done. When a task fails, it says why and can try again, at most twice. Then it needs a word from you.
+- **When part of a task fails**, the agent that handed it on gets the chance to sort it out before you are asked.
+- **Charts and pages.** Agents can show numbers as a chart, and a drawing, a mockup or a small calculator as a page you can open and use. A page cannot read your files or use the internet.
+- **Seven more AI tools:** Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code and Mistral Vibe. With those that can, choose **Ask me**, and what the tool asks about comes to your Inbox first.
+- **Your time zone** in **Settings → General**. Your agents know it, and new routines start with it.
+- **One routine several times a day**, up to 24 times, each day or on weekdays.
+- **Save everything to a file.** One protected file holds your companies, chats, files and settings. Set up a new computer from it, also from Windows to a Mac.
+- **Remove zerohead** from the app, and choose whether your data stays.
+- **More commands for a computer without a screen:** `zerohead sign-in`, `agents`, `tasks`, `inbox`, `ask`, `approve`, `stop` and others.
 - **On your phone, the Team tab shows your teams.** Each team has its name over its people, and **Rearrange** is there too. The tab follows your own order now, after the lead and the ones you pinned.
+
+### Changed
+
+- Work that an agent hands to somebody else on a task is part of that task, unless the agent says that it is separate. Stopping the task can stop its parts too.
+- You start an agent's task in its chat. **Tasks** shows all of them, and your own todos.
+- The command `zerohead chat` for the Chat bridge is called `zerohead bridge`.
 
 ### Fixed
 
