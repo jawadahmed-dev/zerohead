@@ -47,6 +47,13 @@ async function stop () {
 
 async function cached () {
   const context = await browser.newContext()
+  context.on('serviceworker', worker => console.log('Worker started', worker.url()))
+  context.on('console', message => console.log('Browser:', message.text().slice(0, 180)))
+  context.on('response', response => {
+    if (response.request().isNavigationRequest() || response.url().endsWith('/sw.js')) {
+      console.log('Response', response.status(), response.url(), 'cached:', response.fromServiceWorker())
+    }
+  })
   const page = await context.newPage()
   await page.goto(origin)
   await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active))
@@ -62,7 +69,16 @@ async function cached () {
 
 async function retired (page, where) {
   const title = page.getByRole('heading', { name: 'zerohead has a new app', exact: true })
-  await title.waitFor()
+  try {
+    await title.waitFor()
+  } catch (error) {
+    console.log(where, await page.evaluate(async () => ({
+      title: document.title, path: location.pathname, caches: await caches.keys(),
+      control: navigator.serviceWorker.controller?.state,
+      registrations: (await navigator.serviceWorker.getRegistrations()).map(r => [r.active?.state, r.waiting?.state, r.installing?.state])
+    })))
+    throw error
+  }
   assert.equal(await page.getByRole('link', { name: 'Download zerohead' }).getAttribute('href'), 'https://zerohead.app/docs/get-started/install')
   await page.waitForFunction(async () => !(await navigator.serviceWorker.getRegistration()) && !(await caches.keys()).length)
   assert.equal(await page.evaluate(() => localStorage.getItem('draft-test')), 'keep')
@@ -77,6 +93,7 @@ try {
   await closed.close()
   await stop()
   await start(next)
+  assert.match(await (await http.get('/sw.js')).text(), /skipWaiting/)
   const reopened = await context.newPage()
   await reopened.goto(origin, { waitUntil: 'commit' })
   await open.reload({ waitUntil: 'commit' })
