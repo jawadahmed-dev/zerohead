@@ -1,6 +1,8 @@
 import type { Manifest, Page } from './load.ts'
 import { formatFeedMarkdown } from './markdown.ts'
 
+const localAccount = 'Each company lives in its own SQLite file and git repository on your computer. Sign up, or choose Skip sign-up. You need a free account only to open zerohead from your phone or another computer. zerohead Connect (`https://connect.zerohead.app`) keeps your email address and device list. Your devices communicate through it with end-to-end encryption. WhatsApp and Composio events also use Connect. The optional Chat bridge sends messages through Telegram, Slack or WhatsApp without end-to-end encryption with zerohead. Choose **Titles only** to omit snippets.'
+
 function xml(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
@@ -64,7 +66,7 @@ zerohead runs agents on your computer, with apps for Windows, macOS, Linux and A
 ${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one supported agent CLI installed and signed in.
 - **Agent adapters:** Built-in adapters for Claude Code, Antigravity (\`agy\`), Codex, OpenCode, Cursor (\`cursor-agent\`), Pi, seven more tools through the Agent Client Protocol (Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe), local Process scripts, and HTTP services.
 - **Sandboxing:** zerohead adds no OS sandbox around agent processes by default (Claude Code has no built-in sandbox on Windows). Optional per-project Docker container and SSH sandboxes are supported, plus adapter-level sandbox flags where available (Codex, Antigravity).
-- **Local storage & account:** Each company is stored locally in SQLite and a git repository in your data folder. Your account, which is needed and free, is at zerohead Connect (\`https://connect.zerohead.app\`) and holds an email address and the list of your devices, never your agents or their work. A phone or another computer reaches yours through it, encrypted end to end, and zerohead keeps working when it is down. Optional Chat bridge (Telegram, Slack, WhatsApp) uses those third-party chat servers without end-to-end encryption (with a **Titles only** mode to omit body snippets).
+- **Local storage & account:** ${localAccount}
 
 ## Get started
 
@@ -178,7 +180,7 @@ export function fullFeed({ siteUrl: site, repoUrl: repo, version: appVersion, in
     '- **Agent adapters:** Claude Code, Antigravity, Codex, OpenCode, Cursor and Pi. Seven more work through the Agent Client Protocol (Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe). Scripts and HTTP services can also take tasks.',
     '- **Sandboxing:** zerohead adds no OS sandbox around agent processes by default (Claude Code has no built-in sandbox on Windows). Optional per-project Docker container and SSH sandboxes are supported, plus adapter-level sandbox flags where available (Codex, Antigravity).',
     '- **Run limits:** A task can continue once after a timeout. After three consecutive failures an agent needs the owner before another try. Budget and usage checks apply to new runs. Unpriced usage does not count towards a dollar budget.',
-    '- **Local storage & account:** Each company lives in its own SQLite file and git repository in your data folder. Your account, which is needed and free, is at zerohead Connect (`https://connect.zerohead.app`) and holds an email address and the list of your devices, never your agents or their work. A phone or another computer reaches yours through it, encrypted end to end, and zerohead keeps working when it is down. Optional Chat bridge (Telegram, Slack, WhatsApp) transmits messages through those third-party chat servers without end-to-end encryption (with a **Titles only** mode to omit body snippets).'
+    `- **Local storage & account:** ${localAccount}`
   ].join('\n')
 
   const installLines = ['## 2. Installation Overview', '']

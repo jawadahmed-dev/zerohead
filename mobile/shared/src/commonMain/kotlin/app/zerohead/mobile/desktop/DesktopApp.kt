@@ -166,6 +166,7 @@ internal class Places(
     val all: List<Place>,
     val now: Place?,
     val manage: (() -> Unit)?,
+    val localOnly: Boolean,
     /** Sets up the one that is shown again. Null where this app cannot. */
     val repair: (suspend () -> Unit)?,
     val show: (Place) -> Unit,
@@ -220,7 +221,7 @@ private fun Opened(platform: Platform, appearance: Appearance, state: DesktopSta
             // The computer may have slept, and then the connection is dead without knowing it.
             val typing = LocalWindowInfo.current.isWindowFocused
             LaunchedEffect(phone, typing) { if (typing) phone.computer.rpc.checkAlive() }
-            CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, gate.repair(now), state::show)) { Shell(phone) }
+            CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, gate.owner == null, gate.repair(now), state::show)) { Shell(phone) }
         }
     }
 }

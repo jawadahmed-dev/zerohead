@@ -29,14 +29,14 @@ Success means the owner hands real work to agents and trusts the result. They de
 ## Operating Context
 
 - The owner works in the desktop app at the computer that runs the server, from another computer or from a phone through zerohead Connect, or through the optional Chat bridge (Telegram, Slack, or WhatsApp).
-- zerohead needs an account, which holds an email address and a signed list of the owner's devices. A new device is approved on one that is in the list, by comparing a number. A free account has 3 devices. When Connect is down, the agents and the app on the same computer go on.
+- One computer needs no account. The desktop remembers **Skip sign-up**. A free account connects up to three devices and lets Connect deliver WhatsApp messages and Composio events. It holds an email address and a signed list of devices. Approve a new device by comparing six digits on both screens. When Connect is down, the agents and the app on the same computer go on.
 - Agents are driven through their own command-line tools (Claude Code, Codex, OpenCode, Cursor, Pi, Antigravity, and seven more through the Agent Client Protocol) or as a script or an HTTP service. Each run spends the owner's subscription or API budget.
 - What reaches the owner: approvals (a risky step, an outside tool call), memory proposals waiting for review, agents held by a budget, failed runs, and a company stopped because spend could not be recorded or its budget is used up. A full usage window pauses agents until it resets; the owner is told, but there is nothing to decide.
 
 ## Capabilities and Constraints
 
 - Built: the server, the agent adapters, company memory, budgets and usage windows, approvals, notifications, connectors to outside MCP servers, the desktop and phone apps, and zerohead Connect (hosted at `connect.zerohead.app`). `plan/06-build-log.md` lists what is verified and what is not.
-- Users install, never build: they download the desktop app, which sets up the background service for the user. A server without a screen uses one command (`install.sh`, `install.ps1`) and `zerohead sign-in`. The Windows and Mac apps are not signed, so the system warns once. There is no iPhone app. Building from source is for contributors only.
+- Users download the desktop app, which sets up the background service. A server without a screen uses one command (`install.sh`, `install.ps1`). Use `zerohead sign-in` to open it from another device. The Windows and Mac apps are not signed, so the system warns once. There is no iPhone app. Building from source is for contributors only.
 - The way devices are let in, and the encryption between them, were designed and reviewed with AI models and not by a person who works in that field. Never advertise them as audited.
 - Everything can be saved to one file that only its password opens, and another computer can be set up from it. Nobody can open a file whose password is lost.
 - In work one bot asked another for, every action outside through zerohead waits for the owner. A bot that can run commands on the computer can still reach the outside by itself, so never promise more.

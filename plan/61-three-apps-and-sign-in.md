@@ -16,7 +16,7 @@ The background program that runs the agents stays. So does zerohead Connect, whi
 
 Everyone signs in, with Google or with email and password. A new device then has to be approved on a device you already trust. There are no pairing codes any more.
 
-The order: 0.41.0, then sign-in, then a **trial** of the new desktop app that can still be stopped, then the rest of it. The old apps are removed only after you have used the new one for a day or two. Until then you keep today's app.
+The order: 0.41.0, then sign-in, then a **trial** of the new desktop app that can still be stopped, then the rest of it. The old apps go in the same release (the owner, 2026-12-30: "the webapp goes away right away with this release, no need for intermediary step"). Until then you keep today's app.
 
 **Two things to know:**
 
@@ -28,7 +28,7 @@ The order: 0.41.0, then sign-in, then a **trial** of the new desktop app that ca
 | Decided by the owner on 2026-12-29 |
 |---|
 | Three products. The web app, hosted web app, Tauri app, terminal app and pairing codes go. Connect's relay stays |
-| An account is required, on every computer. There is no "use without an account" |
+| ~~An account is required, on every computer. There is no "use without an account"~~ Replaced on 2026-12-30: an account is needed only to use zerohead from another device ("Without an account" in §3) |
 | Google, or email and password, with password reset |
 | The device that creates the account is trusted at once. Every later sign-in is approved by a trusted device |
 | At most 3 trusted devices, meaning devices that can approve others. The free account has at most 3 devices in total |
@@ -110,6 +110,23 @@ After the approval, PC B asks one question:
 - You can add the second later, in Settings.
 - If the account has no computer yet, there is nothing to choose, and zerohead sets up this one.
 - "Move everything from Office PC to this computer" is built later (§6). Until then it is not shown.
+
+### Without an account
+
+The owner's idea of 2026-12-30: "the account should only become necessary if the user wants to use connect". It replaces "an account is required" everywhere in this plan. The background program never needed one. Only the desktop app's first page did.
+
+**The first start shows the sign-up form** (the owner, 2026-12-30), with **New account** chosen, **I have one** beside it, and one small button under it: **Skip sign-up**. It is a plain text button, and nothing asks "are you sure".
+
+- **Skip sign-up** is kept on this computer, so the form comes once and never again by itself. It leads to **Set up zerohead here** and **Open a saved file**. Whoever has the agents on another computer goes back to the form from there.
+- **A zerohead that is on this computer already**, also one from before accounts: the new app shows the same form once. After the skip it opens at once. Its agents go on working meanwhile, whatever is pressed.
+
+**After that first form an account is asked for only where it is of use, and never by itself:** to open this computer from a phone or another computer, to open another computer from here, and for what reaches this computer through Connect (WhatsApp, events from Composio). Each place says in one sentence why, with one button to sign in. The way there is also in Settings and in the menu with the name of the computer. After an account was made here, this computer is in it without another question. With an account that had devices before, the question of today stays.
+
+**A phone always needs one**, because it only shows what a computer does.
+
+**Signing out** no longer locks the companies away from the person at the computer. After it the app shows the form again, with **I have one** chosen and the same small button to go on without an account. If the agents were stopped, going on asks whether they may work again. The same holds after the account was deleted. **A computer that another device removed stays locked until somebody signs in**, without the small button, because that is what one does with a lost or sold computer.
+
+Nothing changes for accounts, devices, approvals and the recovery code. Without an account only this computer's user can open zerohead, as before.
 
 ### Without the internet
 
@@ -643,14 +660,14 @@ The commands use the local connection. They refuse inside a run (`ZEROHEAD_AGENT
 | I2 | The tools as buttons under Agent tools and in the New agent steps, in the desktop and phone apps, `zerohead harness` and the docs | Kotlin tests. Install, sign-in and check with the stand-in |
 | I3 | The list of tools: how each is installed, started and signed in to, from the registry and the maker's own docs. **No real run is needed before a release** (the owner, 2026-12-29) | The stand-in, started the way each tool on the list is |
 
-**Stage E: the changeover**
+**Stage E: the changeover.** On 2026-12-30 the owner decided that there is no release in between: E and F go out together. E2 is dropped. Before the release he tries the new apps on his own devices (`plan/61-release.md`).
 
 | | Contents |
 |---|---|
-| E1 | A release in which the new app is the desktop app. Website and docs. The web app is still served as a way back |
-| E2 | **The owner uses it for a day or two.** Not a pull request. A serious problem: open the old address, and fix |
+| E1 | A release in which the new app is the desktop app. Website and docs. ~~The web app is still served as a way back~~ |
+| ~~E2~~ | ~~The owner uses it for a day or two~~ |
 
-**Stage F: removal.** Three pull requests, merged together, one release:
+**Stage F: removal.** Three branches, merged together into `feature/three-apps`, in the same release as E:
 
 | | Contents |
 |---|---|
@@ -658,7 +675,7 @@ The commands use the local connection. They refuse inside a run (`ZEROHEAD_AGENT
 | F2 | `web/`, `desktop/`, `crates/tui`, `zerohead pair`, `/api/pair`, `remotes.*`, the proxy, embedded files, old chat and assistant methods |
 | F3 | Website, privacy page, AGENTS.md, plans |
 
-Before it, a command goes over the repository for each name that is gone. After it: a fresh install on three systems, and an update from the release before.
+Before it, a command goes over the repository for each name that is gone. After it: a fresh install on three systems, and an update from 0.41.0, also of its desktop app (`plan/61-removal.md`, "The installed desktop app").
 
 **Stage G: after.** Automatic saving to a folder. The move (§12). Document preview. `mobile/` becomes `apps/`. Ideas that nobody has approved yet are in [plan 62](62-future-ideas.md).
 

@@ -90,7 +90,7 @@ fun ReachScreen(phone: Phone, connection: ConnectionState) {
                 if (problem !in GONE) {
                     Button(if (stopped) "Try again" else "Try now", kind = ButtonKind.PRIMARY, enabled = problem != null, icon = Lucide.RefreshCw) { phone.computer.rpc.retryNow() }
                 }
-                if (!paired && problem != Problem.SIGNED_OUT) {
+                if (!desk && !paired && problem != Problem.SIGNED_OUT) {
                     Button("Choose another computer", enabled = !work.busy) { work.run { phone.account.leaveComputer() } }
                 }
                 if (desk) {

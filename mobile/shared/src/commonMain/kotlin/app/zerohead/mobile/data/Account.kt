@@ -111,7 +111,10 @@ class Account(
     private var loop: Pair<Any, Job>? = null
 
     /** The person signed out, or a signed order ended this device. Signing in again is neither. */
-    internal var signedOut: () -> Unit = {}
+    internal var signedOut: (removed: Boolean) -> Unit = {}
+    internal var signedInHere: (first: Boolean) -> Unit = {}
+    internal var leaving by mutableStateOf(false)
+        private set
 
     /** Null where the app cannot get notifications. */
     val notifications: Notifications? = platform.notifications?.let { Notifications(platform, it) { service } }
@@ -273,7 +276,7 @@ class Account(
      */
     suspend fun signInAgain() = stay {
         val gone = member?.state?.value?.run { standing == Standing.REMOVED || standing == Standing.CLOSED } == true
-        if (gone) return@stay forgetMember()
+        if (gone) return@stay forgetMember(removed = member?.state?.value?.standing == Standing.REMOVED)
         close()
         forgetScreens()
         stage = Stage.SignedOut
@@ -337,6 +340,7 @@ class Account(
         ).joinToString(" ").ifEmpty { null }
         madeCode = entered.code
         join(entered.member)
+        signedInHere(entered.first)
         goHome(null)
         val _ = runCatching { notifications?.carryOver(entered.member.signIn()) }
     }
@@ -449,8 +453,19 @@ class Account(
      * Signs this device out of its account and forgets its keys. When the service cannot be told,
      * nothing is forgotten, unless [anyway].
      */
-    suspend fun signOut(stopAgents: Boolean = true, anyway: Boolean = false) = stay {
+    private suspend fun leaving(work: suspend (Member) -> Unit) = stay {
         val member = member ?: return@stay
+        if (leaving) return@stay
+        leaving = true
+        try {
+            work(member)
+        } finally {
+            leaving = false
+        }
+    }
+
+    suspend fun signOut(stopAgents: Boolean = true, anyway: Boolean = false) = leaving { member ->
+        if (member.state.value.standing == Standing.REMOVED) return@leaving forgetMember(removed = true)
         val runsAgents = member.state.value.mine.isNotEmpty()
         try {
             if (member.state.value.standing == Standing.IN) member.leave(stopAgents)
@@ -472,17 +487,18 @@ class Account(
         null
     }
 
-    suspend fun deleteAccount(session: AccountSession, stopAgents: Boolean) = stay {
-        val member = checkNotNull(member)
-        member.deleteAccount(session, stopAgents)
+    suspend fun deleteAccount(session: AccountSession, stopAgents: Boolean) = leaving { member ->
         val runsAgents = member.state.value.mine.isNotEmpty()
+        member.deleteAccount(session, stopAgents)
         if (runsAgents) tellBeside(stopAgents)
         forgetMember()
         notice = "Your account is deleted. Everything on your computers is still there."
     }
 
     /** Puts away a sign-in that is over. Everything on the computers stays. */
-    suspend fun forgetMember() {
+    suspend fun forgetMember(removed: Boolean = false) {
+        // Remember a removal before erasing the membership which proves it, even across a restart.
+        signedOut(removed)
         close()
         notice = null
         loop?.second?.cancel()
@@ -492,7 +508,6 @@ class Account(
         platform.keys(spare = true).delete()
         forgetScreens()
         stage = Stage.SignedOut
-        signedOut()
     }
 
     private fun forgetScreens() {

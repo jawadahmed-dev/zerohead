@@ -407,11 +407,29 @@ class JourneysEndToEndTest {
     fun journey1aNewPerson() = journey("J1. A new person, with no zerohead and no account") {
         val pc = pc("Office PC")
         opens(pc) { at ->
-            signsUp(at)
+            meanwhile("Connect to go") { ask("service", "down" to true) }
+            soon("Skip sign-up")
             shows("Set up zerohead on this computer")
-            setsUp(at)
+            soon("Set up zerohead here")
+            comes("this computer to be set up", 2.minutes) { at.gate.step == null }
             startsWithABot()
             writes(at, "What can you do?")
+            assertNull(at.gate.owner)
+        }
+        does {
+            assertEquals("none", pc.server.state())
+            restarts(pc)
+        }
+        opens(pc) { at ->
+            opensAda()
+            shows(HELLO)
+            meanwhile("Connect to come back") { ask("service", "down" to false) }
+            opensSettings()
+            soon("Account and devices")
+            soon("Sign in or create an account")
+            signsUp(at)
+            confirms(at)
+            meanwhile("this computer to be in the account") { later("attached") { pc.server.state() == "attached" } }
         }
         does {
             val there = installed(pc)
@@ -500,6 +518,30 @@ class JourneysEndToEndTest {
         }
     }
 
+    @Test
+    fun journey1cTheCommandsAddTheComputer() = journey("J1c. The commands add this computer while the app is open locally") {
+        val pc = pc("Office PC")
+        val phone = does { device("Pixel 9").also { signUp(it) } }
+        opens(pc) { at ->
+            soon("Skip sign-up")
+            soon("Set up zerohead here")
+            startsWithABot()
+            meanwhile("the commands to add this computer") {
+                val command = signInCommand(pc.server)
+                match(phone, command)
+                assertTrue("This computer is signed in" in command.ends())
+                assertEquals("attached", pc.server.state())
+                assertEquals(listOf("Acme"), phone.opens(pc.server).companies().map { it.name })
+            }
+            assertNull(at.gate.owner)
+            writes(at, "Are you still there?")
+            opensSettings()
+            soon("Account and devices")
+            shows("Remote access")
+            shows(world.email)
+        }
+    }
+
     /** [update] puts the new program in the place of the released one. */
     private fun Journey.changesOver(version: String, update: suspend LiveWorld.(Pc) -> Unit) {
         val pc = pc("Studio PC")
@@ -523,6 +565,22 @@ class JourneysEndToEndTest {
         opens(pc) { at ->
             shows("Create your account")
             comes("the zerohead here to be found") { at.gate.owner?.platform?.beside != null }
+            soon("Skip sign-up")
+            shows("Ada")
+        }
+        does {
+            restarts(pc)
+            pc.server.online()
+        }
+        opens(pc) { at ->
+            shows("Ada")
+            meanwhile("the paired phone to open the computer again") {
+                phone.restart()
+                assertIs<ConnectionState.Connected>(phone.account.settled())
+                assertEquals("none", pc.server.state())
+            }
+            soon("Switch computer, now This computer")
+            soon("Use on other devices")
             signsIn()
             typesDigits()
             shows("Do you know these computers?")

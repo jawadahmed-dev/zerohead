@@ -32,6 +32,7 @@ import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.screens.ANSWERS
+import app.zerohead.mobile.screens.SETTINGS_ANSWERS
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
@@ -240,7 +241,8 @@ class SignedInTest {
                 }
                 see("Create your account")
                 waitFor("the local computer") { pc.table.params("connect.status").isNotEmpty() }
-                save("sign-in", width = 520, height = 600, left = 220, top = 100)
+                see("Skip sign-up")
+                save("sign-in", width = 520, height = 692, left = 220, top = 54)
                 signIn()
                 press("Go on")
                 see("Approve this computer on Pixel 9")
@@ -255,6 +257,7 @@ class SignedInTest {
                 ui.waitForIdle()
                 press("They match")
                 yes(phone, Decision(mayApprove = true))
+                press("Add this computer")
                 see("Order the parts")
                 press("Switch computer, now This computer")
                 see("Office PC")
@@ -270,6 +273,265 @@ class SignedInTest {
                 see("Saved on")
                 save("account-and-devices", width = 760, left = 100)
             }
+        }
+    }
+
+    @Test
+    fun skipOnceAndAddTheComputerFromSettings() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found()
+        val setUp = Old(null, onInstall = { found.places += Place("here", "This computer") { pc.open() } })
+        service.down = true
+        opens(platform, found, setUp, table = pc.table) { window ->
+            see("Skip sign-up")
+            picture("desk-skip")
+            check("skip sign-up")
+            stops("skip sign-up", window.desk)
+            press("Skip sign-up")
+            see("Set up zerohead here")
+            check("local setup")
+            stops("local setup", window.desk)
+            press("My agents are on another computer")
+            press("I have one")
+            press("Skip sign-in")
+            press("Set up zerohead here")
+            see("Order the parts")
+            assertNull(window.gate.owner)
+            assertTrue(pc.changes.isEmpty())
+        }
+        opens(platform, found, setUp, table = pc.table) { window ->
+            see("Order the parts")
+            pressFirst("Settings")
+            press("Account and devices")
+            see("Sign in or create an account")
+            picture("desk-local-settings")
+            check("local settings")
+            stops("local settings", window.desk)
+            press("Sign in or create an account")
+            press("Back")
+            see("Sign in or create an account")
+            service.down = false
+            press("Sign in or create an account")
+            signUp()
+            waitFor("automatic addition") { pc.state == "attached" }
+            assertEquals(1, service.list!!.hosts.size)
+            val account = checkNotNull(window.gate.owner).account
+            service.down = true
+            does { account.signOut(stopAgents = false, anyway = true) }
+            press("Skip sign-in")
+            see("Order the parts")
+            assertEquals(false, pc.stopped)
+            assertFalse("agents.release_hold" in pc.changes)
+        }
+    }
+
+    @Test
+    fun deliveryOffersTheAccountOnlyWhereNeeded() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        pc.table.answers.putAll(SETTINGS_ANSWERS)
+        pc.table.answers["connect.status"] = """{"server":{"version":"0.41.0","api_level":90,"min_app_level":1},"status":{"linked":false,"relay":"not_linked"}}"""
+        pc.table.answers["composio.status"] = """{"key":{"set":true},"triggers":{"on":false,"linked":false}}"""
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            press("Skip sign-up")
+            pressFirst("Settings")
+            press("Notifications")
+            scrollLast("WhatsApp")
+            assertFalse(has("To receive WhatsApp messages"))
+            press("WhatsApp")
+            see("To receive WhatsApp messages")
+            assertFalse(has("access token"))
+            press("Sign in or create an account")
+            press("Back")
+            see("To receive WhatsApp messages")
+            press("Apps and tools")
+            scrollLast("To receive events from Composio, add this computer to a free zerohead account.")
+            assertFalse(has("Turn on triggers"))
+            press("Sign in or create an account")
+            press("Back")
+            see("To receive events from Composio")
+        }
+    }
+
+    @Test
+    fun signedRemovalOfTheHostAloneLocksTheWindow() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found(Place("here", "This computer") { pc.open() })
+        opens(platform, found, table = pc.table) { window ->
+            signUp()
+            see("Order the parts")
+            pc.state = "removed"
+            service.down = true
+            pc.table.event("account.changed")
+            see("This computer was removed from your account")
+            check("removed here")
+            stops("removed here", window.desk)
+            press("Sign in again")
+            see("I have one")
+            assertFalse(has("Skip sign"))
+        }
+        opens(platform, found, table = pc.table) {
+            see("This computer was removed from your account")
+            assertFalse(has("Order the parts"))
+        }
+    }
+
+    @Test
+    fun aSignedCloseFromTheComputerIsReadEvenOffline() = world {
+        val phone = phone()
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found(Place("here", "This computer") { pc.open() })
+        opens(platform, found, table = pc.table) {
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone, Decision(mayApprove = true))
+            press("Add this computer")
+            see("Order the parts")
+        }
+        does { phone.member!!.deleteAccount(phone.connect.signIn(EMAIL, PASSWORD), stopAgents = true) }
+        service.down = true
+        pc.state = "closed"
+        pc.list = service.list
+        pc.stopped = true
+        pc.table.answers["trust.entries"] = of("entries" to service.entries.takeLast(1), "more" to false).toString()
+        opens(platform, found, table = pc.table) {
+            press("Skip sign-in")
+            see("Let your agents work again?")
+            press("Let them work")
+            see("Order the parts")
+            assertEquals(false, pc.stopped)
+        }
+    }
+
+    @Test
+    fun backFromTheComputerMenuKeepsTheMessage() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            press("Skip sign-up")
+            openAda()
+            type("Message Ada", "Half a thought")
+            for (key in listOf(false, true)) {
+                press("Switch computer, now This computer")
+                press(USE_ELSEWHERE)
+                see("Back")
+                if (key) escape() else press("Back")
+                see("Message Ada")
+                assertEquals("Half a thought", written("Message Ada"))
+            }
+            assertTrue(pc.table.params("bot_chats.send").isEmpty())
+        }
+    }
+
+    @Test
+    fun firstStartWhenTheComputerDoesNotAnswer() = everyLook {
+        val place = Place("here", "This computer") { throw ChannelClosed(ChannelClosed.NOT_RUNNING) }
+        service.down = true
+        opens(desktop(), Found(place), Old(null)) { window ->
+            press("Skip sign-up")
+            see("zerohead is not running")
+            see("Repair zerohead")
+            check("not answering")
+            stops("not answering", window.desk)
+            assertFalse(has("Set up zerohead here") || has("Open a saved file"))
+        }
+    }
+
+    @Test
+    fun losingTheSavedSignInIsNotARemoval() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found(Place("here", "This computer") { pc.open() })
+        opens(platform, found, table = pc.table) { signUp(); see("Order the parts") }
+        does { platform.secrets.clear() }
+        service.down = true
+        opens(platform, found, table = pc.table) {
+            press("Skip sign-in")
+            see("Order the parts")
+            assertEquals("attached", pc.state)
+        }
+    }
+
+    @Test
+    fun anUnfinishedSignUpCanBeGivenUpHere() = world {
+        val platform = desktop()
+        opens(platform, Found(), Old(null)) { window ->
+            val account = window.gate.owner!!.account
+            does {
+                account.signUp(EMAIL, PASSWORD)
+                account.entering().confirmEmail("123456")
+                service.lose = "POST /v1/trust/start"
+                account.entering().protect()
+                service.unknown = true
+                service.sessions.clear()
+                account.entering().begin()
+            }
+            press("Sign in again")
+            see("Give it up")
+            assertFalse(has("Skip sign"))
+            press("Give it up")
+            press("Skip sign-in")
+            see("Set up zerohead here")
+        }
+    }
+
+    @Test
+    fun removalStillLocksTheAppOfflineAfterRestart() = world {
+        val phone = phone()
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val found = Found(Place("here", "This computer") { pc.open() })
+        val platform = desktop()
+        opens(platform, found, table = pc.table) { window ->
+            press("Skip sign-up")
+            press("Switch computer, now This computer")
+            press(USE_ELSEWHERE)
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            press("Not now")
+            see("Order the parts")
+            val member = window.gate.owner!!.account.member!!
+            does {
+                phone.member!!.remove(setOf(member.state.value.saved.keyId))
+                member.take(phone.member!!.state.value.saved.entries)
+            }
+            see("This computer was removed from your account")
+            service.down = true
+            press("Sign in again")
+            see("I have one")
+            assertFalse(has("Skip sign"))
+        }
+        opens(platform, found, table = pc.table) {
+            see("I have one")
+            press("New account")
+            assertFalse(has("Skip sign") || has("Order the parts"))
+        }
+    }
+
+    @Test
+    fun aSignedCloseOffersLocalUseOffline() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found(Place("here", "This computer") { pc.open() })
+        opens(platform, found, table = pc.table) { window ->
+            signUp()
+            see("Order the parts")
+            val account = window.gate.owner!!.account
+            does { account.deleteAccount(account.connect.signIn(EMAIL, PASSWORD), stopAgents = true) }
+            service.down = true
+            press("Skip sign-in")
+            press("Keep them on hold")
+            see("Order the parts")
+            assertEquals(true, pc.stopped)
+            assertFalse("agents.release_hold" in pc.changes)
         }
     }
 
@@ -299,12 +561,6 @@ class SignedInTest {
             picture("desk-code")
             check("code")
             press("I will do this later")
-            see("Add this computer to your account?")
-            see("Next you confirm it with Windows Hello.")
-            picture("desk-add-this-computer")
-            check("add this computer")
-            stops("add this computer", window.desk)
-            press("Add this computer")
             see("Tasks")
             gone("Add this computer to your account?")
             assertEquals("attached", pc.state)
@@ -330,9 +586,19 @@ class SignedInTest {
             press("Sign out this computer")
             see("Your agents are still working. What should they do?")
             press("Stop them and sign out")
-            see("Create your account")
+            see("Skip sign-in")
             assertEquals(true, pc.stopped)
             waitFor("what was written to be forgotten") { platform.settings.get("zerohead.draft.c1/chat/ch1") == null }
+            service.down = true
+            press("Skip sign-in")
+            see("Let your agents work again?")
+            assertEquals(true, pc.stopped)
+            check("resume")
+            stops("resume", window.desk)
+            press("Let them work")
+            see("Order the parts")
+            assertEquals(false, pc.stopped)
+            assertEquals(1, pc.changes.count { it == "agents.release_hold" })
         }
     }
 
@@ -343,7 +609,6 @@ class SignedInTest {
         val platform = desktop()
         opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) { window ->
             signUp()
-            press("Add this computer")
             see("Tasks")
             platform.settings.set("zerohead.draft.c1/chat/ch1", "Half a thought")
             service.unknown = true
@@ -352,6 +617,7 @@ class SignedInTest {
             see("zerohead Connect does not know this")
             press("Sign in again")
             see("Go back to what was here")
+            assertFalse(has("Skip sign"))
             ui.waitForIdle()
             assertEquals("Half a thought", platform.settings.get("zerohead.draft.c1/chat/ch1"), "nobody signed out, and what was written is gone")
         }
@@ -398,7 +664,6 @@ class SignedInTest {
         val platform = desktop(mapOf("zerohead.computer" to "here"))
         opens(platform, found, setUp, table = pc.table) {
             signUp()
-            press("Add this computer")
             see("Tasks")
             waitFor("it to be in") { pc.state == "attached" }
         }
@@ -521,7 +786,7 @@ class SignedInTest {
         val found = Found()
         val setUp = Old(null, onInstall = { found.places += Place("here", "This computer") { pc.open() } })
         opens(desktop(), found, setUp, table = pc.table) {
-            signUp()
+            press("Skip sign-up")
             see("Set up zerohead here")
             picture("desk-new-computer")
             check("new computer")
@@ -534,7 +799,7 @@ class SignedInTest {
             assertFalse(has("Choose the file…"))
         }
         assertEquals(1, setUp.installed)
-        assertEquals("attached", pc.state)
+        assertEquals("none", pc.state)
     }
 
     /** What a zerohead that this app cannot open does when it is asked. */
@@ -745,6 +1010,7 @@ class SignedInTest {
             looks(phone)
             press("They match")
             yes(phone)
+            press("Not now")
             see("Order the parts")
             press("Tasks")
             press("Switch computer, now This computer")
@@ -807,7 +1073,7 @@ class SignedInTest {
         }
     }
 
-    /** The zerohead that is here comes along with the app, with one number. */
+    /** Approval of the app does not give this computer's data to an existing account. */
     @Test
     fun theComputerComesWithTheApp() = world {
         val phone = phone()
@@ -821,6 +1087,15 @@ class SignedInTest {
             see("Approve this computer on Pixel 9")
             looks(phone)
             assertTrue(phone.approver!!.state.value!!.newDevice)
+            press("They match")
+            yes(phone)
+            see("Add this computer to your account?")
+            assertEquals("none", pc.state)
+            check("add this computer")
+            stops("add this computer", window.desk)
+            press("Add this computer")
+            see("Say yes on Pixel 9")
+            looks(phone)
             press("They match")
             yes(phone)
             see("Order the parts")
@@ -942,7 +1217,7 @@ class SignedInTest {
             assertEquals(true, pc.stopped)
             assertNull(data.email)
             assertSame(data, window.gate.data)
-            see("Create your account")
+            see("Skip sign-in")
         }
     }
 
@@ -952,7 +1227,6 @@ class SignedInTest {
         val pc = LocalZerohead(service, "server-a", "Laptop")
         opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
             signUp()
-            press("Add this computer")
             see("Tasks")
             pc.fromBefore = listOf("old-1" to "Old browser")
             pc.commandsMayApprove = true
@@ -974,7 +1248,6 @@ class SignedInTest {
         val platform = desktop()
         opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
             signUp()
-            press("Add this computer")
             see("Order the parts")
             val list = service.list!!
             fun branch(head: String, vararg names: String) = of("head" to head, "count" to 3, "devices" to names.map { of("key_id" to "00", "name" to it, "platform" to "windows", "may_approve" to true) }, "computers" to listOf("Laptop"))
@@ -1081,8 +1354,8 @@ class SignedInTest {
         val platform = desktop()
         val found = Found(Place("here", "This computer") { pc.open() })
         var then: String? = null
+        opens(platform, Found()) { signUp(); see("Set up zerohead on this computer") }
         opens(platform, found, table = pc.table) {
-            signUp()
             see("Add this computer to your account?")
             // What is kept at the moment of the question.
             service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") then = runBlocking { platform.secrets.get(MEMBERSHIP) } } }

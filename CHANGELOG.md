@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **What to know before you update**
 
-- **zerohead needs an account now.** It is free. If you have one, sign in with it. Your agents keep working through the update, also before you sign in.
+- **Sign up, or choose Skip sign-up.** You need a free account only to open zerohead from your phone or another computer. Your agents keep working through the update.
 - **Your companies, agents and files stay on your computer.** The account only says which devices are yours.
 - **Send what you have written in the old desktop window first.** Unsent words there do not come along.
 - **Install the new app on your phone too.** Devices you paired before keep working until you remove them under **Account and devices → From before**.

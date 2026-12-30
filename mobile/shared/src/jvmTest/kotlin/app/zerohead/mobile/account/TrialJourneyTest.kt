@@ -74,8 +74,8 @@ class TrialJourneyTest {
                     shows("Save your recovery code")
                     assertNotNull(gate.owner?.account?.newCode)
                     next("I have saved it")
-                    shows("Add this computer to your account?")
-                    next("Add this computer")
+                    ui.waitUntil("adding this computer", 60_000) { has("Add this computer to your account?") || has("Type the approval password of this computer.") }
+                    if (has("Add this computer to your account?")) next("Add this computer")
                     shows("Type the approval password of this computer.")
                     type("Approval password", approval)
                     next("Confirm")

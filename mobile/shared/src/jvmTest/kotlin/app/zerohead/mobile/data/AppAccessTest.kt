@@ -30,6 +30,10 @@ class AppAccessTest {
         assertEquals("linear", calls.first().word("app_id"))
         assertNull(calls.last().word("app_id"))
         assertEquals("k1", calls.last().word("connector_id"))
+        channel.answers["app_sign_in.get"] = channel.answers.getValue("app_sign_in.start")
+        api.startSignIn("linear", null, local = true) { opened += it }
+        api.resumeSignIn(first.id, local = true) { opened += it }
+        assertEquals(List(3) { "https://example.com/sign-in" }, opened)
         channel.answers["app_sign_in.get"] = waiting.replace("waiting", "new_state")
         assertEquals("new_state", api.resumeSignIn(first.id) { fail("Not waiting") }.state)
         assertTrue(channel.refused.isEmpty(), channel.refused.toString())

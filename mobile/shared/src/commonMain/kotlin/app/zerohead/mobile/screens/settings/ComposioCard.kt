@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import app.zerohead.mobile.data.ComposioSettingsChanges
+import app.zerohead.mobile.data.DeviceSettingsChanges
 import app.zerohead.mobile.data.composioSettings
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Lucide
@@ -21,7 +22,7 @@ import kotlinx.coroutines.delay
 internal fun ComposioCard(here: Here) {
     val api = here.computer.composioSettings
     val cli = rememberLive(here.computer, "composio-cli", ComposioSettingsChanges::status) { api.cli() }
-    val data = rememberLive(here.computer, "composio-status", ComposioSettingsChanges::status) { api.status() }
+    val data = rememberLive(here.computer, "composio-status", { ComposioSettingsChanges.status(it) || DeviceSettingsChanges.connected(it) }) { api.status() }
     val work = rememberWork()
     val mayChange = here.levels.hasRemoteSettings
     val uri = LocalUriHandler.current
@@ -142,15 +143,15 @@ internal fun ComposioCard(here: Here) {
         }
         status?.objectAt("triggers")?.takeIf { keySet }?.let { triggers ->
             Hairline()
-            if (triggers.flag("on")) {
+            if (!triggers.flag("linked")) {
+                NeedsAccount("To receive events from Composio, add this computer to a free zerohead account.")
+                if (mayChange && triggers.flag("on")) PlainButton("Turn off triggers", enabled = !work.busy) { confirm = "triggers" }
+            } else if (triggers.flag("on")) {
                 Note("Triggers are on. Composio sends events, such as a new email, to zerohead Connect, which keeps them encrypted for the computer until it takes them.")
                 if (mayChange) PlainButton("Turn off triggers", enabled = !work.busy) { confirm = "triggers" }
-            } else if (triggers.flag("linked")) {
+            } else {
                 Note("Triggers are off. Turned on, Composio sends events, such as a new email, to zerohead Connect, which keeps them encrypted for the computer. Add triggers on each app's page.")
                 if (mayChange) Button("Turn on triggers", enabled = !work.busy) { act { data.value = api.triggers(true) } }
-            } else {
-                Note("Triggers need the computer linked to zerohead Connect, which receives events while it sleeps.")
-                TextLink("Link it in Settings → Remote access") { here.go(SettingsRoute("devices", "remote-access")) }
             }
         }
     }
