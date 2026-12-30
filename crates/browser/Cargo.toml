@@ -26,3 +26,6 @@ url.workspace = true
 which = "8"
 
 tempfile.workspace = true
+
+[build-dependencies]
+base64.workspace = true

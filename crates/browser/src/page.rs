@@ -32,6 +32,10 @@ pub struct Picture {
 fn document(html: &str, dark: bool) -> String {
     include_str!("../../../contract/page.html")
         .replace("%TOKENS%", include_str!("../../../design/tokens.css"))
+        .replace(
+            "%FONTS%",
+            include_str!(concat!(env!("OUT_DIR"), "/page-fonts.css")),
+        )
         .replace("%THEME%", if dark { "dark" } else { "light" })
         .replace("%LOOK%", "ashfall")
         .replace("%SOURCE%", &STANDARD.encode(html))
@@ -86,9 +90,10 @@ pub async fn pictures(
     html: &str,
     configured: Option<String>,
 ) -> std::result::Result<Vec<Picture>, &'static str> {
-    let _slot = SLOT
-        .try_acquire()
-        .map_err(|_| "Another page is being drawn.")?;
+    let _slot = timeout(Duration::from_secs(40), SLOT.acquire())
+        .await
+        .map_err(|_| "Waited 40 seconds for another page to finish drawing.")?
+        .map_err(|_| "The page renderer stopped.")?;
     timeout(Duration::from_secs(20), async {
         let binary =
             tokio::task::spawn_blocking(move || detect_browser_binary(configured.as_deref()))
@@ -96,7 +101,9 @@ pub async fn pictures(
                 .ok()
                 .and_then(std::result::Result::ok)
                 .ok_or("No Chromium available.")?;
+        check_platform(crate::discovery::is_wsl(), &binary.path)?;
         launch(&binary.path, html).await.map_err(|e| match e {
+            BrowserError::PageSandbox => "Chromium needs its sandbox to draw a page.",
             BrowserError::LaunchFailed(_) => "Chromium could not start.",
             BrowserError::PageMemoryLimit => "Chromium used too much memory.",
             BrowserError::InvalidArgument(_) => "Chromium did not measure the page.",
@@ -109,11 +116,54 @@ pub async fn pictures(
     .unwrap_or(Err("Drawing the page took too long."))
 }
 
-async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
+fn check_platform(wsl: bool, binary: &str) -> std::result::Result<(), &'static str> {
     // A WSL path is not a Windows profile directory. Never risk a fallback profile.
-    if crate::discovery::is_wsl() && crate::discovery::is_windows_exe(binary.as_ref()) {
-        return Err(failed());
+    if wsl && crate::discovery::is_windows_exe(binary.as_ref()) {
+        return Err(
+            "A Windows browser cannot draw pages in WSL. Install Chromium in Linux or set its Linux path under Managed browser.",
+        );
     }
+    Ok(())
+}
+
+fn launch_args(profile: &str) -> Vec<String> {
+    let options = LaunchOptions { headless:true, extra_args:[
+        "--enable-automation", "--host-resolver-rules=MAP * ~NOTFOUND", "--disable-background-timer-throttling",
+        "--proxy-server=http://0.0.0.0:0", "--proxy-bypass-list=<-loopback>",
+        "--disable-quic", "--disable-notifications", "--disable-gpu", "--disable-breakpad",
+        "--deny-permission-prompts", "--no-pings",
+        "--disable-client-side-phishing-detection", "--disable-domain-reliability",
+        "--disable-features=MediaRouter,OptimizationHints,AutofillServerCommunication,Translate",
+        "--js-flags=--max-old-space-size=128", "--disable-dev-shm-usage",
+    ].into_iter().map(String::from).collect() };
+    build_chromium_launch_args(profile, &options)
+}
+
+fn sandbox_switches(args: &serde_json::Value) -> Result<()> {
+    let flags = args["arguments"]
+        .as_array()
+        .ok_or(BrowserError::PageSandbox)?;
+    if flags.is_empty()
+        || flags.iter().any(|arg| {
+            let Some(arg) = arg.as_str() else { return true };
+            let flag = arg
+                .trim_start_matches(['-', '/'])
+                .split('=')
+                .next()
+                .unwrap_or_default();
+            matches!(
+                flag,
+                "single-process" | "no-zygote" | "in-process-gpu" | "disable-web-security"
+            ) || (flag.contains("sandbox")
+                && (flag.starts_with("disable-") || flag.starts_with("no-")))
+        })
+    {
+        return Err(BrowserError::PageSandbox);
+    }
+    Ok(())
+}
+
+async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
     let profile = tempfile::Builder::new()
         .prefix("zerohead-page-")
         .tempdir()?;
@@ -122,23 +172,11 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(profile.path(), std::fs::Permissions::from_mode(0o700))?;
     }
-    let options = LaunchOptions { headless:true, extra_args:[
-        "--host-resolver-rules=MAP * ~NOTFOUND", "--disable-background-timer-throttling",
-        "--proxy-server=http://0.0.0.0:0", "--proxy-bypass-list=<-loopback>",
-        "--disable-quic", "--disable-notifications", "--disable-gpu", "--disable-breakpad",
-        "--deny-permission-prompts", "--no-pings",
-        "--disable-client-side-phishing-detection", "--disable-domain-reliability",
-        "--disable-features=MediaRouter,OptimizationHints,AutofillServerCommunication,Translate",
-        "--js-flags=--max-old-space-size=128", "--disable-dev-shm-usage",
-    ].into_iter().map(String::from).collect() };
     let mut cmd = Command::new(binary);
-    cmd.args(build_chromium_launch_args(
-        profile.path().to_str().ok_or_else(failed)?,
-        &options,
-    ))
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
+    cmd.args(launch_args(profile.path().to_str().ok_or_else(failed)?))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     let mut wrap = CommandWrap::from(cmd);
@@ -181,6 +219,12 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
 }
 
 async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
+    // Check the actual launch, including flags inserted by a distribution's wrapper.
+    sandbox_switches(&cdp.send("Browser.getBrowserCommandLine", json!({})).await?)?;
+    #[cfg(target_os = "linux")]
+    check_linux_sandbox(cdp)
+        .await
+        .map_err(|_| BrowserError::PageSandbox)?;
     cdp.send("Browser.setDownloadBehavior", json!({"behavior":"deny"}))
         .await?;
     cdp.send("Browser.grantPermissions", json!({"permissions":[]}))
@@ -254,6 +298,49 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
     Ok(output)
 }
 
+// Linux Chromium publishes a positive assessment of the namespace/setuid and seccomp
+// layers. Read it in its own tab before handing any document to the browser.
+#[cfg(target_os = "linux")]
+async fn check_linux_sandbox(cdp: &CdpClient) -> Result<()> {
+    let target = cdp
+        .send("Target.createTarget", json!({"url":"about:blank"}))
+        .await?["targetId"]
+        .clone();
+    let attached = cdp
+        .send(
+            "Target.attachToTarget",
+            json!({"targetId":target,"flatten":true}),
+        )
+        .await?;
+    let session = attached["sessionId"].as_str().ok_or_else(failed)?;
+    cdp.send_to_session(session, "Page.enable", json!({}))
+        .await?;
+    navigate(cdp, session, "chrome://sandbox/").await?;
+    let assessment = cdp.send_to_session(session,"Runtime.evaluate",json!({"expression":"document.body.innerText.includes('You are adequately sandboxed')", "returnByValue":true})).await?;
+    if assessment["result"]["value"] != true {
+        return Err(BrowserError::PageSandbox);
+    }
+    cdp.send("Target.closeTarget", json!({"targetId":target}))
+        .await?;
+    Ok(())
+}
+
+async fn navigate(cdp: &CdpClient, session: &str, address: &str) -> Result<()> {
+    let mut events = cdp.subscribe();
+    let nav = cdp
+        .send_to_session(session, "Page.navigate", json!({"url":address}))
+        .await?;
+    if nav.get("errorText").is_some() {
+        return Err(failed());
+    }
+    loop {
+        let event = events.recv().await.map_err(|_| failed())?;
+        if event.session_id.as_deref() == Some(session) && event.method == "Page.loadEventFired" {
+            return Ok(());
+        }
+    }
+}
+
 async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<Picture> {
     let send = |method: &'static str, params| cdp.send_to_session(session, method, params);
     send("Page.enable", json!({})).await?;
@@ -278,17 +365,7 @@ async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<
     )
     .await?;
     send("Emulation.setEmulatedMedia",json!({"features":[{"name":"prefers-color-scheme","value":if dark {"dark"} else {"light"}}]})).await?;
-    let mut events = cdp.subscribe();
-    let nav = send("Page.navigate", json!({"url":VIEWER})).await?;
-    if nav.get("errorText").is_some() {
-        return Err(failed());
-    }
-    loop {
-        let event = events.recv().await.map_err(|_| failed())?;
-        if event.session_id.as_deref() == Some(session) && event.method == "Page.loadEventFired" {
-            break;
-        }
-    }
+    navigate(cdp, session, VIEWER).await?;
     let ready = send(
         "Runtime.evaluate",
         json!({"expression":"window.pageReady","awaitPromise":true,"returnByValue":true}),
@@ -322,3 +399,6 @@ async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<
         errors,
     })
 }
+
+#[cfg(test)]
+mod tests;

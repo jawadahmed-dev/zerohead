@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
@@ -24,14 +26,31 @@ val dataNames = tasks.register("generateDataNames") {
 val pageViewer = tasks.register("generatePageViewer") {
     val viewer = rootDir.parentFile.resolve("contract/page.html")
     val tokens = rootDir.parentFile.resolve("design/tokens.css")
+    val fonts = rootDir.parentFile.resolve("design/fonts.css")
+    val files = rootDir.parentFile.resolve("design/fonts")
     val output = layout.buildDirectory.dir("generated/zerohead/pageViewer")
-    inputs.files(viewer, tokens)
+    inputs.files(viewer, tokens, fonts)
+    inputs.dir(files)
     outputs.dir(output)
     doLast {
         val target = output.get().file("PageViewer.kt").asFile
         target.parentFile.mkdirs()
-        val html = viewer.readText().replace("%TOKENS%", tokens.readText())
-        target.writeText("package app.zerohead.mobile.shared\ninternal const val PAGE_VIEWER = \"\"\"$html\"\"\"\n")
+        var css = fonts.readText()
+        for (file in files.listFiles().orEmpty().filter { it.extension == "woff2" }) {
+            css = css.replace("./fonts/${file.name}", "data:font/woff2;base64," + Base64.getEncoder().encodeToString(file.readBytes()))
+        }
+        check("./fonts/" !in css)
+        val html = viewer.readText().replace("%TOKENS%", tokens.readText()).replace("%FONTS%", css)
+        // A JVM constant is limited to 65535 bytes in modified UTF-8.
+        target.writeText(buildString {
+            appendLine("package app.zerohead.mobile.shared")
+            appendLine("internal val PAGE_VIEWER = buildString {")
+            html.chunked(20000).forEach { piece ->
+                val literal = piece.replace("$", "\${'$'}")
+                appendLine("    append(\"\"\"$literal\"\"\")")
+            }
+            appendLine("}")
+        })
     }
 }
 

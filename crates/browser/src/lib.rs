@@ -88,6 +88,9 @@ pub enum BrowserError {
     #[error("the page renderer exceeded its memory limit")]
     PageMemoryLimit,
 
+    #[error("the page renderer requires Chromium's sandbox")]
+    PageSandbox,
+
     #[error("tab `{tab_id}` not found")]
     TabNotFound { tab_id: String },
 

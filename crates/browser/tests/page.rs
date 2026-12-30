@@ -33,7 +33,7 @@ async fn offline_diagram_and_hostile_pages() {
         listener.local_addr().unwrap()
     );
     let (shots, second) = tokio::join!(biased; pictures(&hostile,None),pictures("test",None));
-    assert_eq!(second.err(), Some("Another page is being drawn."));
+    assert_eq!(second.unwrap().len(), 4);
     for shot in shots.unwrap() {
         assert_eq!(shot.size.height, 4000);
         assert!(

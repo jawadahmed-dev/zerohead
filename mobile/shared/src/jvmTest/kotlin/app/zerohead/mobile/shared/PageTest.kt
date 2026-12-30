@@ -11,6 +11,15 @@ import kotlin.test.assertTrue
 
 class PageTest {
     @Test
+    fun allFacesComeFromTheViewerItself() {
+        assertEquals(10, Regex("data:font/woff2;base64,").findAll(PAGE_VIEWER).count())
+        assertFalse("./fonts/" in PAGE_VIEWER)
+        for (face in listOf("Figtree", "Anton", "Bricolage Grotesque", "IBM Plex Mono")) {
+            assertTrue("font-family: \"$face\"" in PAGE_VIEWER)
+        }
+    }
+
+    @Test
     fun thePhoneCanLoadTheViewerButNotAnOutsideResource() {
         assertTrue(localPageResource("data"))
         assertTrue(localPageResource("about"))
