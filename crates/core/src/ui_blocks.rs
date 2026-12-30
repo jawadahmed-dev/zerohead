@@ -22,7 +22,7 @@ pub struct PagePicture {
 pub struct UiBlocksReadPageParams {
     pub company_id: CompanyId,
     pub block_id: UiBlockId,
-    /// 0 for the source, 360 or 728 for the picture.
+    // 0 for the source, 360 or 728 for the picture.
     pub width: u32,
     pub dark: bool,
     pub offset: u64,

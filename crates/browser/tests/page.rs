@@ -46,7 +46,17 @@ async fn offline_diagram_and_hostile_pages() {
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
-    let diagram = r#"<svg width="250" height="90"><circle cx="45" cy="45" r="30" fill="var(--text)"/><path d="M75 45H190" stroke="var(--text)"/></svg><output id="x"></output><script>document.getElementById('x').textContent='Three days';console.error('checked')</script>"#;
+    let diagram = r#"<style>
+      section{padding:14px;background:var(--raised);border-radius:var(--radius)}
+      header{display:flex;justify-content:space-between;font-weight:bold}output{color:var(--muted)}
+      svg{display:block;margin:auto}text{fill:var(--foreground);font-size:13px;text-anchor:middle}
+    </style><section><header>Sample order <output id="x"></output></header>
+    <svg width="320" height="88" viewBox="0 0 320 88">
+      <path d="M42 36 H278" stroke="var(--field-line)" stroke-width="2"/>
+      <g fill="var(--foreground)"><circle cx="42" cy="36" r="7"/><circle cx="160" cy="36" r="7"/>
+      <circle cx="278" cy="36" r="7"/></g>
+      <text x="42" y="68">Order</text><text x="160" y="68">Pack</text><text x="278" y="68">Deliver</text>
+    </svg></section><script>document.getElementById('x').textContent='Three days';console.error('checked')</script>"#;
     let shots = pictures(diagram, None).await.unwrap();
     assert_eq!(shots.len(), 4);
     for (i, shot) in shots.iter().enumerate() {

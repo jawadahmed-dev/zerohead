@@ -440,6 +440,12 @@ pub(crate) fn redact_event(event: &mut RunEvent, secrets: &[String]) {
             *summary = redact_stored(summary, secrets);
         }
         RunEvent::ToolResult { name, summary, .. } => {
+            // Only the caller gets to see the local preview paths and page diagnostics.
+            if name.to_ascii_lowercase().ends_with("present_ui")
+                || summary.contains("Presented card ")
+            {
+                summary.clear();
+            }
             *name = redact_stored(name, secrets);
             *summary = redact_stored(summary, secrets);
         }
@@ -588,6 +594,22 @@ struct Step {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_source_and_picture_paths_stay_out_of_the_run_log() {
+        let input = serde_json::json!({"block":{"kind":"page","title":"Sketch","html":"untrusted content"}});
+        assert_eq!(
+            crate::summary::tool_input("mcp__sample__present_ui", &input),
+            "Sketch"
+        );
+        let mut event = zerohead_core::RunEvent::ToolResult {
+            name: "mcp__sample__present_ui".into(),
+            ok: true,
+            summary: "Presented card 1. 360x90: /private/preview.png".into(),
+        };
+        super::redact_event(&mut event, &[]);
+        assert!(!serde_json::to_string(&event).unwrap().contains("private"));
+    }
+
     use std::time::{Duration, Instant};
 
     use tokio::io::AsyncWriteExt;

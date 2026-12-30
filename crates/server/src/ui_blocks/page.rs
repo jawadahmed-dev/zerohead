@@ -15,6 +15,13 @@ fn source(
     let text = match (html, path) {
         (Some(Value::String(text)), None) => text,
         (None, Some(Value::String(path))) => {
+            if path.is_empty()
+                || path.contains('\0')
+                || path.starts_with("\\\\")
+                || path.starts_with("//")
+            {
+                return Err("Expected a local file in the run folder.".into());
+            }
             let root_dir = ctx
                 .cwd
                 .as_deref()
@@ -47,6 +54,9 @@ fn source(
             )?;
             if checked != confined {
                 return Err("Page must be inside the run folder.".into());
+            }
+            if !checked.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                return Err("Expected a regular file inside the run folder.".into());
             }
             let file = attachments::open_regular_nofollow(&checked)?;
             if !file
