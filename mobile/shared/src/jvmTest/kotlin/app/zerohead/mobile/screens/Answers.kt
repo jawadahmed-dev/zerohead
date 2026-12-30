@@ -70,7 +70,7 @@ val ANSWERS: Map<String, String> = mapOf(
     "companies.update" to """{"company":{"id":"c1","name":"Acme"}}""",
 )
 
-private fun ended(id: String, agent: String, task: String, cost: Long, text: String) =
+internal fun ended(id: String, agent: String, task: String, cost: Long, text: String) =
     """{"id":"$id","agent_id":"$agent","task_id":"$task","status":"succeeded","cost_e7":$cost,"result_text":"$text","started_at":${NOW - 600_000},"finished_at":${NOW - 5_000},"created_at":${NOW - 600_000}}"""
 
 /** The same company with nothing that needs the owner, two at work and some of it finished. */
