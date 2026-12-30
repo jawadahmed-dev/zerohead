@@ -71,10 +71,9 @@ async function interruptedUpload() {
     throw new Error("interrupted after upload");
   }, async () => created ? { id: name, default_environment: { script: { tag } } } : null,
   saved => written.push(saved)), /interrupted after upload/);
-  check.deepEqual(written, [{ ...state, tag }]);
   await check.rejects(publish(state, async () => { throw new Error("must not upload"); },
     async () => ({ id: name, default_environment: { script: { tag } } }), saved => written.push(saved)), /Another trial/);
-  check.equal(written.length, 1);
+  check.deepEqual(written, [{ ...state, tag }]);
   console.log("An interrupted upload kept its tag. An existing Worker was refused.");
 }
 
