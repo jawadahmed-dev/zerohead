@@ -19,6 +19,7 @@ use zerohead_core::PagePicture;
 
 static SLOT: Semaphore = Semaphore::const_new(1);
 const HEIGHT: u64 = 4000;
+const VIEWER: &str = "https://page.invalid/";
 // Summing RSS counts shared libraries once for each Chrome process.
 const MAX_RSS: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -161,26 +162,12 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
             }
         };
         // Keep the pipe flowing without collecting diagnostics from an untrusted page.
-        let drain = async {
-            while let Ok(Some(line)) = lines.next_line().await {
-                if line.contains("FATAL") || line.contains("Out of memory") {
-                    if cfg!(debug_assertions) && std::env::var_os("GITHUB_ACTIONS").is_some() {
-                        eprintln!(
-                            "Chrome fatal error: {}",
-                            line.chars().take(220).collect::<String>()
-                        );
-                    }
-                }
-            }
-        };
+        let drain = async { while let Ok(Some(_)) = lines.next_line().await {} };
         let cdp = CdpClient::connect(&url).await?;
         let result = tokio::select! {
             result = draw(&cdp,html) => result,
             () = drain => Err(failed()),
         };
-        if let Err(BrowserError::CdpProtocol { method, .. }) = &result {
-            eprintln!("Page protocol error: {method}");
-        }
         cdp.close().await;
         result
     };
@@ -210,7 +197,6 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
         .map(|t| t["targetId"].clone());
     for width in [360, 728] {
         for dark in [false, true] {
-            eprintln!("Start {width} {dark}");
             let target = if let Some(id) = first.take() {
                 id
             } else {
@@ -229,15 +215,29 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
                 )
                 .await?;
             let session = attached["sessionId"].as_str().ok_or_else(failed)?;
-            eprintln!("Attached");
             let mut events = cdp.subscribe();
             let guard = async {
+                let mut initial = true;
                 loop {
                     let e = events.recv().await.map_err(|_| failed())?;
                     if e.session_id.as_deref() != Some(session) {
                         continue;
                     }
                     match e.method.as_str() {
+                        // Give the outer viewer a committed site before it creates an opaque
+                        // iframe. No request is ever continued, not even this navigation.
+                        "Fetch.requestPaused"
+                            if initial
+                                && e.params["resourceType"] == "Document"
+                                && e.params["request"]["url"] == VIEWER =>
+                        {
+                            initial = false;
+                            cdp.send_to_session(session, "Fetch.fulfillRequest", json!({
+                                "requestId": e.params["requestId"], "responseCode": 200,
+                                "responseHeaders": [{"name":"Content-Type","value":"text/html; charset=utf-8"},{"name":"Cache-Control","value":"no-store"}],
+                                "body": STANDARD.encode(document(html,dark))
+                            })).await?;
+                        }
                         "Fetch.requestPaused" => {
                             cdp.send_to_session(session,"Fetch.failRequest", json!({"requestId":e.params["requestId"],"errorReason":"BlockedByClient"})).await?;
                         }
@@ -247,20 +247,14 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
                 }
             };
             let picture =
-                tokio::select! { p = shot(cdp,session,html,width,dark) => p?, err = guard => err? };
+                tokio::select! { p = shot(cdp,session,width,dark) => p?, err = guard => err? };
             output.push(picture);
         }
     }
     Ok(output)
 }
 
-async fn shot(
-    cdp: &CdpClient,
-    session: &str,
-    html: &str,
-    width: u32,
-    dark: bool,
-) -> Result<Picture> {
+async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<Picture> {
     let send = |method: &'static str, params| cdp.send_to_session(session, method, params);
     send("Page.enable", json!({})).await?;
     send("Network.enable", json!({})).await?;
@@ -271,7 +265,6 @@ async fn shot(
     )
     .await?;
     send("Fetch.enable", json!({"patterns":[{"urlPattern":"*"}]})).await?;
-    eprintln!("Guarded");
     let resize = |height| {
         send(
             "Emulation.setDeviceMetricsOverride",
@@ -285,20 +278,23 @@ async fn shot(
     )
     .await?;
     send("Emulation.setEmulatedMedia",json!({"features":[{"name":"prefers-color-scheme","value":if dark {"dark"} else {"light"}}]})).await?;
-    let frame = send("Page.getFrameTree", json!({})).await?["frameTree"]["frame"]["id"].clone();
-    send(
-        "Page.setDocumentContent",
-        json!({"frameId":frame,"html":document(html,dark)}),
-    )
-    .await?;
-    eprintln!("Document set");
+    let mut events = cdp.subscribe();
+    let nav = send("Page.navigate", json!({"url":VIEWER})).await?;
+    if nav.get("errorText").is_some() {
+        return Err(failed());
+    }
+    loop {
+        let event = events.recv().await.map_err(|_| failed())?;
+        if event.session_id.as_deref() == Some(session) && event.method == "Page.loadEventFired" {
+            break;
+        }
+    }
     let ready = send(
         "Runtime.evaluate",
         json!({"expression":"window.pageReady","awaitPromise":true,"returnByValue":true}),
     )
     .await?;
     let value = &ready["result"]["value"];
-    eprintln!("Height {}", value["height"]);
     let height = value["height"]
         .as_u64()
         .ok_or_else(|| BrowserError::InvalidArgument("height".into()))?

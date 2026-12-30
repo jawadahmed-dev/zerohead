@@ -19,6 +19,22 @@ val dataNames = tasks.register("generateDataNames") {
     }
 }
 
+// Ship exactly the offline viewer used to take pictures on the computer. Nothing from a
+// connected computer supplies the viewer, the policy, or the app's colours.
+val pageViewer = tasks.register("generatePageViewer") {
+    val viewer = rootDir.parentFile.resolve("contract/page.html")
+    val tokens = rootDir.parentFile.resolve("design/tokens.css")
+    val output = layout.buildDirectory.dir("generated/zerohead/pageViewer")
+    inputs.files(viewer, tokens)
+    outputs.dir(output)
+    doLast {
+        val target = output.get().file("PageViewer.kt").asFile
+        target.parentFile.mkdirs()
+        val html = viewer.readText().replace("%TOKENS%", tokens.readText())
+        target.writeText("package app.zerohead.mobile.shared\ninternal const val PAGE_VIEWER = \"\"\"$html\"\"\"\n")
+    }
+}
+
 kotlin {
     jvmToolchain(21)
     compilerOptions {
@@ -46,7 +62,7 @@ kotlin {
     jvm()
 
     sourceSets {
-        commonMain { kotlin.srcDir(dataNames) }
+        commonMain { kotlin.srcDir(dataNames); kotlin.srcDir(pageViewer) }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)

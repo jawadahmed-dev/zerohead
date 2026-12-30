@@ -101,6 +101,7 @@ private val CONNECT: String = DesktopPlatform::class.java.getResource("/test-con
 
 /** The computer the desktop app runs on. [folder] is the app's own. */
 class DesktopPlatform(private val folder: Path, override val appVersion: String) : Platform, AutoCloseable {
+    init { runCatching { app.zerohead.mobile.shared.clearPageCopies(folder) } }
     override val serviceUrl = CONNECT
     override val deviceName: String by lazy { runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.substringBefore('.')?.takeIf { it.isNotBlank() } ?: "This computer" }
 
