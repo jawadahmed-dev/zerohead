@@ -546,6 +546,7 @@ async fn every_method_in_the_design_is_implemented() {
                 | "browser.config_get"
                 | "browser.config_set"
                 | "browser.sessions"
+                | "browser.stop"
                 | "browser.status"
                 | "update.status"
                 | "composio.status"
