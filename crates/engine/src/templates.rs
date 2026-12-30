@@ -375,12 +375,17 @@ fn default_adapter() -> AdapterKind {
     AdapterKind::ClaudeCode
 }
 
+fn local_zone() -> String {
+    "local".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ManifestRoutine {
     slug: String,
     title: String,
     agent: String,
     schedule: RoutineSchedule,
+    #[serde(default = "local_zone")]
     time_zone: String,
     #[serde(default)]
     notify: RoutineNotify,
@@ -646,6 +651,7 @@ pub fn import_company(engine: &Engine, params: &CompaniesImportParams) -> Result
                 &parsed,
                 &resolved_agents,
                 params.introduce_on_resume,
+                crate::time_zone::name(&engine.time_zone()),
                 now,
                 &mut counts,
             )
@@ -699,6 +705,7 @@ fn apply_import_in_staging(
     parsed: &ParsedBundle,
     resolved_agents: &[ResolvedAgent],
     introduce_on_resume: bool,
+    local_zone: &str,
     now: i64,
     counts: &mut ImportCounts,
 ) -> Result<()> {
@@ -822,7 +829,6 @@ fn apply_import_in_staging(
     }
 
     // 6. Routines (always forced paused = true on import so $0 is spent until owner turns them on)
-    let local_zone = resolve_local_zone();
     for routine in &parsed.manifest.routines {
         let agent_id = agent_ids
             .get(&routine.agent)
@@ -831,7 +837,7 @@ fn apply_import_in_staging(
             })?
             .clone();
         let time_zone = if routine.time_zone.eq_ignore_ascii_case("local") {
-            local_zone.clone()
+            local_zone.to_owned()
         } else {
             routine.time_zone.clone()
         };
@@ -2841,17 +2847,6 @@ fn budget_reservation_e7(b: &ManifestBudget) -> Result<i64> {
     Ok(e7)
 }
 
-fn resolve_local_zone() -> String {
-    let sys = jiff::tz::TimeZone::system();
-    if let Some(name) = sys.iana_name()
-        && name != "Factory"
-        && crate::routines::zone_of(name).is_ok()
-    {
-        return name.to_owned();
-    }
-    "UTC".to_owned()
-}
-
 fn normalize_lf(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -2968,6 +2963,10 @@ mod tests {
             })
             .unwrap();
 
+        engine.set_time_zones(crate::time_zone::TimeZones {
+            chosen: Some(crate::zone_of("Asia/Kathmandu").unwrap()),
+            desktop: None,
+        });
         for tpl in &templates {
             let result = import_company(
                 &engine,
@@ -2993,6 +2992,7 @@ mod tests {
             assert!(agents.iter().all(|a| a.status == AgentStatus::Paused));
             let routines = db.list_routines(None).unwrap();
             assert!(routines.iter().all(|r| r.paused));
+            assert!(routines.iter().all(|r| r.time_zone == "Asia/Kathmandu"));
 
             // Re-export twice and verify byte-identical archive output
             let export_a = export_company(

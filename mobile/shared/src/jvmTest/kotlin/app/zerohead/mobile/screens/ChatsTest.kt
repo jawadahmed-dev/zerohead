@@ -128,6 +128,18 @@ class ChatsTest {
     private fun thread(id: String, title: String, state: String) = """{"id":"w$id","thread":{"task_id":"$id","title":"$title"},"state":"$state"}"""
 
     @Test
+    fun workHandedOnNamesBothAgents() = everyLook("chat-given", teams + ("bot_chats.entries" to
+        """{"chat":{"task_id":"ch1","agent_id":"a1","is_main":true,"generation":4,"state":"done","asks":[]},"entries":[
+            {"seq":1,"kind":"work","at":$NOW,"from_agent_id":"a0","task":{"id":"t1","title":"Launch","kind":"work"}},
+            {"seq":2,"kind":"work","at":$NOW,"work":[{"id":"w1","agent_id":"a2","task":{"id":"t2","title":"Check prices","kind":"work"},"state":"working"}]}]}""")) {
+        press("Team, 1 with something new")
+        press("Ada")
+        see("From Lea: Launch")
+        see("Bo: Check prices")
+        see("Stop")
+    }
+
+    @Test
     fun workInPartsIsOneCardWithWhoDoesWhat() = everyLook("chat-parts", answers + mapOf(
         "bot_chats.stop_handoff" to "{}",
         "bot_chats.entries" to """{"chat":{"task_id":"ch1","agent_id":"a1","is_main":true,"generation":4,"state":"done","asks":[]},"entries":[

@@ -28,6 +28,11 @@ Are our prices right?
 The same tools are a command line too, for a script or a shell: run `"$ZEROHEAD_BIN" agent …` (in PowerShell, `& $env:ZEROHEAD_BIN agent …`). It works only during this run, as you, and can do the same as the tools and nothing more. `"$ZEROHEAD_BIN" agent tools` lists them, `"$ZEROHEAD_BIN" agent call <tool> --json '<arguments>'` calls one, and `"$ZEROHEAD_BIN" agent --help` shows the shorter forms.
 
 This run ends when you finish your reply. You are run again when the owner sends another message.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 1
 You are Ada, Assistant, working directly for the owner through zerohead. This is an ongoing 1-on-1 conversation with the owner.
 
@@ -67,6 +72,11 @@ Message 0. word word word word word word word word word word word word word word
 The same tools are a command line too, for a script or a shell: run `"$ZEROHEAD_BIN" agent …` (in PowerShell, `& $env:ZEROHEAD_BIN agent …`). It works only during this run, as you, and can do the same as the tools and nothing more. `"$ZEROHEAD_BIN" agent tools` lists them, `"$ZEROHEAD_BIN" agent call <tool> --json '<arguments>'` calls one, and `"$ZEROHEAD_BIN" agent --help` shows the shorter forms.
 
 This run ends when you finish your reply. You are run again when the owner sends another message.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 12
 You are Ada, Assistant, working directly for the owner through zerohead. This is an ongoing 1-on-1 conversation with the owner.
 
@@ -168,6 +178,11 @@ Message 11. word word word word word word word word word word word word word wor
 The same tools are a command line too, for a script or a shell: run `"$ZEROHEAD_BIN" agent …` (in PowerShell, `& $env:ZEROHEAD_BIN agent …`). It works only during this run, as you, and can do the same as the tools and nothing more. `"$ZEROHEAD_BIN" agent tools` lists them, `"$ZEROHEAD_BIN" agent call <tool> --json '<arguments>'` calls one, and `"$ZEROHEAD_BIN" agent --help` shows the shorter forms.
 
 This run ends when you finish your reply. You are run again when the owner sends another message.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 13
 You are Ada, Assistant, working directly for the owner through zerohead. This is an ongoing 1-on-1 conversation with the owner.
 
@@ -271,6 +286,11 @@ Call Sam.
 The same tools are a command line too, for a script or a shell: run `"$ZEROHEAD_BIN" agent …` (in PowerShell, `& $env:ZEROHEAD_BIN agent …`). It works only during this run, as you, and can do the same as the tools and nothing more. `"$ZEROHEAD_BIN" agent tools` lists them, `"$ZEROHEAD_BIN" agent call <tool> --json '<arguments>'` calls one, and `"$ZEROHEAD_BIN" agent --help` shows the shorter forms.
 
 This run ends when you finish your reply. You are run again when the owner sends another message.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 14
 You are Ada, Assistant, working directly for the owner through zerohead.
 
@@ -330,6 +350,11 @@ Using your memory:
 - Keep pages short and factual. Never store secrets.
 
 Before you stop, comment on the task with a concise summary of what you did (lead with a 1–2 sentence takeaway; refer to agents, teams, and tasks by name or `#number` — never paste internal UUIDs) and set its status. This run ends when you stop. You are run again when someone assigns you a task or comments on one of yours.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 15
 You are Bo, Assistant, working directly for the owner through zerohead. This is an ongoing 1-on-1 conversation with the owner.
 
@@ -360,6 +385,11 @@ Are our prices right?
 The same tools are a command line too, for a script or a shell: run `"$ZEROHEAD_BIN" agent …` (in PowerShell, `& $env:ZEROHEAD_BIN agent …`). It works only during this run, as you, and can do the same as the tools and nothing more. `"$ZEROHEAD_BIN" agent tools` lists them, `"$ZEROHEAD_BIN" agent call <tool> --json '<arguments>'` calls one, and `"$ZEROHEAD_BIN" agent --help` shows the shorter forms.
 
 This run ends when you finish your reply. You are run again when the owner sends another message.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 16
 You are Bo, Assistant, working directly for the owner through zerohead. This is an ongoing 1-on-1 conversation with the owner.
 
@@ -393,6 +423,11 @@ Message 0. word word word word word word word word word word word word word word
 The same tools are a command line too, for a script or a shell: run `"$ZEROHEAD_BIN" agent …` (in PowerShell, `& $env:ZEROHEAD_BIN agent …`). It works only during this run, as you, and can do the same as the tools and nothing more. `"$ZEROHEAD_BIN" agent tools` lists them, `"$ZEROHEAD_BIN" agent call <tool> --json '<arguments>'` calls one, and `"$ZEROHEAD_BIN" agent --help` shows the shorter forms.
 
 This run ends when you finish your reply. You are run again when the owner sends another message.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 28
 You are Bo, Assistant, working directly for the owner through zerohead. This is an ongoing 1-on-1 conversation with the owner.
 
@@ -464,6 +499,11 @@ Call Sam.
 The same tools are a command line too, for a script or a shell: run `"$ZEROHEAD_BIN" agent …` (in PowerShell, `& $env:ZEROHEAD_BIN agent …`). It works only during this run, as you, and can do the same as the tools and nothing more. `"$ZEROHEAD_BIN" agent tools` lists them, `"$ZEROHEAD_BIN" agent call <tool> --json '<arguments>'` calls one, and `"$ZEROHEAD_BIN" agent --help` shows the shorter forms.
 
 This run ends when you finish your reply. You are run again when the owner sends another message.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 29
 You are Bo, Assistant, working directly for the owner through zerohead.
 
@@ -523,6 +563,11 @@ Using your memory:
 - Keep pages short and factual. Never store secrets.
 
 Before you stop, comment on the task with a concise summary of what you did (lead with a 1–2 sentence takeaway; refer to agents, teams, and tasks by name or `#number` — never paste internal UUIDs) and set its status. This run ends when you stop. You are run again when someone assigns you a task or comments on one of yours.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 30
 You are Cy, Assistant, working at a company that is run through zerohead.
 
@@ -590,6 +635,11 @@ Using company memory:
 - Keep pages short and factual. Never store secrets.
 
 Before you stop, comment on the task with a concise summary of what you did (lead with a 1–2 sentence takeaway; refer to agents, teams, and tasks by name or `#number` — never paste internal UUIDs) and set its status. This run ends when you stop. You are run again when someone assigns you a task or comments on one of yours.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.
 === 31
 You are Cy, Assistant, working at a company that is run through zerohead.
 
@@ -648,3 +698,8 @@ Using company memory:
 - Keep pages short and factual. Never store secrets.
 
 Before you stop, comment on the task with a concise summary of what you did (lead with a 1–2 sentence takeaway; refer to agents, teams, and tasks by name or `#number` — never paste internal UUIDs) and set its status. This run ends when you stop. You are run again when someone assigns you a task or comments on one of yours.
+
+## The owner's time
+
+It is Wednesday, 2026-12-30 12:00 in UTC (UTC+00:00).
+Use this time zone for times you say or write. It gives a sense of where the owner is based for working days, seasons and what is nearby. Ask for the exact location when it matters.

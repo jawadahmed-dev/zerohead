@@ -72,6 +72,8 @@ struct Facts {
     /// without having been made in it by the owner, or what a bot handed off, which has its own
     /// card.
     told: bool,
+    /// A report's copy of work from its manager's main chat. It never owns the return.
+    copy: bool,
     going: bool,
     /// An input of it waits to run.
     waits: bool,
@@ -98,6 +100,9 @@ const FACTS: &str =
     "t.number, t.status, t.assignee_agent_id, t.created_by, t.routine_id, k.thread_id,
     t.kind IN ('work', 'routine_run') AND t.origin_chat_id IS k.thread_id
         AND NOT EXISTS (SELECT 1 FROM handoffs WHERE task_id = t.id) AS told,
+    t.kind = 'work' AND EXISTS (SELECT 1 FROM handoffs h JOIN bot_chats c ON c.task_id = h.source_chat_id
+        WHERE h.task_id = t.id AND h.kind = 'self_work' AND h.id = t.id AND h.state != 'replaced'
+          AND c.is_main AND c.task_id = t.origin_chat_id AND c.agent_id != t.assignee_agent_id) AS copy,
     EXISTS (SELECT 1 FROM runs WHERE task_id = t.id AND status IN ('queued', 'running')) AS going,
     EXISTS (SELECT 1 FROM wakeups WHERE task_id = t.id AND status = 'pending') AS waits,
     EXISTS (SELECT 1 FROM approvals WHERE task_id = t.id AND status = 'pending')
@@ -125,6 +130,7 @@ fn facts_from_row(row: &Row<'_>) -> rusqlite::Result<Facts> {
         routine: get_opt_id(row, "routine_id")?,
         thread: get_opt_id(row, "thread_id")?,
         told: row.get("told")?,
+        copy: row.get("copy")?,
         going: row.get("going")?,
         waits: row.get("waits")?,
         asks: row.get("asks")?,
@@ -225,7 +231,7 @@ fn card_of(conn: &Connection, task: &TaskId, agent: &AgentId) -> Result<Option<C
 
 /// The bot whose chat the task belongs in now.
 fn bot_of(conn: &Connection, facts: &Facts) -> Result<Option<AgentId>> {
-    let Some(agent) = facts.agent.as_ref().filter(|_| facts.told) else {
+    let Some(agent) = facts.agent.as_ref().filter(|_| facts.told || facts.copy) else {
         return Ok(None);
     };
     // What was said in a thread stays there, so its task goes to no chat of another bot.
@@ -788,7 +794,7 @@ fn finish(
             now,
         )?);
     }
-    let mut seen = by_owner(tx, task, end, last, now)?;
+    let mut seen = facts.copy || by_owner(tx, task, end, last, now)?;
     let mut counts = None;
     let part = top_of(tx, task)?.is_some();
     if part {
@@ -821,6 +827,7 @@ fn finish(
     )?;
     if let Some(seq) = place
         && !part
+        && !facts.copy
         && chat.archived_at.is_none()
         && let Some((last, status)) = last
         && let Some((run, why)) = (match (end, status) {
@@ -895,13 +902,16 @@ fn result_of(
     let shown: Option<(bool, Option<String>, i64)> = match last {
         Some((run, _)) => Some(
             tx.prepare_cached(&format!(
-                "SELECT {}, r.result_text, coalesce(r.started_at, r.created_at) FROM runs r
-                 WHERE r.id = ?1",
+                "SELECT {} OR (?3 AND r.origin_chat_id = t.origin_chat_id
+                     AND r.origin_chat_generation = t.origin_chat_generation),
+                     r.result_text, coalesce(r.started_at, r.created_at)
+                 FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?1",
                 seen_in("r", "?2")
             ))?
-            .query_row([run.as_str(), chat.task_id.as_str()], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?,
+            .query_row(
+                params![run.as_str(), chat.task_id.as_str(), facts.copy],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?,
         ),
         None => None,
     };
@@ -1621,6 +1631,22 @@ impl CompanyDb {
     /// Of a part, that is the task he is waiting for.
     pub fn place_of_task(&self, task: &TaskId) -> Result<Option<(BotChat, i64)>> {
         let conn = self.conn();
+        // The worker's read copy is not the place where the owner is asked.
+        if let Some(place) = conn
+            .prepare_cached(
+                "SELECT c.*, e.seq FROM handoffs h JOIN bot_chats c ON c.task_id=h.source_chat_id
+             JOIN bot_chat_entries e ON e.chat_task_id=c.task_id AND e.kind='work'
+                 AND e.ref_type='handoffs' AND e.ref_id=h.asking_run_id
+             WHERE h.task_id=?1 AND h.id=h.task_id AND h.kind='self_work'
+               AND h.generation=1 AND c.deleted_at IS NULL",
+            )?
+            .query_row([task.as_str()], |row| {
+                Ok((chat_from_row(row)?, row.get("seq")?))
+            })
+            .optional()?
+        {
+            return Ok(Some(place));
+        }
         if let Some((top, ..)) = top_of(&conn, task)?
             && let Some(place) = place_in(&conn, &top)?
         {

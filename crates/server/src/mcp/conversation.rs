@@ -10,7 +10,7 @@ use zerohead_core::{
     AgentFlagKind, AgentId, ApprovalId, ApprovalStatus, AttachmentId, EXTERNAL_APPROVAL_TTL_MS,
     HandoffMode, HandoffReply, ProjectId, Run, RunId, Task, TaskId, TaskKind, enum_str, now_ms,
 };
-use zerohead_engine::{ApprovalAsk, Engine, RunContext, WorkRequest};
+use zerohead_engine::{ApprovalAsk, RunContext, WorkRequest, time_zone};
 use zerohead_store::{
     AgentNoticeParams, AskOutcome, BotChatHit, BotEntryKind, ChatSearch, ExternalRequest, KeptWork,
     NewAsk, RunCause, ThreadControl,
@@ -647,6 +647,7 @@ impl Caller<'_> {
             .db
             .chat_words(&chat.chat, &seqs)
             .map_err(|error| error.to_string())?;
+        let zone = self.state.engine.time_zone();
         let messages: Vec<Value> = hits
             .into_iter()
             .map(|hit| {
@@ -680,7 +681,7 @@ impl Caller<'_> {
                     .filter(|text| text.chars().count() <= MAX_MESSAGE_CHARS);
                 json!({
                     "seq": hit.seq,
-                    "at": Engine::time_in_words(hit.created_at),
+                    "at": time_zone::time_in_words(&zone, hit.created_at),
                     "from": from,
                     "shortened": whole.is_none(),
                     "text": quoted(&whole.unwrap_or(hit.snippet)),

@@ -407,6 +407,9 @@ pub(crate) fn dispatch(
         }),
         "instance.update_settings" => {
             call(raw, |p: zerohead_core::InstanceSettingsUpdateParams| {
+                if remote && p.desktop_time_zone.is_some() {
+                    return Err(RpcError::conflict("Do this on the computer itself.").into());
+                }
                 let settings = state
                     .instance_settings
                     .update(&state.store, &state.engine, &p)?;

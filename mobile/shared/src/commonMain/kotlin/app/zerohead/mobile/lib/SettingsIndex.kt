@@ -4,12 +4,13 @@ package app.zerohead.mobile.lib
 data class SettingEntry(val section: String, val card: String, val label: String, val words: String)
 
 /**
- * What the search in Settings knows: `SETTINGS_INDEX` in `contract/settingsIndex.ts`, and [accountSettings],
+ * What the search in Settings knows: `SETTINGS_INDEX` in `contract/settingsIndex.ts`, and [appSettings],
  * which the web app does not have. A new setting goes in here too.
  */
-val settingsIndex: List<SettingEntry> get() = webSettings + accountSettings
+val settingsIndex: List<SettingEntry> get() = webSettings + appSettings
 
-internal val accountSettings = listOf(
+internal val appSettings = listOf(
+    SettingEntry("general", "time-zone", "Time zone", "timezone city clock automatic local time UTC routines"),
     SettingEntry("devices", "account", "Account and devices", "email password recovery code device remove sign out delete approve phone computer news newsletter"),
 )
 

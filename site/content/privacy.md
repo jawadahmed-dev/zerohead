@@ -17,6 +17,8 @@ Everything zerohead keeps is in its data folder on your computer: your companies
 
 Your computer also keeps its own sign-in to your account and a copy of the list of your devices, so it can check by itself who may open it.
 
+Your computer keeps the time zone of your desktop and any time zone you choose in Settings. Each time an agent runs, zerohead tells it your time zone and the date and time there. The company that provides the agent’s AI model gets that information too. Your time zone is not part of usage statistics.
+
 When zerohead asks for your fingerprint, your face, a PIN or an approval password before it lets a new device in, that stays on the device. We never get it.
 
 If you [save everything to a file](/docs/using-zerohead/save-and-restore), the file stays where you put it. We get no copy, and we cannot open it.

@@ -511,6 +511,8 @@ const TOOLS: [Tool; 50] = [
         description: "Create a task for yourself (the default), a direct report, or a team below \
                       you. Work you give another agent or team during a task is part of that task \
                       unless you pass parent_task_id: null for separate work or name another parent. \
+                      In a chat, give a report or team up to four pieces of work and end your reply: \
+                      their results come back here together, even with parent_task_id: null. \
                       A part for yourself starts nothing: do it in this run and close it. \
                       Optionally set project_id (null for no project; left out uses the \
                       assignee's default project), parent_task_id, blocked_by, priority, \
@@ -783,7 +785,7 @@ const TOOLS: [Tool; 50] = [
                 "submit_label":{"type":"string","maxLength":80},
                 "rationale":{"type":"string","maxLength":600},
                 "operations":{"type":"array","maxItems":10,"items":{"type":"object"},
-                    "description":"Use op plus these fields. create_team(name,parent_team_id?,manager_agent_id?), create_agent(name,role,adapter,instructions,model?,effort?,team_id?,paused?) uses normal hire approval, update_agent(agent_id,patch), create_task(title,description?,assignee_agent_id?,assignee_team_id?,project_id?,priority?), update_task(task_id,status?,assignee_agent_id?,assignee_team_id?), create_routine(name,schedule,prompt,assignee_agent_id,notify?) in UTC (daily or weekdays: at plus optional also array of later HH:MM times at least an hour apart; or every_hours), toggle_routine(routine_id,paused), set_budget(scope,target_id?,monthly_limit_cents), toggle_connector_tool(connector_id,tool_name,disabled), update_company_policy(field,enabled) only for agents_edit_own_instructions or granular_connector_access."},
+                    "description":"Use op plus these fields. create_team(name,parent_team_id?,manager_agent_id?), create_agent(name,role,adapter,instructions,model?,effort?,team_id?,paused?) uses normal hire approval, update_agent(agent_id,patch), create_task(title,description?,assignee_agent_id?,assignee_team_id?,project_id?,priority?), update_task(task_id,status?,assignee_agent_id?,assignee_team_id?), create_routine(name,schedule,prompt,assignee_agent_id,notify?,time_zone?) in the owner's time zone by default (daily or weekdays: at plus optional also array of later HH:MM times at least an hour apart; or every_hours), toggle_routine(routine_id,paused), set_budget(scope,target_id?,monthly_limit_cents), toggle_connector_tool(connector_id,tool_name,disabled), update_company_policy(field,enabled) only for agents_edit_own_instructions or granular_connector_access."},
                 "refs":{"type":"array","maxItems":8,"items":{"type":"object"},
                     "description":"Use {kind,id} for a task, agent, team, routine, connector or budget."},
                 "columns":{"type":"array","maxItems":5,"items":{"type":"string"}},
@@ -824,9 +826,9 @@ const TOOLS: [Tool; 50] = [
                       below you. Schedule is one of daily ({kind: 'daily', at: 'HH:MM'}), weekdays \
                       ({kind: 'weekdays', days: ['mon',...], at: 'HH:MM'}), or every_hours \
                       ({kind: 'every_hours', hours: 1..24}) in an IANA time_zone (e.g. 'UTC' or \
-                      'America/New_York'). For daily or weekdays add also: ['11:00','13:00'] after at: '09:00' for more times on the same days. Up to 24 in order, at least an hour apart even across midnight.",
+                      'America/New_York'). Omit time_zone to use the owner's time zone. For daily or weekdays add also: ['11:00','13:00'] after at: '09:00' for more times on the same days. Up to 24 in order, at least an hour apart even across midnight.",
         properties: r#"{"title": {"type": "string", "description": "Short title (max 200 chars)."}, "instructions": {"type": "string", "description": "Task instructions run on each due time (max 10000 chars)."}, "agent_id": {"type": "string", "description": "Optional target agent (defaults to yourself; must be yourself or a live subordinate below you)."}, "schedule": {"type": "object", "description": "One of {\"kind\":\"daily\",\"at\":\"HH:MM\"}, {\"kind\":\"weekdays\",\"days\":[\"mon\",...],\"at\":\"HH:MM\"}, or {\"kind\":\"every_hours\",\"hours\":1..24}."}, "time_zone": {"type": "string", "description": "IANA time zone name such as UTC or America/New_York."}, "paused": {"type": "boolean", "description": "Optional; create paused so it does not run until resumed."}, "notify": {"type": "string", "enum": ["each_time", "only_when_needed", "never"], "description": "Owner notification mode (default: each_time)."}, "steps": {"type": "array", "maxItems": 5, "description": "What follows its task, in order: when one is done, the next agent gets a task with the answer before it. Each agent must be you or a live subordinate below you. Give all of them; [] takes them away.", "items": {"type": "object", "properties": {"agent_id": {"type": "string"}, "instructions": {"type": "string", "description": "What this step does (max 4000 chars)."}}, "required": ["agent_id", "instructions"]}}}"#,
-        required: &["title", "schedule", "time_zone"],
+        required: &["title", "schedule"],
     },
     Tool {
         name: "routine_update",
@@ -1760,7 +1762,7 @@ struct RoutineCreateArgs {
     instructions: String,
     agent_id: Option<AgentId>,
     schedule: RoutineSchedule,
-    time_zone: String,
+    time_zone: Option<String>,
     paused: Option<bool>,
     notify: Option<RoutineNotify>,
     steps: Option<Vec<NextStep>>,
@@ -3151,7 +3153,9 @@ impl Caller<'_> {
                 instructions: args.instructions,
                 agent_id,
                 schedule: args.schedule,
-                time_zone: args.time_zone,
+                time_zone: args.time_zone.unwrap_or_else(|| {
+                    zerohead_engine::time_zone::name(&self.state.engine.time_zone()).to_owned()
+                }),
                 paused: args.paused,
                 notify: args.notify,
                 steps: args.steps,
@@ -3949,9 +3953,11 @@ impl Caller<'_> {
                 .map_err(|error| error.to_string())?;
         }
         let own = assignee_agent_id.as_ref() == Some(me);
+        let talking = self.context.cause.purpose == "chat"
+            && self.db.bot_chats_on().map_err(|error| error.to_string())?;
         let parent = match (args.parent_task_id, &self.context.task_id) {
             (Some(Some(id)), _) => Some(self.task_in_scope(&id)?),
-            (None, Some(id)) if !own && self.context.cause.purpose != "summary" => {
+            (None, Some(id)) if !own && !talking && self.context.cause.purpose != "summary" => {
                 let task = self.task_in_scope(id)?;
                 matches!(task.kind, TaskKind::Work | TaskKind::RoutineRun).then_some(task)
             }
@@ -4012,6 +4018,9 @@ impl Caller<'_> {
                 )
             }
             Some(p) => format!("It is a part of #{}.", p.number),
+            None if talking && own => "This is a note for yourself and starts nothing. Use start_work in a thread, or start_thread in your main chat.".into(),
+            None if talking && task.asked_agent_id.as_ref() == Some(me) => "Pick a member with task_assign now, then end your reply. The result comes back here.".into(),
+            None if talking => "The result comes back here with the rest of this work. End your reply now.".into(),
             None if own => return Ok(answer.to_string()),
             None => "It is separate: its result does not come back to you.".into(),
         };

@@ -59,6 +59,7 @@ class DecisionRulesTest {
         assertEquals("Check · Ada · Every day at 09:00, 11:00, 13:00 (UTC).", requestLine(check, "Ada", null))
         val several = read(""","routine_times":"Every day at 09:00, 11:00, 13:00"""").copy(kind = "automation_change", details = details)
         assertTrue(canApprove(several, null))
+        assertEquals("Every day at 09:00, 11:00, 13:00 (UTC)", requestLine(several, "Ada", null))
         assertFalse(canApprove(several.copy(details = details.replace(", 13:00", "")), null))
         assertFalse(canApprove(read(""","later":["15:00"]""").copy(kind = "automation_change", details = details), null))
     }

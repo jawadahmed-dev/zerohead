@@ -578,6 +578,12 @@ async fn a_task_on_the_other_computer_streams_here_and_stays_off_this_computer()
         ),
         ("remotes.list", json!({}), ErrorCode::Conflict, MANAGE_HERE),
         (
+            "instance.update_settings",
+            json!({"desktop_time_zone":"Asia/Tokyo"}),
+            ErrorCode::Conflict,
+            ON_THE_COMPUTER,
+        ),
+        (
             "remotes.add_by_code",
             json!({}),
             ErrorCode::Conflict,

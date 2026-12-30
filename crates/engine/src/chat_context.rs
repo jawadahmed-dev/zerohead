@@ -20,6 +20,7 @@ use zerohead_store::{
 use crate::memory::truncate_chars;
 use crate::prompt::{self, MemoryBrief, PromptAttachment, TeamBrief, one_line, quote_memory};
 use crate::run_lanes::RunWait;
+use crate::time_zone::Clock;
 use crate::{AdapterKind, Engine, Result};
 
 /// How much of what the owner wrote chooses the pages from memory.
@@ -72,6 +73,7 @@ the text first. After approval, send it with approval_run.
 
 /// What a run of a conversation says in its prompt besides the agent's own settings.
 pub(crate) struct Conversation<'a> {
+    pub clock: Clock<'a>,
     pub voice: &'a BotVoice,
     pub answer_only: bool,
     pub agent: &'a Agent,
@@ -126,18 +128,14 @@ fn shorten(text: &str, max_chars: usize) -> String {
     )
 }
 
-fn when(at: i64) -> String {
-    prompt::format_utc_timestamp(at)
-}
-
 fn agent_name(db: &CompanyDb, line: &ChatLine) -> Option<String> {
     let agent = db.get_agent(line.agent.as_ref()?).ok()?;
     Some(one_line(&agent.name))
 }
 
 /// Who said it, for the line above the words. A thread is named by its number only.
-fn speaker(db: &CompanyDb, line: &ChatLine) -> String {
-    let at = when(line.entry.created_at);
+fn speaker(db: &CompanyDb, line: &ChatLine, clock: Clock<'_>) -> String {
+    let at = clock.when(line.entry.created_at);
     match line.entry.kind {
         BotEntryKind::Owner => format!("Owner ({at})"),
         BotEntryKind::Brought if line.entry.run_id.is_some() => match line.source_number {
@@ -164,6 +162,7 @@ fn speaker(db: &CompanyDb, line: &ChatLine) -> String {
                 let task = number.map_or_else(String::new, |number| format!(", task #{number}"));
                 format!("{what} from {name}, whom you asked{task} ({at})")
             }
+            (None, Some(number)) if !line.own => format!("Result of task #{number} ({at})"),
             (None, Some(number)) => format!("Result of task #{number}, your own work ({at})"),
             (None, None) => format!("Result of work from this chat ({at})"),
         },
@@ -190,7 +189,7 @@ fn ended(end: TaskEnd) -> &'static str {
 }
 
 /// One message. The owner's words stand as they are, everything else is quoted.
-fn message(db: &CompanyDb, line: &ChatLine, max_chars: usize) -> String {
+fn message(db: &CompanyDb, line: &ChatLine, max_chars: usize, clock: Clock<'_>) -> String {
     let text = shorten(&line.text, max_chars);
     let text = if text.trim().is_empty() {
         "(No words, only the files above.)".to_owned()
@@ -201,10 +200,10 @@ fn message(db: &CompanyDb, line: &ChatLine, max_chars: usize) -> String {
     };
     // The number is what `message_react` takes. Only messages of this conversation get it.
     let who = if line.entry.kind == BotEntryKind::Owner {
-        let at = when(line.entry.created_at);
+        let at = clock.when(line.entry.created_at);
         format!("Owner, message {} ({at})", line.entry.seq)
     } else {
-        speaker(db, line)
+        speaker(db, line, clock)
     };
     format!("{who}:\n{text}{}", emojis(line))
 }
@@ -223,12 +222,12 @@ fn emojis(line: &ChatLine) -> String {
 }
 
 /// All of a stretch as data, also the owner's words: whoever reads it answers none of it.
-fn as_data(db: &CompanyDb, lines: &[ChatLine], max_chars: usize) -> String {
+fn as_data(db: &CompanyDb, lines: &[ChatLine], max_chars: usize, clock: Clock<'_>) -> String {
     lines
         .iter()
         .map(|line| {
             let text = quote_memory(&shorten(&line.text, max_chars));
-            format!("{}:\n{text}", speaker(db, line))
+            format!("{}:\n{text}", speaker(db, line, clock))
         })
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -290,7 +289,7 @@ pub(crate) fn thread_cost(thread: &ThreadView) -> String {
     }
 }
 
-fn thread_line(prompt: &mut String, thread: &ThreadView, wait: Option<&RunWait>) {
+fn thread_line(prompt: &mut String, thread: &ThreadView, wait: Option<&RunWait>, clock: Clock<'_>) {
     let state = thread_state(thread, wait);
     let name = thread
         .name
@@ -312,7 +311,7 @@ fn thread_line(prompt: &mut String, thread: &ThreadView, wait: Option<&RunWait>)
         prompt,
         "- Thread {}{name}: {state}{held}, last active {}{cost}",
         thread.number,
-        when(thread.last_at)
+        clock.when(thread.last_at)
     );
 }
 
@@ -386,7 +385,7 @@ impl Conversation<'_> {
             }
         }
         if let Some(start) = &read.start {
-            start_section(&mut prompt, db, start);
+            start_section(&mut prompt, db, start, self.clock);
         }
 
         let more = if main { MAIN_CHAT_NOTE } else { THREAD_NOTE };
@@ -474,7 +473,7 @@ impl Conversation<'_> {
         if !older.is_empty() {
             let older: Vec<_> = older
                 .iter()
-                .map(|line| message(db, line, WINDOW_CHARS))
+                .map(|line| message(db, line, WINDOW_CHARS, self.clock))
                 .collect();
             prompt.push_str(&older.join("\n\n"));
             prompt.push('\n');
@@ -493,6 +492,7 @@ impl Conversation<'_> {
         if kept.lists {
             self.reacted(&mut prompt);
         }
+        self.clock.tell(&mut prompt);
         self.inputs(&mut prompt, db);
         if self.last_run {
             prompt.push_str(
@@ -526,7 +526,7 @@ impl Conversation<'_> {
                 one_line(&result.title),
                 result.task,
                 ended(result.ended),
-                when(result.at),
+                self.clock.when(result.at),
                 quote_memory(&shorten(&result.text, RESULT_CHARS))
             );
             if let Some(why) = &result.why {
@@ -562,7 +562,7 @@ impl Conversation<'_> {
                 said,
                 "\n{} on your message of {}:\n{}\n",
                 reaction.emoji,
-                when(line.entry.created_at),
+                self.clock.when(line.entry.created_at),
                 quote_memory(&shorten(&line.text, REACTED_CHARS))
             );
         }
@@ -582,7 +582,7 @@ impl Conversation<'_> {
         if !self.agent.independent {
             prompt::teams_section(prompt, self.teams, self.has_reports);
             if self.has_reports {
-                prompt.push_str("\nGive one of them work with task_create and their ID.\n");
+                prompt.push_str("\nGive one of them work with task_create and their ID. Hand on up to four pieces of work, then end your reply. Their results come back here together and you answer once.\n");
             }
             if self.full_subagent_control {
                 prompt::full_subagent_control_section(prompt);
@@ -591,7 +591,7 @@ impl Conversation<'_> {
         if !self.threads.is_empty() {
             prompt.push_str("\n## Your threads\n\n");
             for (thread, wait) in self.threads.iter().take(LISTED) {
-                thread_line(prompt, thread, wait.as_ref());
+                thread_line(prompt, thread, wait.as_ref(), self.clock);
             }
             if self.threads.len() > LISTED {
                 prompt.push_str("- There are more threads.\n");
@@ -646,7 +646,7 @@ impl Conversation<'_> {
                 let _ = write!(
                     prompt,
                     "\nThe message below replies to this one. {}:\n{}\n",
-                    speaker(db, quoted),
+                    speaker(db, quoted, self.clock),
                     quote_memory(&shorten(&quoted.text, QUOTE_CHARS))
                 );
                 if let Some(task) = &quoted.task {
@@ -660,7 +660,17 @@ impl Conversation<'_> {
                     );
                 }
             }
-            let _ = write!(prompt, "\n{}\n", message(db, line, usize::MAX));
+            let _ = write!(prompt, "\n{}\n", message(db, line, usize::MAX, self.clock));
+            if let Some(task) = &line.task
+                && let Some(id) = &line.entry.run_id
+                && let Ok(run) = db.get_run(id)
+            {
+                let _ = writeln!(prompt, "Task #{} (ID {}) failed.", task.number, task.id);
+                prompt::failed_run(prompt, db, &run);
+                if !self.last_run && !self.answer_only {
+                    prompt.push_str("Check what already happened before using task_try_again with a different approach or model.\n");
+                }
+            }
         }
         if !self.named.is_empty() {
             let threads: Vec<String> = self.named.iter().map(|n| format!("Thread {n}")).collect();
@@ -673,10 +683,10 @@ impl Conversation<'_> {
     }
 }
 
-fn start_section(prompt: &mut String, db: &CompanyDb, start: &ChatStart) {
+fn start_section(prompt: &mut String, db: &CompanyDb, start: &ChatStart, clock: Clock<'_>) {
     prompt.push_str("\n## Where this thread starts\n\n");
     let until = |at: Option<i64>| {
-        at.map(|at| format!(", up to {}", when(at)))
+        at.map(|at| format!(", up to {}", clock.when(at)))
             .unwrap_or_default()
     };
     let (what, text) = match start {
@@ -708,7 +718,7 @@ fn start_section(prompt: &mut String, db: &CompanyDb, start: &ChatStart) {
                 "There is no summary of your main chat. These are its newest messages{}, quoted.",
                 until(Some(*at))
             ),
-            as_data(db, lines, START_MAX_CHARS),
+            as_data(db, lines, START_MAX_CHARS, clock),
         ),
     };
     let _ = write!(
@@ -774,6 +784,7 @@ pub(crate) fn summary_prompt(
     db: &CompanyDb,
     work: &SummaryWork,
     adapter: AdapterKind,
+    clock: Clock<'_>,
 ) -> Option<String> {
     let render = |max_chars: usize| {
         let mut prompt = format!(
@@ -798,6 +809,7 @@ pub(crate) fn summary_prompt(
             },
             work.max_chars
         );
+        clock.tell(&mut prompt);
         if let Some(before) = &work.before {
             let _ = write!(
                 prompt,
@@ -810,7 +822,7 @@ pub(crate) fn summary_prompt(
             if work.left_out {
                 prompt.push_str("(Messages before these are left out.)\n\n");
             }
-            prompt.push_str(&as_data(db, &work.lines, max_chars));
+            prompt.push_str(&as_data(db, &work.lines, max_chars, clock));
             prompt.push('\n');
         }
         prompt

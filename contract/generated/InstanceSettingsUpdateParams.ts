@@ -15,4 +15,12 @@ run_minutes?: number,
 /**
  * Whether work goes on by itself once when its time runs out (API level 87).
  */
-continue_after_time_limit?: boolean, };
+continue_after_time_limit?: boolean, 
+/**
+ * An IANA name, or null to use Automatic again.
+ */
+time_zone?: string | null, 
+/**
+ * Only the desktop on this computer may report its zone.
+ */
+desktop_time_zone?: string, };

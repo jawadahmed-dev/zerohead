@@ -175,6 +175,7 @@ pub fn import(
     }
 
     let engine = Engine::new(store, EngineConfig::default());
+    engine.set_time_zones(zerohead_engine::time_zone::TimeZones::load(engine.store())?);
     let imported = templates::import_company(
         &engine,
         &CompaniesImportParams {

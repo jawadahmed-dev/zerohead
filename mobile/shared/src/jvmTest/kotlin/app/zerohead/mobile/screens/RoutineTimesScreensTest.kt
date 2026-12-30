@@ -10,8 +10,7 @@ import kotlin.test.assertFalse
 class RoutineTimesScreensTest {
     private val schedule = """{"kind":"weekdays","days":["mon","tue","wed","thu","fri"],"at":"09:00","also":["11:00","13:00","15:00","17:00"]}"""
     private val routine = """{"id":"rt1","title":"Check the inbox","instructions":"Answer new questions and leave the rest for me.","agent_id":"a1","schedule":$schedule,"time_zone":"Asia/Kuala_Lumpur","paused":false,"next_due_at":${kotlin.time.Instant.parse("2027-01-04T01:00:00Z").toEpochMilliseconds()}}"""
-    private val answers = ANSWERS + mapOf(
-        "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+    private val answers = ANSWERS + zoneAnswers + mapOf(
         "routines.list" to """{"routines":[$routine]}""",
         "routines.create" to """{"routine":$routine}""",
         "routines.update" to """{"routine":$routine}""",
@@ -51,7 +50,9 @@ class RoutineTimesScreensTest {
         press("Every few hours")
         see("25 runs a week")
         press("Create")
-        assertEquals(Json.parseToJsonElement(schedule), sent("routines.create")["schedule"])
+        val made = sent("routines.create")
+        assertEquals(Json.parseToJsonElement(schedule), made["schedule"])
+        assertEquals("Asia/Kuala_Lumpur", made.word("time_zone"))
     }
 
     @Test fun chooseAndRemoveTimes() = openApp(answers) {

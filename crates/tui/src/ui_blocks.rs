@@ -1786,12 +1786,13 @@ pub fn describe_action(op: &ProposedAction, data: Option<&CompanyData>) -> Strin
         ProposedAction::CreateRoutine {
             name,
             schedule,
+            time_zone,
             assignee_agent_id,
             notify,
             ..
         } => {
             let mut bits = vec![
-                schedule_label(schedule),
+                schedule_label(schedule, time_zone.as_deref().unwrap_or("UTC")),
                 agent_name(assignee_agent_id.as_str()),
             ];
             if let Some(n) = notify {
@@ -1933,8 +1934,9 @@ fn format_cents(cents: i64) -> String {
     }
 }
 
-fn schedule_label(schedule: &RoutineSchedule) -> String {
-    format!("{} UTC", sanitize_terminal_text(&schedule.words()))
+fn schedule_label(schedule: &RoutineSchedule, zone: &str) -> String {
+    let zone = sanitize_terminal_text(zone);
+    format!("{} {zone}", sanitize_terminal_text(&schedule.words()))
 }
 
 fn task_status_label(status: TaskStatus) -> &'static str {
@@ -3484,6 +3486,7 @@ mod tests {
                         at: "09:00".into(),
                         also: vec![],
                     },
+                    time_zone: None,
                     prompt: "Literal routine prompt text".into(),
                     assignee_agent_id: agent_id.clone(),
                     notify: Some(RoutineNotify::OnlyWhenNeeded),

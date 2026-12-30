@@ -541,7 +541,7 @@ pub enum WorkAnswer {
     Dismissed,
 }
 
-/// One line of the card about work: a thread, or work a bot gave itself in one.
+/// One line of the card about work: a thread, a bot's own work or work handed on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
 pub struct BotWork {
@@ -549,6 +549,9 @@ pub struct BotWork {
     /// `bot_chats.bring`. It names one try. Left out for a thread the owner started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Who has the work the bot handed on. Left out until a team picks somebody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
     /// The work itself. Left out for a thread the owner started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<BotTask>,

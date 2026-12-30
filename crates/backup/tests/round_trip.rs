@@ -15,6 +15,10 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     let temp = tempfile::tempdir().unwrap();
     let source = Arc::new(Store::open(temp.path().join("from")).unwrap());
     let id = source.create_company("Acme").unwrap().id;
+    source
+        .set_setting("desktop_time_zone", "Asia/Tokyo")
+        .unwrap();
+    source.set_setting("time_zone", "Europe/London").unwrap();
     source.create_company("Second").unwrap();
     let company = source.company_dir(&id);
     let project = source
@@ -191,6 +195,9 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     ));
     let home = temp.path().join("to");
     let empty = Store::open(&home).unwrap();
+    empty
+        .set_setting("desktop_time_zone", "Europe/Paris")
+        .unwrap();
     Connection::open(home.join("instance.sqlite")).unwrap().execute_batch(r#"
         INSERT INTO harness_connections(harness,path,version,connected_at) VALUES ('acp_copilot','/here/copilot','1',1);
         INSERT INTO harness_details(harness,args) VALUES ('acp_copilot','["--here"]');
@@ -217,6 +224,15 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     );
     std::io::copy(&mut entry, &mut fs::File::create(&raw).unwrap()).unwrap();
     let saved = Connection::open(raw).unwrap();
+    assert!(
+        !saved
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM settings WHERE key='desktop_time_zone')",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap()
+    );
     let count = "SELECT count(*) FROM chat_kept_hooks";
     assert_eq!(
         saved.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap(),
@@ -244,6 +260,17 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     apply_pending(&home).unwrap();
     apply_pending(&home).unwrap();
     let restored = Store::open(&home).unwrap();
+    assert_eq!(
+        restored
+            .get_setting("desktop_time_zone")
+            .unwrap()
+            .as_deref(),
+        Some("Europe/Paris")
+    );
+    assert_eq!(
+        restored.get_setting("time_zone").unwrap().as_deref(),
+        Some("Europe/London")
+    );
     let list = checklist(&restored).unwrap();
     assert!(
         list.programs

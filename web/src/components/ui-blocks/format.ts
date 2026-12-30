@@ -262,7 +262,7 @@ export function describeProposedAction(
     }
     case "create_routine": {
       const who = agentName(op.assignee_agent_id) ?? op.assignee_agent_id;
-      const bits = [formatRoutineSchedule(op.schedule), who];
+      const bits = [formatRoutineSchedule(op.schedule, op.time_zone), who];
       if (op.notify) {
         bits.push(ROUTINE_NOTIFY_LABELS[op.notify] ?? op.notify);
       }

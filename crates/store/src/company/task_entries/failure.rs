@@ -2,7 +2,7 @@
 //! the same turn. A retry belongs to the run asking for it, never to a fresh owner instruction.
 
 use super::*;
-use crate::company::{asks, guard, tasks, teams, wakeups::Input};
+use crate::company::{asks, guard, handoffs, tasks, teams, wakeups::Input};
 use zerohead_core::{Actor, Task, WakeReason, WakeupId};
 
 /// A time limit has its own Continue. A launch that was refused, or a checkout abandoned before
@@ -52,7 +52,9 @@ pub(super) fn answers(
 pub(super) fn three(conn: &Connection, task: &TaskId, chat: &TaskId) -> Result<bool> {
     Ok(conn.query_row(
         "WITH turns AS (SELECT run_id FROM task_ends WHERE task_id=?1 UNION
-                        SELECT run_id FROM part_failures WHERE task_id=?1)
+                        SELECT run_id FROM part_failures WHERE task_id=?1 UNION
+                        SELECT result_run_id FROM handoffs WHERE task_id=?1 AND id=task_id
+                            AND kind='self_work' AND ended='failed')
          SELECT count(*)>=3 FROM turns q JOIN runs r ON r.id=q.run_id
          WHERE r.status='failed' AND r.finished_at>=coalesce((
              SELECT max(created_at) FROM task_comments WHERE task_id IN (?1,?2) AND author='user'),0)
@@ -102,16 +104,19 @@ impl CompanyDb {
                 return Err(missing());
             }
             let part = task.parent_task_id.as_ref().filter(|_| task.created_by.agent_id().is_some());
-            let chat = if let Some(parent) = part {
+            let delegated = handoffs::delegation_chat(tx, id)?;
+            let chat = if let Some(chat) = &delegated {
+                if source.as_ref() != Some(&chat.task_id) || chat.agent_id != caller || part.is_some() {
+                    return Err(missing());
+                }
+                chat.clone()
+            } else if let Some(parent) = part {
                 let above = facts(tx, parent)?;
                 if source.as_ref() != Some(parent) || above.agent.as_ref() != Some(&caller)
                     || above.status.is_closed() || task.created_by.agent_id() != Some(&caller) {
                     return Err(missing());
                 }
-                match top_of(tx, parent)? {
-                    Some((_, top, bot)) => home(tx, &top, &bot, now)?,
-                    None => home(tx, &above, &caller, now)?,
-                }
+                failed_parts::owner_chat(tx, parent, &above, &caller, now)?
             } else {
                 if !current.told { return Err(missing()); }
                 home(tx, &current, &agent.id, now)?
@@ -122,7 +127,9 @@ impl CompanyDb {
                    AND NOT EXISTS (SELECT 1 FROM task_tries WHERE run_id=r.id)
                    AND (EXISTS (SELECT 1 FROM task_cards k JOIN task_ends q USING(task_id,agent_id,turn)
                        WHERE q.run_id=r.id AND k.state='over' AND q.ended='failed')
-                     OR EXISTS (SELECT 1 FROM part_failures WHERE run_id=r.id AND parent_id=s.task_id AND state IN ('sent','owner')))
+                     OR EXISTS (SELECT 1 FROM part_failures WHERE run_id=r.id AND parent_id=s.task_id AND state IN ('sent','owner'))
+                     OR EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id=?1 AND h.id=h.task_id AND h.kind='self_work'
+                         AND h.result_run_id=r.id AND h.state='released' AND h.ended='failed' AND h.source_chat_id=s.task_id))
                    AND (s.origin_chat_id IS NULL OR (s.origin_chat_generation=c.generation
                         AND (c.is_main OR c.task_id=?4)))",
                 params![id.as_str(), agent.id.as_str(), run.as_str(), chat.task_id.as_str()], |r| get_id(r,"id"),
@@ -139,6 +146,9 @@ impl CompanyDb {
             asks::check_program(tx, run, &agent.id, Some(id))?;
             if !roots::can_go_on(tx, Start::Run(run))? {
                 return Err(StoreError::Conflict("No more tries are left. Tell the owner what you need.".into()));
+            }
+            if delegated.is_some() {
+                handoffs::retry_delegation(tx, id, &last, run, now)?;
             }
             tx.execute("INSERT INTO task_tries(run_id,note,model,effort) VALUES(?1,?2,?3,?4)",
                        params![last.as_str(),note,model,effort])?;
