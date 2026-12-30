@@ -119,12 +119,17 @@ async fn diagram_styles_keep_only_local_references() {
     }
     let page = include_str!("../../tests/page-diagram.html");
     let shots = DIAGRAM.scope((), pictures(page, None)).await.unwrap();
-    assert_eq!(shots.len(), 4);
+    assert_eq!(shots.len(), 8);
     for shot in shots {
         assert!(shot.errors.is_empty(), "{:?}", shot.errors);
         if let Some(dir) = std::env::var_os("ZEROHEAD_SCREENSHOTS") {
             let theme = if shot.size.dark { "dark" } else { "light" };
-            let name = format!("diagram-{}-{theme}.png", shot.size.width);
+            let look = if shot.size.photocopy {
+                "photocopy"
+            } else {
+                "ashfall"
+            };
+            let name = format!("diagram-{look}-{}-{theme}.png", shot.size.width);
             std::fs::write(std::path::Path::new(&dir).join(name), &shot.png).unwrap();
         }
     }
@@ -211,14 +216,14 @@ async fn review_page_radio_group_and_price_follow_the_same_press() {
     SHIPPING
         .scope(Default::default(), async {
             let shots = pictures(page, None).await.unwrap();
-            assert_eq!(shots.len(), 4);
+            assert_eq!(shots.len(), 8);
             for shot in shots {
                 assert!(shot.errors.is_empty(), "{:?}", shot.errors);
             }
             SHIPPING.with(|values| {
                 assert_eq!(
                     *values.borrow(),
-                    vec![json!([false, true, "15", true, true]); 4]
+                    vec![json!([false, true, "15", true, true]); 8]
                 );
             });
         })
@@ -261,7 +266,7 @@ async fn review_page_price_uses_the_selected_option_after_rebuilding_the_menu() 
         if (el('size').value !== 'New' || el('qty')) console.error('Retained removed children');
       </script>"#;
     let shots = pictures(page, None).await.unwrap();
-    assert_eq!(shots.len(), 4);
+    assert_eq!(shots.len(), 8);
     for shot in shots {
         assert!(shot.errors.is_empty(), "{:?}", shot.errors);
     }
@@ -284,7 +289,12 @@ async fn tabs_built_by_a_worker_respond_to_a_real_press() {
         );
         if let Some(dir) = std::env::var_os("ZEROHEAD_SCREENSHOTS") {
             let theme = if p.size.dark { "dark" } else { "light" };
-            let name = format!("tabs-{}-{theme}.png", p.size.width);
+            let look = if p.size.photocopy {
+                "photocopy"
+            } else {
+                "ashfall"
+            };
+            let name = format!("tabs-{look}-{}-{theme}.png", p.size.width);
             std::fs::write(std::path::Path::new(&dir).join(name), &p.png).unwrap();
         }
     }

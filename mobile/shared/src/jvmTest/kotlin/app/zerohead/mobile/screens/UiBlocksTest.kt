@@ -37,7 +37,7 @@ class UiBlocksTest {
             val pixels = java.awt.image.BufferedImage(width, 70, java.awt.image.BufferedImage.TYPE_INT_ARGB)
             val stream = java.io.ByteArrayOutputStream()
             assertTrue(javax.imageio.ImageIO.write(pixels, "png", stream))
-            val page = """{"id":"sample","company_id":"c1","task_id":"t2","run_id":"r1","kind":"page","status":"active","payload":{"kind":"page","title":"Sample order","about":"Delivery takes three days","pictures":[{"width":360,"height":70,"dark":true},{"width":728,"height":70,"dark":false}]}}"""
+            val page = """{"id":"sample","company_id":"c1","task_id":"t2","run_id":"r1","kind":"page","status":"active","payload":{"kind":"page","title":"Sample order","about":"Delivery takes three days","pictures":[{"width":360,"height":70,"dark":true},{"width":360,"height":70,"dark":true,"photocopy":true},{"width":728,"height":70,"dark":false}]}}"""
             val responses = ANSWERS + mapOf(
                 "ui_blocks.list" to "[$page]",
                 "tasks.comments" to """{"comments":[]}""",
@@ -45,13 +45,15 @@ class UiBlocksTest {
                 "ui_blocks.read_page width=$width" to chunk("image/png", stream.toByteArray()),
                 "ui_blocks.read_page width=0" to chunk("application/octet-stream", "<p>Sample</p>".encodeToByteArray()),
             )
-            openApp(responses, look, width = width + 30, height = 1200) {
+            openApp(responses, look, width = width + 30, height = 1200, chosen = mapOf("zerohead.design" to "photocopy")) {
                 press("Tasks")
                 press("Compare the prices of three suppliers")
                 see("Delivery takes three days")
                 val preview = sent("ui_blocks.read_page")
                 assertEquals(width.toString(), preview.word("width"))
                 assertEquals(look.dark.toString(), preview.word("dark"))
+                // The narrow sample has both looks. The wide one is an older Ashfall-only card.
+                assertEquals((width == 360).toString(), preview.word("photocopy"))
                 assertEquals("sample", preview.word("block_id"))
                 press("Open")
                 waitFor("the page itself") { computer.params("ui_blocks.read_page").any { it.word("width") == "0" } }

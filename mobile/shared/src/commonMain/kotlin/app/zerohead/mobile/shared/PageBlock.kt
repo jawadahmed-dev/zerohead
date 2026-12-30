@@ -58,11 +58,18 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
     val pictures = block.payload["pictures"] as? JsonArray
     if (!pictures.isNullOrEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = if (maxWidth < 520.dp) 360 else 728
-        val picture = pictures.filterIsInstance<JsonObject>().firstOrNull {
-            it["width"].toString() == width.toString() && it["dark"].toString() == dark.toString()
+        val choices = remember(pictures, width, dark, printed) {
+            pictures.filterIsInstance<JsonObject>().mapNotNull {
+                if (it["width"].toString() != width.toString() || it["dark"].toString() != dark.toString()) return@mapNotNull null
+                val height = it["height"].toString().toIntOrNull()?.takeIf { h -> h in 1..4000 } ?: return@mapNotNull null
+                (it["photocopy"].toString() == "true") to height
+            }.distinctBy { it.first }.sortedBy { it.first != printed }
         }
-        val height = picture?.get("height").toString().toIntOrNull()?.takeIf { it in 1..4000 }
-        if (height != null) key(media, block.id, width, dark, height) {
+        // Only remember failed reads in this opening. Try the other look, then give the
+        // space back to the conversation. Reopening starts with the best match again.
+        var attempt by remember(media, block.id, width, dark, choices) { mutableStateOf(0) }
+        val (photocopy, height) = choices.getOrNull(attempt) ?: return@BoxWithConstraints
+        key(media, block.id, width, dark, photocopy, height) {
             var visible by remember { mutableStateOf(false) }
             // Reserve the complete layout before the first read. Leaving the viewport cancels
             // that read and releases the decoded image even in a long, non-lazy conversation.
@@ -73,7 +80,7 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
                     var image by remember { mutableStateOf<ImageBitmap?>(null) }
                     LaunchedEffect(Unit) {
                         try {
-                            val bytes = media.page(block.id, width, dark)
+                            val bytes = media.page(block.id, width, dark, photocopy)
                             image = withContext(Dispatchers.Default) {
                                 require(bytes.size >= 24 && bytes.take(8) == listOf<Byte>(-119,80,78,71,13,10,26,10))
                                 require(bytes.dimension(16) == width && bytes.dimension(20) == height)
@@ -82,7 +89,7 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            // The description and Open remain available independently.
+                            attempt++
                         }
                     }
                     image?.let { Image(it, null, Modifier.fillMaxSize()) }
@@ -93,7 +100,7 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
     var page by remember { mutableStateOf<String?>(null) }
     val work = rememberWork()
     val load: suspend () -> String = {
-        val bytes = media.page(block.id, 0, dark)
+        val bytes = media.page(block.id, 0, dark, printed)
         withContext(Dispatchers.Default) { offlinePage(bytes, dark, printed) }
     }
     val desktop = Zh.desk

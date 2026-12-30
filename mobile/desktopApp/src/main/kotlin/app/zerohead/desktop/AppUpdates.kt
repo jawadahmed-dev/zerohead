@@ -30,13 +30,13 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
         private set
     private val attempts = UpdateAttempts(platform.settings)
     private val asked = mutableSetOf<String>()
-    private var worker: Process? = null
+    @Volatile private var worker: Process? = null
 
     /** What the helper hears when the app ends. */
     @Volatile private var answer = QUIT
 
     /** The helper is done but for that. */
-    private var waits = false
+    @Volatile private var waits = false
     private val installed = System.getProperty("jpackage.app-path")?.let(Path::of)
     private val helper = DesktopHelpers.find("zerohead-app-update")
     private val target = when (Os.now) {
@@ -52,6 +52,16 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
 
     init {
         if (works) {
+            Runtime.getRuntime().addShutdownHook(Thread {
+                val child = worker ?: return@Thread
+                if (!waits) stop(child) else if (answer != REMOVE) {
+                    // Only EOF, after all shutdown hooks, lets the helper replace the app.
+                    val _ = runCatching {
+                        child.outputStream.write(answer.toByteArray())
+                        child.outputStream.flush()
+                    }
+                }
+            })
             thread(isDaemon = true, name = "clean desktop updates") { clean() }
             lastEnd()
         }
@@ -79,16 +89,21 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
     fun cancel() {
         answer = REMOVE
         val child = worker?.takeIf { it.isAlive }
-        // It takes everything away itself when it hears the answer.
-        if (waits && child != null) return
-        // One that still fetches or unpacks would go on with that after the app is gone.
-        if (child != null) {
-            val _ = runCatching {
-                for (one in child.descendants().toList() + child.toHandle()) one.destroyForcibly()
-                child.waitFor(5, TimeUnit.SECONDS)
-            }
-        }
+        // No swap on removal: tell it now, before the person deletes the AppImage.
+        if (waits && child != null && runCatching {
+                child.outputStream.use { it.write(REMOVE.toByteArray()) }
+            }.isSuccess) return
+        if (child != null) stop(child)
         clean(all = true)
+    }
+
+    /** A helper still fetching has no shutdown answer to wait for. Leave the partial file for next time. */
+    private fun stop(child: Process) {
+        if (!child.isAlive) return
+        val _ = runCatching {
+            for (one in child.descendants().toList() + child.toHandle()) one.destroyForcibly()
+            child.waitFor(5, TimeUnit.SECONDS)
+        }
     }
 
     /** [service] is the zerohead that is open, and [oldest] the oldest one on this computer that this app is used with. */
@@ -122,6 +137,7 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
             ProcessBuilder(listOfNotNull(copy.toString(), oldest, target?.toString(), target?.let { attempts.before() }))
                 .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         }.getOrNull() ?: return false
+        waits = false
         worker = child
         if (notice is AppUpdate.NoRoom || notice is AppUpdate.NotPlaced) notice = null
         thread(isDaemon = true, name = "desktop update") {
@@ -173,14 +189,6 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
 
     private fun ready(child: Process) {
         waits = true
-        Runtime.getRuntime().addShutdownHook(Thread {
-            if (child.isAlive) {
-                val _ = runCatching {
-                    child.outputStream.write(answer.toByteArray())
-                    child.outputStream.flush()
-                }
-            }
-        })
         notice = AppUpdate.Ready {
             if (child.isAlive && answer == QUIT && platform.saveBeforeRestart()) {
                 answer = "restart\n"

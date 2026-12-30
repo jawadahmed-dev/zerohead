@@ -164,7 +164,10 @@ private suspend fun remove(desk: Desk, removal: Removal, withoutAccount: Boolean
         removal.step = Removal.Step.ASK
         return
     }
-    if (removal.place == THIS_SYSTEM && desk.system.startsAtLogin == true) desk.system.startsAtLogin = false
+    if (removal.place == THIS_SYSTEM) {
+        desk.system.cancelAppUpdate()
+        if (desk.system.startsAtLogin == true) desk.system.startsAtLogin = false
+    }
     data.computer.forget(removal.place, removal.data, keys = removal.accountLeft == null)
     val home = removed.home
     // Forgetting takes away what this app put there itself.

@@ -14,6 +14,8 @@ pub struct PagePicture {
     pub width: u32,
     pub height: u32,
     pub dark: bool,
+    #[serde(default)]
+    pub photocopy: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -25,6 +27,8 @@ pub struct UiBlocksReadPageParams {
     // 0 for the source, 360 or 728 for the picture.
     pub width: u32,
     pub dark: bool,
+    #[serde(default)]
+    pub photocopy: bool,
     pub offset: u64,
 }
 

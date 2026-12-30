@@ -144,7 +144,7 @@ async fn page_source_is_read_apart_and_can_never_answer() {
     let (server, mut client, c, _, t, token) = setup(false).await;
     let page =
         |html: &str| json!({"kind":"page","title":"Calendar","about":"Three days","html":html});
-    let text = "<p>private page source</p>";
+    let text = "<p>private page source</p><script>console.error('one report')</script>";
     for bad in [
         page(" "),
         page(&"é".repeat(zerohead_core::PAGE_BYTES / 2 + 1)),
@@ -155,7 +155,11 @@ async fn page_source_is_read_apart_and_can_never_answer() {
         assert!(emit(&server, &token, bad, false).await.is_err());
     }
     assert!(emit(&server, &token, page(text), true).await.is_err());
-    emit(&server, &token, page(text), false).await.unwrap();
+    let (_, response) = post(&server.url("/mcp"),Some(&token),json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"present_ui","arguments":{"block":page(text)}}
+    })).await;
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let report = response["result"]["content"][0]["text"].as_str().unwrap();
     let card = event(&mut client, "ui_block.created").await;
     assert_eq!(card["task_id"], t);
     assert!(!card.to_string().contains("private page source"));
@@ -171,8 +175,15 @@ async fn page_source_is_read_apart_and_can_never_answer() {
     assert_eq!(response["total_bytes"], text.len());
     assert_eq!(response["mime_type"], "application/octet-stream");
     if cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some() {
-        assert_eq!(card["payload"]["pictures"].as_array().unwrap().len(), 4);
+        assert_eq!(card["payload"]["pictures"].as_array().unwrap().len(), 8);
+        assert_eq!(report.matches(".png").count(), 4);
+        assert!(!report.contains("photocopy-"));
+        assert_eq!(report.matches("one report").count(), 1);
         let preview = client.ok("ui_blocks.read_page", read(360)).await;
+        let mut other = read(360);
+        other["photocopy"] = json!(true);
+        let printed = client.ok("ui_blocks.read_page", other).await;
+        assert_ne!(preview["data_base64"], printed["data_base64"]);
         assert_eq!(preview["mime_type"], "image/png");
         assert!(
             preview["data_base64"]

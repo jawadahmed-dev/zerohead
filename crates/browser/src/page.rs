@@ -29,7 +29,7 @@ pub struct Picture {
     pub errors: Vec<String>,
 }
 
-fn document(html: &str, dark: bool) -> String {
+fn document(html: &str, dark: bool, photocopy: bool) -> String {
     let viewer = include_str!("../../../contract/page.html");
     #[cfg(test)]
     let viewer = tests::instrument(viewer);
@@ -40,7 +40,7 @@ fn document(html: &str, dark: bool) -> String {
             include_str!(concat!(env!("OUT_DIR"), "/page-fonts.css")),
         )
         .replace("%THEME%", if dark { "dark" } else { "light" })
-        .replace("%LOOK%", "ashfall")
+        .replace("%LOOK%", if photocopy { "photocopy" } else { "ashfall" })
         .replace("%SOURCE%", &STANDARD.encode(html))
 }
 
@@ -97,7 +97,7 @@ pub async fn pictures(
         .await
         .map_err(|_| "Waited 40 seconds for another page to finish drawing.")?
         .map_err(|_| "The page renderer stopped.")?;
-    timeout(Duration::from_secs(20), async {
+    timeout(Duration::from_secs(30), async {
         let binary =
             tokio::task::spawn_blocking(move || detect_browser_binary(configured.as_deref()))
                 .await
@@ -213,7 +213,7 @@ async fn launch(binary: &str, html: &str) -> Result<Vec<Picture>> {
         result
     };
     let result = tokio::select! {
-        result = timeout(Duration::from_secs(16),capture) => result.unwrap_or_else(|_| Err(BrowserError::CdpTimeout{method:"draw".into()})),
+        result = timeout(Duration::from_secs(26),capture) => result.unwrap_or_else(|_| Err(BrowserError::CdpTimeout{method:"draw".into()})),
         result = watch_memory(pid) => result,
     };
     let _ = child.start_kill();
@@ -242,7 +242,7 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
                 .find(|t| t["type"] == "page" && t["url"] == "about:blank")
         })
         .map(|t| t["targetId"].clone());
-    for width in [360, 728] {
+    for (photocopy, width) in [(false, 360), (false, 728), (true, 360), (true, 728)] {
         for dark in [false, true] {
             let target = if let Some(id) = first.take() {
                 id
@@ -282,7 +282,7 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
                             cdp.send_to_session(session, "Fetch.fulfillRequest", json!({
                                 "requestId": e.params["requestId"], "responseCode": 200,
                                 "responseHeaders": [{"name":"Content-Type","value":"text/html; charset=utf-8"},{"name":"Cache-Control","value":"no-store"}],
-                                "body": STANDARD.encode(document(html,dark))
+                                "body": STANDARD.encode(document(html,dark,photocopy))
                             })).await?;
                         }
                         "Fetch.requestPaused" => {
@@ -293,8 +293,7 @@ async fn draw(cdp: &CdpClient, html: &str) -> Result<Vec<Picture>> {
                     }
                 }
             };
-            let picture =
-                tokio::select! { p = shot(cdp,session,width,dark) => p?, err = guard => err? };
+            let picture = tokio::select! { p = shot(cdp,session,width,dark,photocopy) => p?, err = guard => err? };
             output.push(picture);
         }
     }
@@ -353,7 +352,13 @@ async fn navigate(cdp: &CdpClient, session: &str, address: &str) -> Result<()> {
     }
 }
 
-async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<Picture> {
+async fn shot(
+    cdp: &CdpClient,
+    session: &str,
+    width: u32,
+    dark: bool,
+    photocopy: bool,
+) -> Result<Picture> {
     let send = |method: &'static str, params| cdp.send_to_session(session, method, params);
     send("Page.enable", json!({})).await?;
     send("Network.enable", json!({})).await?;
@@ -408,6 +413,7 @@ async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<
             width,
             height,
             dark,
+            photocopy,
         },
         png,
         errors,

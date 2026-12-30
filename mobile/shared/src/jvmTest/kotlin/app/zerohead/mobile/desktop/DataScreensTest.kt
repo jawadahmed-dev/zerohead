@@ -697,16 +697,22 @@ class DataScreensTest {
     @Test
     fun aFailedRemovalIsSaid() {
         val local = GivenComputer().apply { fails = "The service could not be stopped." }
-        openDesk(DATA, local = local) {
+        var cancelled = 0
+        val system = object : DeskSystem by DeskSystem.None {
+            override fun cancelAppUpdate() { cancelled++ }
+        }
+        openDesk(DATA, local = local, system = system) {
             openRemove()
             pressReady("Remove")
             see("The service could not be stopped.")
             assertFalse(has("zerohead is removed"))
             assertTrue(local.forgot.isEmpty())
+            assertEquals(0, cancelled)
             picture("remove-failed")
             local.fails = null
             pressReady("Remove")
             see("zerohead is removed")
+            assertEquals(1, cancelled, "the update must stop even when removal began in Settings")
         }
     }
 

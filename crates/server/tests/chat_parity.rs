@@ -237,6 +237,14 @@ async fn a_thread_page_at_the_limit_is_removed_with_its_chat() {
         .join("pages")
         .join(card["id"].as_str().unwrap());
     assert_eq!(std::fs::read_to_string(dir.join("source")).unwrap(), text);
+    // A later cleanup must remove both sets of pictures even when the metadata is gone.
+    for look in ["", "photocopy-"] {
+        for width in [360, 728] {
+            for theme in ["light", "dark"] {
+                std::fs::write(dir.join(format!("{look}{width}-{theme}.png")), b"preview").unwrap();
+            }
+        }
+    }
     w.ok("bot_chats.clear", json!({"generation":1,"confirm":true}))
         .await;
     assert!(!dir.exists());
