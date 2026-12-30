@@ -32,6 +32,11 @@ day one, and its main edge is living company memory (see `plan/02` §4).
 
 ## Status
 
+Account retries: keep `AccountError::definite` in step with `ServiceError.definite`. A plain 401
+leaves the signed change on disk; another device can approve the computer. Test `cargo test -p zerohead-server --test command_device`.
+In the apps, `letInBy` follows recovery codes too and stops at this device. `removeLost` keeps its
+computers. Even `SigningKeyStore.asks()` can fail on desktop. Test `:shared:jvmTest --tests *AccountEdgesTest`.
+
 API 80 lets any paired device change settings over Connect. Use `canChangeSettings` in web
 and `can_change_settings` in TUI. Keep `connect.account`, `connect.pair_start`, `remotes.*`
 and company bundles by host path local. Keep attachment paths and host paths in errors

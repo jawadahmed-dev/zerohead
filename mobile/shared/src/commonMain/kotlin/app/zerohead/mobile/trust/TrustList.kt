@@ -41,10 +41,10 @@ data class TrustList private constructor(
     val removedHosts: Map<String, Boolean>,
     /** Set when the account was deleted: whether agents stop. */
     val closed: Boolean?,
-    /** Which device let which one in, also for those that are gone again. */
+    /** Which device let which one in, directly or with its code, also for those that are gone again. */
     internal val letIn: Map<Hex, Hex>,
-    /** The device that made the recovery code of now. Null for the code from the start, and for one made on the way back in. */
-    val recoveryBy: Hex?,
+    /** The device that made the current code. Only for deciding what to show and remove. */
+    val recoveryBy: Hex,
 ) {
     /** The hash of the first entry. It names the list. */
     val id: Hex get() = hashes.first()
@@ -142,9 +142,13 @@ data class TrustList private constructor(
             copy(hosts = hosts - host, removedHosts = removedHosts + (body.computerId to body.stopAgents))
         }
         is Body.Recovery -> using(body.recoveryKey).copy(recoveryKey = body.recoveryKey, recoveryBy = entry.signer)
-        is Body.Recover -> body.removes.fold(this) { list, id -> list.without(id) }
-            .using(body.recoveryKey).copy(recoveryKey = body.recoveryKey, recoveryBy = null)
-            .with(body.device, mayApprove = true, entry.at, addedBy = null)
+        is Body.Recover -> {
+            val next = body.removes.fold(this) { list, id -> list.without(id) }
+                .using(body.recoveryKey).with(body.device, mayApprove = true, entry.at, addedBy = null)
+            // The previous code let it in. The replacement code belongs to the new device.
+            val id = next.devices.last().id
+            next.copy(recoveryKey = body.recoveryKey, recoveryBy = id, letIn = letIn + (id to recoveryBy))
+        }
         is Body.Close -> copy(closed = body.stopAgents)
     }
 
@@ -213,7 +217,7 @@ data class TrustList private constructor(
                 removedHosts = emptyMap(),
                 closed = null,
                 letIn = emptyMap(),
-                recoveryBy = null,
+                recoveryBy = read.entry.signer,
             ).with(body.device, mayApprove = true, read.entry.at, addedBy = null)
         }
 

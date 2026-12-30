@@ -13,7 +13,9 @@ import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.ServerBeside
+import app.zerohead.mobile.platform.SigningKeyStore
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.trust.Body
@@ -35,6 +37,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -61,7 +64,7 @@ class AccountEdgesTest {
         fun device(name: String, system: String = "android", beside: ServerBeside? = null) =
             MemoryPlatform(SERVICE, service = service.engine, deviceName = name, system = system, beside = beside).let { it to account(it) }
 
-        fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
+        fun account(platform: Platform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
 
         suspend fun first(name: String = "Pixel 9"): Pair<MemoryPlatform, Account> = device(name).also { (_, account) ->
             account.signUp(EMAIL, PASSWORD)
@@ -682,7 +685,7 @@ class AccountEdgesTest {
         eventually("the other one to be in") { other.member != null }
         val changed = assertFailsWith<ListChanged> { phone.member!!.remove(setOf(id), seen = seen) }.list
         assertEquals(3, service.list!!.devices.size)
-        phone.member!!.remove(setOf(id) + changed.letInBy(setOf(id)), seen = changed)
+        phone.member!!.remove(setOf(id) + changed.letInBy(setOf(id), phone.member!!.state.value.saved.keyId), seen = changed)
         assertEquals(listOf("Pixel 9"), service.list!!.devices.map { it.record.name })
     }
 
@@ -1006,5 +1009,150 @@ class AccountEdgesTest {
         assertNotNull(laptop.member)
         assertTrue(service.list!!.hosts.isEmpty())
         assertFalse(service.list!!.removedHosts.values.single())
+    }
+
+    // The sixth review
+
+    @Test
+    fun aMissingHelperAfterARefusalOffersAnotherTry() = world {
+        val (platform, _) = device("Office PC", "windows")
+        val keys = platform.signingKeys
+        keys.with = Confirmation.WINDOWS_HELLO
+        keys.refuse = SigningRefused.saidNo()
+        val desktop = account(object : Platform by platform {
+            override val signingKeys = object : SigningKeyStore by keys {
+                override suspend fun asks(): Confirmation {
+                    if (keys.asked.isNotEmpty() && keys.refuse != null) throw SigningRefused.failed("The helper could not start.")
+                    return keys.with
+                }
+            }
+        })
+        desktop.signUp(EMAIL, PASSWORD)
+        desktop.entering().confirmEmail("123456")
+        assertIs<EnterStep.Protect>(desktop.entering().step.value)
+        desktop.entering().protect()
+        assertEquals(EnterStep.Failed("The helper could not start."), desktop.entering().step.value)
+        assertNull(service.list)
+        keys.refuse = null
+        desktop.entering().begin()
+        assertIs<EnterStep.Protect>(desktop.entering().step.value)
+        desktop.entering().protect()
+        assertNotNull(desktop.member)
+    }
+
+    @Test
+    fun askingHowToConfirmDuringRecoveryCanFailOrBeCancelled() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, _) = device("Laptop", "windows")
+        var problem: Exception? = null
+        val laptop = account(object : Platform by platform {
+            override val signingKeys = object : SigningKeyStore by platform.signingKeys {
+                override suspend fun asks(): Confirmation {
+                    problem?.let { throw it }
+                    return Confirmation.WINDOWS_HELLO
+                }
+            }
+        })
+        laptop.signIn(EMAIL, PASSWORD)
+        val entering = laptop.entering()
+        assertIs<EnterStep.Protect>(entering.step.value)
+        problem = CancellationException()
+        assertFailsWith<CancellationException> { entering.recover(code, emptySet(), true) }
+        problem = SigningRefused.failed("The helper could not start.")
+        entering.recover(code, emptySet(), true)
+        assertEquals(EnterStep.Failed("The helper could not start."), entering.step.value)
+        problem = null
+        entering.begin()
+        assertIs<EnterStep.Protect>(entering.step.value)
+        assertEquals(1, service.list!!.devices.size)
+    }
+
+    /**
+     * Finding A. The app was installed again on the computer it stands on, and its zerohead is still there. The first
+     * try says that this computer goes on with the new app. When the same bytes are taken the second time, the
+     * computer is taken for one that is lost, because it belonged to the old app in the list that the person saw.
+     */
+    @Test
+    fun theComputerInFrontOfThePersonStaysWhenTheSecondTryIsTaken() = world {
+        val pc = StandInBeside("server-a", "Office PC", service)
+        val (_, old) = device("Office PC", "windows", pc)
+        old.signUp(EMAIL, PASSWORD)
+        old.entering().confirmEmail("123456")
+        val code = old.newCode!!
+        assertNull(old.addThisComputer())
+        val lost = setOf(old.member!!.state.value.saved.keyId)
+        val (platform, new) = device("Office PC", "windows", pc)
+        new.signIn(EMAIL, PASSWORD)
+        val signed = refusedWayBackIn(platform, new, code, lost)
+        assertEquals(2, signed.entries.size, "the first try kept this computer")
+        new.entering().recover(code, lost, stopAgents = true)
+        assertNotNull(new.member)
+        assertEquals(listOf(pc.computerId), service.list!!.hosts.map { it.record.computerId }, "this computer was taken out, with its agents to stop: ${service.list!!.removedHosts}, and the person is told ${new.notice}")
+    }
+
+    @Test
+    fun gettingBackInWithTheLostPhonesCodeKeepsThisDeviceAndItsComputer() = world {
+        val (_, phone) = first()
+        val code = phone.member!!.newRecoveryCode().words
+        val lost = setOf(phone.member!!.state.value.saved.keyId)
+        val pc = StandInBeside("server-a", "Office PC", service)
+        val (platform, laptop) = device("Laptop", "windows", pc)
+        laptop.signIn(EMAIL, PASSWORD)
+        val seen = laptop.entering().checkCode(code)
+        val _ = refusedWayBackIn(platform, laptop, code)
+        laptop.entering().recover(code, lost, stopAgents = true)
+        val member = assertNotNull(laptop.member)
+        val self = member.state.value.saved.keyId
+        assertEquals(listOf(self), service.list!!.devices.map { it.id })
+        assertTrue(service.list!!.letInBy(lost, self).isEmpty())
+        assertNull(laptop.addThisComputer())
+        val met = mutableSetOf<String>()
+        assertFalse(member.removeLost(lost, setOf(service.list!!.hosts.single().record.computerId), true, seen, met))
+        assertTrue(met.isEmpty())
+        assertEquals(self, service.list!!.hosts.single().record.app)
+        assertTrue(service.list!!.removedHosts.isEmpty())
+    }
+
+    /** Finding B. The stolen phone made a new code, and another device came in with that. */
+    @Test
+    fun removingADeviceStopsWhenItsCodeLetInAnother() = world {
+        val (_, phone) = first()
+        val (_, stolen, joiner) = ask(phone, "Stolen")
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision(mayApprove = true))
+        eventually("it to be in") { stolen.member != null }
+        phone.approver!!.close()
+        phone.member!!.sync()
+        val seen = phone.member!!.state.value.list
+        val id = stolen.member!!.state.value.saved.keyId
+        val code = stolen.member!!.newRecoveryCode().words
+        val (_, other) = device("Another")
+        other.signIn(EMAIL, PASSWORD)
+        other.entering().recover(code, emptySet(), stopAgents = true)
+        assertNotNull(other.member)
+        val before = service.list!!.head
+        val changed = assertFailsWith<ListChanged> { phone.member!!.remove(setOf(id), seen = seen) }.list
+        assertEquals(before, service.list!!.head)
+        assertEquals(setOf(other.member!!.state.value.saved.keyId), changed.letInBy(setOf(id), phone.member!!.state.value.saved.keyId))
+    }
+
+    /** Finding C. The code that counts was made by the device that is removed. On the way back in that is seen to, and here it is not. */
+    @Test
+    fun aCodeThatTheRemovedDeviceMadeIsNotKeptQuiet() = world {
+        val (_, phone) = first()
+        phone.member!!.recoverySaved()
+        val (_, stolen, joiner) = ask(phone, "Stolen")
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision(mayApprove = true))
+        eventually("it to be in") { stolen.member != null }
+        phone.approver!!.close()
+        val id = stolen.member!!.state.value.saved.keyId
+        val theirs = stolen.member!!.newRecoveryCode().key
+        phone.member!!.sync()
+        phone.member!!.remove(setOf(id), seen = phone.member!!.state.value.list)
+        val state = phone.member!!.state.value
+        assertEquals(listOf("Pixel 9"), state.list.devices.map { it.record.name })
+        assertTrue(state.list.recoveryKey != theirs || state.remindOfRecovery(service.now() + 100 * REMIND_AFTER), "the code of the removed device still counts, the one the person wrote down does not, and nobody says so")
     }
 }

@@ -207,6 +207,11 @@ fn refused(error: AccountError) -> anyhow::Error {
 
 fn told(error: CommandDeviceError) -> anyhow::Error {
     match error {
+        CommandDeviceError::Service(
+            AccountError::Unauthenticated | AccountError::DeviceRemoved,
+        ) => anyhow::anyhow!(
+            "Connect no longer accepts this computer's commands. Run `zerohead sign-in` and approve this computer in the zerohead app on another device"
+        ),
         CommandDeviceError::Service(error) => refused(error),
         other => other.into(),
     }
@@ -472,8 +477,16 @@ async fn own_list(
     match list {
         Ok(list) => Ok(Some(list)),
         Err(
-            CommandDeviceError::Removed | CommandDeviceError::Service(AccountError::DeviceRemoved),
+            CommandDeviceError::Removed
+            | CommandDeviceError::Service(
+                AccountError::DeviceRemoved | AccountError::Unauthenticated,
+            ),
         ) => {
+            // The account session can still ask another device for approval. Leave the keys
+            // and any signed change on disk until a verified list tells us more.
+            println!(
+                "Connect no longer accepts this computer's commands. Approve this computer in the zerohead app on another device."
+            );
             *device = None;
             Ok(None)
         }
@@ -702,7 +715,7 @@ async fn first_trust(
         Err(error) => {
             // This entry begins no list, so the next one is signed anew. The keys stay: nobody
             // signed that it was refused. After any other answer the same entry is sent again.
-            if error.code() == Some("entry_refused") {
+            if error.definite() && error.code() == Some("entry_refused") && device.is_settled() {
                 device.set_start(None);
                 device.save(home)?;
                 bail!(
