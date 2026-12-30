@@ -18,6 +18,7 @@ use super::bot_chats::{
     self, Bot, BotChat, BotChatEntry, BotEntryKind, BotEntryRef, ChatCursor, chat_from_row, chat_in,
 };
 use super::handoffs::{self, WorkView};
+use super::task_entries::TaskCardView;
 use super::{CompanyDb, agent_from_row};
 use crate::db::{get_enum, get_id, get_opt_id};
 use crate::{Result, StoredAttachment};
@@ -32,6 +33,9 @@ const BLANK: &str = "' ' || char(9, 10, 13)";
 /// started himself (`ref_type` 'thread') is not new to him either.
 const NEW_TO_HIM: &str = "('reply', 'message', 'brought', 'request', 'card', 'work', 'handoff',
     'result', 'failure')";
+
+/// The card of a task (`task_entries.rs`). Its start is no news.
+const CARD: &str = "(e.kind = 'work' AND e.ref_type = 'task')";
 
 /// One conversation with what its line and its screen need.
 #[derive(Debug, Clone)]
@@ -91,6 +95,8 @@ pub struct EntryView {
     pub work: Vec<(WorkView, Option<ChatView>)>,
     /// `entry.handoff` waits for something the engine knows.
     pub asked_waits: bool,
+    /// The task somebody gave the bot.
+    pub task_card: Option<TaskCardView>,
 }
 
 /// A page of a chat, oldest first.
@@ -122,7 +128,8 @@ struct Waiting {
 /// Everything open in the company, oldest first.
 struct Open {
     going: Vec<Going>,
-    asks: Vec<(InboxItem, Option<TaskId>)>,
+    /// With the conversation it belongs to, and the agent whose line says it.
+    asks: Vec<(InboxItem, Option<TaskId>, Option<AgentId>)>,
     waiting: Vec<Waiting>,
 }
 
@@ -177,13 +184,19 @@ impl Open {
                  (SELECT origin_chat_id FROM tasks WHERE id = i.task_id)) AS chat
              FROM inbox_items i WHERE i.done_at IS NULL ORDER BY i.created_at, i.id",
         )?;
-        let (mut items, mut chats) = (Vec::new(), Vec::new());
+        let (mut items, mut places) = (Vec::new(), Vec::new());
         let mut rows = asks.query([])?;
         while let Some(row) = rows.next()? {
             let item = super::inbox::inbox_item_from_row(row)?;
             if item.kind.needs_answer() {
+                let chat: Option<TaskId> = get_opt_id(row, "chat")?;
+                // What a part needs is said once, by the agent the owner gave the whole to.
+                let from = match &item.task_id {
+                    Some(task) if chat.is_none() => super::task_entries::heard_from(conn, task)?,
+                    _ => None,
+                };
+                places.push((chat, from.or_else(|| item.agent_id.clone())));
                 items.push(item);
-                chats.push(get_opt_id(row, "chat")?);
             }
         }
         super::inbox::sanitize_inbox_items(conn, &mut items)?;
@@ -205,7 +218,11 @@ impl Open {
             .collect::<rusqlite::Result<_>>()?;
         Ok(Self {
             going,
-            asks: items.into_iter().zip(chats).collect(),
+            asks: items
+                .into_iter()
+                .zip(places)
+                .map(|(item, (chat, from))| (item, chat, from))
+                .collect(),
             waiting,
         })
     }
@@ -227,14 +244,19 @@ fn chat_views(
              (SELECT count(*) FROM bot_chat_entries e
               LEFT JOIN runs r ON e.ref_type = 'run' AND r.id = e.ref_id
               WHERE e.chat_task_id = c.task_id AND e.seq > c.last_read_seq AND e.kind IN {NEW_TO_HIM}
-                AND e.ref_type IS NOT 'thread'
+                AND e.ref_type IS NOT 'thread' AND NOT {CARD}
+                AND NOT (e.kind = 'result' AND EXISTS (SELECT 1 FROM task_ends q
+                    WHERE q.chat_id = e.chat_task_id AND q.seq = e.seq
+                      AND (q.read_at IS NOT NULL OR q.counts_in IS NOT NULL)))
                 AND NOT (e.kind = 'reply' AND e.ref_type = 'run'
                     AND trim(coalesce(r.result_text, ''), {BLANK}) = '')
                 AND NOT (e.kind = 'failure' AND (r.status NOT IN ('failed', 'timed_out')
                     OR EXISTS (SELECT 1 FROM wake_causes w WHERE w.source_kind = 'fallback'
-                        AND w.source_id = r.id)))) AS unread,
+                        AND w.source_id = r.id))))
+              + (SELECT count(*) FROM task_ends WHERE counts_in = c.task_id AND read_at IS NULL)
+                 AS unread,
              EXISTS (SELECT 1 FROM bot_chat_entries WHERE chat_task_id = c.task_id
-                 AND kind != 'taken_back') AS written,
+                 AND kind NOT IN ('taken_back', 'folded')) AS written,
              (SELECT status FROM runs WHERE (origin_chat_id = c.task_id OR task_id = c.task_id)
                   AND coalesce(origin_chat_generation, c.generation) = c.generation
                   AND purpose IS NOT 'summary' AND status NOT IN ('queued', 'running')
@@ -298,8 +320,8 @@ fn chat_views(
         view.asks = open
             .asks
             .iter()
-            .filter(|(item, chat)| its(chat, item.task_id.as_ref()))
-            .map(|(item, _)| item.clone())
+            .filter(|(item, chat, _)| its(chat, item.task_id.as_ref()))
+            .map(|(item, ..)| item.clone())
             .collect();
         view.waits_in = open
             .waiting
@@ -320,7 +342,7 @@ fn preview(conn: &Connection, chat: &TaskId) -> Result<Option<BotPreview>> {
              LEFT JOIN task_comments m ON e.ref_type = 'comment' AND m.id = e.ref_id
              LEFT JOIN runs r ON e.ref_type = 'run' AND r.id = e.ref_id
              WHERE e.chat_task_id = ?1 AND (e.kind = 'owner' OR e.kind IN {NEW_TO_HIM})
-               AND e.ref_type IS NOT 'thread'
+               AND e.ref_type IS NOT 'thread' AND NOT {CARD}
                AND NOT (e.kind = 'reply' AND trim(coalesce(e.text, m.body, r.result_text, ''),
                    {BLANK}) = '')
              ORDER BY e.seq DESC LIMIT 1"
@@ -467,6 +489,19 @@ fn files_made_for(conn: &Connection, task: &TaskId) -> Result<Vec<StoredAttachme
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The files one run attached to its task.
+fn files_of_run(conn: &Connection, task: &TaskId, run: &RunId) -> Result<Vec<StoredAttachment>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT * FROM attachments WHERE task_id = ?1 AND run_id = ?2
+         ORDER BY created_at, id LIMIT 20",
+    )?;
+    let rows = statement.query_map(
+        [task.as_str(), run.as_str()],
+        super::attachments::read_stored_attachment,
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Entries with everything their screen draws, in the order given.
 fn views_in(
     conn: &Connection,
@@ -533,6 +568,7 @@ fn entry_view(
         task: None,
         work: Vec::new(),
         handoff: None,
+        task_card: None,
         by_itself: entry.kind == BotEntryKind::Brought && entry.run_id.is_some(),
         as_work: false,
         attachments: Vec::new(),
@@ -645,6 +681,15 @@ fn entry_view(
         }
         _ => {}
     }
+    let task_card = super::task_entries::view(conn, &entry, bot)?;
+    if let Some(card) = &task_card {
+        out.task = Some(card.task.clone());
+        if entry.kind == BotEntryKind::Result
+            && let Some(run) = &entry.run_id
+        {
+            files = files_of_run(conn, &card.task.id, run)?;
+        }
+    }
     let mut asked_waits = false;
     if let Some(AskView { ask, waits }) = asked {
         out.from_agent_id = Some(ask.bot.clone());
@@ -675,6 +720,7 @@ fn entry_view(
         files,
         work,
         asked_waits,
+        task_card,
     })
 }
 
@@ -765,12 +811,12 @@ impl CompanyDb {
                 asks: open
                     .asks
                     .iter()
-                    .filter(|(item, chat)| {
+                    .filter(|(_, chat, from)| {
                         !in_thread(&id, chat)
-                            && (item.agent_id.as_ref() == Some(&id)
+                            && (from.as_ref() == Some(&id)
                                 || (chat.is_some() && chat.as_ref() == own_chat))
                     })
-                    .map(|(item, _)| item.clone())
+                    .map(|(item, ..)| item.clone())
                     .collect(),
                 waits_in: open
                     .waiting

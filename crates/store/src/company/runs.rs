@@ -278,6 +278,7 @@ impl CompanyDb {
         if let Some(Some(task)) = task {
             super::handoffs::settle(&tx, &task, now)?;
         }
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(())
     }
@@ -330,6 +331,7 @@ impl CompanyDb {
         if let Some(task) = &wakeup.task_id {
             super::handoffs::settle(&tx, task, now)?;
         }
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(last_run)
     }
@@ -777,6 +779,7 @@ impl CompanyDb {
         if changed {
             super::inbox::mark_failed_run_inbox_seen(&tx, id, now)?;
         }
+        super::task_entries::read_run(&tx, id, now)?;
         let run = get_run(&tx, id)?;
         tx.commit()?;
         Ok((run, changed))
@@ -1039,6 +1042,7 @@ impl CompanyDb {
         if summary {
             // It is not an answer: it changes no list, asks for nothing and settles no task.
             super::chat_summaries::settle(&tx, &run, now)?;
+            super::task_entries::look(&tx, now)?;
             tx.commit()?;
             return Ok((run, None));
         }
@@ -1048,6 +1052,7 @@ impl CompanyDb {
             if let Some(task_id) = &run.task_id {
                 Self::release_ask(&tx, task_id, &run.agent_id, now)?;
             }
+            super::task_entries::look(&tx, now)?;
             tx.commit()?;
             return Ok((run, None));
         }
@@ -1079,6 +1084,7 @@ impl CompanyDb {
             // It can have closed its task before it ended. Its answer is there only now.
             super::steps::settle(&tx, task, now)?;
         }
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok((run, comment))
     }
@@ -1204,6 +1210,7 @@ impl CompanyDb {
         super::handoffs::settle_all(&tx, now)?;
         // The scheduler's pass says what is wrong when one cannot be decided.
         let _ = super::steps::settle_all(&tx, now)?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(failed_runs)
     }

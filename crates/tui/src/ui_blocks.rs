@@ -111,7 +111,9 @@ impl UiBlockTarget {
             UiBlockPayload::DecisionCard { .. } => true,
             UiBlockPayload::ActionProposal { .. } => matches!(self, Self::Company { .. }),
             UiBlockPayload::ChecklistCard { interactive, .. } => *interactive,
-            UiBlockPayload::EntitySnapshot { .. } | UiBlockPayload::MetricTable { .. } => false,
+            UiBlockPayload::EntitySnapshot { .. }
+            | UiBlockPayload::MetricTable { .. }
+            | UiBlockPayload::Chart(_) => false,
         }
     }
 
@@ -121,6 +123,7 @@ impl UiBlockTarget {
             | UiBlockPayload::ActionProposal { title, .. }
             | UiBlockPayload::MetricTable { title, .. }
             | UiBlockPayload::ChecklistCard { title, .. } => sanitize_terminal_text(title),
+            UiBlockPayload::Chart(c) => sanitize_terminal_text(&c.title),
             UiBlockPayload::EntitySnapshot { title, .. } => title
                 .as_deref()
                 .map(sanitize_terminal_text)
@@ -1065,12 +1068,12 @@ fn build_editor(target: &UiBlockTarget) -> UiBlockEditor {
             cursor: 0,
             item_count: items.len(),
         },
-        UiBlockPayload::EntitySnapshot { .. } | UiBlockPayload::MetricTable { .. } => {
-            UiBlockEditor::Checklist {
-                cursor: 0,
-                item_count: 0,
-            }
-        }
+        UiBlockPayload::EntitySnapshot { .. }
+        | UiBlockPayload::MetricTable { .. }
+        | UiBlockPayload::Chart(_) => UiBlockEditor::Checklist {
+            cursor: 0,
+            item_count: 0,
+        },
     }
 }
 
@@ -2263,6 +2266,24 @@ fn payload_lines(
             lines.push(Line::from(Span::styled(heading, bold_text)));
             for r in refs {
                 lines.push(render_entity_ref_line(r, data, palette));
+            }
+        }
+        UiBlockPayload::Chart(c) => {
+            lines.push(Line::from(Span::styled(
+                sanitize_terminal_text(&c.title),
+                bold_text,
+            )));
+            for i in 0..c.labels.len() {
+                lines.push(Line::from(Span::styled(
+                    sanitize_terminal_text(&c.row(i)),
+                    secondary,
+                )));
+            }
+            if let Some(note) = &c.footnote {
+                lines.push(Line::from(Span::styled(
+                    sanitize_terminal_text(note),
+                    muted,
+                )));
             }
         }
         UiBlockPayload::MetricTable {

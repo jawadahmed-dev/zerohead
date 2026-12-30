@@ -134,6 +134,59 @@ pub(super) fn size(payload: &UiBlockPayload) -> Outcome<()> {
     Ok(())
 }
 
+fn chart(c: &mut Chart) -> Outcome<()> {
+    required(&mut c.title, 140)?;
+    optional(&mut c.footnote, 600, false)?;
+    for axis in [&mut c.x_axis, &mut c.y_axis].into_iter().flatten() {
+        required(axis, 80)?;
+    }
+    match (c.unit, c.currency.as_deref()) {
+        (ChartUnit::Money, Some(code))
+            if code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()) => {}
+        (ChartUnit::Money, _) => {
+            return Err(RpcError::invalid(
+                "Set currency to a three-letter code such as USD for money.",
+            )
+            .into());
+        }
+        (_, Some(_)) => return Err(RpcError::invalid("Use currency only with unit money.").into()),
+        (_, None) => {}
+    }
+    if !(1..=200).contains(&c.labels.len()) || !(1..=6).contains(&c.series.len()) {
+        return Err(RpcError::invalid("A chart needs 1 to 200 labels and 1 to 6 series.").into());
+    }
+    let ring = c.shape == ChartShape::Ring;
+    if ring && (c.series.len() != 1 || c.labels.len() > 8) {
+        return Err(RpcError::invalid("A ring needs one series with at most 8 labels.").into());
+    }
+    for label in &mut c.labels {
+        required(label, 80)?;
+    }
+    for (i, series) in c.series.iter_mut().enumerate() {
+        required(&mut series.name, 80)?;
+        if series.values.len() != c.labels.len() {
+            return Err(RpcError::invalid(format!(
+                "Series {} needs {} values, one per label. Use null for gaps.",
+                i + 1,
+                c.labels.len()
+            ))
+            .into());
+        }
+        for n in series.values.iter().flatten() {
+            let Some(value) = n.as_f64().filter(|v| v.is_finite()) else {
+                return Err(RpcError::invalid("Use finite numbers or null in a chart.").into());
+            };
+            if ring && value < 0.0 {
+                return Err(RpcError::invalid(
+                    "A ring cannot show negative values. Use bars instead.",
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(payload: &mut UiBlockPayload) -> Outcome<()> {
     size(payload)?;
     match payload {
@@ -234,6 +287,7 @@ pub(crate) fn validate(payload: &mut UiBlockPayload) -> Outcome<()> {
                 clean(c, 200, false)?;
             }
         }
+        UiBlockPayload::Chart(c) => chart(c)?,
         UiBlockPayload::ChecklistCard { title, items, .. } => {
             required(title, 140)?;
             bounded(items.len(), 12)?;
