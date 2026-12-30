@@ -646,6 +646,38 @@ mod tests {
         }
     }
 
+    // PAGE3-4: only the end of a tool's name counts. A tool of another program or of a connector
+    // with that end has its input and its answer left out of the log.
+    #[test]
+    fn review3_a_tool_of_another_program_is_not_the_card_of_zerohead() {
+        let mut wrong = Vec::new();
+        for name in [
+            "mcp__acme__present_ui",
+            "mcp__zerohead__x_acme_all__present_ui",
+        ] {
+            let input = serde_json::json!({"order":"Delete the customer list"});
+            let said = crate::summary::tool_input(name, &input);
+            if said == "Card" {
+                wrong.push(format!(
+                    "{name} was called with {input} and the log says {said}"
+                ));
+            }
+            let mut event = zerohead_core::RunEvent::ToolResult {
+                name: name.into(),
+                ok: true,
+                summary: "Removed 300 customers".into(),
+            };
+            super::redact_event(&mut event, &[]);
+            let zerohead_core::RunEvent::ToolResult { summary, .. } = event else {
+                unreachable!()
+            };
+            if summary.is_empty() {
+                wrong.push(format!("the answer of {name} is not in the log"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     // PAGE2-7 as well: a field that no such tool has puts another line in the place of the command.
     #[test]
     fn review2_only_a_page_card_is_logged_by_its_title() {

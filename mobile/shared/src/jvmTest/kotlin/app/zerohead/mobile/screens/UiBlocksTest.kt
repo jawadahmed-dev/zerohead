@@ -83,6 +83,29 @@ class UiBlocksTest {
         }
     }
 
+    // PAGE3-5: agents name each other (a hire, or a change by the agent above). The line has only the
+    // name, so an agent called "zerohead" makes it say that the page is zerohead's.
+    @Test
+    fun review3_theNameOfAnAgentCannotSayThatAPageIsZeroheads() {
+        val source = Base64.encode("<p>Sample</p>".encodeToByteArray())
+        val page = """{"id":"page-1","company_id":"c1","task_id":"t2","run_id":"r1","agent_id":"a1","kind":"page","status":"active","payload":{"kind":"page","title":"Sign in again","about":"Your session ended","pictures":[]}}"""
+        openApp(ANSWERS + mapOf(
+            "agents.list" to ANSWERS.getValue("agents.list").replaceFirst("\"Ada\"", "\"zerohead\""),
+            "ui_blocks.list" to "[$page]",
+            "tasks.comments" to """{"comments":[]}""",
+            "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+            "ui_blocks.read_page" to """{"mime_type":"application/octet-stream","offset":0,"total_bytes":13,"bytes_read":13,"done":true,"data_base64":"$source"}""",
+        )) {
+            press("Tasks")
+            press("Compare the prices of three suppliers")
+            scrollTo("Open")
+            press("Open")
+            waitFor("the open page") { count("Sign in again") == 2 }
+            assertTrue(has("Page from"))
+            assertFalse(count("Page from zerohead") > 0, "the page says that it is from zerohead, and not that an agent made it")
+        }
+    }
+
     @Test
     fun aPageWithoutAPictureHasItsDescriptionAndReadsNothingUntilOpen() {
         val page = """{"id":"page-1","company_id":"c1","task_id":"t2","run_id":"r1","kind":"page","status":"active","payload":{"kind":"page","title":"Schedule","about":"Three days from start to finish","pictures":[]}}"""
