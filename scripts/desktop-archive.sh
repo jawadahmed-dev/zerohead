@@ -37,7 +37,7 @@ cat "$work/window.lst" "$work/start.lst" | tr -d '\r' | grep -v '^#\|source:' | 
 # cannot read and stops. Without that line it is asked again.
 for try in $(seq 30); do
   if app "-Xshare:dump -XX:SharedClassListFile=$(native "$work/all.lst") -Xlog:cds=error,cds+heap=error" > "$work/log" 2>&1; then break; fi
-  torn=$(tr -d '\r' < "$work/log" | sed -n 's/.*class list file .* \([0-9]*\):[0-9]*\.$/\1/p' | head -n 1)
+  torn=$(tr -d '\r' < "$work/log" | sed -n 's/.*class list file .* \([0-9]*\):[0-9]*\.$/\1/p' | head -n 1) || true
   if [ -z "$torn" ] || [ "$try" = 30 ]; then cat "$work/log"; exit 1; fi
   echo "left out a torn line: $(sed -n "${torn}p" "$work/all.lst" | cut -c1-160)"
   sed "${torn}d" "$work/all.lst" > "$work/less.lst"

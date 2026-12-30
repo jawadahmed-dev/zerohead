@@ -148,7 +148,7 @@ jobs:
       matrix:
         system: ${{ fromJSON(inputs.system != 'all' && format('["{0}"]', inputs.system) || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
     runs-on: ${{ startsWith(matrix.system, 'linux') && 'ubuntu-22.04' || startsWith(matrix.system, 'macos') && 'macos-latest' || 'windows-latest' }}
-    timeout-minutes: 170
+    timeout-minutes: 240
     defaults:
       run:
         shell: bash
