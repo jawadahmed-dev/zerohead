@@ -144,7 +144,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 318] = [
+pub const METHODS: [&str; 317] = [
     "backup.suggest_password",
     "backup.plan",
     "backup.start",
