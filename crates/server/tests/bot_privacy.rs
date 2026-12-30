@@ -825,16 +825,16 @@ async fn the_card_of_a_task_says_nothing_of_a_thread() {
         let task = w.ok("tasks.create", task).await["task"]["id"].clone();
         made.push(task.as_str().unwrap().to_owned());
     }
+    // A thread does one thing at a time, so its task is over before it talks.
+    let run = w.run(&made[1]).await;
+    w.end(run, "zqone is done").await;
     let talk = w.talk(&thread, "Hello zqone").await;
     let part = json!({"title": "zqone part", "assignee_agent_id": max,
                       "parent_task_id": made[0]});
     w.tool(&talk.token, "task_create", part).await.unwrap();
     w.end(talk, "Yes, zqone.").await;
-
-    for (task, answer) in [(&made[0], "zqplain is done"), (&made[1], "zqone is done")] {
-        let run = w.run(task).await;
-        w.end(run, answer).await;
-    }
+    let run = w.run(&made[0]).await;
+    w.end(run, "zqplain is done").await;
     // The part keeps the first one open, so it waits and has no result yet.
     let shown = w.ok("bot_chats.entries", json!({"task_id": main})).await;
     let shown = shown["entries"].to_string();
@@ -871,7 +871,12 @@ async fn the_card_of_a_task_says_nothing_of_a_thread() {
     w.end(run, "zqplain again").await;
     let talk = w.talk(&main, "What is new?").await;
     let (_, results) = talk.prompt.split_once("## Results of your tasks").unwrap();
-    assert!(results.contains("> zqplain"), "{results}");
+    // The end of the thread's part woke it again, so what it wrote then belongs to the thread.
+    assert!(
+        results.contains("\"zqplain\"") && results.contains("only in the task"),
+        "{results}"
+    );
+    assert!(!talk.prompt.contains("zqplain again"));
     for word in ["zqone", "zqhanded"] {
         assert!(!talk.prompt.contains(word), "{word}: {}", talk.prompt);
     }
