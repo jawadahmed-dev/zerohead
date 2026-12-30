@@ -1060,7 +1060,7 @@ impl CompanyDb {
                 now_ms(),
             )?;
             let attachments = insert_owner_uploads(&tx, uploads, task_id, Some(&comment.id))?;
-            super::task_entries::look(&tx, now)?;
+            super::task_entries::look(&tx, now_ms())?;
             tx.commit()?;
             return Ok((comment, None, attachments));
         }
@@ -1152,7 +1152,7 @@ impl CompanyDb {
         if let (Some(run), Some(reply)) = (tool_run, &propagated) {
             super::guard::hold_tracker_edits(&tx, run, &reply.source_task.id)?;
         }
-        super::task_entries::look(&tx, now)?;
+        super::task_entries::look(&tx, now_ms())?;
         tx.commit()?;
         Ok((comment, propagated, attachments))
     }

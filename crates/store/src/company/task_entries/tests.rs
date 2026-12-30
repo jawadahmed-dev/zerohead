@@ -6,7 +6,9 @@ use crate::{
     BotChatEntry, ChatCursor, ChatSend, NewRoutine, NewThread, RoutineFire, RoutineFired,
     RoutinePatch, TaskPatch, ThreadStart,
 };
-use zerohead_core::{Actor, AgentTrust, ApprovalDecision, CommentId, RoutineSchedule, Task};
+use zerohead_core::{
+    Actor, AgentTrust, ApprovalDecision, CommentId, RoutineSchedule, Task, TaskKind, now_ms,
+};
 
 const DONE: RunStatus = RunStatus::Succeeded;
 const HOUR: i64 = 60 * 60 * 1000;
