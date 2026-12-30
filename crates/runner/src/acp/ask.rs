@@ -379,7 +379,7 @@ pub(super) fn ask_about(
     secrets: &[String],
 ) -> Result<ToolAsk, String> {
     // Its server has another name in each run, and the same question is the same in all of them.
-    let call = &call.as_zeroheads();
+    let call = &call.as_zeroheads(known.kind);
     let digest = digest(call, folder, yes, known);
     let missing = missing(call, folder, known, label);
     // Before anything is joined, escaped or put on one line, where a secret would read in another
