@@ -66,6 +66,10 @@ on:
         description: 'Run ID of a portable Desktop build to try beside a 0.41.0 home (optional linux: or windows: prefix for one system)'
         type: string
         default: ''
+      bridge:
+        description: 'Desktop build run ID for the signed update from 0.41.0 (optional linux:, macos: or windows: prefix)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -75,6 +79,69 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  bridge:
+    if: inputs.bridge != ''
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(startsWith(inputs.bridge, 'windows:') && '["windows-x86_64"]' || startsWith(inputs.bridge, 'linux:') && '["linux-x86_64"]' || startsWith(inputs.bridge, 'macos:') && '["macos-aarch64"]' || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
+    runs-on: ${{ startsWith(matrix.system, 'linux') && 'ubuntu-24.04' || startsWith(matrix.system, 'macos') && 'macos-latest' || 'windows-latest' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: v0.41.0
+          path: before
+          persist-credentials: false
+      - id: build
+        env:
+          BRIDGE: ${{ inputs.bridge }}
+        run: |
+          test "$(git -C before rev-parse HEAD)" = f62bdb0bb28d9c4b494867a67bd291c86cc08122
+          [[ "$BRIDGE" =~ ^((windows|linux|macos):)?[0-9]+$ ]]
+          echo "run=${BRIDGE##*:}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          name: desktop-${{ matrix.system }}
+          path: packed
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: bridge-${{ matrix.system }}
+          workspaces: |
+            .
+            before/desktop
+          cache-on-failure: true
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2t64 xvfb xauth dbus-x11 python3-dbus python3-gi squashfs-tools
+      - name: Sign with a temporary key and exercise the installed app
+        env:
+          SYSTEM: ${{ matrix.system }}
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          python -m venv venv
+          if [ -d venv/Scripts ]; then py=venv/Scripts/python; else py=venv/bin/python; fi
+          "$py" -m pip install -q psutil==7.2.2 websocket-client==1.9.2
+          run=("$py" -u scripts/test-desktop-bridge.py)
+          if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a dbus-run-session -- "${run[@]}"); fi
+          "${run[@]}"
+
   trial:
     if: inputs.trial != ''
     permissions:
