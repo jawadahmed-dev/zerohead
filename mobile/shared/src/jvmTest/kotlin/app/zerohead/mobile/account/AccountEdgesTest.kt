@@ -997,9 +997,14 @@ class AccountEdgesTest {
         val (platform, laptop) = device("Laptop", "windows")
         laptop.signIn(EMAIL, PASSWORD)
         val _ = refusedWayBackIn(platform, laptop, code, lost, stopAgents = false)
-        laptop.entering().recover(code, lost, stopAgents = true)
+        // The bytes from before go out first and leave them at work. That is said before anything is sent.
+        val more = assertFailsWith<TakesMore> { laptop.entering().recover(code, lost, stopAgents = true) }
+        assertTrue(more.leavesAgents)
+        assertTrue("remove zerohead on that computer, or switch it off" in more.message.orEmpty(), more.message)
+        assertEquals(listOf("Old PC"), service.list!!.devices.map { it.record.name })
+        laptop.entering().recover(code, lost, stopAgents = false)
         assertNotNull(laptop.member)
         assertTrue(service.list!!.hosts.isEmpty())
-        assertTrue(service.list!!.removedHosts.values.single() || laptop.notice != null, "its agents go on when it is back, and nobody says so")
+        assertFalse(service.list!!.removedHosts.values.single())
     }
 }

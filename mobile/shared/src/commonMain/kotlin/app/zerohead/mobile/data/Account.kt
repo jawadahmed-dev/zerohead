@@ -123,9 +123,19 @@ class Account(
     var approver by mutableStateOf<Approver?>(null)
         private set
 
-    /** A recovery code that was just made. It is only here, and gone once the person went on. */
-    var newCode by mutableStateOf<String?>(null)
-        internal set
+    private var madeCode by mutableStateOf<FreshCode?>(null)
+
+    /**
+     * A recovery code that was just made. It is only here, and gone once the person went on. Null as well when it is not
+     * the one of the list: whoever keeps a code that fits nothing has none.
+     */
+    val newCode: String? get() = madeCode?.takeIf { it.key == member?.state?.value?.list?.recoveryKey }?.words
+
+    fun putCodeAway() {
+        madeCode = null
+    }
+
+    suspend fun makeCode() = stay { madeCode = checkNotNull(member).newRecoveryCode() }
 
     /** **Account and devices** over everything else. */
     var showing by mutableStateOf(false)
@@ -275,7 +285,7 @@ class Account(
         }
         // Only now, because what could not be stopped goes on.
         loop?.second?.cancel()
-        newCode = null
+        putCodeAway()
         start()
     }
 
@@ -319,7 +329,7 @@ class Account(
             entered.met.takeIf { it.isNotEmpty() }?.let { "While you were getting back in, a device that you lost let in ${it.joinToString(" and ")}." + if (entered.left) "" else " That was taken out of your account again." },
             "Not everything that you ticked as lost could be taken out of your account. Open Account and devices and remove it there.".takeIf { entered.left },
         ).joinToString(" ").ifEmpty { null }
-        newCode = entered.code
+        madeCode = entered.code
         join(entered.member)
         goHome(null)
         val _ = runCatching { notifications?.carryOver(entered.member.signIn()) }
@@ -482,7 +492,7 @@ class Account(
         member = null
         approver = null
         channels = null
-        newCode = null
+        putCodeAway()
         showing = false
         looking = false
     }

@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -237,6 +238,9 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     /** Whether there is something to press with this name, a line of a list too. */
     fun presses(name: String): Boolean = all(named(name) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Whether the choice with this name is ticked. */
+    fun ticked(name: String): Boolean = button(name).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On
 
     fun type(field: String, text: String) {
         waitFor("“$field” to type in") { all(hasContentDescription(field) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetText)).fetchSemanticsNodes().isNotEmpty() }

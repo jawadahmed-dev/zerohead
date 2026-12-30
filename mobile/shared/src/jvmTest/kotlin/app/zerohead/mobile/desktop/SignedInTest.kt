@@ -98,7 +98,7 @@ class SignedInTest {
             does {
                 it.signUp(EMAIL, PASSWORD)
                 it.entering().confirmEmail("123456")
-                it.newCode = null
+                it.putCodeAway()
             }
         }
 
@@ -575,6 +575,10 @@ class SignedInTest {
             check("in Linux")
             press("Open it in my browser")
             waitFor("the browser") { old.browsed == listOf("http://localhost:4747") }
+            // Both answer at one address, so another one can only be set up when that one is off.
+            see("Or run zerohead in Windows itself")
+            see("The one in Ubuntu runs at the moment, and only one of them can.")
+            assertFalse(has("Set up zerohead here"))
             for ((there, words) in listOf(
                 Already.InLinux("Ubuntu", "0.41.0", older = true, null) to "zerohead does not run in there at the moment",
                 Already.InLinux("Ubuntu", "0.42.0", older = false, null) to "zerohead in Ubuntu does not run at the moment",
@@ -583,13 +587,34 @@ class SignedInTest {
                 old.there = there
                 see(words)
                 check(words)
-                assertFalse(has("Set up zerohead here"))
+                assertEquals(there is Already.InLinux, has("Set up zerohead here"))
             }
             // Closed by hand, so it is as on any computer.
             old.there = null
             see("Set up zerohead here")
         }
         assertEquals(0, old.installed)
+    }
+
+    /** The one in Ubuntu is not used any more. So Windows gets its own, and the one in there stays as it is. */
+    @Test
+    fun windowsGetsItsOwnBesideTheOneInLinux() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val found = Found()
+        lateinit var old: Old
+        old = Old(Already.InLinux("Ubuntu", "0.41.0", older = true, null), onInstall = {
+            found.places += Place("here", "This computer") { pc.open() }
+        })
+        opens(desktop(), found, old, table = pc.table) {
+            signUp()
+            see("Then it gets its own agents and companies, and what is in Ubuntu stays there.")
+            picture("desk-linux-off")
+            check("both")
+            press("Set up zerohead here")
+            waitFor("it to be in the list") { service.list!!.hosts.isNotEmpty() }
+            waitFor("zerohead to have been told") { "account.attach" in pc.changes }
+        }
+        assertEquals(1, old.installed)
     }
 
     /** Each computer keeps what is open and half written, and the choice outlives the app. */

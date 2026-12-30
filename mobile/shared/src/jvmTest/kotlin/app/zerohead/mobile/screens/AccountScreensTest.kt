@@ -42,6 +42,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
@@ -81,7 +82,7 @@ class AccountScreensTest {
             does {
                 account.signUp(EMAIL, PASSWORD)
                 account.entering().confirmEmail("123456")
-                account.newCode = null
+                account.putCodeAway()
             }
         }
 
@@ -785,6 +786,97 @@ class AccountScreensTest {
         }
     }
 
+    /** A first try left the agents of the old PC at work and was refused. The next one should stop them, and cannot. */
+    @Test
+    fun whatTheFirstTryDoesIsOnThePageBeforeItGoesOut() = world { width, scale ->
+        val old = account(device("Old PC", "windows", StandInBeside("server-a", "Old PC", service)))
+        var code = ""
+        does {
+            old.signUp(EMAIL, PASSWORD)
+            old.entering().confirmEmail("123456")
+            code = checkNotNull(old.newCode)
+            val _ = old.addThisComputer()
+        }
+        val lost = setOf(old.member!!.state.value.saved.keyId)
+        val platform = device("Laptop", "windows")
+        val laptop = account(platform)
+        does {
+            laptop.signIn(EMAIL, PASSWORD)
+            service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+            assertNotNull(runCatching { laptop.entering().recover(code, lost, stopAgents = false) }.exceptionOrNull())
+            service.lie = null
+            service.refuseWith = null
+        }
+        shows("account-lost-before", width, laptop, platform, scale) {
+            press("I cannot use any of my other devices")
+            type("Recovery code", code)
+            press("Go on")
+            see("Which devices did you lose?")
+            assertFalse(ticked("Old PC"))
+            press("Get back in")
+            see("Your last try was signed already")
+            see("takes Old PC out of your account and leaves the agents on the lost computers at work.")
+            see("To stop those agents, remove zerohead on that computer, or switch it off.")
+            assertTrue(ticked("Old PC"))
+            assertTrue(ticked("Their computers are gone as well"))
+            assertFalse(ticked("If one comes online again, its agents should stop"))
+            assertEquals(listOf("Old PC"), service.list!!.devices.map { it.record.name })
+            picture("account-lost-before-said-$width-x$scale")
+            check("said")
+            press("Get back in")
+            see("Save your recovery code")
+        }
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
+        assertEquals(listOf(false), service.list!!.removedHosts.values.toList())
+    }
+
+    /** Whoever has the lost phone lets another one in between the first try and the last entry. */
+    @Test
+    fun whatALostDeviceLetInIsSaid() = world { width, scale ->
+        val theirs = device("Pixel 9")
+        val phone = account(theirs)
+        var code = ""
+        does {
+            phone.signUp(EMAIL, PASSWORD)
+            phone.entering().confirmEmail("123456")
+            code = checkNotNull(phone.newCode)
+        }
+        val lost = phone.member!!.state.value.saved.keyId
+        val platform = device("Laptop", "windows")
+        val laptop = account(platform)
+        does {
+            val key = checkNotNull(theirs.signingKeys.load("test"))
+            laptop.signIn(EMAIL, PASSWORD)
+            service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+            assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+            service.refuseWith = null
+            val other = DeviceRecord(Crypto.ephemeralKey().publicKey.toHex(), Crypto.ephemeralKey().publicKey.toHex(), "Cellar", "linux")
+            service.lie = { path, answer ->
+                if (path == "POST /v1/trust/recover") runBlocking {
+                    val entry = checkNotNull(service.list).next(lost, 1, Body.Device(other, true)).sign(key)
+                    service.list = checkNotNull(service.list).add(entry)
+                    service.entries += entry.toBase64Url()
+                }
+                answer
+            }
+        }
+        shows("account-lost-let-in", width, laptop, platform, scale) {
+            press("I cannot use any of my other devices")
+            type("Recovery code", code)
+            press("Go on")
+            press("Pixel 9")
+            press("Get back in")
+            see("Save your recovery code")
+            press("I have saved it")
+            see("While you were getting back in, a device that you lost let in Cellar. That was taken out of your account again.")
+            picture("account-lost-let-in-said-$width-x$scale")
+            check("said")
+            press("I have read it")
+            gone("While you were getting back in")
+        }
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
+    }
+
     /** An app is set up again on the same computer. The other computer of the one before stays, by its name. */
     @Test
     fun computersThatStayAreNamed() = world { width, scale ->
@@ -823,7 +915,7 @@ class AccountScreensTest {
     fun whatIsNewIsMarkedBeforeAnythingIsSigned() = world { width, scale ->
         val theirs = device("Pixel 9")
         val phone = first(account(theirs))
-        val code = checkNotNull(phone.member).let { var made = ""; does { made = it.newRecoveryCode() }; made }
+        val code = checkNotNull(phone.member).let { var made = ""; does { made = it.newRecoveryCode().words }; made }
         val (tablet, joiner) = asks(phone, "Tablet")
         lets(phone, joiner, tablet, Decision(mayApprove = true))
 

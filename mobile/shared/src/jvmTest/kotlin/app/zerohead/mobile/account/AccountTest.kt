@@ -213,7 +213,7 @@ class AccountTest {
         assertTrue(again.member!!.state.value.remindOfRecovery(service.now()))
 
         service.lose = "POST /v1/trust/entries"
-        val code = again.member!!.newRecoveryCode()
+        val code = again.member!!.newRecoveryCode().words
         assertEquals(2, service.list?.size)
         assertEquals(service.list?.head, again.member!!.state.value.list.head)
         assertEquals(service.list?.recoveryKey, app.zerohead.mobile.trust.recoveryKey(code, service.accountId, service.list!!.firstDevice)?.publicKey?.toHex())
@@ -852,7 +852,7 @@ class AccountTest {
         val (_, laptop) = approve(phone, "Laptop", decision = Decision(mayApprove = true))
         phone.member!!.newRecoveryCode()
         // The laptop has not heard of it, and signs again on top.
-        val code = laptop.member!!.newRecoveryCode()
+        val code = laptop.member!!.newRecoveryCode().words
         assertEquals(4, service.list?.size)
         assertEquals(service.list, laptop.member!!.state.value.list)
         phone.member!!.sync()
@@ -1506,10 +1506,11 @@ class AccountTest {
         assertNotNull(laptop.member)
         // The one that was made instead belongs to the same first device, and so does each later one.
         assertEquals(began, service.list!!.firstDevice)
-        for (next in listOf(laptop.newCode!!, laptop.member!!.newRecoveryCode())) {
+        val shown = laptop.newCode!!
+        for (next in listOf(shown, laptop.member!!.newRecoveryCode().words)) {
             val key = app.zerohead.mobile.trust.recoveryKey(next, service.accountId, began)
             assertNotNull(key)
-            if (next != laptop.newCode) assertEquals(service.list!!.recoveryKey, key.publicKey.toHex())
+            if (next != shown) assertEquals(service.list!!.recoveryKey, key.publicKey.toHex())
         }
     }
 
