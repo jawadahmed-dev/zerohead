@@ -1594,9 +1594,18 @@ async fn runs_list_can_ask_for_the_failed_runs_not_yet_seen() {
                 json!({"company_id": company_id, "title": name, "assignee_agent_id": created["id"]}),
             )
             .await;
-        let finished = client.event_named("run.finished").await["data"]["run"].clone();
-        assert_eq!(finished["agent_id"], created["id"]);
-        run_ids.insert(scenario, finished);
+        // The one that failed also answers for it in its chat, and that fails like the task.
+        for of_task in [true, false] {
+            if !of_task && scenario != "fail" {
+                continue;
+            }
+            let finished = client.event_named("run.finished").await["data"]["run"].clone();
+            assert_eq!(finished["agent_id"], created["id"]);
+            assert_eq!(finished["purpose"], if of_task { "work" } else { "chat" });
+            if of_task {
+                run_ids.insert(scenario, finished);
+            }
+        }
     }
     assert_eq!(run_ids["fail"]["status"], "failed");
     assert_eq!(run_ids["text_only"]["status"], "succeeded");
@@ -1609,7 +1618,7 @@ async fn runs_list_can_ask_for_the_failed_runs_not_yet_seen() {
     );
     let everything = json!({"company_id": company_id, "unseen_failed": false});
     let all = client.ok("runs.list", everything).await["runs"].clone();
-    assert_eq!(all.as_array().unwrap().len(), 2, "false is no filter");
+    assert_eq!(all.as_array().unwrap().len(), 3, "false is no filter");
 
     let by_id = json!({"company_id": company_id, "run_id": run_ids["fail"]["id"]});
     client.ok("runs.mark_seen", by_id).await;

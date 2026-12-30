@@ -1499,7 +1499,10 @@ pub(super) fn record_failed_run_inbox(
     if !matches!(run.status, RunStatus::Failed | RunStatus::TimedOut) {
         return Ok(None);
     }
-    if run.status == RunStatus::Failed && super::task_entries::give_back(tx, run, now)? {
+    if run.status == RunStatus::Failed
+        && (super::task_entries::give_back(tx, run, now)?
+            || super::task_entries::only_answers_failures(tx, &run.id)?)
+    {
         return Ok(None);
     }
     tell_failed_run(tx, run, now)

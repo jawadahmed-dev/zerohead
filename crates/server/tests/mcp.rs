@@ -3140,7 +3140,7 @@ async fn full_subagent_control_is_off_by_default_and_gates_eleven_tools() {
     on.retain(|name| !gated_names.contains(&name.as_str()));
     assert_eq!(on, off, "only the eleven gated tools differ");
     on = off;
-    assert_eq!(on.len(), 52);
+    assert_eq!(on.len(), 54);
 
     // The per-agent override beats the company setting both ways, and an agent's own false
     // stays false when the company flips off: only null follows the company.
