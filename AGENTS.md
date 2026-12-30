@@ -418,6 +418,7 @@ new-task-dictation.spec.ts` (`web/e2e/mockVoice.ts` answers the voice calls).
 | `plan/56-base-camp.md` | Built 2026-12-28 in the web app: one app, and the five changes of §2 (its green look was replaced by `plan/60`). §3 has follow-up ideas, §4 what is left |
 | `plan/60-two-looks.md` | Ashfall and Photocopy, built 2026-12-29: what was decided, and how the artwork was made |
 | `plan/61-commit-attribution.md` | A note for later (2026-12-30), not built: every commit made through zerohead also gets `Co-authored-by: zerohead <no-reply@zerohead.app>` |
+| `plan/67-faster-github-builds.md` | A note for later (2026-12-30), not built: run some GitHub jobs on Blacksmith's free minutes and go back to GitHub's machines when they are used up |
 | `plan/66-memory-in-the-library.md` | A note for later (2026-12-30), not built: the Library's tab **Pages** becomes **Memory**, with a choice between the company's memory and one agent's |
 | `DESIGN.md` | The colours of both looks in the frontmatter, rules in the body. Read it before touching how anything looks |
 | `Cargo.toml`, `crates/` | The Rust workspace: `core`, `browser` (pure-Rust CDP managed browser runtime), `store`, `runner`, `memory`, `connectors`, `engine`, `server`, `link` (the Connect client), `update` (finding and checking a signed release), `tui` (terminal UI), `cli` (the `zerohead` binary) and `fake-agent` (test only). `plan/05` §1 says what each owns |
