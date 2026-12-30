@@ -93,6 +93,7 @@ export interface ResendCall {
 /** Resend, as far as the service calls it: takes every call that carries the key, and keeps it. */
 export async function startResendStandIn(apiKey: string, cleanups: Array<() => Promise<void>>) {
   const calls: ResendCall[] = [];
+  const mailbox: { url: string; calls: ResendCall[]; onMail?: (call: ResendCall) => void } = { url: "", calls };
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -114,13 +115,15 @@ export async function startResendStandIn(apiKey: string, cleanups: Array<() => P
         body,
       });
       const status = authorization !== `Bearer ${apiKey}` ? 401 : req.headers["user-agent"] ? 200 : 403;
+      if (status === 200 && req.url === "/emails") mailbox.onMail?.(calls.at(-1)!);
       res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ id: randomUUID() }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
   server.unref();
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls };
+  mailbox.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return mailbox;
 }
 
 export async function es256PrivateJwk(kid?: string): Promise<string> {

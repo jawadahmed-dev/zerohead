@@ -23,12 +23,18 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { linkedBefore } from "./interop-before.js";
-import { assert, exited, freePort, isolatedPath, repoRoot, run, sleep, startService, until } from "./interop-support.js";
+import { assert, exited, freePort, isolatedPath, repoRoot, run, sleep, startResendStandIn, startService, until } from "./interop-support.js";
 
 type Json = Record<string, unknown>;
 
 /** Playwright's Chromium, or nothing when it is not installed. */
 function chromium(): string | undefined {
+  // Ubuntu's runner grants the system Chrome profile access to its sandbox.
+  if (process.env["GITHUB_ACTIONS"] === "true") {
+    const chrome = "/opt/google/chrome/chrome";
+    assert(fs.existsSync(chrome), "the runner has no system Chrome");
+    return chrome;
+  }
   const site = path.join(repoRoot, "site");
   if (!fs.existsSync(path.join(site, "node_modules/playwright"))) return undefined;
   const { chromium } = createRequire(path.join(site, "package.json"))("playwright") as { chromium: { executablePath(): string } };
@@ -70,7 +76,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
   const fakeAgent = path.join(target, "debug", "zerohead-fake-agent");
 
   console.log("starting the service and the computer");
-  const { origin } = await startService(tmp, cleanups, ["ALLOW_UNCONFIRMED_EMAIL=1"]);
+  const mailKey = randomUUID();
+  const mail = await startResendStandIn(mailKey, cleanups);
+  const { origin } = await startService(tmp, cleanups, [
+    `RESEND_API_KEY=${mailKey}`, "RESEND_FROM='zerohead <account@interop.test>'", `RESEND_API_URL=${mail.url}`,
+  ]);
   const home = path.join(tmp, "zerohead-home");
   const userHome = path.join(tmp, "user-home");
   fs.mkdirSync(userHome, { recursive: true });
@@ -88,7 +98,8 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
   await zerohead("harness", "connect", "claude_code", "--path", fakeAgent);
   const email = `owner-${randomUUID()}@interop.test`;
   const password = randomUUID();
-  if (!hold) await linkedBefore(origin, home, "Studio Mac", email, password);
+  // Only a computer with an existing link may begin the list from the commands.
+  await linkedBefore(origin, home, "Studio Mac", email, password);
   let log = "";
   const serve = spawn(zhBin, args("serve", "--tick-ms", "200"), { cwd: tmp, env, stdio: ["ignore", "pipe", "pipe"] });
   serve.stdout.on("data", (chunk: Buffer) => (log += chunk));
@@ -136,12 +147,16 @@ exec '${fakeAgent}' "$@"
   } else {
     console.log("Playwright's Chromium is not installed, so the bots' browser is left out");
   }
+  await until("the computer to reach the relay", 60_000, async () => {
+    const status = (await local.call("connect.status"))["status"] as { relay: string };
+    return status.relay === "online";
+  });
+
   if (hold) {
-    const signup = await fetch(`${origin}/api/auth/sign-up/email`, {
-      method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ name: "Owner", email, password }),
-    });
-    assert(signup.ok, "test account not created");
     console.log(`\nservice    ${origin}\naccount    ${email}\npassword   ${password}`);
+    mail.onMail = (call) => {
+      if (call.body?.to === email && process.stdout.isTTY) console.log(`\nTest mailbox: ${call.body.subject}`);
+    };
     const signIn = spawn(zhBin, args("sign-in", "--url", origin), { cwd: tmp, env, stdio: "inherit" });
     cleanups.push(async () => { signIn.kill(); });
     await exited(signIn);
@@ -151,11 +166,6 @@ exec '${fakeAgent}' "$@"
     await exited(serve);
     return;
   }
-
-  await until("the computer to reach the relay", 60_000, async () => {
-    const status = (await local.call("connect.status"))["status"] as { relay: string };
-    return status.relay === "online";
-  });
 
   console.log("running LiveTest of mobile/shared");
   const gradle = spawn(

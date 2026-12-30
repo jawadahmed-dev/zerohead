@@ -59,7 +59,7 @@ on:
         type: boolean
         default: false
       interop_accounts:
-        description: 'Accounts end to end: true, a step prefix, journey, or before for the new apps against the previous Connect service'
+        description: 'Accounts end to end: true, a step prefix, journey, mobile for the phone alone, or before for the new apps against the previous Connect service'
         type: string
         default: ""
       site:
@@ -581,6 +581,9 @@ jobs:
           ZEROHEAD_SCREENSHOTS: ${{ runner.temp }}/pictures
         run: |
           pnpm --dir connect install --frozen-lockfile
+          if [ "$STEPS" = mobile ]; then
+            exec pnpm --dir connect interop:mobile
+          fi
           if [ "$STEPS" = before ]; then
             # Only the previous Worker's handlers. Use today's apps, fixtures,
             # migrations and asset-free local bindings on the same runner.
