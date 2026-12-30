@@ -5,7 +5,7 @@
 #   build-windows-x86_64   the same for Windows x64 (.zip)
 #
 # release.yml calls it to make a release, once per platform, so that
-# each platform is signed and uploaded as soon as its own build is done. Run by hand (Actions,
+# each app can take its own server build before the server is published. Run by hand (Actions,
 # "Release build", "Run workflow") it is a dry run: it builds and checks the three programs of the
 # branch you pick and keeps them as artifacts for a week, to try one on a computer (the Windows
 # program on the owner's PC, scripts/test-install.ps1). It has no secret, signs nothing, uploads

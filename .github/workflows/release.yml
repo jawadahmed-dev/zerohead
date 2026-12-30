@@ -14,19 +14,17 @@
 #   releases/<version>/notes.json(.signed)                                         never replaced
 #   latest/linux-x86_64, latest/macos-aarch64, latest/windows-x86_64   each after its own archive
 #
-# The desktop app (plan/55) follows each platform's server, whose program it carries: desktop-build.yml
+# The desktop app takes the server artifact from its platform's build. desktop-build.yml
 # builds and tests its installers, and jobs of their own sign and upload them:
 #
 #   releases/<version>/zerohead-desktop-<version>-<name>(.sha256, .signed)   never replaced
 #   latest/desktop-windows-x86_64, desktop-macos-aarch64, desktop-linux-x86_64   after their files
-#   latest/desktop-<system>.json   what the app's own updater reads, only with its key (below)
+#   latest/desktop-<system>.json   required for installed 0.41.0 apps (plan/61-removal.md)
 #
-# No job of the server needs one of the desktop app, so nothing of it can hold a server release back or
-# fail it. A desktop job that fails leaves that system's app at the version before.
-#
-# Each platform is released on its own: build, sign and upload of one never wait for another, and
-# its latest/<platform> moves as soon as its archive is up. A platform that fails to build or check
-# is not published and keeps its previous version; the others are out. When GitHub has no machine
+# Build and sign each server independently. Publish its desktop app first, including the signed
+# update for 0.41.0. Only then publish the server. Linux also waits for the Windows app because
+# it can run inside WSL. A failed app keeps the affected servers on their last version.
+# When GitHub has no machine
 # for a job (it gives up after 15 minutes; it happens to macOS), release-retry.yml runs that job
 # again. A platform that failed for a real fault is fixed in main and released as the next version.
 # To try the three programs before a release, run release-build.yml by hand (a dry run: artifacts
@@ -70,7 +68,7 @@
 #
 # The jobs that hold the bucket's keys run no build and no dependency code: each platform is built
 # in one job, handed over as an artifact, signed by a second that holds only the signing key and
-# runs only scripts/release-sign.sh, and uploaded by a third that runs only
+# runs only release-sign.sh and, for desktop, desktop-update-sign.py, and uploaded by a third that runs only
 # scripts/release-upload.sh. Stealing one secret is not enough to put a release on computers.
 # The steps of the sign and upload jobs are written once and shared by a YAML anchor (&sign, *sign).
 # The actions are pinned to commits (their tag in a comment).
@@ -237,7 +235,7 @@ jobs:
   # above built, checked and signed for its platform, and nothing else.
   publish_linux:
     name: Upload Linux
-    needs: [plan, release_notes, build_linux, sign_linux]
+    needs: [plan, release_notes, build_linux, sign_linux, publish_desktop_linux, publish_desktop_windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -275,7 +273,7 @@ jobs:
 
   publish_macos:
     name: Upload macOS
-    needs: [plan, release_notes, build_macos, sign_macos]
+    needs: [plan, release_notes, build_macos, sign_macos, publish_desktop_macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -287,7 +285,7 @@ jobs:
 
   publish_windows:
     name: Upload Windows
-    needs: [plan, release_notes, build_windows, sign_windows]
+    needs: [plan, release_notes, build_windows, sign_windows, publish_desktop_windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -297,8 +295,7 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps: *publish
 
-  # The desktop app, one chain for each system, after its server is built. "Desktop" or "desktop" stays in
-  # these names: scripts/release-retry.sh tells them from the server's by it.
+  # The desktop app needs only the build, never the server's publication.
   desktop_linux:
     name: Desktop Linux
     needs: [plan, build_linux]
@@ -348,10 +345,7 @@ jobs:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: scripts/release-sign.sh dist "desktop-$SYSTEM"
 
-      # A wrong key here must not keep the installers back: they are published without an update.
       - name: Sign the transition for installed Tauri apps
-        if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
-        continue-on-error: true
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -455,9 +449,11 @@ jobs:
   # a platform is run again and gets through, this runs again and adds it.
   github_release:
     name: GitHub release
-    needs: [plan, release_notes, publish_linux, publish_macos, publish_windows]
+    needs: [plan, release_notes, publish_linux, publish_macos, publish_windows, publish_desktop_linux, publish_desktop_macos, publish_desktop_windows]
     if: >-
-      always() && (needs.publish_linux.result == 'success' ||
+      always() && needs.release_notes.result == 'success' &&
+      (needs.publish_desktop_linux.result == 'success' || needs.publish_desktop_macos.result == 'success' ||
+      needs.publish_desktop_windows.result == 'success' || needs.publish_linux.result == 'success' ||
       needs.publish_macos.result == 'success' || needs.publish_windows.result == 'success')
     timeout-minutes: 10
     runs-on: ubuntu-latest
@@ -479,34 +475,6 @@ jobs:
           SHA256_LINUX: ${{ needs.publish_linux.outputs.sha256 }}
           SHA256_MACOS: ${{ needs.publish_macos.outputs.sha256 }}
           SHA256_WINDOWS: ${{ needs.publish_windows.outputs.sha256 }}
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: scripts/release-github.sh "$VERSION" dist/notes-current.md
-
-  # Adds the desktop app's files to that record, after it is written, so the server's never waits.
-  github_release_desktop:
-    name: GitHub release, desktop app
-    needs: [plan, release_notes, github_release, publish_desktop_linux, publish_desktop_macos, publish_desktop_windows]
-    if: >-
-      always() && needs.github_release.result == 'success' &&
-      (needs.publish_desktop_linux.result == 'success' ||
-      needs.publish_desktop_macos.result == 'success' || needs.publish_desktop_windows.result == 'success')
-    timeout-minutes: 10
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # edits the release
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: release-notes
-          path: dist
-
-      - name: Add the desktop app to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
           SHA256_DESKTOP_WINDOWS: ${{ needs.publish_desktop_windows.outputs.setup }}
           SHA256_DESKTOP_MACOS: ${{ needs.publish_desktop_macos.outputs.dmg }}
           SHA256_DESKTOP_DEB: ${{ needs.publish_desktop_linux.outputs.deb }}

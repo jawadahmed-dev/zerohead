@@ -77,7 +77,7 @@ def main(folder):
         check("the comment names the file and the app's version", comment.endswith(f"\tfile:{file.name}\tversion:0.7.0"), comment)
 
     code, said = run("", "", public)
-    check("with no key nothing is signed, and that is no failure", code == 0 and not sig.exists(), said)
+    check("a missing key stops publication", code != 0 and not sig.exists() and "::error::" in said, said)
     other = make_key(folder, "")
     for name, args in {
         "a wrong password": (private, "wrong", public),

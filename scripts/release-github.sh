@@ -56,8 +56,7 @@ fi
     printf '%s\n' "${desktop[@]}"
     printf '\n'
   fi
-  printf 'Install or update on Linux or macOS (Apple Silicon):\n\n```sh\ncurl -fsSL https://zerohead.app/install.sh | sh\n```\n\n'
-  printf 'Install or update on Windows, in PowerShell:\n\n```powershell\nirm https://zerohead.app/install.ps1 | iex\n```\n\n'
+  printf '[How to install or update zerohead](https://zerohead.app/docs/get-started/install)\n\n'
   [ "$missing" -eq 0 ] || printf 'Each platform is listed here once it is published.\n\n'
   if [ ${#archives[@]} -gt 0 ]; then
     printf '| Archive | SHA-256 |\n|---|---|\n'
