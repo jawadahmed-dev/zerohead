@@ -1179,6 +1179,18 @@ mod tests {
         assert!(!desk.file().exists());
     }
 
+    /// As with Windows Hello: whatever else than a no goes wrong while a key is made, the app can
+    /// still offer an approval password. It does that for `unavailable` alone.
+    #[test]
+    fn a_chip_that_cannot_sign_leaves_the_approval_password() {
+        let chip = enclave::tests::StandIn::default();
+        chip.broken.set(true);
+        let desk = Desk::new();
+        let made = create_first(&desk, Some(&EnclaveKeys::new(chip)), &[]);
+        assert!(!desk.file().exists());
+        assert_eq!(made["outcome"], "unavailable", "{made}");
+    }
+
     #[test]
     fn a_computer_without_a_way_of_its_own_says_so() {
         let desk = Desk::new();

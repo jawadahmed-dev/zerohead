@@ -326,6 +326,8 @@ pub(crate) mod tests {
     pub(crate) struct StandIn {
         off: Rc<Cell<bool>>,
         pub(crate) refuses: Rc<Cell<bool>>,
+        /// It makes keys and signs with none of them.
+        pub(crate) broken: Rc<Cell<bool>>,
         pub(crate) asked: Rc<RefCell<Vec<String>>>,
     }
 
@@ -348,6 +350,9 @@ pub(crate) mod tests {
             self.asked.borrow_mut().push(reason.to_owned());
             if self.refuses.get() {
                 return Err(Failure::Cancelled);
+            }
+            if self.broken.get() {
+                return Err(Failure::Failed(Detail::System));
             }
             let key = SigningKey::from_slice(key).map_err(|_| Failure::Failed(Detail::Gone))?;
             Ok(sealed::sign(&key, messages))
