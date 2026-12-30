@@ -81,9 +81,21 @@ fn say(db: &CompanyDb, chat: &TaskId, body: &str) {
 }
 
 impl World {
-    /// What `ask_bot` will do: the task with its wake-up, and then the row.
+    /// Like `ask_bot`, use the task insert directly, without task_create's own hand-off.
     fn ask(&self, id: &str, run: &RunId, asker: &AgentId, asked: &AgentId) -> TaskId {
-        let task = self.made(run, asker, asked, None);
+        let mut new = new_task("Part", Some(asked));
+        new.created_by = Actor::Agent(asker.clone());
+        let task = self
+            .db
+            .chat_tx(|tx, now| {
+                crate::company::tasks::insert_task_bundle(
+                    tx,
+                    &new,
+                    crate::company::roots::Start::Run(run),
+                    now,
+                )
+            })
+            .unwrap();
         self.generation(id, 1, run, asker, asked, &task);
         task
     }

@@ -137,6 +137,7 @@ fn work_row(
         .and_then(|(run, _)| db.chat_run_view(&run).ok());
     BotWork {
         id: line.id,
+        agent_id: line.agent_id,
         task: line.task,
         archived: thread
             .as_ref()

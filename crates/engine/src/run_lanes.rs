@@ -314,7 +314,8 @@ impl Engine {
         let automatic = used >= limit;
         let until = self.below_limit_at(&db, &agent, used, now)?;
         agent.limited_until = automatic.then(|| until.unwrap_or(i64::MAX));
-        let task = db.get_task(task_id)?;
+        let mut task = db.get_task(task_id)?;
+        db.try_choices(&wakeup.id, &mut task)?;
         let tools = crate::chat_options::for_task(&db, &agent, Some(&task))?;
         let check = self.check_start(company_id, &db, &tools, Some(&task), &wakeup, &input, now)?;
         Ok(Some(match check {
