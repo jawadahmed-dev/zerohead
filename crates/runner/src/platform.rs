@@ -93,31 +93,6 @@ pub fn current_uid() -> io::Result<u32> {
     }
 }
 
-/// Makes the kernel end this program (`SIGTERM`) when the thread that starts it ends, so also when
-/// zerohead is killed and can end nothing itself. `process-wrap` has this too, but not for musl,
-/// which the released Linux program is built with.
-#[cfg(target_os = "linux")]
-pub fn ends_with_parent(command: &mut Command) {
-    use rustix::process::{Signal, getpid, getppid, set_parent_process_death_signal};
-
-    let parent = getpid();
-    let tie = move || {
-        set_parent_process_death_signal(Some(Signal::TERM))?;
-        // zerohead ended between the fork and the line above, so no signal will come.
-        if getppid() == Some(parent) {
-            Ok(())
-        } else {
-            Err(rustix::io::Errno::CANCELED.into())
-        }
-    };
-    // SAFETY: between fork and exec it makes two system calls with copied numbers. It allocates
-    // nothing, takes no lock and cannot panic.
-    #[allow(unsafe_code)]
-    unsafe {
-        command.pre_exec(tie);
-    }
-}
-
 /// A path as every program reads it. On Windows `std::fs::canonicalize` gives the verbatim form
 /// (`\\?\C:\...`), which a scheduled task's command, a log line or a command printed for the
 /// owner should not carry; a drive path is given back in its plain form (`C:\...`). A network

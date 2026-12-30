@@ -1,10 +1,9 @@
-/** Local mail and the trial's browser setting. Runs in a private copy of connect/, without a proxy. */
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+/** Local mail. Runs in a private copy of connect/, without a proxy. */
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { WebSocket } from "ws";
-import { assert, es256PrivateJwk } from "./interop-support.js";
+import { es256PrivateJwk } from "./interop-support.js";
 
 const random = () => randomBytes(32).toString("hex");
 
@@ -53,34 +52,4 @@ async function mail() {
   fs.writeFileSync("../mail.url", `http://${host}${page}`, { mode: 0o600 });
 }
 
-/** Ask only the process just started, and only after it proved it wrote this trial's access file. */
-async function browser() {
-  const [, , , port, pid, path] = process.argv;
-  const access = JSON.parse(fs.readFileSync("../data/access.json", "utf8"));
-  assert(Number(port) > 1024 && port !== "4747" && access.pid === Number(pid) && access.url === `http://127.0.0.1:${port}`, "wrong computer");
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-  const timeout = setTimeout(() => process.exit(1), 20_000);
-  const nonce = random();
-  const proof = createHmac("sha256", access.proof_key).update(`zerohead-access-v1\n${access.url}\n${nonce}`).digest("hex");
-  function call(method: string, params = {}) { socket.send(JSON.stringify({ id: method, method, params })); }
-  socket.on("open", () => call("auth.challenge", { nonce }));
-  socket.on("message", (data) => {
-    const { id, ok, result } = JSON.parse(data.toString());
-    if (!id) return;
-    assert(ok, "computer refused");
-    if (id === "auth.challenge") {
-      assert(result.proof === proof, "wrong computer");
-      call("auth.login", { token: access.token });
-    } else if (id === "auth.login" && path) call("browser.config_set", { binary_path: path });
-    else if (id === "browser.status") {
-      // General discovery also accepts Windows browsers under WSL. Page pictures need Linux.
-      const binary = result.binary?.path;
-      console.log(result.ready && typeof binary === "string" && !/\.exe$/i.test(binary) ? "ready" : "missing");
-      clearTimeout(timeout);
-      socket.close();
-    } else call("browser.status");
-  });
-}
-
 if (process.argv[2] === "mail") await mail();
-else await browser();

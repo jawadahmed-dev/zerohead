@@ -22,7 +22,7 @@ try {
     if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'running') { throw 'No trial window' }
     if (!(Test-Path "$root/choices/zerohead-trial/window.pid")) { throw 'Wrong folder' }
     if (Test-Path "$root/unpacking") { throw 'Unfinished extraction left behind' }
-    foreach ($name in 'zerohead', 'zerohead-presence', 'zerohead-app-update') {
+    foreach ($name in 'zerohead', 'zerohead-presence', 'zerohead-page', 'zerohead-app-update') {
         if (!(Test-Path "$root/zerohead trial/app/resources/$name.exe")) { throw "Missing $name" }
     }
     if (!(Test-Path "$root/zerohead trial/app/start.jsa")) { throw 'Missing startup archive' }

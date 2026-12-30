@@ -14,6 +14,17 @@ pub(crate) fn decode<T: serde::de::DeserializeOwned>(
     serde_json::from_str(&raw).map_err(|_| bad_value(key, "invalid card data"))
 }
 
+// Only stored trial cards can have pictures. Keep incoming requests strict.
+pub(crate) fn payload(r: &Row<'_>) -> rusqlite::Result<UiBlockPayload> {
+    let mut value: serde_json::Value = decode(r, "payload_json")?;
+    if value["kind"] == "page"
+        && let Some(page) = value.as_object_mut()
+    {
+        page.remove("pictures");
+    }
+    serde_json::from_value(value).map_err(|_| bad_value("payload_json", "invalid card data"))
+}
+
 pub(crate) fn resolution(r: &Row<'_>) -> rusqlite::Result<Option<UiBlockResolution>> {
     if r.get_ref("resolution_json")? == rusqlite::types::ValueRef::Null {
         Ok(None)
@@ -95,7 +106,7 @@ fn read(r: &Row<'_>) -> rusqlite::Result<StandaloneChatUiBlockRecord> {
         turn_id: get_id(r, "turn_id")?,
         kind: get_enum(r, "kind")?,
         status: get_enum(r, "status")?,
-        payload: decode(r, "payload_json")?,
+        payload: payload(r)?,
         resolution: resolution(r)?,
         created_at: r.get("created_at")?,
         resolved_at: r.get("resolved_at")?,
@@ -185,6 +196,20 @@ impl Store {
 mod tests {
     use super::*;
     use crate::{company, db, instance};
+
+    #[test]
+    fn trial_pictures_are_ignored_only_when_reading_a_stored_page() {
+        let db = Connection::open_in_memory().unwrap();
+        let trial = r#"{"kind":"page","title":"June","about":"Orders","pictures":[{"width":360,"height":42,"dark":true}]}"#;
+        assert!(serde_json::from_str::<UiBlockPayload>(trial).is_err());
+        let card = db
+            .query_row("SELECT ? AS payload_json", [trial], payload)
+            .unwrap();
+        assert_eq!(
+            serde_json::json!(card),
+            serde_json::json!({"kind":"page","title":"June","about":"Orders"})
+        );
+    }
 
     #[test]
     fn migration_0039_upgrades_company_and_restart_expires_only_claimed_proposals() {

@@ -58,8 +58,7 @@ zerohead is working.** Starting work in both places can cost you twice.
 
 Create a separate account, for example with `trial@example.com` and a new password. The six digits
 appear in Ubuntu and on the page it gives you. No email goes out. Follow the steps to approve this
-device, save your trial recovery code and add this computer. If asked about Chromium, choose yes to
-use it for pictures of pages.
+device, save your trial recovery code and add this computer. Windows draws the pictures of pages.
 
 To see an agent work, open **Settings → Agent tools**, choose a tool you have in Linux and sign in
 again for the trial. Runs use your subscription. Try a new bot in a fresh trial if your usual agents

@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-pageHost'; style-src 'unsafe-inline'; font-src data:; img-src data:; worker-src blob:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Made by an agent</title>
 <style>%TOKENS%
@@ -28,6 +29,11 @@ button:disabled { opacity:.5 }
 // The source is always base64, never HTML in either parser's input stream. The outer
 // document owns the confirmation and never accepts a navigation instruction.
 const frame = document.querySelector('iframe'), question = document.querySelector('dialog');
+const preview = Number('%WIDTH%');
+if (preview) {
+  // One CSS pixel is one dp. The native surface can have a different pixel density.
+  frame.style.cssText = `flex:none;width:${preview}px;height:4000px;transform-origin:0 0;transform:scale(${innerWidth/preview})`;
+}
 const author = '%AUTHOR%';
 if (author) document.getElementById('maker').textContent = new TextDecoder().decode(Uint8Array.from(atob(author), c=>c.charCodeAt(0)));
 const [back, openAddress] = question.querySelectorAll('button');
@@ -50,7 +56,11 @@ window.pageReady = new Promise(resolve => {
   addEventListener('message', event => {
     if (event.source !== frame.contentWindow) return;
     const data = event.data;
-    if (Number.isFinite(data.height)) resolve({height:data.height, errors:data.errors});
+    if (Number.isFinite(data.height)) {
+      resolve({height:data.height});
+      if (preview) document.title = 'ready:' + Math.min(4000, data.height);
+    }
+    if (preview) return;
     if (typeof data.link !== 'string' || question.open) return;
     let url;
     try { url = new URL(data.link); } catch { return; }
@@ -80,7 +90,7 @@ window.pageReady = new Promise(resolve => {
   });
 });
 
-function draw(source) {
+function draw(source, preview) {
   const errors = [];
   const problem = text => { if (errors.length < 4) errors.push(String(text).slice(0,160)); };
   addEventListener('securitypolicyviolation', e => problem('Blocked ' + e.effectiveDirective));
@@ -294,7 +304,7 @@ function draw(source) {
     // Remove constructors before evaluating any agent code, including inherited bindings.
     for (const root of [self, navigator]) {
       for (let obj = root; obj; obj = Object.getPrototypeOf(obj)) {
-        for (const key of ['Worker','SharedWorker','serviceWorker','ServiceWorkerContainer','worklet','paintWorklet','audioWorklet']) {
+        for (const key of ['Worker','SharedWorker','serviceWorker','ServiceWorkerContainer','worklet','paintWorklet','audioWorklet','RTCPeerConnection','webkitRTCPeerConnection','WebTransport','WebSocket','EventSource','XMLHttpRequest','fetch','importScripts','indexedDB','caches','storage','locks','BroadcastChannel']) {
           if (Object.hasOwn(obj,key) && !Reflect.deleteProperty(obj,key)) throw Error('Cannot isolate this script');
         }
       }
@@ -487,16 +497,25 @@ function draw(source) {
       finally { postMessage({ready:true}); }
     };
   }
-  let reported = false;
+  let reported = false, quiet;
   async function ready() {
     if (reported) return;
     reported = true;
     await Promise.allSettled([document.fonts.load('15px Figtree'), ...Array.from(document.images,img=>img.decode())]);
     await document.fonts.ready;
     if (!document.fonts.check('15px Figtree')) problem('Figtree unavailable');
-    requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage({
-      height:Math.ceil(Math.max(document.body.scrollHeight,document.body.getBoundingClientRect().bottom)), errors
-    }, '*')));
+    // Off-screen web views can suspend animation frames. Wait for a quiet layout instead.
+    const changed = () => {
+      clearTimeout(quiet);
+      quiet = setTimeout(() => {
+        observer.disconnect();
+        if (preview) worker?.terminate();
+        parent.postMessage({height:Math.ceil(Math.max(document.body.scrollHeight,document.body.getBoundingClientRect().bottom))}, '*');
+      },700);
+    };
+    const observer = new MutationObserver(changed);
+    observer.observe(document.body,{attributes:true,childList:true,characterData:true,subtree:true});
+    changed();
   }
   if (!scripts.length) { ready(); return; }
   const values = Array.from(ids, ([id,el])=>[id,el.value,el.checked,el.firstChild?.nodeValue?.slice(0,2048) ?? '',
@@ -507,24 +526,32 @@ function draw(source) {
   for (const name in document.body.style) {
     if (/^[a-z][a-zA-Z]*$/.test(name) && name !== 'cssText' && typeof document.body.style[name] === 'string') properties.push(name);
   }
-  const blob = new Blob(['(',controls.toString(),')(...',JSON.stringify([values,Array.from(attrs),properties]),');\n(function(){\n',scripts.join('\n;\n'),'\n})();postMessage({ready:true})'],{type:'text/javascript'});
+  const blob = new Blob(['(',controls.toString(),')(...',JSON.stringify([values,Array.from(attrs),properties]),');\npostMessage({started:true});(function(){\n',scripts.join('\n;\n'),'\n})();postMessage({ready:true})'],{type:'text/javascript'});
   const src = URL.createObjectURL(blob);
   try { worker = new Worker(src); } catch { problem('Script unavailable'); ready(); return; }
   finally { URL.revokeObjectURL(src); }
   let remaining, ticks, timer, until;
   function reset() { remaining = 65536; ticks = 1024; until = performance.now() + 1000; }
   reset();
-  function stop(reason) { clearTimeout(timer); worker?.terminate(); worker = null; problem(reason); ready(); }
-  function deadline() { clearTimeout(timer); timer = setTimeout(()=>stop('Script took too long'),1200); }
-  deadline();
+  function stop(reason) {
+    clearTimeout(timer); worker?.terminate(); worker = null; problem(reason);
+    if (preview) parent.postMessage({height:0}, '*'); else ready();
+  }
+  function deadline() { clearTimeout(timer); timer = setTimeout(()=>stop('Script took too long'),preview ? 100 : 1200); }
+  if (!preview) deadline();
   worker.onerror = e => stop(e.message);
   worker.onmessage = ({data}) => {
     if (!worker) return;
     if (performance.now() >= until) reset();
     if (--ticks < 0) { stop('Too many updates'); return; }
     if (!data || typeof data !== 'object') return;
+    if (preview && data.started && !timer) deadline();
     if (typeof data.error === 'string') problem(data.error);
-    if (data.ready) { clearTimeout(timer); ready(); }
+    if (data.ready) {
+      clearTimeout(timer);
+      if (preview) { worker.terminate(); worker = null; }
+      ready();
+    }
     const el = ids.get(data.id);
     if (!el || typeof data.value !== 'string') return;
     if (data.name !== undefined && (typeof data.name !== 'string' || data.name.length > 128)) return;
@@ -558,5 +585,6 @@ function draw(source) {
 }
 frame.srcdoc = '<!doctype html><html translate="no" data-theme="%THEME%" data-design="%LOOK%"><head><style>' + document.querySelector('style').textContent +
   ':root{--background:var(--raised);--foreground:var(--text);--muted:var(--text-muted);--radius:var(--rounded-card);--font-sans:var(--font-body);--font-mono:var(--font-code)} *{box-sizing:border-box;max-height:4000px!important}body{display:flow-root;overflow-wrap:anywhere}button,input,select{font:inherit;color:inherit;background:var(--raised);border:1px solid var(--field-line);border-radius:var(--radius)}svg{max-width:100%}code,pre{font-family:var(--font-code)}h1,h2,h3{font-family:var(--font-title)}' +
-  '</style></head><body><script nonce="pageHost">(' + draw.toString() + ')("%SOURCE%")<\/script>';
+  'body{font-size:%TEXT%px}' + (preview ? 'html{overflow:hidden} *{animation:none!important;transition:none!important}' : '') +
+  '</style></head><body><script nonce="pageHost">(' + draw.toString() + ')("%SOURCE%",' + !!preview + ')<\/script>';
 </script>

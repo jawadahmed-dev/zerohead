@@ -65,6 +65,7 @@ import app.zerohead.mobile.shared.AddFilesButton
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.Files
 import app.zerohead.mobile.shared.PickedFiles
+import app.zerohead.mobile.shared.PageConversation
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
@@ -88,8 +89,10 @@ internal fun ColumnScope.TalkList(
     arriving: Arriving? = null, filling: Boolean = false, content: LazyListScope.() -> Unit,
 ) =
     Box(Modifier.weight(1f)) {
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(sides, 12.dp),
-            reverseLayout = true, verticalArrangement = Arrangement.spacedBy(9.dp, if (filling) Alignment.Bottom else Alignment.Top)) { if (arriving == null) content() else arriving.some(this, content) }
+        PageConversation(list) {
+            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(sides, 12.dp),
+                reverseLayout = true, verticalArrangement = Arrangement.spacedBy(9.dp, if (filling) Alignment.Bottom else Alignment.Top)) { if (arriving == null) content() else arriving.some(this, content) }
+        }
         if (Zh.desk) {
             Bar(list, reversed = true)
             if (over) DropHint()

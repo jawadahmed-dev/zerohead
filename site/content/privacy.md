@@ -27,7 +27,9 @@ If you [save everything to a file](/docs/using-zerohead/save-and-restore), the f
 
 Your computer keeps a copy of documents and other files you or your agents attach to tasks, comments and chats. Agents working on them can read those files. Previews are made on your device. If you open a document in another app on your phone, that app receives a copy.
 
-Your computer keeps a page an agent makes and its previews with the company. Your device receives the picture when you view the card and the page when you open it. The desktop app keeps the last 12 openings in memory until you quit. Anyone on that computer who knows a page’s local address can open it while it is there. Your browser may keep the address in its history. The page itself has no network access. If you choose to follow a link, your browser visits that address.
+Your computer keeps each page with the company. When the card comes into view, your device gets the page and runs it offline to draw a picture. The app keeps the picture in memory only. On Windows, WebView2 collects required diagnostic data for Microsoft. Your Windows settings control optional reports.
+
+The desktop app keeps the last 12 pages you opened in memory until you quit. Anyone on that computer who knows a page’s local address can open it while it is there. Your browser may keep the address in its history. The page itself has no network access. If you choose to follow a link, your browser visits that address.
 
 Once a day, zerohead asks our download server for the latest version for your system. The server sees the network address and time of the request. You can turn the check off in **Settings → General → Updates**.
 

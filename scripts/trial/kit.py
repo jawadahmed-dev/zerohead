@@ -263,26 +263,6 @@ def codes():
     return False
 
 
-def browser(offer=False):
-    pid = running('team')
-    if not pid:
-        return
-    command = ['node', '--import', 'tsx', 'scripts/trial.ts', 'browser', (ROOT / 'port').read_text(), str(pid)]
-    if run(command, cwd=CONNECT, failure='The trial computer did not answer. Check team.log in the trial folder.') == 'ready':
-        print('A browser is ready for pictures of pages.')
-        return
-    print('Pictures of pages need Chromium in Linux.')
-    for path in sorted((HOME / '.cache/ms-playwright').glob('chromium-*/chrome-linux*/chrome'), reverse=True):
-        if path.is_file() and os.access(path, os.X_OK):
-            if offer and sys.stdin.isatty() and input('Use the Chromium already here for the trial? [y/N] ').lower() in ('y', 'yes'):
-                failure = 'Check the browser under Settings → Managed browser.'
-                require(run(command + [path], cwd=CONNECT, failure=failure) == 'ready', failure)
-                print('The trial can now use Chromium.')
-            else:
-                print(f'In the trial, choose Settings → Managed browser and use {path}')
-            break
-
-
 def start(args):
     require(not args.copy or not DATA.exists(), 'This trial already has data. Remove it first to make a new copy.')
     require(shutil.which('node') and shutil.which('pnpm') and shutil.which('git') and
@@ -335,7 +315,6 @@ def start(args):
     env.update(ZEROHEAD_PORT=port, ZEROHEAD_HOME=str(DATA))
     launch('team', [PROGRAM, '--home', DATA, '--port', port, 'serve'], ROOT, env,
            lambda _: (DATA / 'access.json').exists() and get(f'http://127.0.0.1:{port}/api/health'))
-    browser(offer=True)
     print('Opening zerohead trial. The first time can take a few minutes…')
     if LINUX_TEST:
         window = ROOT / 'choices/zerohead-trial/window.pid'
@@ -365,7 +344,6 @@ def main():
             print(f'{label}: {state}')
         if running('mail'):
             codes()
-        browser()
     elif args.action == 'start':
         require(not any(running(name) for name in LABELS), 'Use status to see the trial, or stop before starting it again.')
         try:
