@@ -58,6 +58,7 @@ internal fun linkOf(args: List<String>): String? {
 fun main(args: Array<String>) {
     // What the system calls the window, before the first one is made.
     System.setProperty("apple.awt.application.name", DesktopProduct.NAME)
+    writeHeld()
     val folder = DesktopProduct.folder()
     if ("--check" in args) exitProcess(check(folder, "--offscreen" in args))
     val removes = RemoveCall.ARGUMENT in args

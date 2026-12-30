@@ -206,6 +206,69 @@ def open_chat(app, screen):
     time.sleep(8)
 
 
+def smooth(app, screen, result):
+    """How long the window's thread is held by what people do most, the first and the second time (`Held.kt`)."""
+    from pynput.keyboard import Controller as Keys, Key
+    from pynput.mouse import Button, Controller
+    mouse, keys = Controller(), Keys()
+    held = OUT / "held.txt"
+    app.env["JAVA_TOOL_OPTIONS"] = f"-Dzerohead.held={held.as_posix()}"
+    measure(app, screen, "smooth-start")
+    left, top = screen.all["left"] + app.corner[0], screen.all["top"] + app.corner[1]
+    command = Key.cmd if MAC else Key.ctrl
+
+    def go(down):
+        mouse.position = (left + 130, top + down)
+        time.sleep(0.2)
+        mouse.click(Button.left)
+
+    def scroll():
+        mouse.position = (left + 560, top + 420)
+        for at in range(60):
+            mouse.scroll(0, 2 if at < 40 else -2)
+            time.sleep(0.03)
+
+    def dialog():
+        with keys.pressed(command):
+            keys.press("n")
+            keys.release("n")
+        time.sleep(1.5)
+        keys.press(Key.esc)
+        keys.release(Key.esc)
+
+    def write():
+        mouse.position = (left + 560, top + 745)
+        mouse.click(Button.left)
+        for letter in "is the first batch ready to be sent":
+            keys.press(letter)
+            keys.release(letter)
+            time.sleep(0.05)
+
+    # The window may only have come forward with the first press.
+    go(135)
+    time.sleep(8)
+    marks = []
+    for turn in ("first", "second"):
+        for name, act in (("open a chat", lambda: go(308)), ("scroll the long chat", scroll), ("type", write), ("open a dialog", dialog), ("open Tasks", lambda: go(175)), ("back to Today", lambda: go(135))):
+            begin = time.time() * 1000
+            act()
+            time.sleep(2.5)
+            marks.append((name, turn, begin, time.time() * 1000))
+            screen.save(screen.grab(), f"smooth-{turn}-{name}")
+    time.sleep(2)
+    app.stop()
+    del app.env["JAVA_TOOL_OPTIONS"]
+    spent = [tuple(map(float, line.split())) for line in held.read_text().splitlines() if line.count(" ") == 1]
+    lines = ["", "| | Times drawn | Longest | Over 16 ms | Over 50 ms |", "|---|---|---|---|---|"]
+    for name, turn, begin, end in marks:
+        mine = [took for at, took in spent if begin <= at <= end and took > 2]
+        if mine:
+            lines.append(f"| {name}, {turn} | {len(mine)} | {max(mine):.0f} ms | {sum(t > 16 for t in mine) / len(mine):.0%} | {sum(t > 50 for t in mine)} |")
+            result.setdefault("smooth", []).append([name, turn, len(mine), max(mine), sum(t > 16 for t in mine), sum(t > 50 for t in mine)])
+    (OUT / "smooth.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines), flush=True)
+
+
 def resting(app, seconds=20):
     """How many processors it keeps busy while nobody does anything."""
     def used():
@@ -274,7 +337,7 @@ def main():
         want.add_argument(f"--{name}", required=True)
     want.add_argument("--starts", type=int, default=10)
     want.add_argument("--rest", type=int, default=0, help="minutes that both stay open at the end, for their memory")
-    want.add_argument("--why", action="store_true", help="only what keeps the apps busy at rest")
+    want.add_argument("--why", action="store_true", help="only what keeps the apps busy at rest, and how long people wait for a picture")
     said = want.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit("Only on a clean machine: the old app installs itself.")
@@ -349,7 +412,8 @@ def main():
     result = {"system": f"{platform.system()} {platform.release()} {platform.machine()}, {os.cpu_count()} processors", "old": [], "new": []}
     try:
         if said.why:
-            return why(old, new, screen, result)
+            why(old, new, screen, result)
+            return smooth(new, screen, result)
         for turn in range(said.starts + 1):
             for app in (old, new):
                 one = measure(app, screen, f"{app.name}-{turn:02}")
