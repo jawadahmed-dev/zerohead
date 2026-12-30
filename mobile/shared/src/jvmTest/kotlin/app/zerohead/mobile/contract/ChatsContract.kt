@@ -52,6 +52,7 @@ class ChatsContract : Contract(
     "StandaloneChatUiBlockRecord" to OldCard.serializer(),
     "BotWork" to BotWork.serializer(),
     "BotAsk" to BotAsk.serializer(),
+    "BotTaskCard" to app.zerohead.mobile.model.BotTaskCard.serializer(),
     "HandoffNeed" to app.zerohead.mobile.model.AskNeed.serializer(),
     "HandoffAbove" to app.zerohead.mobile.model.AskAbove.serializer(),
     "HandoffFrom" to app.zerohead.mobile.model.AskFrom.serializer(),

@@ -42,6 +42,9 @@ class Levels(val level: Int) {
     /** Everything in one file and back, and why all agents wait (`agents.hold_status`). */
     val hasYourData: Boolean get() = level >= BACKUP_API_LEVEL
 
+    /** A task made in a chat stands there as a card, and the same key makes it once (`chat_task_id` and `key` of `tasks.create`). */
+    val hasTasksInChat: Boolean get() = level >= ACCOUNT_API_LEVEL
+
     companion object {
         const val BACKUP_API_LEVEL = 90
         const val BOT_CHARACTER_API_LEVEL = 79

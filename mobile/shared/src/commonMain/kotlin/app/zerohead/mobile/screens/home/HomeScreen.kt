@@ -135,7 +135,7 @@ fun HomeScreen(here: Here) {
                 line(
                     when {
                         sentence == null -> "Looking at what your agents are doing."
-                        all.agentList.isEmpty() -> "You have no agents yet. Add one, then give it a task."
+                        all.agentList.isEmpty() -> "You have no agents yet. Add one, then give it a task in its chat."
                         else -> sentence.sub
                     },
                 )

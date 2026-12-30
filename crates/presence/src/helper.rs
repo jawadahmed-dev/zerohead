@@ -271,7 +271,7 @@ impl<'a> Helper<'a> {
             None => {
                 let system = self.system.ok_or(Failure::Unavailable)?;
                 let way = system.way().ok_or(Failure::Unavailable)?;
-                let (file, key) = system.create(path, &ask_system)?;
+                let (file, key) = system.create(path, &ask_system).map_err(at_setup)?;
                 (file, key, way)
             }
         };
@@ -317,7 +317,9 @@ impl<'a> Helper<'a> {
         let messages = [Bytes(Entry::message(&payload))];
         let signatures = match (key, self.system) {
             (Some(key), _) => sealed::sign(key, &messages),
-            (None, Some(system)) => system.sign(&file.protection, &public_key, &messages, ask)?,
+            (None, Some(system)) => system
+                .sign(&file.protection, &public_key, &messages, ask)
+                .map_err(at_setup)?,
             (None, None) => return Err(Failure::Unavailable),
         };
         let signature = signatures.first().ok_or_else(bad)?;
@@ -419,6 +421,7 @@ impl<'a> Helper<'a> {
     /// Also takes away a file that cannot be read, because nothing can be done with it.
     fn forget(&self, path: &Path) -> Result<Extra, Failure> {
         let _lock = file::lock(path)?;
+        file::forget_unfinished(path).map_err(|_| Failure::Failed(Detail::File))?;
         match file::read(path) {
             Err(Failure::Failed(Detail::Missing)) => return Ok(Extra::Nothing),
             Ok(file) => {
@@ -430,6 +433,15 @@ impl<'a> Helper<'a> {
         }
         std::fs::remove_file(path).map_err(|_| Failure::Failed(Detail::File))?;
         Ok(Extra::Nothing)
+    }
+}
+
+/// Failure of the system's own key during setup leaves the approval password as an option.
+/// Never turn a no or a lock into another question.
+fn at_setup(failure: Failure) -> Failure {
+    match failure {
+        Failure::Failed(_) => Failure::Unavailable,
+        other => other,
     }
 }
 
@@ -854,6 +866,79 @@ mod tests {
         assert_eq!(desk.status(None)["key"]["wait_seconds"], 0);
     }
 
+    /// What another password cannot change, because the key stays the same: a copy of the file from
+    /// before opens with the old one.
+    #[test]
+    fn a_copy_from_before_still_signs_with_the_old_password() {
+        let desk = Desk::new();
+        let made = desk.create(None, &[RIGHT]);
+        let key = &made["public_key"];
+        let copy = std::fs::read(desk.file()).unwrap();
+        let done = change(&desk, key, RIGHT, "another password").pop().unwrap();
+        assert_eq!(done["outcome"], "ok");
+        std::fs::write(desk.file(), copy).unwrap();
+        assert!(signed(&desk.sign(None, key, &[RIGHT]), key));
+    }
+
+    /// A program that is stopped between writing and renaming leaves a second file with the same
+    /// key in it, maybe locked with a password from before.
+    #[test]
+    fn forgetting_a_key_also_takes_what_a_stopped_try_left() {
+        let desk = Desk::new();
+        desk.create(None, &[RIGHT]);
+        let left = desk.dir.path().join("approval-key.0badcafe.new");
+        std::fs::copy(desk.file(), &left).unwrap();
+        let forget = json!({"id": 4, "command": "forget", "file": desk.file()});
+        assert_eq!(talk(None, &forget, &[])[0]["outcome"], "ok");
+        assert!(!desk.file().exists());
+        assert!(!left.exists(), "the key is still in {left:?}");
+    }
+
+    #[test]
+    fn forget_without_the_final_file_takes_only_exact_temporary_names() {
+        let desk = Desk::new();
+        let put = |name| {
+            let path = desk.dir.path().join(name);
+            std::fs::write(&path, b"unfinished").unwrap();
+            path
+        };
+        let left = ["approval-key.00000001.new", "approval-key.abcdefab.new"].map(put);
+        let others = [
+            "approval-key.extra.01234567.new",
+            "other-approval-key.01234567.new",
+            "approval-key.0123456.new",
+            "approval-key.012345678.new",
+            "approval-key.0000000g.new",
+            "approval-key.12345678.new.bak",
+        ]
+        .map(put);
+        let folder = desk.dir.path().join("approval-key.aaaaaaaa.new");
+        std::fs::create_dir(&folder).unwrap();
+        let forget = json!({"id": 4, "command": "forget", "file": desk.file()});
+        assert_eq!(talk(None, &forget, &[])[0]["outcome"], "ok");
+        assert!(left.iter().all(|path| !path.exists()));
+        assert!(others.iter().all(|path| path.exists()));
+        assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn two_that_begin_a_list_at_once_make_one_key() {
+        let desk = Desk::new();
+        let answers = std::thread::scope(|all| {
+            let begin = || create_first(&desk, None, &[RIGHT]);
+            let begun: Vec<_> = (0..4).map(|_| all.spawn(begin)).collect();
+            begun
+                .into_iter()
+                .map(|one| one.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let (made, not): (Vec<_>, Vec<_>) = answers.iter().partition(|one| one["outcome"] == "ok");
+        assert_eq!(made.len(), 1, "{answers:?}");
+        assert!(not.iter().all(|one| one["detail"] == "exists"), "{not:?}");
+        let key = &desk.status(None)["key"]["public_key"];
+        assert_eq!(key_of(key), list_of(made[0]).devices()[0].record.sign_key);
+    }
+
     #[test]
     fn a_password_changes_only_for_who_knows_it() {
         let desk = Desk::new();
@@ -1105,13 +1190,13 @@ mod tests {
     }
 
     #[test]
-    fn the_first_entry_takes_one_question_of_the_system_and_no_leaves_nothing() {
+    fn the_first_entry_asks_at_setup_and_no_leaves_nothing() {
         let hello = hello::tests::StandIn::default();
         let keys = HelloKeys::new(hello.clone());
         let desk = Desk::new();
         list_of(&create_first(&desk, Some(&keys), &[]));
         let words = "start a new list of devices with “Desk” as the first";
-        assert_eq!(*hello.asked.borrow(), [words]);
+        assert_eq!(*hello.asked.borrow(), [words, hello::CHECK_KEY]);
         *hello.says.borrow_mut() = Some(Failure::Cancelled);
         let desk = Desk::new();
         let no = create_first(&desk, Some(&keys), &[]);
@@ -1131,6 +1216,66 @@ mod tests {
             "cancelled"
         );
         assert!(!desk.file().exists());
+    }
+
+    #[test]
+    fn a_no_or_lock_at_the_second_question_leaves_nothing_and_can_be_retried() {
+        for (failure, outcome) in [
+            (Failure::Cancelled, "cancelled"),
+            (Failure::Locked { wait_seconds: None }, "locked"),
+        ] {
+            let desk = Desk::new();
+            let hello = hello::tests::StandIn::default();
+            let keys = HelloKeys::new(hello.clone());
+            *hello.on_open.borrow_mut() = Some(failure);
+            assert_eq!(
+                first_talk(&desk, Some(&keys), &[]),
+                [json!({"id": 1, "outcome": outcome})]
+            );
+            assert_eq!(hello.asked.borrow().len(), 2);
+            assert_eq!(hello.credentials(), 0);
+            assert!(!desk.file().exists());
+            list_of(&create_first(&desk, Some(&keys), &[]));
+            assert_eq!(hello.credentials(), 1);
+        }
+    }
+
+    #[test]
+    fn a_device_that_joins_also_has_to_open_its_key() {
+        let desk = Desk::new();
+        let hello = hello::tests::StandIn::default();
+        let keys = HelloKeys::new(hello.clone());
+        hello
+            .cannot_open
+            .borrow_mut()
+            .extend([file::Padding::Oaep, file::Padding::Pkcs1]);
+        assert_eq!(desk.create(Some(&keys), &[])["outcome"], "unavailable");
+        assert!(!desk.file().exists());
+        assert_eq!(hello.credentials(), 0);
+        hello.cannot_open.borrow_mut().clear();
+        hello.asked.borrow_mut().clear();
+        let made = desk.create(Some(&keys), &[]);
+        assert_eq!(made["outcome"], "ok");
+        assert!(made.get("entry").is_none());
+        assert_eq!(
+            *hello.asked.borrow(),
+            [
+                "make the key with which this computer approves devices",
+                hello::CHECK_KEY
+            ]
+        );
+    }
+
+    /// As with Windows Hello: whatever else than a no goes wrong while a key is made, the app can
+    /// still offer an approval password. It does that for `unavailable` alone.
+    #[test]
+    fn a_chip_that_cannot_sign_leaves_the_approval_password() {
+        let chip = enclave::tests::StandIn::default();
+        chip.broken.set(true);
+        let desk = Desk::new();
+        let made = create_first(&desk, Some(&EnclaveKeys::new(chip)), &[]);
+        assert!(!desk.file().exists());
+        assert_eq!(made["outcome"], "unavailable", "{made}");
     }
 
     #[test]

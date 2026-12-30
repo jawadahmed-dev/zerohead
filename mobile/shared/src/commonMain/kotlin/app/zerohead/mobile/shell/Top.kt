@@ -60,7 +60,6 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
 import app.zerohead.mobile.screens.start.NewCompanyRoute
-import app.zerohead.mobile.screens.tasks.NewTaskRoute
 import app.zerohead.mobile.theme.Zh
 
 /** Words in the bars stay in their row. Everything under them grows as far as the owner set it. */
@@ -98,7 +97,7 @@ fun Mark(running: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** The company, search, a note, a new task, and everything that is not at the bottom. */
+/** The company, search, a note, and everything that is not at the bottom. */
 @Composable
 internal fun TopOfApp(here: Here) = TopSurface {
     BarScale {
@@ -107,7 +106,6 @@ internal fun TopOfApp(here: Here) = TopSurface {
             val ink = Zh.colors.textSecondary
             IconButton(Lucide.Search, "Search workspace", color = ink, size = 20.dp) { here.go(SearchRoute) }
             IconButton(Lucide.NotebookPen, "Capture", color = ink, size = 20.dp) { here.go(CaptureRoute) }
-            IconButton(Lucide.Plus, "New task", color = ink, size = 20.dp) { here.go(NewTaskRoute()) }
             MoreButton(here)
         }
     }

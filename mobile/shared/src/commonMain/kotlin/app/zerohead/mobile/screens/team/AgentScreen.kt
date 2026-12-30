@@ -34,7 +34,8 @@ import app.zerohead.mobile.screens.spending.SpendingRoute
 import app.zerohead.mobile.screens.spending.UsageRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.RunsRoute
-import app.zerohead.mobile.screens.tasks.TaskDock
+import app.zerohead.mobile.screens.tasks.CreateTaskSheet
+import app.zerohead.mobile.screens.tasks.rememberAttempt
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.tasks.runActs
 import app.zerohead.mobile.screens.work.NewRoutineSheet
@@ -42,6 +43,7 @@ import app.zerohead.mobile.screens.work.ProjectsRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.screens.work.RoutineRow
 import app.zerohead.mobile.screens.work.rememberRoutines
+import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
@@ -183,7 +185,15 @@ fun AgentScreen(here: Here, id: String) {
         if (agent.deletedAt == null) Column(Modifier.padding(top = 26.dp)) { AgentConnectors(here, agent, defaults.value) }
     }) { Settings(agent) }
 
-    Screen(here.onBack, "Team", wide = if (desk) Wide.LIST else Wide.WORDS, dock = if (agent != null && !retired) { { TaskDock(here, fixed = agent) } } else null) {
+    var creating by rememberSaveable { mutableStateOf(false) }
+    val attempt = rememberAttempt(here, id)
+    val taskFiles = rememberFiles(here, "new-task/$id")
+    if (creating && agent != null) CreateTaskSheet(here, agent, null, "", taskFiles, attempt, { creating = false }) {
+        creating = false
+        here.go(TaskRoute(it.id))
+    }
+
+    Screen(here.onBack, "Team", wide = if (desk) Wide.LIST else Wide.WORDS) {
         if (agent == null) live(liveAgent, "Loading this agent.", "agent") { } else {
             val line = here.all.lines[id]
             val waiting = waitingFor(agent, here.all.tools.value)
@@ -207,6 +217,8 @@ fun AgentScreen(here: Here, id: String) {
                             }
                         }
                     }
+                    // It has no chat to start one in.
+                    if (!retired && agent.adapter in listOf("http", "process")) OutlineButton("Create task", enabled = !work.busy) { creating = true }
                     if (!retired) {
                         OutlineButton("Run now", enabled = agent.status != "paused" && waiting == null && !work.busy) {
                             notice = null
@@ -269,14 +281,7 @@ fun AgentScreen(here: Here, id: String) {
                     )
                     files.value?.let { FileQuestions(here, agent.name, it) { said -> notice = said; files.refresh() } }
                     for (hold in agentHolds(agent, here.all.now)) {
-                        val way = {
-                            here.go(when (hold.place) {
-                                HoldPlace.SPENDING -> SpendingRoute
-                                HoldPlace.USAGE -> UsageRoute
-                                HoldPlace.RUNS -> RunsRoute
-                                HoldPlace.PROJECTS -> ProjectsRoute()
-                            })
-                        }
+                        val way = { here.go(hold.place.route()) }
                         // One that ends by itself is only said.
                         if (hold.needsYou) Raised(Modifier.padding(top = 12.dp)) {
                             Text(hold.title)
@@ -363,3 +368,11 @@ fun AgentScreen(here: Here, id: String) {
 }
 
 private fun memoryOf(agent: Agent) = if (agent.independent) "its own memory" else "company memory"
+
+/** Where what holds an agent is ended. */
+internal fun HoldPlace.route(): Any = when (this) {
+    HoldPlace.SPENDING -> SpendingRoute
+    HoldPlace.USAGE -> UsageRoute
+    HoldPlace.RUNS -> RunsRoute
+    HoldPlace.PROJECTS -> ProjectsRoute()
+}
