@@ -63,7 +63,6 @@ import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Input
-import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Loaded
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.MarkdownText
@@ -114,6 +113,9 @@ private fun EmojiMenu(bot: String, current: String?, onClose: () -> Unit, onReac
     Note("$bot sees it with your next message.")
 }
 
+/** Entries that only keep their place, and are drawn by nothing. */
+internal val UNSEEN = setOf("taken_back", "folded")
+
 @Suppress("DEPRECATION")
 @Composable
 internal fun ChatEntry(
@@ -151,9 +153,14 @@ internal fun ChatEntry(
                 if (!message) Note(when (entry.kind) {
                     "brought" -> entry.source?.title?.let { "Brought over from $it" } ?: "Brought over from a thread"
                     "message" -> "Sent here by an agent"
-                    else -> entry.fromAgentId?.let { "Result from ${here.all.nameOf(it)}" } ?: "A result"
+                    else -> entry.task?.takeIf { entry.taskCard != null }?.let { "The result of ${it.title}" }
+                        ?: entry.fromAgentId?.let { "Result from ${here.all.nameOf(it)}" } ?: "A result"
                 })
-                if (text.isNullOrBlank() && entry.attachments.isEmpty()) Text("Finished without a message.")
+                if (text.isNullOrBlank() && entry.attachments.isEmpty()) Text(when (entry.taskCard?.ended) {
+                    "failed" -> "It failed, and there is no result."
+                    "stopped" -> "It was stopped, and there is no result."
+                    else -> "Finished without a message."
+                })
                 if (!text.isNullOrBlank()) {
                     if (owner) Selectable { Text(text) } else MarkdownText(text)
                 }

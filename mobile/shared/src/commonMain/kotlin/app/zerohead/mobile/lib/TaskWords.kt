@@ -147,14 +147,14 @@ fun commentHint(task: Task, assignee: Agent?): String? {
     }
 }
 
-/** What became of a comment that was sent. */
-fun commentSent(task: Task, assignee: Agent?): String {
-    val live = assignee?.takeIf { it.archivedAt == null && it.deletedAt == null && task.kind != "personal" } ?: return "Comment added."
-    val paused = live.status == "paused"
-    return when {
-        task.status == "done" -> if (paused) "Reopened for ${live.name} (paused)." else "Reopened and sent to ${live.name}."
-        task.status == "cancelled" -> "Comment added."
-        paused -> "Saved for ${live.name} (paused)."
-        else -> "Sent to ${live.name}."
-    }
+/** The longest first line that makes a title. */
+private const val TITLE = 120
+
+/** A title and the rest, from the words in a chat's box: the first line, or its beginning when it is long. Nothing of them is lost. */
+fun taskFrom(words: String): Pair<String, String> {
+    val text = words.trim()
+    val line = text.lineSequence().first().trim()
+    if (line.length <= TITLE) return line to text.removePrefix(line).trim()
+    val short = line.take(TITLE - 1)
+    return (short.substringBeforeLast(' ', short).trimEnd(' ', ',', '.', ';', ':') + "…") to text
 }

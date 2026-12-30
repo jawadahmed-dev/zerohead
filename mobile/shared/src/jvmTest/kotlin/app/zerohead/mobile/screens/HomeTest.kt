@@ -89,21 +89,6 @@ class HomeTest {
     }
 
     @Test
-    fun aTaskIsGivenAwayFromTheTasksDock() = openApp {
-        see("need you")
-        assertFalse(has("Send task"))
-        press("Tasks")
-        press("Assign task to, Unassigned")
-        press("Ada")
-        type("New task", "Print the labels")
-        press("Send task")
-        val sent = sent("tasks.create")
-        assertEquals("Print the labels", sent.word("title"))
-        assertEquals("a1", sent.word("assignee_agent_id"))
-        see("Task #9 given to Ada.")
-    }
-
-    @Test
     fun everythingStoppedBySpend() = openApp(
         ANSWERS + mapOf(
             "budgets.list" to """{"budgets":[],"fault":{"raised_at":$NOW,"detail":"disk full"}}""", "budgets.acknowledge_fault" to "{}",

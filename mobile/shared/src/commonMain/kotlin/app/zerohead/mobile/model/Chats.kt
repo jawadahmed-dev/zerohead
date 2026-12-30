@@ -164,10 +164,16 @@ data class BotEntry(
     val work: List<BotWork> = emptyList(),
     val task: BotTask? = null,
     val handoff: BotAsk? = null,
+    /** A task somebody gave the bot, on its card and on its result. */
+    @SerialName("task_card") val taskCard: BotTaskCard? = null,
     @SerialName("as_work") val asWork: Boolean = false,
     val reactions: List<BotReaction> = emptyList(),
     @SerialName("from_agent_id") val fromAgentId: String? = null,
 )
+
+/** [ended] is `done`, `review`, `failed` or `stopped`, and null while the task goes on. */
+@Serializable
+data class BotTaskCard(val state: String, val ended: String? = null)
 
 /** An emoji on a message, [by] the `owner` or the `bot`. */
 @Serializable

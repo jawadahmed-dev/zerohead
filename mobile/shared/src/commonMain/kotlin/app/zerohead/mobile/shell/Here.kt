@@ -179,9 +179,17 @@ class Here(
     private val settled: Boolean get() = nav.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false
 
     /** A conversation, in Team, where its way back is the list of everybody. */
-    fun openChat(task: String, bot: String) {
-        val route = ChatRoute(task, bot)
+    fun openChat(task: String, bot: String, create: Boolean = false) {
+        val route = ChatRoute(task, bot, create = create)
         if (sections.now == Section.TEAM) go(route) else sections.open(Section.TEAM, route)
+    }
+
+    /** The chat of the lead, where work begins. With [create] the dialog for a task is open there. */
+    fun openLead(create: Boolean = false) {
+        val bots = all.bots.value?.bots.orEmpty().filter { it.closed == null && it.taskId != null }
+        val lead = bots.firstOrNull { it.lead } ?: bots.firstOrNull()
+        val chat = lead?.taskId
+        if (chat != null) openChat(chat, lead.name, create) else sections.open(Section.TEAM)
     }
 }
 

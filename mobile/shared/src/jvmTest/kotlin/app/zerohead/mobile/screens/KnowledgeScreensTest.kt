@@ -164,7 +164,7 @@ class KnowledgeScreensTest {
     )) {
         press("Search workspace")
         see("Type to find a screen")
-        assertTrue(!has("Switch theme"))
+        assertTrue(!presses("Switch theme"), "the hint only names it")
         type("Search workspace", "Paper check")
         see("Paper check 6")
         assertTrue(!has("Paper check 7"))

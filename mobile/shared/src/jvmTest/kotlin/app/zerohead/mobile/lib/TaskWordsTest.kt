@@ -76,11 +76,19 @@ class TaskWordsTest {
         assertEquals("Ada was deleted. Sending adds a note without waking it.", commentHint(open.copy(status = "done"), ada.copy(archivedAt = 1, deletedAt = 2)))
         assertEquals("This task is cancelled. Sending adds a note without waking Ada.", commentHint(open.copy(status = "cancelled"), ada))
         assertNull(commentHint(open.copy(kind = "personal"), null))
-        assertEquals("Reopened and sent to Ada.", commentSent(open.copy(status = "done"), ada))
-        assertEquals("Saved for Ada (paused).", commentSent(open, ada.copy(status = "paused")))
-        assertEquals("Comment added.", commentSent(open.copy(status = "done"), ada.copy(archivedAt = 1)))
         assertEquals("b", askedForBy(open.copy(createdBy = "agent:b")))
         assertNull(askedForBy(open.copy(createdBy = "agent:a")))
         assertNull(askedForBy(open))
+    }
+
+    @Test
+    fun theWordsOfABoxMakeATitleAndTheRest() {
+        assertEquals("Print the labels" to "Forty of them.", taskFrom("  Print the labels\n\nForty of them. "))
+        assertEquals("Print the labels" to "", taskFrom("Print the labels"))
+        assertEquals("" to "", taskFrom("  "))
+        val long = "Print " + "many ".repeat(40) + "labels"
+        val (title, what) = taskFrom(long)
+        assertTrue(title.length <= 120 && title.endsWith("many…"), title)
+        assertEquals(long, what)
     }
 }
