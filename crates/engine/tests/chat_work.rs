@@ -733,6 +733,91 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn a_task_reply_waits_for_the_hour_and_a_pause_and_survives_a_restart_once() {
+    use zerohead_core::AgentStatus;
+    let f = fixture();
+    let task = f.give("Sales");
+    f.tick().await;
+    let run = f.run_of(&task.id);
+    f.db.go_on_in_chat(&run.id, "Compare").unwrap();
+    f.end(&run, RunOutcome::Succeeded, "Forty").await;
+    f.db.set_agent_status(&f.ada.id, AgentStatus::Paused)
+        .unwrap();
+    f.tick().await;
+    assert!(f.going().is_empty());
+    assert_eq!(f.db.task_reply_alerts(0).unwrap().len(), 1);
+    f.db.set_agent_status(&f.ada.id, AgentStatus::Active)
+        .unwrap();
+    let adapter = f.stage.clone();
+    let again = Engine::new(
+        f.engine.store().clone(),
+        EngineConfig {
+            require_connected_harness: false,
+            runs_per_hour: 1,
+            adapters: Arc::new(move |_| Ok(adapter.clone() as Arc<dyn AgentAdapter>)),
+            ..EngineConfig::default()
+        },
+    );
+    again.recover().unwrap();
+    f.db.sweep_task_entries(now_ms()).unwrap();
+    again.tick_at(now_ms()).await.unwrap();
+    assert!(f.going().is_empty());
+    let now = now_ms() + HOUR + 1;
+    again.tick_at(now).await.unwrap();
+    let reply = f.run_of(&f.main);
+    assert!(f.db.answers_task_result(&reply.id).unwrap());
+    f.end(&reply, RunOutcome::Failed, "").await;
+    again.tick_at(now + HOUR).await.unwrap();
+    assert_eq!(f.runs().len(), 2);
+    assert_eq!(f.kinds(&f.main, BotEntryKind::Result), 1);
+}
+
+#[tokio::test]
+async fn work_started_by_the_reply_shares_its_twelve_runs() {
+    let f = fixture();
+    f.always();
+    let task = f.give("Prices");
+    f.tick().await;
+    let run = f.run_of(&task.id);
+    f.db.go_on_in_chat(&run.id, "Compare prices").unwrap();
+    f.end(&run, RunOutcome::Succeeded, "First price").await;
+    f.until_quiet(|f, run| {
+        let cause = f.db.run_cause(&run.id).unwrap();
+        assert_eq!(cause.rate_class, "automatic");
+        if run.purpose == Some(Purpose::Chat) && !cause.final_answer {
+            for n in 0..3 {
+                let more = ask(&format!("Price {n}"), &format!("After {}", run.id));
+                let _ = f.engine.start_thread(&f.context(run), &more);
+            }
+        } else if run.purpose == Some(Purpose::Work) {
+            let refused = f.db.go_on_in_chat(&run.id, "Again").unwrap_err();
+            assert!(refused.to_string().contains("already belongs"), "{refused}");
+        }
+        RunOutcome::Succeeded
+    })
+    .await;
+    let runs = f.runs();
+    assert_eq!(
+        runs.len(),
+        13,
+        "one ordinary task and twelve under the chat limit"
+    );
+    let cause = f.db.run_cause(&runs[0].id).unwrap();
+    assert!(cause.final_answer);
+    let root = f.db.run_root(&cause.root_id).unwrap();
+    assert!(root.held && root.used == 12);
+    assert_eq!(
+        f.db.list_inbox_items(false, now_ms())
+            .unwrap()
+            .items
+            .iter()
+            .filter(|i| i.kind == zerohead_core::InboxItemKind::RunLimit)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn how_tasks_end_is_told_in_the_chat_and_no_run_comes_of_it() {
     let mut runs = Vec::new();
     for cards in [true, false] {

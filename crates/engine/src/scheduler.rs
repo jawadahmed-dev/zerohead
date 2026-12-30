@@ -1278,6 +1278,9 @@ impl Engine {
             prompt::initiative_section(&mut prompt, lead, has_reports, can_ask);
         }
         if chats_on && let Some(brief) = &brief {
+            if context.cause.purpose == "work" && !context.cause.final_answer {
+                prompt.push_str(prompt::GO_ON_IN_CHAT);
+            }
             if let Some(asked) = &asked {
                 prompt::asked_section(&mut prompt, asked);
             }

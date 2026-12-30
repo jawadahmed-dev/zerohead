@@ -401,6 +401,37 @@ where
 }
 
 #[tokio::test]
+async fn only_the_whole_gets_a_reply_when_the_parts_are_done() {
+    let w = World::new(Way::InChat);
+    let task = w.give("Launch");
+    let mut refused = 0;
+    w.until_quiet(|w, run| {
+        if run.purpose == Some(zerohead_core::Purpose::Chat) {
+            return RunOutcome::Succeeded;
+        }
+        if run.task_id.as_ref() == Some(&task.id) && w.first(run) {
+            w.db.go_on_in_chat(&run.id, "Compare").unwrap();
+        } else if run.purpose == Some(zerohead_core::Purpose::Work)
+            && run.task_id.as_ref() != Some(&task.id)
+        {
+            assert!(
+                w.db.go_on_in_chat(&run.id, "Again")
+                    .unwrap_err()
+                    .to_string()
+                    .contains("part")
+            );
+            refused += 1;
+        }
+        w.play(run)
+    })
+    .await;
+    assert_eq!(refused, 4);
+    assert_eq!(w.results(&w.ada), 1);
+    assert_eq!(w.count(&w.ada, BotEntryKind::Reply), 1);
+    assert_eq!(w.runs().len(), 7);
+}
+
+#[tokio::test]
 async fn everybody_runs_once_and_goes_on_once_after_their_parts() {
     let runs = in_every_way(|way| async move {
         let w = World::new(way);

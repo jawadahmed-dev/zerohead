@@ -272,6 +272,12 @@ words.
 your messages.
 ";
 
+pub(crate) const GO_ON_IN_CHAT: &str = "
+Use go_on_in_chat with a short note (why) for one reply after this task has an answer, only if \
+you promised something in the chat that depends on it, the next step is yours, or several results \
+make one answer. Leave the result here to say you are done, and use flag_for_owner for a question. \
+Leave a part or work that already comes back to a chat to the agent that asked.\n";
+
 pub(crate) const ASK_NOTE: &str = "
 ## Asking another bot
 

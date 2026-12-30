@@ -48,6 +48,15 @@ pub(super) const CHAT_SEARCH: Tool = Tool {
     required: &["query"],
 };
 
+const GO_ON_IN_CHAT: Tool = Tool {
+    name: "go_on_in_chat",
+    description: "Ask for one reply in your chat with the owner when this task has an answer. \
+                  Say what you still need to do there. The newest note replaces the last one. \
+                  A part or work that comes back to a chat already cannot ask for this.",
+    properties: r#"{"why":{"type":"string","minLength":1,"maxLength":600}}"#,
+    required: &["why"],
+};
+
 const MESSAGE_REACT: Tool = Tool {
     name: "message_react",
     description: "Put one emoji on a message of the owner, as people do in a chat. Without `seq` \
@@ -162,6 +171,7 @@ pub(super) struct Offer {
     pub answer_only: bool,
     pub message_files: Vec<zerohead_core::AttachmentId>,
     talk: Talk,
+    task: bool,
     /// The owner lets bots ask each other, and the run has a place for the answer.
     ask: bool,
 }
@@ -188,6 +198,7 @@ impl Offer {
                 answer_only: false,
                 message_files: vec![],
                 talk: Talk::None,
+                task: false,
                 ask: false,
             };
         }
@@ -209,20 +220,19 @@ impl Offer {
             } else {
                 vec![]
             };
-            let ask = !answer
-                && has_task
-                && db.bot_chats_on()?
-                && db.handoff_settings()?.mode != HandoffMode::Off;
-            Ok((answer, files, db.chat_of_run(&run)?, ask))
+            let place = !answer && has_task && db.bot_chats_on()?;
+            let ask = place && db.handoff_settings()?.mode != HandoffMode::Off;
+            Ok((answer, files, db.chat_of_run(&run)?, ask, place))
         })
         .await;
-        let Ok(Ok((answer_only, message_files, chat, ask))) = read else {
+        let Ok(Ok((answer_only, message_files, chat, ask, place))) = read else {
             return Self {
                 nothing: Some("Could not check this run's permissions."),
                 chat_search: false,
                 answer_only: false,
                 message_files: vec![],
                 talk: Talk::None,
+                task: false,
                 ask: false,
             };
         };
@@ -233,6 +243,7 @@ impl Offer {
             answer_only,
             message_files,
             chat_search: chat.is_some(),
+            task: place && context.cause.purpose == "work",
             talk: match chat {
                 Some(chat) if talks && chat.thread => Talk::Thread,
                 Some(_) if talks => Talk::Main,
@@ -247,6 +258,7 @@ impl Offer {
         let own = |tool: &&'static Tool| self.has(tool.name);
         let all = std::iter::once(&CHAT_SEARCH)
             .chain(std::iter::once(&MESSAGE_REACT))
+            .chain(std::iter::once(&GO_ON_IN_CHAT))
             .chain(&MAIN_CHAT)
             .chain(std::iter::once(&START_WORK))
             .chain(&ASK);
@@ -268,6 +280,8 @@ impl Offer {
                 self.chat_search
             } else if tool == MESSAGE_REACT.name {
                 self.talk != Talk::None
+            } else if tool == GO_ON_IN_CHAT.name {
+                self.task
             } else if tool == START_WORK.name {
                 self.talk == Talk::Thread
             } else if ASK.iter().any(|ask| ask.name == tool) {
@@ -285,6 +299,12 @@ pub(super) struct ChatSearchArgs {
     query: String,
     before: Option<i64>,
     limit: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GoOnArgs {
+    why: String,
 }
 
 #[derive(Deserialize)]
@@ -654,6 +674,13 @@ impl Caller<'_> {
             "more": more,
         })
         .to_string())
+    }
+
+    pub(super) fn go_on_in_chat(&self, args: GoOnArgs) -> ToolOutcome {
+        self.db
+            .go_on_in_chat(&self.context.run_id, &args.why)
+            .map(str::to_owned)
+            .map_err(|error| error.to_string())
     }
 
     pub(super) fn message_react(&self, args: ReactArgs) -> ToolOutcome {
@@ -1106,6 +1133,7 @@ mod tests {
                 }),
                 chat_search: true,
                 talk: Talk::Main,
+                task: purpose == "work",
                 ask: true,
             };
             for tool in [

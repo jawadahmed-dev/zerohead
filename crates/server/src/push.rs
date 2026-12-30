@@ -133,7 +133,7 @@ fn told_in_chat(state: &AppState, company: &CompanyId, run: &Run) -> bool {
         Ok(db.is_handed_off(task)?
             || (run.purpose == Some(Purpose::Chat)
                 && db.bot_chats_on()?
-                && db.bot(&run.agent_id)?.muted))
+                && (db.bot(&run.agent_id)?.muted || db.answers_task_result(&run.id)?)))
     });
     told.unwrap_or_else(|error| {
         tracing::warn!(%error, "could not tell whether a run belongs to a chat");

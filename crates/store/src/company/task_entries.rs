@@ -1435,6 +1435,41 @@ fn place_in(conn: &Connection, task: &TaskId) -> Result<Option<(BotChat, i64)>> 
 }
 
 impl CompanyDb {
+    /// One alert at the result, even if its reply waits or fails. A finished routine has its
+    /// own alert already. No title or words from the conversation leave the store here.
+    pub fn task_reply_alerts(&self, since: i64) -> Result<Vec<(AgentId, TaskId, i64, bool)>> {
+        let conn = self.conn();
+        let mut alerts = conn.prepare_cached(
+            "SELECT q.agent_id, q.chat_id, q.seq, c.is_main FROM task_ends q
+             JOIN bot_chats c ON c.task_id=q.chat_id LEFT JOIN bots b ON b.agent_id=q.agent_id
+             WHERE q.go_on_why IS NOT NULL AND q.read_at IS NULL AND q.ended_at>?1
+               AND c.deleted_at IS NULL AND coalesce(b.muted,0)=0
+               AND (q.routine_id IS NULL OR q.ended!='done')",
+        )?;
+        let rows = alerts.query_map([since], |r| {
+            Ok((
+                get_id(r, "agent_id")?,
+                get_id(r, "chat_id")?,
+                r.get(2)?,
+                r.get(3)?,
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A failure of the automatic reply is shown in the chat. A separate request or a retry
+    /// by the owner still gets its own notification.
+    pub fn answers_task_result(&self, run: &RunId) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT r.rate_class='automatic' AND EXISTS (
+                 SELECT 1 FROM bot_chat_run_inputs i JOIN task_ends q ON q.chat_id=i.chat_task_id AND q.seq=i.seq
+                 WHERE i.run_id=r.id AND q.go_on_why IS NOT NULL)
+             AND NOT EXISTS (SELECT 1 FROM run_causes rc JOIN wake_causes c ON c.id=rc.cause_id
+                 WHERE rc.run_id=r.id AND c.source_kind NOT IN ('entry','fallback','time_limit'))
+             FROM runs r WHERE r.id=?1", [run.as_str()], |row| row.get(0),
+        )?)
+    }
+
     /// Writes what is missing about tasks nobody looked at when they changed.
     /// What it cannot write is an error after everything else is stored.
     pub fn sweep_task_entries(&self, now: i64) -> Result<()> {

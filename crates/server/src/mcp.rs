@@ -1202,7 +1202,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         .as_str()
         .map(str::to_owned)
         .or_else(|| {
-            if matches!(name, "attach_media" | "present_ui") {
+            if matches!(name, "attach_media" | "present_ui" | "go_on_in_chat") {
                 context.task_id.as_ref().map(|id| id.as_str().to_owned())
             } else {
                 None
@@ -1286,6 +1286,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         "skill_list" => parse(arguments).and_then(|args| caller.skill_list(args)),
         "chat_search" => parse(arguments).and_then(|args| caller.chat_search(args)),
         "message_react" => parse(arguments).and_then(|args| caller.message_react(args)),
+        "go_on_in_chat" => parse(arguments).and_then(|args| caller.go_on_in_chat(args)),
         "start_thread" => parse(arguments).and_then(|args| caller.start_thread(args)),
         "start_work" => parse(arguments).and_then(|args| caller.start_work(args)),
         "ask_bot" => parse(arguments).and_then(|args| caller.ask_bot(args)),
