@@ -115,18 +115,37 @@ internal fun interface Programs {
     }
 }
 
+/** Only the portable package asks the program chosen by scripts/trial.sh. No login shell or PATH. */
+internal class WslTrial private constructor(val distribution: String, private val program: String, private val home: String) {
+    fun ask(args: List<String>) = listOf("wsl.exe", "-d", distribution, "-e", program, "--home", home) + args
+
+    companion object {
+        fun from(portable: Boolean, env: (String) -> String?): WslTrial? {
+            if (!portable) return null
+            fun path(name: String) = env(name)?.takeIf { value ->
+                Regex("/[a-zA-Z0-9/._-]+").matches(value) && value.drop(1).split('/').none { it in listOf("", ".", "..") }
+            }
+            val name = env("ZEROHEAD_TRIAL_DISTRO")?.takeIf { it.isNotBlank() } ?: return null
+            return WslTrial(name, path("ZEROHEAD_TRIAL_PROGRAM") ?: return null, path("ZEROHEAD_HOME") ?: return null)
+        }
+
+        val here by lazy { from(DesktopProduct.portable, System::getenv) }
+    }
+}
+
 /**
  * zerohead inside one Linux on Windows. Windows reaches its port as if it were its own, so only the
  * token has to be asked for, with the program that is in there.
  */
-internal class WslAccess(private val distribution: String, private val programs: Programs) : AccessSource {
+internal class WslAccess(private val distribution: String, private val programs: Programs, private val trial: WslTrial? = WslTrial.here) : AccessSource {
     private var asked: TimeSource.Monotonic.ValueTimeMark? = null
 
     override suspend fun read(): Access? {
         // Each question starts a program, so not more often than this.
         asked?.let { val since = it.elapsedNow(); if (since < PAUSE) delay(PAUSE - since) }
         asked = TimeSource.Monotonic.markNow()
-        return programs.run(listOf("wsl.exe", "-d", distribution, "-e", "sh", "-lc", ASK))?.let { Access.of(it.decodeToString()) }
+        val command = trial?.ask(listOf("access", "--json")) ?: listOf("wsl.exe", "-d", distribution, "-e", "sh", "-lc", ASK)
+        return programs.run(command)?.let { Access.of(it.decodeToString()) }?.takeUnless { trial != null && URI(it.url).port == 4747 }
     }
 
     companion object {
@@ -138,8 +157,8 @@ internal class WslAccess(private val distribution: String, private val programs:
         private const val VERSION = "zerohead --version 2>/dev/null || ~/.local/bin/zerohead --version 2>/dev/null"
 
         /** Which zerohead is in there. One from before accounts has no way to ask for the token. */
-        suspend fun version(distribution: String, programs: Programs): String? =
-            programs.run(listOf("wsl.exe", "-d", distribution, "-e", "sh", "-lc", VERSION))?.decodeToString()?.lines()?.map(String::trim)?.lastOrNull { it.startsWith("zerohead ") }?.substringAfter(' ')
+        suspend fun version(distribution: String, programs: Programs, trial: WslTrial? = WslTrial.here): String? =
+            programs.run(trial?.ask(listOf("--version")) ?: listOf("wsl.exe", "-d", distribution, "-e", "sh", "-lc", VERSION))?.decodeToString()?.lines()?.map(String::trim)?.lastOrNull { it.startsWith("zerohead ") }?.substringAfter(' ')
 
         /** The names of the distributions, from `wsl.exe -l -q`, which writes UTF-16 unless it is told otherwise. */
         fun names(output: ByteArray): List<String> {

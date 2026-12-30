@@ -120,9 +120,10 @@ class CarriedServer internal constructor(
     private val programs: Programs = Programs.Real,
     private val browse: (String) -> Unit,
 ) : ServerSetUp {
-    private suspend fun status() = commands.run(listOf(program.toString(), "service", "status", "--json"), 30.seconds)?.let(ServiceStatus::of)
+    private suspend fun status() = if (DesktopProduct.portable) null else commands.run(listOf(program.toString(), "service", "status", "--json"), 30.seconds)?.let(ServiceStatus::of)
 
     override suspend fun look(): Already? {
+        if (DesktopProduct.portable) return WslTrial.here?.let { inLinux("", ServiceStatus(true), listOf(it.distribution)) }
         val said = status()?.takeIf { it.ok } ?: return null
         val mine = said.version ?: return null
         val old = said.answers?.takeIf { isOlder(it, mine) }
@@ -134,12 +135,12 @@ class CarriedServer internal constructor(
         }
         if (said.answers == null && said.service == "installed" && !said.running) return Already.Stopped(older = runs?.let { isOlder(it.version, mine) } == true)
         // Windows reaches what runs in there at the same address.
-        if (os == Os.WINDOWS) inLinux(mine, said)?.let { return it }
+        if (os == Os.WINDOWS) inLinux(mine, said, WslAccess.all(programs))?.let { return it }
         return old?.let { Already.ByHand(it) }
     }
 
-    private suspend fun inLinux(mine: String, said: ServiceStatus): Already.InLinux? {
-        for (name in WslAccess.all(programs)) {
+    private suspend fun inLinux(mine: String, said: ServiceStatus, names: List<String>): Already.InLinux? {
+        for (name in names) {
             val version = WslAccess.version(name, programs) ?: continue
             return Already.InLinux(name, version, isOlder(version, mine), said.address.takeIf { said.answers == version })
         }
@@ -181,6 +182,7 @@ class CarriedServer internal constructor(
     override fun browse(address: String) = browse.invoke(address)
 
     override suspend fun install(): SetUp {
+        if (DesktopProduct.portable) throw SetUpFailed("Start the trial again from Linux.")
         val printed = commands.run(listOf(program.toString(), "service", "install", "--from-app", "--json"), 3.minutes)
             ?: throw SetUpFailed("zerohead did not say whether it was set up. Try again.")
         val said = ServiceStatus.of(printed) ?: throw SetUpFailed("zerohead could not be set up. Try again, or install the app again.")

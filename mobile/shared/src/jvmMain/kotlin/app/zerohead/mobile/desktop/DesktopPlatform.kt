@@ -38,6 +38,7 @@ import kotlinx.serialization.json.Json
  */
 object DesktopProduct {
     val shipping = java.lang.Boolean.getBoolean("zerohead.shipping")
+    val portable = !shipping && DesktopPlatform::class.java.getResource("/test-connect") != null
     val NAME = if (shipping) "zerohead" else "zerohead trial"
     val ID = if (shipping) "app.zerohead.desktop" else "app.zerohead.trial"
 

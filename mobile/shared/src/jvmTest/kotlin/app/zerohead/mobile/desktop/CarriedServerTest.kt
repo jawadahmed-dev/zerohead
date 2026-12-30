@@ -27,6 +27,21 @@ class CarriedServerTest {
     /** What `wsl.exe` says to these words. */
     private val inside = mutableMapOf<List<String>, String>()
 
+    @Test
+    fun onlyTheTrialAsksItsOwnLinuxProgram() = runBlocking {
+        val env = mapOf("ZEROHEAD_TRIAL_PROGRAM" to "/home/test/trial/bin/zerohead", "ZEROHEAD_HOME" to "/home/test/trial/data", "ZEROHEAD_TRIAL_DISTRO" to "Ubuntu")
+        assertNull(WslTrial.from(false, env::get))
+        for (bad in listOf("relative", "/with space", "/a;command", "/a/../b", "/a\n")) {
+            for (key in listOf("ZEROHEAD_TRIAL_PROGRAM", "ZEROHEAD_HOME")) assertNull(WslTrial.from(true, (env + (key to bad))::get))
+        }
+        val trial = checkNotNull(WslTrial.from(true, env::get))
+        val programs = Programs { asked += it; null }
+        assertNull(WslAccess("Ubuntu", programs, trial).read())
+        assertNull(WslAccess.version("Ubuntu", programs, trial))
+        val command = listOf("wsl.exe", "-d", "Ubuntu", "-e", "/home/test/trial/bin/zerohead", "--home", "/home/test/trial/data")
+        assertEquals(listOf(command + listOf("access", "--json"), command + "--version"), asked)
+    }
+
     private fun status(rest: String) = Commands.Printed(0, """{"ok":true,"version":"0.42.0","address":"http://localhost:4747","home":"/data",$rest}""")
     private val old = """{"path":"/bin/zerohead","version":"0.41.0"}"""
 

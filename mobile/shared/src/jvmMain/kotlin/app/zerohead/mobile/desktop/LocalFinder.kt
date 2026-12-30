@@ -7,14 +7,14 @@ import java.nio.file.Path
 
 /** Looks for zerohead in this user's data [folder], and on Windows inside every Linux too. */
 class LocalFinder internal constructor(private val folder: Path?, private val os: Os, private val programs: Programs) : Finder {
-    constructor() : this(dataFolder(), Os.now, Programs.Real)
+    constructor() : this(if (DesktopProduct.portable && Os.now == Os.WINDOWS) null else dataFolder(), Os.now, Programs.Real)
 
     private val http by lazy(::localHttp)
     private val own = folder?.let { FileAccess(it) }
 
     override fun remembered(id: String): Place? = when {
         id == THIS_SYSTEM -> own?.let(::here)
-        os == Os.WINDOWS && id.startsWith(WSL) -> wsl(id.removePrefix(WSL))
+        os == Os.WINDOWS && id.startsWith(WSL) && (!DesktopProduct.portable || id == WSL + WslTrial.here?.distribution) -> wsl(id.removePrefix(WSL))
         else -> null
     }
 
@@ -23,6 +23,7 @@ class LocalFinder internal constructor(private val folder: Path?, private val os
         val first = listOfNotNull(here)
         found(first)
         if (os != Os.WINDOWS) return
+        if (DesktopProduct.portable) return found(answering(listOfNotNull(WslTrial.here?.distribution)).map(::wsl))
         val running = WslAccess.running(programs)
         var inside = answering(running)
         // Asking one that is switched off starts it, so only when there is nothing else.

@@ -34,6 +34,7 @@ import app.zerohead.mobile.removal.AppRecord
 import app.zerohead.mobile.removal.DesktopComputer
 import app.zerohead.mobile.removal.RemoveCall
 import app.zerohead.mobile.screens.data.askToRemove
+import app.zerohead.mobile.screens.data.ThisComputer
 import app.zerohead.mobile.shell.placeOf
 import java.awt.Desktop
 import java.awt.Dimension
@@ -41,6 +42,7 @@ import java.awt.EventQueue
 import java.awt.Frame
 import java.io.File
 import java.nio.file.Path
+import java.nio.file.Files
 import kotlin.system.exitProcess
 import org.jetbrains.skia.Image
 
@@ -63,6 +65,8 @@ fun main(args: Array<String>) {
     // What the system calls the window, before the first one is made.
     System.setProperty("apple.awt.application.name", DesktopProduct.NAME)
     writeHeld()
+    val trial = DesktopProduct.portable
+    if (trial && (System.getenv("ZEROHEAD_APP_HOME").isNullOrBlank() || System.getenv("ZEROHEAD_HOME").isNullOrBlank() || RemoveCall.ARGUMENT in args)) exitProcess(1)
     val folder = DesktopProduct.folder()
     if ("--check" in args) exitProcess(check(folder, "--offscreen" in args))
     val removes = RemoveCall.ARGUMENT in args
@@ -76,8 +80,9 @@ fun main(args: Array<String>) {
     var called by mutableIntStateOf(0)
     var over by mutableStateOf(false)
     val system = SystemDesk({ shown = true; called++ }, { over = true }, platform)
-    val desk = desktopDesk(platform.settings, system = system, computer = DesktopComputer(platform) { over = true }, waiting = platform.waiting)
-    AppRecord.atStart(platform.settings)
+    val computer = if (trial) ThisComputer.None else DesktopComputer(platform) { over = true }
+    val desk = desktopDesk(platform.settings, system = system, computer = computer, waiting = platform.waiting)
+    if (!trial) AppRecord.atStart(platform.settings)
     var removed = false
     system.leads = { desk.leads() }
     fun leave() {
@@ -130,10 +135,11 @@ fun main(args: Array<String>) {
                 system.alert("zerohead is still here", "It stays in the ${if (Os.now == Os.MAC) "menu bar" else "tray"}, so it can tell you when something needs you. Quit it from there.", system::open)
             }
         }
-        Window(::close, place, visible = shown, title = "zerohead", icon = icon, onKeyEvent = desk.keys::after) {
+        Window(::close, place, visible = shown, title = DesktopProduct.NAME, icon = icon, onKeyEvent = desk.keys::after) {
             LaunchedEffect(window) {
                 window.minimumSize = Dimension(LEAST_WIDTH, LEAST_HEIGHT)
                 DesktopWindow.show(window) { window.windowHandle }
+                if (trial) Files.writeString(folder.resolve("window.pid"), ProcessHandle.current().pid().toString())
                 window.watchDrawing { desk.slow = it }
             }
             LaunchedEffect(place) { snapshotFlow { Triple(place.placement, place.position, place.size) }.collect { keepPlace(platform.settings, place) } }
