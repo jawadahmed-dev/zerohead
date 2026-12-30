@@ -39,7 +39,7 @@ import type { ComputerRecord, DeviceRecord } from "./db/repository.js";
 import type { Env } from "./env.js";
 import { getIssuer, googleClient } from "./env.js";
 import { ConnectError, errorResponse } from "./errors.js";
-import { serveApp } from "./hosted-app.js";
+import { publicPage } from "./pages/public.js";
 import { base64UrlDecode, constantTimeEqual, sha256Hex, utf8Encode } from "./crypto/encoding.js";
 import { CLIENT_DOCUMENT_PATH, clientDocument, RETURN_PATH } from "./app-sign-in/client.js";
 import { openAppSignIn, takeAppSignIn } from "./app-sign-in/db.js";
@@ -1384,10 +1384,7 @@ export function createApp(options: AppOptions = {}) {
     return show((await relay.getStatus()).online ? "sent" : "away", 200);
   });
 
-  // --- The hosted web app ---
-  // Registered last: every route above is the service's own and wins. Whatever is left is the
-  // app's files, or the app's page for an address inside the app.
-  app.all("*", (c) => serveApp(c.req.raw, c.env));
+  app.all("*", (c) => publicPage(c.req.raw, getIssuer(c.env)));
 
   return app;
 }

@@ -1,5 +1,5 @@
 import { START_PATH, type Problem } from "../account/google.js";
-import { HSTS } from "../hosted-app.js";
+import { HSTS } from "./public.js";
 
 /**
  * The page's own style and script, as constants. The policy the page is served with names their

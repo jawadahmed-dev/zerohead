@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
-import { assert, connectDir, exited, freePort, isolatedPath, repoRoot, run, sleep, startService, until } from "./interop-support.js";
+import { assert, exited, freePort, isolatedPath, repoRoot, run, sleep, startService, until } from "./interop-support.js";
 
 type Json = Record<string, unknown>;
 
@@ -116,7 +116,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
   const firebase = process.env["ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE"];
   const { origin } = await startService(tmp, cleanups, firebase
     ? [`FCM_SERVICE_ACCOUNT='${JSON.stringify(JSON.parse(fs.readFileSync(firebase, "utf8")))}'`]
-    : [], ["--assets", path.join(connectDir, "test", "app-fixture")]);
+    : []);
   const home = path.join(tmp, "zerohead-home");
   const userHome = path.join(tmp, "user-home");
   fs.mkdirSync(userHome, { recursive: true });

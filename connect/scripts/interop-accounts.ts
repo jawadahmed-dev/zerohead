@@ -35,7 +35,6 @@ import type { Interference } from "./interop-proxy.js";
 import {
   assert,
   bearerFromCookie,
-  connectDir,
   exited,
   freePort,
   isolatedPath,
@@ -208,8 +207,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
     tmp,
     cleanups,
     [`RESEND_API_KEY=${apiKey}`, "RESEND_FROM='zerohead <account@interop.test>'", `RESEND_API_URL=${resend.url}`],
-    // The web app is no part of this, so the service gets a folder that is there without a build.
-    ["--test-scheduled", "--assets", path.join(connectDir, "test", "app-fixture")],
+    ["--test-scheduled"],
   );
   const database = new Database(persist);
   const bin = isolatedPath(tmp);
