@@ -1151,13 +1151,13 @@ mod tests {
     }
 
     #[test]
-    fn the_first_entry_takes_one_question_of_the_system_and_no_leaves_nothing() {
+    fn the_first_entry_asks_at_setup_and_no_leaves_nothing() {
         let hello = hello::tests::StandIn::default();
         let keys = HelloKeys::new(hello.clone());
         let desk = Desk::new();
         list_of(&create_first(&desk, Some(&keys), &[]));
         let words = "start a new list of devices with “Desk” as the first";
-        assert_eq!(*hello.asked.borrow(), [words]);
+        assert_eq!(*hello.asked.borrow(), [words, hello::CHECK_KEY]);
         *hello.says.borrow_mut() = Some(Failure::Cancelled);
         let desk = Desk::new();
         let no = create_first(&desk, Some(&keys), &[]);
@@ -1177,6 +1177,54 @@ mod tests {
             "cancelled"
         );
         assert!(!desk.file().exists());
+    }
+
+    #[test]
+    fn a_no_or_lock_at_the_second_question_leaves_nothing_and_can_be_retried() {
+        for (failure, outcome) in [
+            (Failure::Cancelled, "cancelled"),
+            (Failure::Locked { wait_seconds: None }, "locked"),
+        ] {
+            let desk = Desk::new();
+            let hello = hello::tests::StandIn::default();
+            let keys = HelloKeys::new(hello.clone());
+            *hello.on_open.borrow_mut() = Some(failure);
+            assert_eq!(
+                first_talk(&desk, Some(&keys), &[]),
+                [json!({"id": 1, "outcome": outcome})]
+            );
+            assert_eq!(hello.asked.borrow().len(), 2);
+            assert_eq!(hello.credentials(), 0);
+            assert!(!desk.file().exists());
+            list_of(&create_first(&desk, Some(&keys), &[]));
+            assert_eq!(hello.credentials(), 1);
+        }
+    }
+
+    #[test]
+    fn a_device_that_joins_also_has_to_open_its_key() {
+        let desk = Desk::new();
+        let hello = hello::tests::StandIn::default();
+        let keys = HelloKeys::new(hello.clone());
+        hello
+            .cannot_open
+            .borrow_mut()
+            .extend([file::Padding::Oaep, file::Padding::Pkcs1]);
+        assert_eq!(desk.create(Some(&keys), &[])["outcome"], "unavailable");
+        assert!(!desk.file().exists());
+        assert_eq!(hello.credentials(), 0);
+        hello.cannot_open.borrow_mut().clear();
+        hello.asked.borrow_mut().clear();
+        let made = desk.create(Some(&keys), &[]);
+        assert_eq!(made["outcome"], "ok");
+        assert!(made.get("entry").is_none());
+        assert_eq!(
+            *hello.asked.borrow(),
+            [
+                "make the key with which this computer approves devices",
+                hello::CHECK_KEY
+            ]
+        );
     }
 
     /// As with Windows Hello: whatever else than a no goes wrong while a key is made, the app can

@@ -24,9 +24,8 @@
 //! window. That a key asks for every use is set with a property (`NgcCacheType`) that is in no public
 //! header we found. `KeePassWinHello` uses it the same way, and the names of the keys are built as it
 //! does (<https://github.com/sirAndros/KeePassWinHello>). So nothing of it is believed:
-//! [`HelloKeys::make`] tries to decrypt without a question, and only when Windows refuses that, and
-//! for no other reason that we know, does a key depend on it. Otherwise Hello counts as
-//! `unavailable`, and the person gets an approval password.
+//! [`HelloKeys::make`] requires Windows to refuse a silent opening and then give back the right key
+//! with a question. Otherwise Hello counts as `unavailable`, and the person gets an approval password.
 //!
 //! **Two paddings.** That this storage takes RSA-OAEP is not known from any page. `KeePassWinHello`
 //! uses PKCS#1 v1.5, so that one is tried when OAEP is not taken, and the file says which it is.
@@ -68,8 +67,10 @@ pub(crate) trait Hello {
     /// Makes an RSA key, which asks the person, and gives its public half as Windows encodes it.
     fn create(&self, name: &str, ask: &Ask<'_>) -> Result<Vec<u8>, Failure>;
 
-    /// Asks nobody. `gone` when there is no such key, or one that does not ask each time.
+    /// Asks nobody. `gone` only when opening the key says there is no such key.
     fn public_key(&self, name: &str) -> Result<Vec<u8>, Failure>;
+
+    fn wait(ms: u64);
 
     /// Encrypts for the key. Asks nobody.
     fn wrap(&self, name: &str, key: &SealingKey, padding: Padding) -> Result<Vec<u8>, Failure>;
@@ -105,6 +106,22 @@ pub(crate) struct HelloKeys<H> {
     hello: H,
 }
 
+pub(crate) const CHECK_KEY: &str = "check that Windows Hello can open your new approval key";
+
+// Windows can report a missing key for a moment. Retry only the lookup, never a question.
+fn retry_open<T>(
+    mut open: impl FnMut() -> Result<T, Failure>,
+    wait: impl Fn(u64),
+) -> Result<T, Failure> {
+    for ms in [100, 300, 600] {
+        match open() {
+            Err(Failure::Failed(Detail::Gone)) => wait(ms),
+            result => return result,
+        }
+    }
+    open()
+}
+
 impl<H: Hello> HelloKeys<H> {
     pub(crate) fn new(hello: H) -> Self {
         Self { hello }
@@ -118,17 +135,28 @@ impl<H: Hello> HelloKeys<H> {
         };
         let credential = self.hello.create(name, ask).map_err(or_password)?;
         let with: SealingKey = Zeroizing::new(sealed::random());
-        let mut taken = [Padding::Oaep, Padding::Pkcs1]
-            .into_iter()
-            .filter_map(|padding| {
-                let wrapped = self.hello.wrap(name, &with, padding).ok()?;
-                match self.hello.unwrap_silently(name, &wrapped, padding) {
-                    Silently::CannotDo => None,
-                    answer => Some((padding, wrapped, answer)),
-                }
-            });
-        let Some((padding, wrapped, Silently::Refused)) = taken.next() else {
-            return Err(Failure::Unavailable);
+        let check = Ask {
+            reason: CHECK_KEY,
+            window: ask.window,
+        };
+        let mut paddings = [Padding::Oaep, Padding::Pkcs1].into_iter();
+        let (padding, wrapped) = loop {
+            let padding = paddings.next().ok_or(Failure::Unavailable)?;
+            let wrapped = match self.hello.wrap(name, &with, padding) {
+                Ok(wrapped) => wrapped,
+                Err(no @ (Failure::Cancelled | Failure::Locked { .. })) => return Err(no),
+                Err(_) => continue,
+            };
+            match self.hello.unwrap_silently(name, &wrapped, padding) {
+                Silently::Worked => return Err(Failure::Unavailable),
+                Silently::CannotDo => continue,
+                Silently::Refused => {}
+            }
+            match self.hello.unwrap(name, &wrapped, padding, &check) {
+                Ok(opened) if *opened == *with => break (padding, wrapped),
+                Err(no @ (Failure::Cancelled | Failure::Locked { .. })) => return Err(no),
+                _ => continue,
+            }
         };
         let key = sealed::new_key();
         let public_key = sealed::public_key(&key);
@@ -185,7 +213,7 @@ impl<H: Hello> SystemKeys for HelloKeys<H> {
         if !self.hello.available() {
             return Err(Failure::Unavailable);
         }
-        let now = Sha256::digest(self.hello.public_key(name)?);
+        let now = Sha256::digest(retry_open(|| self.hello.public_key(name), H::wait)?);
         if now.as_slice() == credential.0 {
             Ok(())
         } else {
@@ -250,10 +278,13 @@ pub(crate) mod tests {
     pub(crate) struct StandIn {
         pub(crate) off: Rc<Cell<bool>>,
         never_asks: Rc<Cell<bool>>,
+        locked: Rc<Cell<bool>>,
         cannot_encrypt: Rc<RefCell<Vec<Padding>>>,
         cannot_decrypt: Rc<RefCell<Vec<Padding>>>,
         /// Refused without a question as they should be, and not taken with one either.
-        cannot_open: Rc<RefCell<Vec<Padding>>>,
+        pub(crate) cannot_open: Rc<RefCell<Vec<Padding>>>,
+        pub(crate) on_open: Rc<RefCell<Option<Failure>>>,
+        wrong_key: Rc<Cell<bool>>,
         /// How often it still says that there is no such key when there is one.
         misses: Rc<Cell<u32>>,
         pub(crate) says: Rc<RefCell<Option<Failure>>>,
@@ -306,6 +337,8 @@ pub(crate) mod tests {
             Ok(self.number(name)?.to_vec())
         }
 
+        fn wait(_: u64) {}
+
         fn wrap(&self, name: &str, key: &SealingKey, padding: Padding) -> Result<Vec<u8>, Failure> {
             if self.cannot_encrypt.borrow().contains(&padding) {
                 return Err(Failure::Failed(Detail::System));
@@ -319,7 +352,9 @@ pub(crate) mod tests {
         }
 
         fn unwrap_silently(&self, _: &str, _: &[u8], padding: Padding) -> Silently {
-            if self.cannot_decrypt.borrow().contains(&padding) {
+            if self.locked.get() {
+                Silently::Stopped(Failure::Locked { wait_seconds: None })
+            } else if self.cannot_decrypt.borrow().contains(&padding) {
                 Silently::CannotDo
             } else if self.never_asks.get() {
                 Silently::Worked
@@ -336,6 +371,12 @@ pub(crate) mod tests {
             ask: &Ask<'_>,
         ) -> Result<SealingKey, Failure> {
             self.prompt(ask)?;
+            if let Some(failure) = self.on_open.take() {
+                return Err(failure);
+            }
+            if self.wrong_key.get() {
+                return Ok(Zeroizing::new([0; 32]));
+            }
             if self.cannot_open.borrow().contains(&padding) {
                 return Err(Failure::Failed(Detail::System));
             }
@@ -361,16 +402,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn one_question_makes_it_and_one_signs_everything() {
+    fn two_questions_make_it_and_one_signs_everything() {
         let hello = StandIn::default();
         let keys = HelloKeys::new(hello.clone());
         let file = create(&keys, "/key").unwrap();
-        assert_eq!(hello.asked.borrow().len(), 1);
+        assert_eq!(*hello.asked.borrow(), [ASK.reason, CHECK_KEY]);
+        assert_eq!(hello.window.get(), ASK.window);
         let key = file.key().unwrap();
         let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
         let signed = keys.sign(&file.protection, &key, &messages, &ASK).unwrap();
         assert!(sealed::verify(&key, &messages, &signed));
-        assert_eq!(*hello.asked.borrow(), [ASK.reason, ASK.reason]);
+        assert_eq!(*hello.asked.borrow(), [ASK.reason, CHECK_KEY, ASK.reason]);
         assert_eq!(hello.window.get(), Some(7));
         keys.forget(&file.protection);
         assert_eq!(hello.credentials(), 0);
@@ -401,7 +443,7 @@ pub(crate) mod tests {
             let keys = HelloKeys::new(hello.clone());
             let file = create(&keys, "/key").unwrap();
             assert_eq!(padding_of(&file), Padding::Pkcs1);
-            assert_eq!(hello.asked.borrow().len(), 1, "still one question");
+            assert_eq!(hello.asked.borrow().len(), 2);
             let key = file.key().unwrap();
             let signed = keys.sign(&file.protection, &key, &message, &ASK).unwrap();
             assert!(sealed::verify(&key, &message, &signed));
@@ -414,6 +456,7 @@ pub(crate) mod tests {
             |hello: &StandIn| hello.never_asks.set(true),
             |hello: &StandIn| hello.cannot_encrypt.borrow_mut().extend(BOTH),
             |hello: &StandIn| hello.cannot_decrypt.borrow_mut().extend(BOTH),
+            |hello: &StandIn| hello.wrong_key.set(true),
             |hello: &StandIn| {
                 // The one that is left does not ask.
                 hello.cannot_decrypt.borrow_mut().push(Padding::Oaep);
@@ -434,17 +477,24 @@ pub(crate) mod tests {
     #[test]
     fn a_key_that_never_opens_again_is_not_made() {
         let hello = StandIn::default();
+        hello.cannot_open.borrow_mut().extend(BOTH);
+        let keys = HelloKeys::new(hello.clone());
+        assert_eq!(create(&keys, "/key"), Err(Failure::Unavailable));
+        assert_eq!(hello.credentials(), 0);
+    }
+
+    #[test]
+    fn only_the_second_padding_opens_with_a_question() {
+        let hello = StandIn::default();
         hello.cannot_open.borrow_mut().push(Padding::Oaep);
-        let keys = HelloKeys::new(hello);
+        let keys = HelloKeys::new(hello.clone());
+        let file = create(&keys, "/key").unwrap();
+        assert_eq!(padding_of(&file), Padding::Pkcs1);
+        assert_eq!(*hello.asked.borrow(), [ASK.reason, CHECK_KEY, CHECK_KEY]);
         let message = [Bytes(b"one".to_vec())];
-        match create(&keys, "/key") {
-            // Then an approval password is asked for.
-            Err(failure) => assert_eq!(failure, Failure::Unavailable),
-            Ok(file) => {
-                let signed = keys.sign(&file.protection, &file.key().unwrap(), &message, &ASK);
-                assert!(signed.is_ok(), "{signed:?}");
-            }
-        }
+        let key = file.key().unwrap();
+        let signed = keys.sign(&file.protection, &key, &message, &ASK).unwrap();
+        assert!(sealed::verify(&key, &message, &signed));
     }
 
     /// Windows says "no such key" (`NTE_BAD_KEYSET`) now and then for one that is there a moment
@@ -454,9 +504,8 @@ pub(crate) mod tests {
         let hello = StandIn::default();
         let keys = HelloKeys::new(hello.clone());
         let file = create(&keys, "/key").unwrap();
-        hello.misses.set(1);
-        let gone = Err(Failure::Failed(Detail::Gone));
-        assert_ne!(keys.check(&file.protection), gone);
+        hello.misses.set(3);
+        assert_eq!(keys.check(&file.protection), Ok(()));
     }
 
     #[test]
@@ -536,7 +585,7 @@ pub(crate) mod tests {
         assert_eq!(keys.check(&file.protection), Err(gone.clone()));
         let signed = keys.sign(&file.protection, &key, &message, &ASK);
         assert_eq!(signed, Err(gone));
-        assert_eq!(hello.asked.borrow().len(), 1);
+        assert_eq!(hello.asked.borrow().len(), 2);
 
         hello.off.set(true);
         assert_eq!(keys.check(&file.protection), Err(Failure::Unavailable));
@@ -546,6 +595,13 @@ pub(crate) mod tests {
     fn a_no_makes_nothing_and_signs_nothing() {
         let hello = StandIn::default();
         let keys = HelloKeys::new(hello.clone());
+        hello.locked.set(true);
+        assert_eq!(
+            create(&keys, "/key"),
+            Err(Failure::Locked { wait_seconds: None })
+        );
+        assert_eq!(hello.credentials(), 0);
+        hello.locked.set(false);
         let file = create(&keys, "/key").unwrap();
         *hello.says.borrow_mut() = Some(Failure::Cancelled);
         assert_eq!(create(&keys, "/another"), Err(Failure::Cancelled));
