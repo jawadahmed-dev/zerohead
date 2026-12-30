@@ -6,7 +6,7 @@
 ; its next login (RunOnce) or the next setup repairs it.
 ;
 ; It ends with 0, or with 4 when there is no room on the disk, which the updater asks for (`NO_ROOM` in
-; crates/update/src/desktop.rs), or with 5 when another setup runs. Any other is a setup that failed.
+; crates/update/src/desktop.rs), 5 when another setup runs or 6 when an update still runs.
 Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -18,7 +18,8 @@ SetCompressor /SOLID lzma
 !define EXE "$INSTDIR\zerohead-desktop.exe"
 ; Outside of what is moved, and the login after a cut starts it from here.
 !define HELPERS "$LOCALAPPDATA\zerohead-desktop"
-!define HELPER "${VERSION}-zerohead-app-update.exe"
+; A helper of this very version may be running from the app's own copy.
+!define HELPER "zerohead-setup.exe"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\zerohead"
 !define LINK "Software\Classes\zerohead"
 !define ONCE "Software\Microsoft\Windows\CurrentVersion\RunOnce"
@@ -121,6 +122,11 @@ FunctionEnd
 
 ; Nothing of a setup that failed stays beside the app. It must not stand in the folder that goes.
 Function Undo
+  ; Never undo an earlier setup (or wait for its lock again) if we did not even begin.
+  ${If} $8 != "setup"
+    Return
+  ${EndIf}
+  StrCpy $8 ""
   SetOutPath "$PROFILE"
   ${If} ${FileExists} "${HELPERS}\${HELPER}"
     nsExec::Exec '"${HELPERS}\${HELPER}" --setup-undo'
@@ -182,18 +188,22 @@ Section "" APP
       Abort
     ${EndIf}
   ${Else}
-    StrCpy $8 "setup"
+    StrCpy $8 ""
     Call WaitUntilClosed
     StrCpy $INSTDIR "${WORK}\new"
     SetOutPath "${HELPERS}"
-    SetOverwrite try
     File "/oname=${HELPER}" "${IMAGE}\app\resources\zerohead-app-update.exe"
-    SetOverwrite on
     nsExec::Exec '"${HELPERS}\${HELPER}" --setup-begin'
     Pop $1
-    ${If} $1 != 0
+    ${If} $1 == 6
+      SetErrorLevel 6
+      !insertmacro Fail "zerohead is still updating. Quit it from the tray, wait for the download to finish and try again."
+    ${ElseIf} $1 == 7
+      !insertmacro Fail "Another file is in the way. Check ${DIR} and ${WORK} for files of your own. Move them somewhere safe and try again."
+    ${ElseIf} $1 != 0
       !insertmacro Fail "zerohead could not be installed, and nothing was changed. Restart the computer and try again."
     ${EndIf}
+    StrCpy $8 "setup"
   ${EndIf}
 
   ; A disk that fills up while it unpacks would leave the person nothing to work with either.
@@ -232,7 +242,11 @@ Section "" APP
     nsExec::Exec '"${HELPERS}\${HELPER}" --setup ${VERSION}'
     Pop $1
     StrCpy $INSTDIR "${DIR}"
-    ${If} $1 == 2
+    ${If} $1 == 6
+      StrCpy $8 ""
+      SetErrorLevel 6
+      !insertmacro Fail "zerohead is still updating. Quit it from the tray, wait for the download to finish and try again."
+    ${ElseIf} $1 == 2
       !insertmacro Fail "This version of zerohead does not open on this computer, so nothing was changed."
     ${ElseIf} $1 != 0
       !insertmacro Fail "zerohead could not be put in its place, so nothing was changed. Close what you opened from zerohead, and try again."
@@ -275,10 +289,37 @@ Function un.StopZerohead
   ${EndIf}
 FunctionEnd
 
+; Hold setup.lock through removal. The last word tells the bundled helper it works for the
+; uninstaller holding that lock. A busy updater must finish before we take its files away.
+Function un.CleanUpdates
+  SetOutPath "${HELPERS}"
+  ${If} ${FileExists} "$INSTDIR\app\resources\zerohead-app-update.exe"
+    nsExec::Exec '"$INSTDIR\app\resources\zerohead-app-update.exe" --clean "$INSTDIR" all uninstall'
+    Pop $1
+    ${If} $1 == 6
+      MessageBox MB_OK|MB_ICONEXCLAMATION "zerohead is still updating. Quit it from the tray, wait for the download to finish and uninstall it again." /SD IDOK
+      SetErrorLevel 6
+      Abort
+    ${ElseIf} $1 != 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "zerohead could not remove its update. Restart the computer and uninstall zerohead again." /SD IDOK
+      Abort
+    ${EndIf}
+  ${EndIf}
+  SetOutPath "$PROFILE"
+FunctionEnd
+
 Section Uninstall
   SetRegView 64
   StrCmp $INSTDIR "${DIR}" +2
   Abort
+  ; A link in place of the whole installation would make even a named file somebody else's.
+  ClearErrors
+  ${GetFileAttributes} "$INSTDIR" "REPARSE_POINT" $2
+  ${If} ${Errors}
+  ${OrIf} $2 == 1
+    MessageBox MB_OK|MB_ICONEXCLAMATION "zerohead could not find its own folder. Install the app again before you remove it." /SD IDOK
+    Abort
+  ${EndIf}
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/REGISTER" $1
@@ -286,14 +327,13 @@ Section Uninstall
     !insertmacro Register
     Return
   ${EndIf}
+  Call un.OneAtATime
   ClearErrors
   ${GetOptions} $0 "/UPDATE" $1
   ${If} ${Errors}
-    Call un.OneAtATime
-    ; Only to look. The helper below works on the same folder.
-    FileClose $Lock
     ClearErrors
     ${If} ${Silent}
+      Call un.CleanUpdates
       Call un.StopZerohead
       ${If} $1 != 0
         Abort
@@ -315,12 +355,8 @@ Section Uninstall
           Abort
         ${EndIf}
       ${EndIf}
+      Call un.CleanUpdates
     ${EndIf}
-    ; Downloads and what an update left beside the app. The helper only works from its own folder.
-    SetOutPath "${HELPERS}"
-    nsExec::Exec '"$INSTDIR\app\resources\zerohead-app-update.exe" --clean "$INSTDIR" all'
-    Pop $1
-    SetOutPath "$PROFILE"
     ; An app that answered the question itself is still closing for a moment.
     ${For} $2 1 20
       Delete "${EXE}"
@@ -342,9 +378,10 @@ Section Uninstall
     DeleteRegKey /ifempty HKCU "Software\zerohead"
     Delete "$SMPROGRAMS\zerohead.lnk"
     Delete "$DESKTOP\zerohead.lnk"
-    Delete "${HELPERS}\*-zerohead-app-update.exe"
-    Delete "${HELPERS}\app-update.*"
-    Delete "${HELPERS}\setup.lock"
+    Delete "${HELPERS}\${HELPER}"
+    Delete "${HELPERS}\app-update.failed"
+    Delete "${HELPERS}\app-update.folders"
+    Delete "${HELPERS}\app-update.lock"
     ; What the app of before kept for itself. zerohead's own data is in another folder.
     !insertmacro RemoveFolder "$LOCALAPPDATA\app.zerohead.desktop"
     !insertmacro RemoveFolder "$APPDATA\app.zerohead.desktop"
@@ -355,4 +392,6 @@ Section Uninstall
   !insertmacro RemoveFolder "$INSTDIR\runtime"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+  FileClose $Lock
+  Delete "${HELPERS}\setup.lock"
 SectionEnd

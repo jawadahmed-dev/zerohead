@@ -36,18 +36,50 @@ pub enum AccountError {
     DeviceRemoved,
     /// Its own error code, and `details` when there are any.
     #[error("zerohead Connect refused: {code}")]
-    Refused { code: String, details: Value },
+    Refused {
+        status: u16,
+        code: String,
+        details: Value,
+    },
     #[error("zerohead Connect did not answer as expected")]
     InvalidAnswer,
 }
 
 impl AccountError {
+    /// Did the service answer the request itself? Keep in step with ServiceError.definite
+    /// in the apps. A sign-out or a rate limit says nothing about a signed entry.
+    pub fn definite(&self) -> bool {
+        match self {
+            Self::Refused { status, code, .. } => definite(*status, code),
+            _ => false,
+        }
+    }
+
     /// The code of a refusal.
     pub fn code(&self) -> Option<&str> {
         match self {
             Self::Refused { code, .. } => Some(code),
             _ => None,
         }
+    }
+}
+
+fn definite(status: u16, code: &str) -> bool {
+    match status {
+        401 | 403 | 404 => matches!(
+            code,
+            "approval_not_found"
+                | "approval_expired"
+                | "approval_needed"
+                | "plan_limit_exceeded"
+                | "not_allowed"
+                | "fresh_session_needed"
+                | "email_not_confirmed"
+                | "computer_credential_needed"
+                | "device_not_registered"
+        ),
+        408 | 429 => false,
+        _ => (400..500).contains(&status),
     }
 }
 
@@ -89,7 +121,11 @@ async fn call(
             .unwrap_or_default();
         return Err(match refusal(&bytes) {
             Some((code, details)) if matches!(&*code, "email_unavailable" | "email_failed") => {
-                AccountError::Refused { code, details }
+                AccountError::Refused {
+                    status: status.as_u16(),
+                    code,
+                    details,
+                }
             }
             _ => AccountError::Unreachable,
         });
@@ -110,8 +146,12 @@ async fn call(
     };
     Err(match (status.as_u16(), &*code) {
         (401, "device_removed") => AccountError::DeviceRemoved,
-        (401, _) => AccountError::Unauthenticated,
-        _ => AccountError::Refused { code, details },
+        (401, _) if !definite(401, &code) => AccountError::Unauthenticated,
+        _ => AccountError::Refused {
+            status: status.as_u16(),
+            code,
+            details,
+        },
     })
 }
 
@@ -402,7 +442,11 @@ pub async fn read_trust(
     };
     match call(cfg, bearer, Method::GET, &path, None).await {
         Ok(answer) => Ok(TrustAnswer::Page(read(answer)?)),
-        Err(AccountError::Refused { code, details }) if code == "account_closed" => {
+        Err(AccountError::Refused {
+            status: 410,
+            code,
+            details,
+        }) if code == "account_closed" => {
             let ClosedPage { entries, more } = read(details)?;
             Ok(TrustAnswer::Closed { entries, more })
         }
@@ -421,6 +465,7 @@ pub async fn read_whole_trust(
         let after = (entries.len() as u32).checked_sub(1);
         let TrustAnswer::Page(page) = read_trust(cfg, bearer, after).await? else {
             return Err(AccountError::Refused {
+                status: 410,
                 code: "account_closed".into(),
                 details: Value::Null,
             });

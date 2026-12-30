@@ -85,6 +85,8 @@ impl Updater {
             new,
             app: app.to_owned(),
             before,
+            #[cfg(target_os = "linux")]
+            sha256: release.sha256.clone(),
         };
         if cfg!(windows) {
             let status = Command::new(archive).args(["/S", "/STAGE"]).status()?;
@@ -144,6 +146,7 @@ impl Updater {
             None => self.make_folder(app)?,
         };
         let part = work.join(begun);
+        let mut keep_part = true;
         let fetched = fs::File::options()
             .read(true)
             .write(true)
@@ -154,17 +157,20 @@ impl Updater {
                 self.fetch_into(release, file).map_err(|failure| {
                     let kind = match failure {
                         Failure::CouldNotReach { .. } => io::ErrorKind::ConnectionAborted,
-                        Failure::Disk { .. } => io::ErrorKind::StorageFull,
-                        _ => io::ErrorKind::Other,
+                        Failure::Disk { kind, .. } => kind,
+                        _ => {
+                            keep_part = false;
+                            io::ErrorKind::Other
+                        }
                     };
-                    io::Error::new(kind, failure.to_string())
+                    io::Error::new(kind, failure)
                 })
             })
             .and_then(|()| fs::rename(&part, work.join(&release.file)));
         if let Err(error) = fetched {
-            // Only a line that was cut has something to go on with. A full disk needs the room.
-            let goes_on = error.kind() == io::ErrorKind::ConnectionAborted
-                && part.metadata().is_ok_and(|part| part.len() > 0);
+            // A cut line or a file in use can go on later. A full disk needs the room.
+            let goes_on =
+                keep_part && !no_room(&error) && part.metadata().is_ok_and(|part| part.len() > 0);
             if !goes_on {
                 let _ = fs::remove_dir_all(work);
             }
@@ -188,7 +194,14 @@ impl Updater {
 
 /// Not the release's fault but the network's, the time's or the disk's: it is fetched again another time.
 pub fn cut_off(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::ConnectionAborted || no_room(error)
+    error.kind() == io::ErrorKind::ConnectionAborted
+        || no_room(error)
+        || matches!(
+            error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<Failure>()),
+            Some(Failure::Disk { .. })
+        )
 }
 
 /// The disk took no more of it.
@@ -295,12 +308,16 @@ pub struct Staged {
     new: PathBuf,
     app: PathBuf,
     before: std::time::SystemTime,
+    #[cfg(target_os = "linux")]
+    sha256: String,
 }
 
 /// What was fetched stays for the next time.
 impl Drop for Staged {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(self.work.join("new"));
+        if belongs(&self.work, &self.app) {
+            let _ = fs::remove_dir_all(self.work.join("new"));
+        }
     }
 }
 
@@ -315,9 +332,26 @@ fn belongs(dir: &Path, app: &Path) -> bool {
             name.to_str()
                 .is_some_and(|s| s.starts_with(PREFIX) && s.len() == 16)
         })
-        && !dir.is_symlink()
-        && !dir.join(OWNER).is_symlink()
+        && plain(dir)
+        && plain(&dir.join(OWNER))
         && fs::read(dir.join(OWNER)).is_ok_and(|bytes| bytes == app.as_os_str().as_encoded_bytes())
+}
+
+// A junction is a reparse point too, though not necessarily a symbolic link.
+fn plain(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & REPARSE_POINT == 0
+    }
+    #[cfg(not(windows))]
+    {
+        !meta.is_symlink()
+    }
 }
 
 /// The folders beside the app that an update made. Only under the helper lock. A name alone never
@@ -326,6 +360,10 @@ fn staging(app: &Path) -> io::Result<Vec<PathBuf>> {
     if app.is_symlink() || !launcher(app).is_file() {
         return Err(io::Error::other("missing app"));
     }
+    marked_folders(app)
+}
+
+fn marked_folders(app: &Path) -> io::Result<Vec<PathBuf>> {
     let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
     let all = fs::read_dir(parent)?.flatten().map(|entry| entry.path());
     Ok(all.filter(|path| belongs(path, app)).collect())
@@ -377,7 +415,7 @@ pub fn clean_elsewhere(notes: &Path, all: bool) -> io::Result<()> {
             return false;
         }
         // The only copy of an app between two moves is there for `repair`.
-        if !all && (app.exists() || work.join("previous").exists()) {
+        if (!all && app.exists()) || (!launcher(&app).is_file() && work.join("previous").exists()) {
             return true;
         }
         fs::remove_dir_all(work).is_err()
@@ -395,7 +433,17 @@ pub fn clean_elsewhere(notes: &Path, all: bool) -> io::Result<()> {
 
 /// Takes away all of it.
 pub fn discard(app: &Path) -> io::Result<()> {
-    staging(app)?.into_iter().try_for_each(fs::remove_dir_all)
+    // The helper checked the app before fetching. By removal its launcher can be gone.
+    // Never discard the only copy of an app between the two moves on Windows.
+    if !app.is_absolute() || app.is_symlink() {
+        return Err(io::Error::other("unexpected app path"));
+    }
+    for work in marked_folders(app)? {
+        if launcher(app).is_file() || !work.join("previous").try_exists()? {
+            fs::remove_dir_all(work)?;
+        }
+    }
+    Ok(())
 }
 
 fn version_of(file: &str) -> Option<Version> {
@@ -414,10 +462,7 @@ fn version_of(file: &str) -> Option<Version> {
 #[cfg(windows)]
 pub fn repair(app: &Path, dir: &Path) -> io::Result<()> {
     let previous = dir.join("previous");
-    if !app.try_exists()?
-        && belongs(dir, app)
-        && !previous.is_symlink()
-        && launcher(&previous).is_file()
+    if !app.try_exists()? && belongs(dir, app) && plain(&previous) && launcher(&previous).is_file()
     {
         // A virus scanner that looks at it is done in a moment, as after any other move.
         move_folder(&previous, app)?;
@@ -448,12 +493,32 @@ pub mod setup {
     pub fn begin(app: &Path) -> io::Result<()> {
         let work = folder(app);
         repair(app, &work)?;
-        if work.is_symlink() {
-            fs::remove_dir(&work)?;
-        } else if work.try_exists()? {
-            fs::remove_dir_all(&work)?;
+        if !app.try_exists()? && app.parent().is_some_and(Path::is_dir) {
+            // A self-update uses a random folder, not the setup's. Restore it before risking a
+            // failed setup that would otherwise supersede its RunOnce entry.
+            for dir in marked_folders(app)? {
+                repair(app, &dir)?;
+                if app.try_exists()? {
+                    break;
+                }
+            }
         }
-        fs::create_dir_all(&work)?;
+        check_installation(app)?;
+        if work.try_exists()? {
+            if belongs(&work, app) {
+                undo(app)?;
+            } else if plain(&work) && fs::read_dir(&work)?.next().is_none() {
+                // A cut between creating the directory and writing its mark.
+                fs::remove_dir(&work)?;
+            } else {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "setup folder in use",
+                ));
+            }
+        }
+        fs::create_dir_all(work.parent().ok_or_else(|| io::Error::other("no parent"))?)?;
+        fs::create_dir(&work)?;
         fs::write(work.join(OWNER), app.as_os_str().as_encoded_bytes())
     }
 
@@ -462,6 +527,9 @@ pub mod setup {
         let work = folder(app);
         repair(app, &work)?;
         if belongs(&work, app) {
+            if !launcher(app).is_file() && work.join("previous").try_exists()? {
+                return Err(io::Error::other("previous app still needs repair"));
+            }
             fs::remove_dir_all(work)?;
         }
         Ok(())
@@ -476,7 +544,7 @@ pub mod setup {
     ) -> io::Result<bool> {
         let work = folder(app);
         let new = work.join("new");
-        if !belongs(&work, app) || new.is_symlink() {
+        if !belongs(&work, app) || !plain(&new) {
             return Err(io::Error::other("not unpacked by this setup"));
         }
         if probe(&new, version).is_err() {
@@ -490,6 +558,55 @@ pub mod setup {
     }
 }
 
+/// What Windows and Java leave in a folder by themselves. Nobody misses it, and it must not keep the
+/// app from every later update.
+#[cfg(windows)]
+fn written_by_itself(name: &str) -> bool {
+    matches!(name, "desktop.ini" | "thumbs.db")
+        || (["hs_err_pid", "replay_pid"]
+            .iter()
+            .any(|start| name.starts_with(start))
+            && name.ends_with(".log"))
+}
+
+/// An installation is replaced as a whole. Refuse an unrelated directory, including a file
+/// somebody put beside the launcher. Allow a damaged installation to be installed over.
+#[cfg(windows)]
+fn check_installation(app: &Path) -> io::Result<()> {
+    if !app.try_exists()? {
+        return Ok(());
+    }
+    let conflict = || io::Error::new(io::ErrorKind::AlreadyExists, "installation folder in use");
+    if !plain(app) || !app.is_dir() {
+        return Err(conflict());
+    }
+    let mut empty = true;
+    for entry in fs::read_dir(app)? {
+        let entry = entry?;
+        empty = false;
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let expected = match name.as_str() {
+            "zerohead-desktop.exe" | "zerohead.exe" | "uninstall.exe" => {
+                entry.file_type()?.is_file()
+            }
+            "app" | "runtime" => entry.file_type()?.is_dir(),
+            name => written_by_itself(name) && entry.file_type()?.is_file(),
+        };
+        if !expected || !plain(&entry.path()) {
+            return Err(conflict());
+        }
+    }
+    if !empty
+        && !launcher(app).is_file()
+        && !app.join("zerohead.exe").is_file()
+        && !app.join("app/resources/zerohead.exe").is_file()
+        && !app.join("uninstall.exe").is_file()
+    {
+        return Err(conflict());
+    }
+    Ok(())
+}
+
 impl Staged {
     #[cfg(windows)]
     pub fn directory(&self) -> &Path {
@@ -498,8 +615,19 @@ impl Staged {
 
     /// Called by the separate helper only after the app has closed its pipe.
     pub fn replace(self) -> io::Result<()> {
-        if launcher(&self.app).metadata()?.modified()? != self.before || !is_ours(&self.app)? {
+        if !belongs(&self.work, &self.app)
+            || !plain(&self.app)
+            || !plain(&self.new)
+            || !launcher(&self.new).is_file()
+            || launcher(&self.app).metadata()?.modified()? != self.before
+            || !is_ours(&self.app)?
+        {
             return Err(io::Error::other("the app changed while waiting"));
+        }
+        // The AppImage itself is the download and may have sat in Downloads for days after --check.
+        #[cfg(target_os = "linux")]
+        if checksum(&self.new)? != self.sha256 {
+            return Err(io::Error::other("the download changed while waiting"));
         }
         #[cfg(unix)]
         {
@@ -517,6 +645,7 @@ impl Staged {
 /// `previous` is the only copy of the old app between the two moves, and stays when it cannot be put back.
 #[cfg(windows)]
 fn swap(app: &Path, new: &Path, previous: &Path) -> io::Result<()> {
+    check_installation(app)?;
     let had = app.try_exists()?;
     if had {
         move_folder(app, previous)?;

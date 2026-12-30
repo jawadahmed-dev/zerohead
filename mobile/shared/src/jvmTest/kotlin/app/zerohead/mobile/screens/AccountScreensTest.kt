@@ -42,6 +42,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -218,6 +219,65 @@ class AccountScreensTest {
             see("New sign-in: Laptop, Windows")
             see("Install zerohead again.")
             see("This was not me")
+        }
+    }
+
+    @Test
+    fun aDeviceThatUsedTheOldPhonesCodeStaysUnlessTicked() = world { width, scale ->
+        val platform = device("Tablet")
+        val tablet = first(account(platform))
+        val (phone, joiner) = asks(tablet, "Old phone")
+        lets(tablet, joiner, phone, Decision(mayApprove = true))
+        val laptop = account(device("Laptop"))
+        does {
+            val code = phone.member!!.newRecoveryCode().words
+            laptop.signIn(EMAIL, PASSWORD)
+            laptop.entering().recover(code, emptySet(), stopAgents = true)
+            tablet.member!!.refresh()
+        }
+        shows("account-code-removal", width, tablet, platform, scale) {
+            press("Account and devices")
+            see("Devices, 3 of 3")
+            pressFirst("Remove")
+            see("Signed in with a recovery code made on Old phone")
+            press("Go back")
+            see("Devices, 3 of 3")
+            assertEquals(3, service.list!!.devices.size)
+            pressFirst("Remove")
+            see("Remove Old phone?")
+            press("Remove")
+            see("Your current recovery code was made on a device Old phone let in")
+            check("removed")
+            assertEquals(listOf("Tablet", "Laptop"), service.list!!.devices.map { it.record.name })
+            press("Make a new recovery code")
+            see("Make a new recovery code?")
+            press("Make a new one")
+            see("Save your recovery code")
+            does { laptop.member!!.sync() }
+            assertNull(laptop.newCode)
+        }
+    }
+
+    @Test
+    fun aCodeReplacedWhileOnScreenIsExplained() = world { width, scale ->
+        val platform = device("Tablet")
+        val tablet = first(account(platform))
+        val (phone, joiner) = asks(tablet, "Phone")
+        lets(tablet, joiner, phone, Decision(mayApprove = true))
+        does { tablet.makeCode() }
+        shows("account-newer-code", width, tablet, platform, scale) {
+            see("Save your recovery code")
+            does {
+                phone.makeCode()
+                tablet.member!!.sync()
+            }
+            see("Another device made a newer recovery code")
+            assertNull(tablet.newCode)
+            assertFalse(has("I have saved it"))
+            check("newer code")
+            press("Make a new recovery code")
+            see("Save your recovery code")
+            assertNotNull(tablet.newCode)
         }
     }
 

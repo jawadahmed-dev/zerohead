@@ -62,12 +62,14 @@ pub enum CommandDeviceError {
         "Connect shows an older list of your devices than before. Nothing changed. Try again later"
     )]
     Older,
-    #[error("Connect says that the commands on this computer were removed from the account")]
+    #[error(
+        "Connect says that the commands on this computer were removed. Approve new devices in the zerohead app on your phone or computer"
+    )]
     Removed,
     #[error("the list of your devices changes all the time. Run the command again")]
     Moves,
     #[error(
-        "Connect did not answer, so it is not known whether this happened. Run the command again"
+        "Connect did not say whether the change went through. Wait a while and run the command again"
     )]
     Unknown,
     #[error("the keys of this computer's commands cannot be used")]
@@ -291,12 +293,13 @@ impl CommandDevice {
         };
         // Theirs or another entry has the place, so nothing can come of it any more.
         if !list.knows(&first.hash) && list.len() <= first.entry.number as usize {
-            // Refused or taken, either way it is known now.
-            if send(cfg, self.keys.credential(), &what, &entries)
-                .await?
-                .is_ok()
-            {
-                self.has_seen(&entries);
+            match send(cfg, self.keys.credential(), &what, &entries).await? {
+                Ok(()) => self.has_seen(&entries),
+                // Only a newer verified list can show that the place was taken.
+                Err(error) if error.code() == Some("list_moved") => {
+                    return Err(CommandDeviceError::Moves);
+                }
+                Err(_) => {}
             }
         }
         self.signed = None;
@@ -328,9 +331,12 @@ impl CommandDevice {
         list: &TrustList,
         bodies: Vec<Body>,
     ) -> Result<bool> {
-        if !self.began(list) {
-            return Err(CommandDeviceError::OtherList);
+        // Even a caller that skipped settle cannot overwrite an outstanding change or
+        // sign against the list it had before a successful retry.
+        if !self.is_settled() {
+            return Err(CommandDeviceError::Unknown);
         }
+        self.accept(home, list).await?;
         let id = self.keys.id().ok_or(CommandDeviceError::Keys)?;
         let shown = list;
         let mut list = list.clone();
@@ -362,6 +368,15 @@ impl CommandDevice {
         });
         self.save(home)?;
         let published = send(cfg, self.keys.credential(), &what, &entries).await?;
+        if matches!(&published, Err(error) if error.code() == Some("list_moved")) {
+            let (newer, _) = self.list(home, cfg).await?;
+            if newer.len() <= shown.len() {
+                return Err(CommandDeviceError::Moves);
+            }
+            self.signed = None;
+            self.save(home)?;
+            return Ok(newer.knows(&list.head()));
+        }
         self.signed = None;
         if published.is_ok() {
             self.has_seen(&entries);
@@ -369,7 +384,6 @@ impl CommandDevice {
         self.save(home)?;
         match published {
             Ok(()) => Ok(true),
-            Err(error) if error.code() == Some("list_moved") => Ok(false),
             Err(error) => Err(error.into()),
         }
     }
@@ -430,6 +444,9 @@ async fn send(
             Err(AccountError::Unreachable | AccountError::InvalidAnswer) => {
                 tokio::time::sleep(SEND_EVERY).await;
             }
+            Err(AccountError::DeviceRemoved) => return Err(CommandDeviceError::Removed),
+            Err(AccountError::Unauthenticated) => return Err(AccountError::Unauthenticated.into()),
+            Err(error) if !error.definite() => return Err(CommandDeviceError::Unknown),
             known => return Ok(known),
         }
     }
