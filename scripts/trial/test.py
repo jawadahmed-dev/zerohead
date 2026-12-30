@@ -1,0 +1,115 @@
+"""GitHub only. A real packed app, its screens under test input, and a live WAL from 0.41.0."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import tempfile
+
+
+assert os.environ.get('GITHUB_ACTIONS') == 'true'
+repo = Path.cwd()
+script = repo / 'scripts/trial.sh'
+packed = repo / 'packed'
+with tempfile.TemporaryDirectory() as folder:
+    home = Path(folder)
+    trial = home / 'zerohead-trial'
+    real = home / '.local/share/zerohead'
+    env = dict(os.environ, HOME=folder, ZEROHEAD_TELEMETRY='0', ZEROHEAD_PORT='47935', ZEROHEAD_CONNECT_URL='http://127.0.0.1:47932')
+    archive = home / 'released.tar.gz'
+    release = 'zerohead-0.41.0-linux-x86_64'
+    subprocess.run(['curl', '-fsSL', '--retry', '3', '-A', 'zerohead-tests', '-o', archive,
+                    f'https://zerohead.app/download/releases/0.41.0/{release}.tar.gz'], check=True)
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == 'b09d3a9f482ff6c20a23616aca6b36dc87e610da1999b3c5787e793e8b0b8c49'
+    subprocess.run(['tar', '-C', home, '-xzf', archive], check=True)
+    subprocess.run([home / release / 'zerohead', '--home', real, 'company', 'import', 'solo-saas-founder', '--yes'],
+                   env=env, cwd=home, check=True)
+    (real / 'connect-link.json').write_text('this must never travel')
+    old = sqlite3.connect(real / 'instance.sqlite')
+    old.execute('PRAGMA journal_mode=WAL')
+    old.execute("UPDATE companies SET name='Only in the WAL'")
+    old.execute("INSERT INTO chat_bridges(platform,updated_at) VALUES ('telegram',1),('whatsapp',1),('slack',1)")
+    old.commit()
+    company = next((real / 'companies').iterdir())
+    with sqlite3.connect(company / 'company.sqlite') as db:
+        db.execute("UPDATE agents SET status='active'")
+        db.execute('UPDATE routines SET paused=0,next_due_at=1')
+
+    def fingerprint():
+        return {p.relative_to(real): hashlib.sha256(p.read_bytes()).digest() for p in real.rglob('*') if p.is_file()}
+
+    before = fingerprint()
+
+    def kit(*args, answer='', fails=False):
+        print('Trial:', args)
+        result = subprocess.run([script, *args], env=env, text=True, input=answer, capture_output=True, timeout=600)
+        assert 'Only in the WAL' not in result.stdout + result.stderr
+        print(result.stdout, result.stderr)
+        assert (result.returncode != 0) == fails
+        assert fingerprint() == before
+        return result.stdout
+
+    def saved():
+        with sqlite3.connect(trial / 'data/instance.sqlite') as db:
+            assert db.execute('SELECT count(*) FROM account').fetchone() == (1,)
+        return json.loads((trial / 'data/access.json').read_text())['server_id']
+
+    def join():
+        # Hand the very same app folder to the desktop screens with test input.
+        pid = int((trial / 'choices/zerohead-trial/window.pid').read_text())
+        assert pid == json.loads((trial / 'window.pid').read_text())[1]
+        os.kill(pid, signal.SIGTERM)
+        subprocess.run(['./gradlew', ':shared:jvmTest', '--tests', '*TrialJourneyTest', '--rerun', '--console=plain'],
+                       cwd=repo / 'mobile', check=True, env=dict(os.environ, ZEROHEAD_TRIAL_TEST='yes',
+                       ZEROHEAD_HOME=str(trial / 'data'), ZEROHEAD_APP_HOME=str(trial / 'choices')))
+
+    try:
+        trial.symlink_to(real)
+        kit('remove', answer='yes\n', fails=True)
+        trial.unlink()
+        kit('start', '--from', packed)
+        assert kit('status').count(': running') == 4
+        kit('start', fails=True)
+        join()
+        first = saved()
+        keys = (trial / 'keys').read_bytes()
+        kit('stop')
+        assert kit('status').count(': stopped') == 4
+        kit('start', '--copy', fails=True)
+        kit('start')
+        assert first == saved() and keys == (trial / 'keys').read_bytes()
+        kit('remove', answer='no\n')
+        assert trial.exists()
+        kit('remove', answer='yes\n')
+        assert not trial.exists()
+        print('Fresh trial, sign-up, restart, removal and the everyday checksums passed.')
+        kit('start', '--copy', '--from', packed)
+        data = trial / 'data'
+        assert not (data / 'connect-link.json').exists()
+        assert (data / '.restore-hold').is_file()
+        with sqlite3.connect(data / 'instance.sqlite') as db:
+            assert db.execute('SELECT name FROM companies').fetchone() == ('Only in the WAL',)
+            for table in ('chat_bridges', 'push_subscriptions', 'account', 'harness_connections'):
+                assert not db.execute(f'SELECT 1 FROM {table}').fetchone()
+            assert db.execute("SELECT 1 FROM agent_holds WHERE reason='restored'").fetchone()
+        with sqlite3.connect(data / 'companies' / company.name / 'company.sqlite') as db:
+            assert db.execute("SELECT 1 FROM agents WHERE status='paused'").fetchone()
+            assert not db.execute('SELECT 1 FROM routines WHERE paused=0').fetchone()
+            for table in ('runs', 'tracker_integrations', 'connectors', 'triggers'):
+                assert not db.execute(f'SELECT 1 FROM {table}').fetchone()
+        kit('stop')
+        kit('start')
+        assert (data / '.restore-hold').is_file()
+        kit('remove', answer='yes\n')
+        assert not trial.exists()
+        print('0.41.0 migration, live WAL, hold after restart and everyday checksums passed.')
+    finally:
+        if trial.is_dir() and not trial.is_symlink():
+            for name in ('mail', 'team', 'service', 'window'):
+                file = trial / f'{name}.log'
+                if file.exists():
+                    print(name, file.read_text(errors='replace')[-2000:])
+            subprocess.run([script, 'stop'], env=env, check=False)
+        old.close()
