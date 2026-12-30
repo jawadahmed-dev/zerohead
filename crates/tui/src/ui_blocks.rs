@@ -113,7 +113,8 @@ impl UiBlockTarget {
             UiBlockPayload::ChecklistCard { interactive, .. } => *interactive,
             UiBlockPayload::Page { .. }
             | UiBlockPayload::EntitySnapshot { .. }
-            | UiBlockPayload::MetricTable { .. } => false,
+            | UiBlockPayload::MetricTable { .. }
+            | UiBlockPayload::Chart(_) => false,
         }
     }
 
@@ -124,6 +125,7 @@ impl UiBlockTarget {
             | UiBlockPayload::MetricTable { title, .. }
             | UiBlockPayload::Page { title, .. }
             | UiBlockPayload::ChecklistCard { title, .. } => sanitize_terminal_text(title),
+            UiBlockPayload::Chart(c) => sanitize_terminal_text(&c.title),
             UiBlockPayload::EntitySnapshot { title, .. } => title
                 .as_deref()
                 .map(sanitize_terminal_text)
@@ -1070,7 +1072,8 @@ fn build_editor(target: &UiBlockTarget) -> UiBlockEditor {
         },
         UiBlockPayload::Page { .. }
         | UiBlockPayload::EntitySnapshot { .. }
-        | UiBlockPayload::MetricTable { .. } => UiBlockEditor::Checklist {
+        | UiBlockPayload::MetricTable { .. }
+        | UiBlockPayload::Chart(_) => UiBlockEditor::Checklist {
             cursor: 0,
             item_count: 0,
         },
@@ -2274,6 +2277,24 @@ fn payload_lines(
                 bold_text,
             )));
             lines.push(Line::from(sanitize_terminal_text(about)));
+        }
+        UiBlockPayload::Chart(c) => {
+            lines.push(Line::from(Span::styled(
+                sanitize_terminal_text(&c.title),
+                bold_text,
+            )));
+            for i in 0..c.labels.len() {
+                lines.push(Line::from(Span::styled(
+                    sanitize_terminal_text(&c.row(i)),
+                    secondary,
+                )));
+            }
+            if let Some(note) = &c.footnote {
+                lines.push(Line::from(Span::styled(
+                    sanitize_terminal_text(note),
+                    muted,
+                )));
+            }
         }
         UiBlockPayload::MetricTable {
             title,

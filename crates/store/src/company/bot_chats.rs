@@ -521,7 +521,7 @@ fn insert_chat(conn: &Connection, agent: &AgentId, title: &str, now: i64) -> Res
     Ok(id)
 }
 
-fn open_main_in(tx: &Transaction<'_>, agent: &AgentId, now: i64) -> Result<BotChat> {
+pub(super) fn open_main_in(tx: &Transaction<'_>, agent: &AgentId, now: i64) -> Result<BotChat> {
     if let Some(main) = main_in(tx, agent)? {
         return Ok(main);
     }
@@ -892,8 +892,10 @@ pub(super) fn turned_off_start(conn: &Connection, chat: &BotChat) -> Result<Opti
 pub(super) fn retry_seq(conn: &Connection, chat: &BotChat) -> Result<Option<i64>> {
     let last: Option<(i64, String)> = conn
         .query_row(
-            "SELECT seq, kind FROM bot_chat_entries WHERE chat_task_id = ?1 AND generation = ?2
-                 AND ref_type = 'run' ORDER BY seq DESC LIMIT 1",
+            "SELECT seq, kind FROM bot_chat_entries e WHERE chat_task_id = ?1 AND generation = ?2
+                 AND ref_type = 'run' AND NOT EXISTS (SELECT 1 FROM task_ends q
+                     WHERE q.chat_id = e.chat_task_id AND q.seq = e.seq)
+             ORDER BY seq DESC LIMIT 1",
             params![chat.task_id.as_str(), chat.generation],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -1046,6 +1048,25 @@ macro_rules! below {
     };
 }
 pub(super) const BELOW: &str = below!();
+
+/// A task with its parts, at any depth, and nothing else its runs made.
+macro_rules! parts {
+    () => {
+        "(WITH RECURSIVE parts(id) AS (SELECT ?1 UNION SELECT t.id FROM parts p JOIN tasks t
+              ON t.parent_task_id = p.id WHERE t.kind NOT IN ('chat', 'personal'))
+          SELECT id FROM parts)"
+    };
+}
+const PARTS: Reach = Reach {
+    tasks: parts!(),
+    runs: concat!("(SELECT id FROM runs WHERE task_id IN ", parts!(), ")"),
+    inputs: concat!(
+        "wakeup_id IN (SELECT id FROM wakeups WHERE task_id IN ",
+        parts!(),
+        ")"
+    ),
+    approvals: concat!("task_id IN ", parts!()),
+};
 const ONE_TASK: Reach = Reach {
     tasks: BELOW,
     runs: concat!("(SELECT id FROM runs WHERE task_id IN ", below!(), ")"),
@@ -1280,6 +1301,24 @@ pub(super) fn end_task_in(
         &format!(
             "UPDATE tasks SET origin_chat_epoch = 0 WHERE id IN {}",
             ONE_TASK.tasks
+        ),
+        [task.as_str()],
+    )?;
+    Ok(ended)
+}
+
+/// The owner stops a task with its parts: closes what they wait for and what they asked of other
+/// bots, and wakes nobody. Whatever a run of them still does is only its cost. The caller closes
+/// the tasks in the same transaction, or something could start again.
+pub(super) fn stop_parts(tx: &Transaction<'_>, task: &TaskId, now: i64) -> Result<EndedWork> {
+    let asked = super::asks::end_below(tx, task, PARTS.tasks, now)?;
+    let mut ended = close_waiting(tx, task, &PARTS, "The owner stopped this task.", now)?;
+    ended.keep_tasks(asked);
+    tx.execute(
+        &format!(
+            "UPDATE runs SET origin_chat_epoch = 0
+             WHERE status IN ('queued', 'running') AND id IN {}",
+            PARTS.runs
         ),
         [task.as_str()],
     )?;
@@ -1625,7 +1664,8 @@ pub(super) fn entries_in(
         let mut statement = conn.prepare_cached(&format!(
             "SELECT e.*, s.seq IS NOT NULL AS starred FROM bot_chat_entries e
              LEFT JOIN bot_chat_stars s ON s.chat_task_id = e.chat_task_id AND s.seq = e.seq
-             WHERE e.chat_task_id = ?1 AND e.seq {compare} ?2 ORDER BY e.seq {order} LIMIT ?3"
+             WHERE e.chat_task_id = ?1 AND e.seq {compare} ?2 AND e.kind != 'folded'
+             ORDER BY e.seq {order} LIMIT ?3"
         ))?;
         let rows = statement.query_map(params![chat.as_str(), from, many], entry_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1668,7 +1708,9 @@ impl CompanyDb {
     ) -> Result<T> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let done = work(&tx, now_ms())?;
+        let now = now_ms();
+        let done = work(&tx, now)?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(done)
     }

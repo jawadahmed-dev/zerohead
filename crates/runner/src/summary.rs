@@ -185,6 +185,11 @@ mod tests {
     fn a_known_tool_says_its_key_argument() {
         let cases = [
             (
+                "mcp__zerohead__present_ui",
+                json!({"block":{"kind":"chart","title":"Weekly sales","labels":["Mon"]}}),
+                "Weekly sales",
+            ),
+            (
                 "Read",
                 json!({"file_path": "src/a.rs", "limit": 10}),
                 "src/a.rs",

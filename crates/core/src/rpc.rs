@@ -1024,6 +1024,15 @@ pub struct TasksCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub staged_upload_ids: Option<Vec<String>>,
+    /// The chat the owner makes it in (`plan/63` §3a, API level 90): the main chat or a thread of
+    /// `assignee_agent_id`, which is not archived. Its card stands there at once, and its result
+    /// comes there. Needs `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_task_id: Option<TaskId>,
+    /// The same key in the same chat gives the same task, so a request whose answer was lost can be
+    /// sent again as it was. With other words under it the request is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1099,7 +1108,9 @@ pub struct TasksUpdateParams {
     #[ts(optional = nullable, as = "Option<String>")]
     pub effort_override: Option<Option<String>>,
     /// When `true` alongside `status: "done"`, atomically marks all open non-chat descendant
-    /// subtasks `done` in the same transaction (API level 48). Defaults to `false`.
+    /// subtasks `done` in the same transaction (API level 48). Defaults to `false`. Alongside
+    /// `status: "cancelled"` it stops the task with all its parts: their runs end, what they wait
+    /// for is closed, and nobody is woken for it (API level 90, only for the owner).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional = nullable, type = "boolean")]
     pub include_subtasks: bool,

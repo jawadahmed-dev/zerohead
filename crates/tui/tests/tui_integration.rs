@@ -124,6 +124,8 @@ async fn tui_loads_home_state_and_tracks_fake_agent_without_marking_runs_seen() 
         .call(
             "tasks.create",
             &TasksCreateParams {
+                chat_task_id: None,
+                key: None,
                 staged_upload_ids: None,
                 company_id: company_id.clone(),
                 title: "Trigger a failure".into(),
@@ -230,6 +232,8 @@ async fn tui_loads_home_state_and_tracks_fake_agent_without_marking_runs_seen() 
         .call(
             "tasks.create",
             &TasksCreateParams {
+                chat_task_id: None,
+                key: None,
                 staged_upload_ids: None,
                 company_id: company_id.clone(),
                 title: "A note with nobody assigned".into(),

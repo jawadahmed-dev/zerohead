@@ -61,6 +61,76 @@ async fn setup(chat: bool) -> (TestServer, Client, Value, Value, Value, String) 
     (server, client, company, agent, task, run.mcp.unwrap().token)
 }
 
+#[tokio::test]
+async fn charts_are_read_only_in_work_and_conversations() {
+    let chart = json!({"kind":"chart","title":"Change","shape":"stacked_bar",
+        "labels":["Mon","Tue","Wed"],"series":[{"name":"Sales","values":[1.5,null,-2]}],
+        "unit":"money","currency":"USD","x_axis":"Day","y_axis":"Amount","footnote":"After tax"});
+    for chat in [true, false] {
+        let (server, mut client, c, _, t, token) = setup(chat).await;
+        assert!(emit(&server, &token, chart.clone(), true).await.is_err());
+        emit(&server, &token, chart.clone(), false).await.unwrap();
+        let card = event(&mut client, "ui_block.created").await;
+        assert_eq!(
+            card[if chat {
+                "assistant_thread_id"
+            } else {
+                "task_id"
+            }],
+            t
+        );
+        assert_eq!(card["kind"], "chart");
+        assert_eq!(card["payload"], chart);
+        assert_eq!(
+            client.ok("ui_blocks.list", json!({"company_id":c})).await[0],
+            card
+        );
+        assert_eq!(
+            client.ok("inbox.list", json!({"company_id":c})).await["items"],
+            json!([])
+        );
+        client
+            .fails(
+                "ui_blocks.resolve",
+                json!({"company_id":c,"block_id":card["id"],"action":"submit","answers":{}}),
+            )
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn chart_limits_are_checked_before_storage() {
+    let (server, _, _, _, _, token) = setup(false).await;
+    let series = json!({"name":"Orders","values":vec![1;8]});
+    let ring = json!({"kind":"chart","title":"Orders","shape":"ring","labels":vec!["A";8],"series":[series],"unit":"number"});
+    for patch in [
+        json!({"series":[series,series]}),
+        json!({"series":[]}),
+        json!({"series":[{"name":"Orders","values":vec![-1;8]}]}),
+        json!({"series":[{"name":"Orders","values":vec!["NaN";8]}]}),
+        json!({"series":[{"name":"Orders","values":[1]}]}),
+        json!({"labels":vec!["A";9],"series":[{"name":"Orders","values":vec![1;9]}]}),
+        json!({"shape":"bar","series":vec![series.clone();7]}),
+        json!({"shape":"area","labels":vec!["A";201],"series":[{"name":"Orders","values":vec![1;201]}]}),
+        json!({"shape":"line","labels":vec!["語".repeat(80);200],"series":[{"name":"Orders","values":vec![1;200]}]}),
+        json!({"currency":"USD"}),
+        json!({"unit":"money"}),
+        json!({"unit":"money","currency":"usd"}),
+        json!({"y_axis":"y".repeat(81)}),
+        json!({"title":" "}),
+        json!({"shape":"pie"}),
+        json!({"extra":true}),
+    ] {
+        let mut bad = ring.clone();
+        bad.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        assert!(emit(&server, &token, bad, false).await.is_err(), "{patch}");
+    }
+    emit(&server, &token, ring, false).await.unwrap();
+    emit(&server,&token,json!({"kind":"chart","shape":"line","title":"Change","unit":"percent","labels":vec!["A";200],"series":vec![json!({"name":"Orders","values":vec![1;200]});6]}),false).await.unwrap();
+}
+
 fn decision() -> Value {
     json!({"kind":"decision_card","title":"Which plan?","fields":[
         {"input":"single_choice","key":"plan","label":"Plan","required":true,

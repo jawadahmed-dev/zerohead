@@ -60,6 +60,7 @@ fun UiBlocks(here: Here, blocks: List<UiBlock>, old: Boolean = false) {
                             "entity_snapshot" -> SnapshotBlock(here, block.payload)
                             "metric_table" -> MetricBlock(block.payload)
                             "page" -> PageBlock(here, block, old)
+                            "chart" -> Chart(block.payload)
                             "checklist_card" -> ChecklistBlock(here, block)
                             else -> Note(UPDATE_TO_ANSWER)
                         }

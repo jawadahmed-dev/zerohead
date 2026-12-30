@@ -218,7 +218,10 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// 90: accounts with a list of trusted devices (`account.*`, `trust.entries`, `account.changed`,
 /// `agents.hold_status`, `agents.release_hold`, and the access file; `plan/61`). Most of it only
 /// from a session that signed in with the access file. Also `path` of `bot_files.get`: one of a
-/// bot's own files alone, with all of its text. Page cards and `ui_blocks.read_page`.
+/// bot's own files alone, with all of its text. Also every task of a bot in its chat
+/// (`BotEntry.task_card`, `chat_task_id` and `key` of `tasks.create`; `plan/63`), and `cancelled`
+/// with `include_subtasks` on `tasks.update`, which stops a task with its parts.
+/// Charts, page cards and `ui_blocks.read_page` (`plan/64`).
 pub const API_LEVEL: u32 = 90;
 pub const ACCOUNT_API_LEVEL: u32 = 90;
 pub const STEPS_API_LEVEL: u32 = 89;

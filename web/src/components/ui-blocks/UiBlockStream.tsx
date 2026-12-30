@@ -86,6 +86,20 @@ export function UiBlockStream({
                 <p>{payload.about}</p>
               </section>
             );
+          case "chart":
+            return <MetricTableCard key={block.id} block={block} payload={{
+              kind: "metric_table",
+              title: payload.title,
+              columns: [payload.x_axis ?? "Label", ...payload.series.map(s => s.name)],
+              rows: payload.labels.map((label, i) => [label, ...payload.series.map(s => {
+                const n = s.values[i];
+                if (n == null) return "—";
+                if (payload.unit === "percent") return `${n}%`;
+                if (payload.unit === "money") return `${payload.currency} ${n}`;
+                return String(n);
+              })]),
+              footnote: [payload.y_axis, payload.footnote].filter(Boolean).join(" · ") || null,
+            }} />;
           case "checklist_card":
             return (
               <ChecklistCard

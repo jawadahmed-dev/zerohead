@@ -122,8 +122,9 @@ pub(crate) fn format_run_informational_blocks(
                 b.kind,
                 UiBlockKind::EntitySnapshot
                     | UiBlockKind::MetricTable
-                    | UiBlockKind::ChecklistCard
                     | UiBlockKind::Page
+                    | UiBlockKind::Chart
+                    | UiBlockKind::ChecklistCard
             )
     }) {
         if parts.len() >= MAX_ATTACHED_INFO_BLOCKS {
@@ -624,6 +625,24 @@ pub(crate) fn format_ui_block_plain(
             } else {
                 format!("{}\n{}", clip(title, 120), clip(about, 600))
             }
+        }
+        UiBlockPayload::Chart(c) => {
+            let mut out = clip(&c.title, 120);
+            if !titles_only {
+                for i in 0..c.labels.len().min(12) {
+                    out.push_str(&format!("\n• {}", c.row(i)));
+                }
+                if c.labels.len() > 12 {
+                    out.push_str(&format!(
+                        "\n(and {} more rows in zerohead)",
+                        c.labels.len() - 12
+                    ));
+                }
+                if let Some(note) = &c.footnote {
+                    out.push_str(&format!("\n\n{}", clip(note, 160)));
+                }
+            }
+            out
         }
         UiBlockPayload::MetricTable {
             title,

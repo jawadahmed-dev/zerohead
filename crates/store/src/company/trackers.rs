@@ -705,6 +705,7 @@ impl CompanyDb {
             )?;
             comments.push(comment);
         }
+        super::task_entries::look(&tx, now_ms())?;
         tx.commit()?;
         Ok(TrackerImportResult { task, comments })
     }

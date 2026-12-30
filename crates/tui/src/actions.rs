@@ -1793,6 +1793,8 @@ impl TaskCreateDialog {
         let model = self.model_override.trim();
         let overrides = self.overrides_shown();
         DialogOutcome::CreateTask(TasksCreateParams {
+            chat_task_id: None,
+            key: None,
             staged_upload_ids: None,
             company_id: self.company_id.clone(),
             title: trimmed.to_owned(),
@@ -2396,6 +2398,8 @@ mod tests {
         assert_eq!(
             outcome,
             DialogOutcome::CreateTask(TasksCreateParams {
+                chat_task_id: None,
+                key: None,
                 staged_upload_ids: None,
                 company_id: CompanyId::from("c1"),
                 title: "Write release notes".into(),
@@ -2655,6 +2659,8 @@ mod tests {
         assert_eq!(
             dialog.handle_key(std::slice::from_ref(&ada), key(KeyCode::Enter)),
             DialogOutcome::CreateTask(TasksCreateParams {
+                chat_task_id: None,
+                key: None,
                 staged_upload_ids: None,
                 company_id: CompanyId::from("c1"),
                 title: "Write release notes".into(),
@@ -2690,6 +2696,8 @@ mod tests {
         assert_eq!(
             dialog.handle_key(std::slice::from_ref(&ada), key(KeyCode::Enter)),
             DialogOutcome::CreateTask(TasksCreateParams {
+                chat_task_id: None,
+                key: None,
                 staged_upload_ids: None,
                 company_id: CompanyId::from("c1"),
                 title: "Write release notes".into(),
@@ -2732,6 +2740,8 @@ mod tests {
         assert_eq!(
             dialog.handle_key(std::slice::from_ref(&ada), key(KeyCode::Enter)),
             DialogOutcome::CreateTask(TasksCreateParams {
+                chat_task_id: None,
+                key: None,
                 staged_upload_ids: None,
                 company_id: CompanyId::from("c1"),
                 title: "Write release notes".into(),

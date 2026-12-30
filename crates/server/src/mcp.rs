@@ -769,10 +769,10 @@ const TOOLS: [Tool; 50] = [
     },
     Tool {
         name: "present_ui",
-        description: "Present a structured card on this task or assistant turn. At most four per run. Use plain text except in page.html. Only a task decision_card can wait_for_owner. Action proposals require owner confirmation. For a diagram, mockup or calculator use page with title, about (one line describing it), and either html or path. Use self-contained HTML up to 512 KiB, responsive at 360 and 728px; no external resources, forms, files or storage. Use --foreground, --background, --muted, --border, --accent, --radius, --font-sans, --font-mono. Check the returned picture before describing the result.",
+        description: "Present a card on this task or assistant turn. At most four per run. Only a task decision_card can wait_for_owner. Action proposals require owner confirmation. Use chart for numerical trends and comparisons: give title, shape, labels, series and unit. For example: {\"kind\":\"chart\",\"title\":\"Weekly orders\",\"shape\":\"bar\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Orders\",\"values\":[3,5]}],\"unit\":\"number\"}. Use page only when no other card fits, such as a diagram, mockup or calculator. Give title, about (one line describing it), and either html or path. Use plain text outside page.html. Keep HTML self-contained, up to 512 KiB, responsive at 360 and 728px. Use --foreground, --background, --muted, --border, --accent, --radius, --font-sans, --font-mono. Check the returned picture before describing the result.",
         properties: r#"{
             "block":{"type":"object","required":["kind"],"properties":{
-                "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","checklist_card","page"]},
+                "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","chart","checklist_card","page"]},
                 "html":{"type":"string","maxLength":524288,"description":"Use inline CSS, simple inline SVG and controls with IDs. Inline scripts run in a worker: document.getElementById(id) or querySelector('#id'), value, checked, textContent, onclick/oninput/onchange or addEventListener. No window, arbitrary DOM, event attributes, or external resources."},
                 "path":{"type":"string","description":"HTML file in this run's folder"},
                 "about":{"type":"string","maxLength":600},
@@ -787,6 +787,12 @@ const TOOLS: [Tool; 50] = [
                 "refs":{"type":"array","maxItems":8,"items":{"type":"object"},
                     "description":"Use {kind,id} for a task, agent, team, routine, connector or budget."},
                 "columns":{"type":"array","maxItems":5,"items":{"type":"string"}},
+                "shape":{"type":"string","enum":["line","area","bar","stacked_bar","ring"],"description":"A ring has one series, up to 8 labels and no negative values."},
+                "labels":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"string","maxLength":80}},
+                "series":{"type":"array","minItems":1,"maxItems":6,"description":"One value per label; null for a gap. Keep the card within 32 KiB.","items":{"type":"object","required":["name","values"],"properties":{"name":{"type":"string","maxLength":80},"values":{"type":"array","maxItems":200,"items":{"type":["number","null"]}}}}},
+                "unit":{"type":"string","enum":["number","money","percent"],"description":"12 means 12%. Money is in whole currency units, e.g. 1.25 for $1.25."},
+                "currency":{"type":"string","pattern":"^[A-Z]{3}$","description":"Required only for money, e.g. USD."},
+                "x_axis":{"type":"string","maxLength":80},"y_axis":{"type":"string","maxLength":80},
                 "rows":{"type":"array","maxItems":20,"items":{"type":"array","items":{"type":"string"}}},
                 "footnote":{"type":"string","maxLength":600},
                 "items":{"type":"array","maxItems":12,"items":{"type":"object"},"description":"Use {label,checked,note?}."},
