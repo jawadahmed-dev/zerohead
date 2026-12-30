@@ -55,6 +55,12 @@ impl Updater {
         self
     }
 
+    /// Writes the folders it makes into this file, for [`clean_elsewhere`].
+    pub fn noting(mut self, file: PathBuf) -> Self {
+        self.notes = Some(file);
+        self
+    }
+
     /// Fetch and unpack beside the app, and see there that it opens. No installed file changes before
     /// `replace`, so a computer that is switched off meanwhile still has the app it had, and what was
     /// fetched is still there the next time.
@@ -81,11 +87,14 @@ impl Updater {
             before,
         };
         if cfg!(windows) {
-            if !Command::new(archive)
-                .args(["/S", "/STAGE"])
-                .status()?
-                .success()
-            {
+            let status = Command::new(archive).args(["/S", "/STAGE"]).status()?;
+            if status.code() == Some(NO_ROOM) {
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "no room to unpack it",
+                ));
+            }
+            if !status.success() {
                 return Err(io::Error::other("installer failed"));
             }
         } else if cfg!(target_os = "macos") {
@@ -103,7 +112,8 @@ impl Updater {
     }
 
     /// The folder beside the app with the release's file in it. One from an earlier try is used again when
-    /// it still is what was signed, and any other goes. See [`cut_off`] for an error.
+    /// it still is what was signed, one that was cut off goes on where it was, and any other goes. See
+    /// [`cut_off`] and [`no_room`] for an error.
     pub fn fetch_app(&self, release: &Release, app: &Path) -> io::Result<PathBuf> {
         let suffix = suffixes(PLATFORM).and_then(|s| s.last());
         if self.platform != format!("desktop-{PLATFORM}")
@@ -115,39 +125,80 @@ impl Updater {
         {
             return Err(io::Error::other("wrong application"));
         }
+        // It gets its name only when it is complete and checked.
+        let begun = format!("{}{PART}", release.file);
         let mut found = None;
         for work in staging(app)? {
-            let file = work.join(&release.file);
-            if found.is_none() && checksum(&file).is_ok_and(|sum| sum == release.sha256) {
+            if found.is_some() {
+                let _ = fs::remove_dir_all(work);
+            } else if checksum(&work.join(&release.file)).is_ok_and(|sum| sum == release.sha256) {
+                return Ok(work);
+            } else if fs::symlink_metadata(work.join(&begun)).is_ok_and(|part| part.is_file()) {
                 found = Some(work);
             } else {
                 let _ = fs::remove_dir_all(work);
             }
         }
-        if let Some(work) = found {
-            return Ok(work);
+        let work = match found {
+            Some(work) => work,
+            None => self.make_folder(app)?,
+        };
+        let part = work.join(begun);
+        let fetched = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&part)
+            .and_then(|file| {
+                self.fetch_into(release, file).map_err(|failure| {
+                    let kind = match failure {
+                        Failure::CouldNotReach { .. } => io::ErrorKind::ConnectionAborted,
+                        Failure::Disk { .. } => io::ErrorKind::StorageFull,
+                        _ => io::ErrorKind::Other,
+                    };
+                    io::Error::new(kind, failure.to_string())
+                })
+            })
+            .and_then(|()| fs::rename(&part, work.join(&release.file)));
+        if let Err(error) = fetched {
+            // Only a line that was cut has something to go on with. A full disk needs the room.
+            let goes_on = error.kind() == io::ErrorKind::ConnectionAborted
+                && part.metadata().is_ok_and(|part| part.len() > 0);
+            if !goes_on {
+                let _ = fs::remove_dir_all(work);
+            }
+            return Err(error);
         }
+        Ok(work)
+    }
+
+    fn make_folder(&self, app: &Path) -> io::Result<PathBuf> {
         let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
         let work = tempfile::Builder::new().prefix(PREFIX).tempdir_in(parent)?;
+        if let Some(notes) = &self.notes {
+            let mut all = noted(notes);
+            all.push(work.path().to_owned());
+            let _ = note(notes, &all);
+        }
         fs::write(work.path().join(OWNER), app.as_os_str().as_encoded_bytes())?;
-        // It gets its name only when it is complete and checked.
-        let part = work.path().join("part");
-        self.fetch_archive(release, &part).map_err(|failure| {
-            let kind = match failure {
-                Failure::CouldNotReach { .. } => io::ErrorKind::ConnectionAborted,
-                _ => io::ErrorKind::Other,
-            };
-            io::Error::new(kind, failure.to_string())
-        })?;
-        fs::rename(part, work.path().join(&release.file))?;
         Ok(work.keep())
     }
 }
 
-/// The network's fault or the time's, and not the release's: it is fetched again another time.
+/// Not the release's fault but the network's, the time's or the disk's: it is fetched again another time.
 pub fn cut_off(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::ConnectionAborted
+    error.kind() == io::ErrorKind::ConnectionAborted || no_room(error)
 }
+
+/// The disk took no more of it.
+pub fn no_room(error: &io::Error) -> bool {
+    use io::ErrorKind::{FileTooLarge, QuotaExceeded, StorageFull};
+    matches!(error.kind(), StorageFull | QuotaExceeded | FileTooLarge)
+}
+
+/// What the setup program ends with when it has no room to unpack (`bundle/installer.nsi`).
+const NO_ROOM: i32 = 4;
 
 fn checksum(file: &Path) -> io::Result<String> {
     if file.is_symlink() {
@@ -169,7 +220,12 @@ fn checksum(file: &Path) -> io::Result<String> {
 pub fn obstacle(app: &Path) -> Option<&'static str> {
     let folder = |error: &io::Error| {
         use io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
-        matches!(error.kind(), PermissionDenied | ReadOnlyFilesystem).then_some("folder")
+        match error.kind() {
+            PermissionDenied => Some("folder"),
+            // The disk image that the app came in, for one.
+            ReadOnlyFilesystem => Some("readonly"),
+            _ => None,
+        }
     };
     let trial = match tempfile::Builder::new()
         .prefix(PREFIX)
@@ -250,6 +306,8 @@ impl Drop for Staged {
 
 const OWNER: &str = "zerohead-staging-v1";
 const PREFIX: &str = ".zerohead-";
+/// At the end of a file that is not all there yet.
+const PART: &str = ".part";
 
 fn belongs(dir: &Path, app: &Path) -> bool {
     dir.parent() == app.parent()
@@ -287,6 +345,54 @@ pub fn clean(app: &Path, running: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// The folders that were made beside any app of this computer, a path in each line.
+fn noted(notes: &Path) -> Vec<PathBuf> {
+    let text = fs::read_to_string(notes).unwrap_or_default();
+    text.lines().map(PathBuf::from).collect()
+}
+
+fn note(notes: &Path, all: &[PathBuf]) -> io::Result<()> {
+    // Another path could not be found again, and it is no reason to stop.
+    let lines = all.iter().filter_map(|path| path.to_str());
+    let text: Vec<_> = lines.filter(|path| !path.contains('\n')).collect();
+    fs::write(notes, text.join("\n"))
+}
+
+/// People move an AppImage or an app of a Mac, and then nothing beside it says what was fetched where it
+/// was before. This takes away what [`Updater::noting`] wrote down when its app is not there any more, or
+/// `all` of it. Only under the helper lock.
+pub fn clean_elsewhere(notes: &Path, all: bool) -> io::Result<()> {
+    let before = noted(notes);
+    let stays = |work: &Path| {
+        if work.parent().is_none_or(|parent| !parent.is_dir()) {
+            // On a disk that is not connected now.
+            return true;
+        }
+        let app = fs::read(work.join(OWNER)).ok();
+        let Some(app) = app.and_then(|app| String::from_utf8(app).ok()) else {
+            return false;
+        };
+        let app = PathBuf::from(app);
+        if !belongs(work, &app) {
+            return false;
+        }
+        // The only copy of an app between two moves is there for `repair`.
+        if !all && (app.exists() || work.join("previous").exists()) {
+            return true;
+        }
+        fs::remove_dir_all(work).is_err()
+    };
+    let after: Vec<_> = before
+        .iter()
+        .filter(|work| stays(work.as_path()))
+        .cloned()
+        .collect();
+    if after == before {
+        return Ok(());
+    }
+    note(notes, &after)
+}
+
 /// Takes away all of it.
 pub fn discard(app: &Path) -> io::Result<()> {
     staging(app)?.into_iter().try_for_each(fs::remove_dir_all)
@@ -295,7 +401,9 @@ pub fn discard(app: &Path) -> io::Result<()> {
 fn version_of(file: &str) -> Option<Version> {
     let suffix: &str = suffixes(PLATFORM)?.last()?;
     parse_strict_version(
-        file.strip_prefix("zerohead-desktop-")?
+        file.strip_suffix(PART)
+            .unwrap_or(file)
+            .strip_prefix("zerohead-desktop-")?
             .strip_suffix(suffix)?
             .strip_suffix(PLATFORM)?
             .strip_suffix('-')?,
@@ -311,7 +419,8 @@ pub fn repair(app: &Path, dir: &Path) -> io::Result<()> {
         && !previous.is_symlink()
         && launcher(&previous).is_file()
     {
-        fs::rename(previous, app)?;
+        // A virus scanner that looks at it is done in a moment, as after any other move.
+        move_folder(&previous, app)?;
         let _ = fs::remove_dir_all(dir);
     }
     Ok(())
@@ -346,6 +455,16 @@ pub mod setup {
         }
         fs::create_dir_all(&work)?;
         fs::write(work.join(OWNER), app.as_os_str().as_encoded_bytes())
+    }
+
+    /// Nothing of a setup that failed stays, but for an app that cannot be put back now.
+    pub fn undo(app: &Path) -> io::Result<()> {
+        let work = folder(app);
+        repair(app, &work)?;
+        if belongs(&work, app) {
+            fs::remove_dir_all(work)?;
+        }
+        Ok(())
     }
 
     /// False when the new app does not open here. Nothing was moved then. `arrange` gets the folder

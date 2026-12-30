@@ -176,7 +176,7 @@ fn only_the_signed_update_payload_of_this_system() {
 #[test]
 fn a_large_release_is_taken_and_a_dead_line_is_not_its_fault() {
     use zerohead_update::Tuning;
-    use zerohead_update::desktop::{APPIMAGE_MARK, cut_off, launcher};
+    use zerohead_update::desktop::{APPIMAGE_MARK, cut_off, discard, launcher};
     let bucket = Bucket::new();
     let server = Server::start(bucket.dir.path());
     publish(&bucket, PLATFORM, "1.2.3", b"the first of many bytes");
@@ -197,8 +197,9 @@ fn a_large_release_is_taken_and_a_dead_line_is_not_its_fault() {
     let fetch = |updater: zerohead_update::Updater, behaviour| {
         server.behave(&path, behaviour);
         let error = updater.fetch_app(&found, &app).unwrap_err();
-        let left = fs::read_dir(root.path()).unwrap().count();
-        assert_eq!(left, 1, "nothing is left beside the app");
+        let left = fs::read_dir(root.path()).unwrap().count() - 1;
+        assert_eq!(left == 1, cut_off(&error), "only what can go on stays");
+        discard(&app).unwrap();
         error
     };
 
@@ -486,6 +487,59 @@ fn a_slow_line_gets_the_update_in_the_end() {
     );
 }
 
+/// The beginning can be damaged by now, and a line can answer without looking at the range. Whatever happens,
+/// what comes out of it is what was signed.
+#[test]
+fn what_was_fetched_before_is_used_only_when_it_fits() {
+    use zerohead_update::desktop::{APPIMAGE_MARK, clean, cut_off, launcher};
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    let payload = [7; 100_000];
+    publish(&bucket, PLATFORM, "1.2.3", &payload);
+    let updater = server
+        .updater("1.2.2", &[bucket.key.public])
+        .on_platform(PLATFORM)
+        .desktop();
+    let Outcome::Available(found) = updater.check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead");
+    fs::create_dir_all(launcher(&app).parent().unwrap()).unwrap();
+    fs::write(launcher(&app), APPIMAGE_MARK).unwrap();
+    let path = format!("releases/1.2.3/{}", found.file());
+    let part = || {
+        let beside = fs::read_dir(root.path()).unwrap();
+        let mut folders = beside
+            .map(|entry| entry.unwrap().path())
+            .filter(|folder| *folder != app);
+        folders
+            .next()
+            .map(|work| work.join(format!("{}.part", found.file())))
+    };
+    let cut = || {
+        server.behave(&path, Behaviour::CutShort);
+        assert!(cut_off(&updater.fetch_app(&found, &app).unwrap_err()));
+        assert_eq!(fs::read(part().unwrap()).unwrap(), &payload[..50_000]);
+    };
+    cut();
+    // Answered with the first half again, and not put behind the one that is there.
+    cut();
+    clean(&app, "1.2.2").unwrap();
+    fs::write(part().unwrap(), [0; 50_000]).unwrap();
+    server.behave(&path, Behaviour::Slowly(Duration::ZERO));
+    let work = updater.fetch_app(&found, &app).unwrap();
+    assert_eq!(fs::read(work.join(found.file())).unwrap(), payload);
+    let asked = server.requests();
+    assert_eq!(asked.iter().filter(|asked| **asked == path).count(), 4);
+
+    // By then the app has this version, from somewhere else.
+    fs::remove_dir_all(work).unwrap();
+    cut();
+    clean(&app, "1.2.3").unwrap();
+    assert!(part().is_none());
+}
+
 /// "A full disk can be another one tomorrow" (`obstacle`), and no version is to blame for it. But it counts as
 /// a try, so after three of them the app says that the version did not work here, and never tries it again.
 #[cfg(target_os = "linux")]
@@ -555,14 +609,19 @@ fn a_repair_waits_for_a_virus_scanner_as_a_move_does() {
 #[cfg(target_os = "linux")]
 #[test]
 fn nothing_stays_where_the_appimage_was_before() {
+    use zerohead_update::desktop::clean_elsewhere;
     let bucket = Bucket::new();
     let server = Server::start(bucket.dir.path());
     publish(&bucket, PLATFORM, "1.2.3", &marked(QUICK_APP, ""));
-    let updater = server.updater("1.2.2", &[bucket.key.public]).desktop();
+    let root = tempfile::tempdir().unwrap();
+    let notes = root.path().join("folders");
+    let updater = server
+        .updater("1.2.2", &[bucket.key.public])
+        .desktop()
+        .noting(notes.clone());
     let Outcome::Available(found) = updater.check() else {
         panic!()
     };
-    let root = tempfile::tempdir().unwrap();
     let (downloads, programs) = (root.path().join("Downloads"), root.path().join("Programs"));
     fs::create_dir(&downloads).unwrap();
     fs::create_dir(&programs).unwrap();
@@ -570,14 +629,25 @@ fn nothing_stays_where_the_appimage_was_before() {
     fs::write(&app, marked(b"old", "")).unwrap();
     // The computer was switched off while the update waited.
     std::mem::forget(updater.stage_app(&found, &app).unwrap());
+    let count = |folder| fs::read_dir(folder).unwrap().count();
+    // Another copy cleans up, and this one is still there.
+    clean_elsewhere(&notes, false).unwrap();
+    assert_eq!(count(&downloads), 2);
     let moved = programs.join("zerohead.AppImage");
     fs::rename(&app, &moved).unwrap();
     zerohead_update::desktop::clean(&moved, "1.2.2").unwrap();
+    clean_elsewhere(&notes, false).unwrap();
     updater
         .stage_app(&found, &moved)
         .unwrap()
         .replace()
         .unwrap();
-    assert_eq!(fs::read_dir(&programs).unwrap().count(), 1);
-    assert_eq!(fs::read_dir(&downloads).unwrap().count(), 0);
+    assert_eq!(count(&programs), 1);
+    assert_eq!(count(&downloads), 0);
+    // To be written down is not enough: the folder itself has to say whose it is.
+    let foreign = downloads.join(".zerohead-other1");
+    fs::create_dir(&foreign).unwrap();
+    fs::write(&notes, foreign.to_str().unwrap()).unwrap();
+    clean_elsewhere(&notes, true).unwrap();
+    assert!(foreign.exists());
 }

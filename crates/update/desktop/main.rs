@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use zerohead_update::{Outcome, Updater, desktop};
 
+/// Beside this helper: the folders it made, and the version that could not be put in place at the end.
+const FOLDERS: &str = "app-update.folders";
+const FAILED: &str = "app-update.failed";
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let ceiling = args.next().ok_or("missing service version")?;
@@ -32,18 +36,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lock.lock()?;
     }
     #[cfg(windows)]
-    if let Some(step @ ("--repair" | "--setup-begin" | "--setup")) = ceiling.to_str() {
+    if let Some(step @ ("--repair" | "--setup-begin" | "--setup-undo" | "--setup")) =
+        ceiling.to_str()
+    {
         return windows_step(step, args.next());
+    }
+    // Its folder looks like one of an update that is over. The app can be opened while it unpacks.
+    #[cfg(windows)]
+    if setup_runs(&home) {
+        println!("nothing");
+        return Ok(());
     }
     if ceiling == "--clean" {
         if let Some(path) = args.next() {
             let app = PathBuf::from(path);
-            validate(&app)?;
-            if args.next().is_some_and(|word| word == "all") {
-                desktop::discard(&app)?;
-            } else {
-                desktop::clean(&app, env!("CARGO_PKG_VERSION"))?;
+            let all = args.next().is_some_and(|word| word == "all");
+            // After a removal the app can be gone already, and what was fetched for it goes all the same.
+            let valid = validate(&app);
+            if valid.is_ok() {
+                if all {
+                    desktop::discard(&app)?;
+                } else {
+                    desktop::clean(&app, env!("CARGO_PKG_VERSION"))?;
+                }
             }
+            if all || valid.is_ok() {
+                desktop::clean_elsewhere(&home.join(FOLDERS), all)?;
+            }
+            valid?;
         }
         for entry in std::fs::read_dir(&home)?.flatten() {
             let name = entry.file_name();
@@ -63,7 +83,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let ceiling = Version::parse(ceiling.to_str().ok_or("invalid version")?)?;
-    let updater = Updater::new(env!("CARGO_PKG_VERSION"))?.desktop();
+    let updater = Updater::new(env!("CARGO_PKG_VERSION"))?
+        .desktop()
+        .noting(home.join(FOLDERS));
     // The app knows these words (`AppUpdates.kt`). `trying` is followed by one more line, and the others are
     // the last. No line at all is a try that failed.
     let release = match updater.check() {
@@ -79,6 +101,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     let app = PathBuf::from(path);
+    // What the app counted of an earlier version is no reason against this one, so it names the version.
+    let before = args.next().and_then(|word| word.into_string().ok());
+    let before = before.as_deref().unwrap_or_default();
+    if before == format!("skip={version}") {
+        println!("cannot {version} tried");
+        return Ok(());
+    }
+    let last = before == format!("last={version}");
     if let Err(error) = validate(&app) {
         println!("cannot {version} copy");
         return Err(error);
@@ -94,13 +124,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let staged = match staged {
         Ok(staged) => staged,
+        Err(error) if desktop::no_room(&error) => {
+            let _ = desktop::discard(&app);
+            println!("cannot {version} space");
+            return Err(error.into());
+        }
         Err(error) if desktop::cut_off(&error) => {
             println!("nothing");
             return Err(error.into());
         }
         Err(error) => {
             // The app gives this version up after its last try, so nothing of it is needed any more.
-            if args.next().is_some_and(|word| word == "last") {
+            if last {
                 desktop::discard(&app)?;
             }
             println!("cannot {version} work");
@@ -121,8 +156,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     #[cfg(windows)]
-    arrange_repair(staged.directory())?;
+    let result = arrange_repair(staged.directory()).and_then(|()| staged.replace());
+    #[cfg(not(windows))]
     let result = staged.replace();
+    if result.is_err() {
+        // The app has closed, so its next start counts this and says it.
+        let _ = std::fs::write(home.join(FAILED), version.to_string());
+    }
     #[cfg(windows)]
     if desktop::launcher(&app).is_file() {
         forget_repair();
@@ -189,6 +229,19 @@ fn validate(app: &Path) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(windows)]
 const RUN_ONCE: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce";
 
+/// Windows deletes a value with a `!` only after its command has run, so a login that is cut short does not
+/// lose the repair. An earlier version wrote it without.
+#[cfg(windows)]
+const REPAIR: [&str; 2] = ["!zerohead-repair", "zerohead-repair"];
+
+/// The setup program holds this file open from its start to its end (`bundle/installer.nsi`), so nobody else
+/// can open it to write.
+#[cfg(windows)]
+fn setup_runs(home: &Path) -> bool {
+    let lock = home.join("setup.lock");
+    lock.is_file() && std::fs::File::options().append(true).open(lock).is_err()
+}
+
 #[cfg(windows)]
 fn windows_app() -> io::Result<PathBuf> {
     Ok(PathBuf::from(
@@ -227,6 +280,10 @@ fn windows_step(
             }
         }
         "--setup-begin" => desktop::setup::begin(&app)?,
+        "--setup-undo" => {
+            desktop::setup::undo(&app)?;
+            forget_repair();
+        }
         _ => {
             let version = word.ok_or("missing version")?;
             let version = version.to_str().ok_or("invalid version")?;
@@ -249,9 +306,12 @@ fn windows_step(
 
 #[cfg(windows)]
 fn forget_repair() {
-    let _ = registry()
-        .args(["delete", RUN_ONCE, "/v", "zerohead-repair", "/f"])
-        .status();
+    for name in REPAIR {
+        let _ = registry()
+            .args(["delete", RUN_ONCE, "/v", name, "/f"])
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 #[cfg(windows)]
@@ -261,15 +321,7 @@ fn arrange_repair(dir: &Path) -> io::Result<()> {
     if command.encode_utf16().count() > 259
         || !registry()
             .args([
-                "add",
-                RUN_ONCE,
-                "/v",
-                "zerohead-repair",
-                "/t",
-                "REG_SZ",
-                "/d",
-                &command,
-                "/f",
+                "add", RUN_ONCE, "/v", REPAIR[0], "/t", "REG_SZ", "/d", &command, "/f",
             ])
             .status()?
             .success()
