@@ -789,6 +789,7 @@ class AccountScreensTest {
     /** A first try left the agents of the old PC at work and was refused. The next one should stop them, and cannot. */
     @Test
     fun whatTheFirstTryDoesIsOnThePageBeforeItGoesOut() = world { width, scale ->
+        service.now = { Clock.System.now().toEpochMilliseconds() }
         val old = account(device("Old PC", "windows", StandInBeside("server-a", "Old PC", service)))
         var code = ""
         does {
@@ -824,6 +825,9 @@ class AccountScreensTest {
             picture("account-lost-before-said-$width-x$scale")
             check("said")
             press("Get back in")
+            // The code of that try was made before the app was opened again, so nobody has it and a new one is asked for.
+            see("You have not saved your recovery code.")
+            press("Make one now")
             see("Save your recovery code")
         }
         assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
@@ -833,6 +837,7 @@ class AccountScreensTest {
     /** Whoever has the lost phone lets another one in between the first try and the last entry. */
     @Test
     fun whatALostDeviceLetInIsSaid() = world { width, scale ->
+        service.now = { Clock.System.now().toEpochMilliseconds() }
         val theirs = device("Pixel 9")
         val phone = account(theirs)
         var code = ""
@@ -866,13 +871,12 @@ class AccountScreensTest {
             press("Go on")
             press("Pixel 9")
             press("Get back in")
-            see("Save your recovery code")
-            press("I have saved it")
             see("While you were getting back in, a device that you lost let in Cellar. That was taken out of your account again.")
             picture("account-lost-let-in-said-$width-x$scale")
             check("said")
             press("I have read it")
             gone("While you were getting back in")
+            see("You have not saved your recovery code.")
         }
         assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
     }
