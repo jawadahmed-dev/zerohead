@@ -87,7 +87,7 @@ function Unpack {
 }
 
 # The two possible keys of this trial only. Send the helper a UTF-8 line even in Windows PowerShell.
-function Forget-Key($File) {
+function Forget-Key([string]$File) {
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $app 'app\resources\zerohead-presence.exe'
     $info.WorkingDirectory = $root
@@ -103,7 +103,9 @@ function Forget-Key($File) {
         $process.StandardInput.BaseStream.Close()
         if (!$process.WaitForExit(20000)) { $process.Kill(); throw 'No answer.' }
         $reply = $process.StandardOutput.ReadToEnd() | ConvertFrom-Json
-        if ($process.ExitCode -ne 0 -or $reply.outcome -ne 'ok') { throw 'Could not forget.' }
+        if ($process.ExitCode -ne 0 -or $reply.outcome -ne 'ok') {
+            throw "Approval helper exited $($process.ExitCode): $($reply.outcome) $($reply.detail)"
+        }
     } finally { $process.Dispose() }
 }
 
@@ -162,7 +164,10 @@ if ($Action -eq 'remove') {
     Check-Tree $root
     if (Test-Path -LiteralPath (Split-Path $window)) {
         foreach ($name in 'approval-key.json','approval-key-2.json') {
-            try { Forget-Key (Join-Path (Split-Path $window) $name) } catch { 'could-not-forget' }
+            try { Forget-Key (Join-Path (Split-Path $window) $name) } catch {
+                if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host $_.Exception.Message $_.ScriptStackTrace }
+                'could-not-forget'
+            }
         }
     }
     # Keep the ownership file until the end, so an interrupted removal can be retried.
