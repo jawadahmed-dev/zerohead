@@ -114,11 +114,3 @@ pub struct OperatorFailedEvent {
     pub company_id: CompanyId,
     pub message: String,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(untagged)]
-#[ts(export)]
-pub enum OperatorPromoteResult {
-    Thread(Box<BotChatResult>),
-    Legacy(StandaloneChatSummary),
-}

@@ -23,7 +23,7 @@ use zerohead_core::{
     BotTaskRoutine, BotThread, BotWait, BotWork, CHAT_ANSWER_BYTES, CHAT_PAGE_ENTRIES,
     CHAT_PAGE_MAX_ENTRIES, ChatClosed, CompanyId, ContextSource, DeviceId, Event, InboxItem,
     MAX_VOICE_WORDS, RpcError, RunStatus, SlashSurface, SummaryKind, TaskComment, TaskEnd, TaskId,
-    TaskStatus, ThreadFacts, ThreadFrom, ThreadState, ThreadsReturn, now_ms,
+    ThreadFacts, ThreadFrom, ThreadState, ThreadsReturn, now_ms,
 };
 use zerohead_engine::agent_config::mask_approval;
 use zerohead_store::{
@@ -1353,35 +1353,6 @@ pub(crate) fn looking(
         .unwrap_or_else(|error| error.into_inner())
         .at(device, p.task_id.map(|chat| (p.company_id, chat)), now_ms());
     Ok(Empty {})
-}
-
-/// `assistants.update_thread` of an older app, where chats are on.
-pub(crate) fn update_thread(
-    state: &AppState,
-    company: &CompanyId,
-    thread: &TaskId,
-    title: Option<&str>,
-    archived: Option<bool>,
-) -> Outcome<zerohead_core::Task> {
-    let db = ready(state, company)?;
-    let mut task = db.get_task(thread)?;
-    if title.is_some() {
-        task = db.update_chat_thread(thread, title, None)?.1;
-        state
-            .engine
-            .publish(company, Event::TaskUpdated { task: task.clone() });
-    }
-    match archived {
-        // An older app cannot be told what is open, and always could archive.
-        Some(true) if !matches!(task.status, TaskStatus::Done | TaskStatus::Cancelled) => {
-            if let Ok(done) = state.engine.archive_thread(company, thread, true)? {
-                task = done;
-            }
-        }
-        Some(false) => task = state.engine.restore_thread(company, thread)?,
-        _ => {}
-    }
-    Ok(task)
 }
 
 pub(crate) fn options(

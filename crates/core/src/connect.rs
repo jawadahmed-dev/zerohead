@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::ids::{AttachmentId, DeviceId, StandaloneChatId, StandaloneChatMessageId};
+use crate::ids::{AttachmentId, DeviceId, StandaloneChatId};
 
 /// The server's API level. Raise it by one whenever the server gains something an app may
 /// depend on (a method, a field, an event, a form of message), so an app that needs it can tell
@@ -441,44 +441,9 @@ pub enum InstallEvent {
     ChatChanged {
         status: Box<crate::chat::ChatBridgeStatus>,
     },
-    /// A standalone chat was created, updated, or finished a turn (`plan/42`, API level 42).
-    #[serde(rename = "standalone_chat.updated")]
-    StandaloneChatUpdated {
-        chat: Box<crate::standalone_chat::StandaloneChatSummary>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        message: Option<crate::standalone_chat::StandaloneChatMessage>,
-    },
-    /// Streaming text delta or activity indicator for an in-flight standalone chat reply.
-    #[serde(rename = "standalone_chat.delta")]
-    StandaloneChatDelta {
-        chat_id: StandaloneChatId,
-        message_id: StandaloneChatMessageId,
-        seq: u64,
-        delta: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        activity: Option<String>,
-    },
     /// A standalone chat was deleted (`plan/42`, API level 42).
     #[serde(rename = "standalone_chat.deleted")]
     StandaloneChatDeleted { chat_id: StandaloneChatId },
-    #[serde(rename = "standalone_chat.ui_block_created")]
-    StandaloneChatUiBlockCreated {
-        chat_id: StandaloneChatId,
-        block: Box<crate::StandaloneChatUiBlockRecord>,
-    },
-    #[serde(rename = "standalone_chat.ui_block_updated")]
-    StandaloneChatUiBlockUpdated {
-        chat_id: StandaloneChatId,
-        block: Box<crate::StandaloneChatUiBlockRecord>,
-    },
-    /// An attachment was added to a standalone chat (`plan/44`, API level 44).
-    #[serde(rename = "standalone_chat.attachment_created")]
-    StandaloneChatAttachmentCreated {
-        chat_id: StandaloneChatId,
-        attachment: Box<crate::attachments::Attachment>,
-    },
     /// An attachment was deleted from a standalone chat (`plan/44`, API level 44).
     #[serde(rename = "standalone_chat.attachment_deleted")]
     StandaloneChatAttachmentDeleted {

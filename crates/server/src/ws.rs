@@ -1269,13 +1269,8 @@ async fn handle(
                 .await
         }
         "standalone_chat.ui_blocks"
-        | "standalone_chat.resolve_ui_block"
         | "standalone_chat.list"
         | "standalone_chat.get"
-        | "standalone_chat.create"
-        | "standalone_chat.send"
-        | "standalone_chat.cancel"
-        | "standalone_chat.update"
         | "standalone_chat.delete" => {
             let checked = state.clone();
             blocking(move || {

@@ -3361,10 +3361,10 @@ async fn note_policy_survives_an_owner_reply_and_keeps_the_source_on_approval() 
     let thread = rig
         .client
         .ok(
-            "assistants.list_threads",
+            "bot_chats.open",
             json!({"company_id":rig.company_id,"agent_id":agent.id}),
         )
-        .await["threads"][0]["id"]
+        .await["chat"]["task_id"]
         .clone();
     let first = policy_result(agent.call(&rig, "x_stand_echo", json!({"to":"Alex"})).await);
     assert_eq!(first["status"], "hold_needs_info");
@@ -3375,8 +3375,8 @@ async fn note_policy_survives_an_owner_reply_and_keeps_the_source_on_approval() 
 
     rig.client
         .ok(
-            "assistants.send_message",
-            json!({"company_id":rig.company_id,"thread_id":thread,"body":"Use alex@example.org"}),
+            "tasks.comment",
+            json!({"company_id":rig.company_id,"task_id":thread,"body":"Use alex@example.org"}),
         )
         .await;
     let token = next_run(&mut rig.specs).await.mcp.unwrap().token;
@@ -3435,12 +3435,7 @@ async fn note_policy_limits_checks_to_this_thread_and_pins_writes_to_its_latest_
     finish_turn(&mut rig, &spec.run_id).await;
 
     rig.client
-        .ok(
-            "assistants.create_thread",
-            json!({
-                "company_id":rig.company_id,"agent_id":agent.id,"message":"A separate request."
-            }),
-        )
+        .thread(&rig.company_id, &agent.id, "A separate request.")
         .await;
     let token = next_run(&mut rig.specs).await.mcp.unwrap().token;
     let error = call_as(&rig, &token, "action_check_policy", check)

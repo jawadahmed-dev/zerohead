@@ -194,6 +194,19 @@ pub struct Client {
 }
 
 impl Client {
+    /// Start an empty thread, then send its first owner message through the same
+    /// two methods the apps use. Each press has its own key.
+    pub async fn thread(
+        &mut self,
+        company: impl serde::Serialize,
+        agent: impl serde::Serialize,
+        body: &str,
+    ) -> Value {
+        let made = self.ok("bot_chats.create_thread", json!({"company_id":company,"agent_id":agent,"key":zerohead_core::TaskId::new(),"from":{"at":"nothing"}})).await;
+        let chat = &made["chat"];
+        self.ok("bot_chats.send",json!({"company_id":company,"task_id":chat["task_id"],"generation":chat["generation"],"key":zerohead_core::CommentId::new(),"body":body})).await
+    }
+
     pub async fn approve_automation(&mut self, company: &str, ask: &Value) -> Value {
         let id = &ask["approval_id"];
         assert!(id.is_string(), "{ask}");

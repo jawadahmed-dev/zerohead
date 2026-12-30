@@ -49,7 +49,6 @@ struct Session {
     last: Instant,
     history: Vec<Value>,
     plans: Vec<Plan>,
-    promoted: Option<StandaloneChatId>,
     promoted_thread: Option<TaskId>,
 }
 impl Drop for Session {
@@ -164,7 +163,7 @@ impl Drawer {
             "operator.promote" => {
                 let p: OperatorPromoteParams = params(raw)?;
                 if !p.with_bot {
-                    state.standalone_chat.require_writer()?;
+                    return Err(crate::standalone_chat::read_only().into());
                 }
                 let s = self
                     .sessions
@@ -173,39 +172,16 @@ impl Drawer {
                         s.company == p.company_id && s.active.is_none() && !s.history.is_empty()
                     })
                     .ok_or_else(unavailable)?;
-                if p.with_bot {
-                    let words = history(&s.history);
-                    let result = crate::bot_chats::promote(
-                        state,
-                        &p.company_id,
-                        &format!("operator:{}", p.session_id),
-                        zerohead_engine::chat_stream::truncate_utf8_bytes(&words, 16_000),
-                        s.promoted_thread.as_ref(),
-                    )?;
-                    s.promoted_thread = Some(result.chat.task_id.clone());
-                    return rpc::result(result);
-                }
-                if let Some(id) = &s.promoted {
-                    return rpc::result(state.store.get_standalone_chat_summary(id)?);
-                }
-                let chat = state.store.create_chat_with_reference(
-                    zerohead_store::NewStandaloneChat {
-                        title: "Operator discussion".into(),
-                        adapter: AdapterKind::Pi,
-                        model: s.config.model.clone(),
-                        effort: s.config.effort,
-                        company_id: Some(s.company.clone()),
-                    },
-                    Some(&history(&s.history)),
+                let words = history(&s.history);
+                let result = crate::bot_chats::promote(
+                    state,
+                    &p.company_id,
+                    &format!("operator:{}", p.session_id),
+                    zerohead_engine::chat_stream::truncate_utf8_bytes(&words, 16_000),
+                    s.promoted_thread.as_ref(),
                 )?;
-                s.promoted = Some(chat.id.clone());
-                state
-                    .standalone_chat
-                    .emit(InstallEvent::StandaloneChatUpdated {
-                        chat: Box::new(chat.clone()),
-                        message: None,
-                    });
-                rpc::result(chat)
+                s.promoted_thread = Some(result.chat.task_id.clone());
+                rpc::result(result)
             }
             _ => Err(RpcError::invalid("Unknown operator method.").into()),
         }
@@ -229,7 +205,6 @@ impl Drawer {
                 .filter(|s| {
                     s.config == c
                         && s.active.is_none()
-                        && s.promoted.is_none()
                         && s.turns < 6
                         && p.company_id.as_ref().is_none_or(|v| v == &s.company)
                 })
@@ -286,7 +261,6 @@ impl Drawer {
                 last: Instant::now(),
                 history: vec![],
                 plans: vec![],
-                promoted: None,
                 promoted_thread: None,
             });
         session.turns += 1;

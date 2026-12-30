@@ -154,8 +154,6 @@ pub(crate) struct AppState {
     pub openrouter: Arc<openrouter::OpenRouterRuntime>,
     /// Chat-app bridge (`plan/35`, API level 40): Telegram, Slack, WhatsApp.
     pub chat: Arc<chat::ChatRuntime>,
-    /// Standalone continuous chat (`plan/42`, API level 42).
-    pub standalone_chat: Arc<standalone_chat::StandaloneChatRuntime>,
     pub install_events: broadcast::Sender<zerohead_core::InstallEvent>,
     pub personal_skills: Arc<StdMutex<Option<zerohead_memory::MemoryRepo>>>,
     /// Last usage-limit push per adapter, so one transition notifies once.
@@ -504,7 +502,6 @@ impl Server {
             runs_per_hour_source,
             run_minutes_source,
         ));
-        let chat_mcp_url = engine_config.mcp_url.clone();
         let engine = Engine::new(store.clone(), engine_config);
         engine.set_time_zones(zerohead_engine::time_zone::TimeZones::load(&store)?);
         store.recover_orphaned_operators()?;
@@ -541,11 +538,6 @@ impl Server {
             Arc::new(openrouter::OpenRouterRuntime::new().map_err(ServerError::Connectors)?);
         let chat = Arc::new(chat::ChatRuntime::new());
 
-        let standalone_chat = Arc::new(standalone_chat::StandaloneChatRuntime::new(
-            chat_mcp_url,
-            run_timeout,
-            install_events.clone(),
-        ));
         let browser_config = store.get_browser_config()?;
         let browser = Arc::new(browser::BrowserRuntime::new(
             config.home.clone(),
@@ -564,7 +556,6 @@ impl Server {
             composio,
             openrouter,
             chat,
-            standalone_chat,
             install_events,
             personal_skills: Arc::new(StdMutex::new(None)),
             usage_notices: Arc::new(StdMutex::new(HashMap::new())),
@@ -880,7 +871,6 @@ impl Server {
         self.state.backup.shutdown().await;
         self.state.voice.cancel_active_install();
         self.state.captures.shutdown();
-        self.state.standalone_chat.cancel_all();
         let _ = self.serving.await;
         // Closes the relay connection and every Connect session.
         let _ = self.connect.await;
@@ -916,10 +906,6 @@ impl Server {
             bridge.stop().await;
         }
         self.state.engine.shutdown().await;
-        self.state
-            .standalone_chat
-            .shutdown(Duration::from_secs(10))
-            .await;
         drop(self.bridge_state);
         drop(self.state);
         // Given back here and not only by closing the file: a program that is just starting has a

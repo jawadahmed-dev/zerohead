@@ -8,11 +8,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zerohead_core::rpc::*;
 use zerohead_core::{
-    Actor, AdapterKind, Agent, AgentId, AgentTrust, AssistantsCreateThreadParams,
-    AssistantsCreateThreadResult, AssistantsListThreadsParams, AssistantsListThreadsResult,
-    AssistantsPromoteToTaskParams, AssistantsSendMessageParams, AssistantsSendMessageResult,
-    AssistantsUpdateThreadParams, AssistantsUpdateThreadResult, CompanyId, DeviceId, Event,
-    InboxAnswerParams, InboxAnswerResult, InboxListParams, InboxListResult, InboxMarkAllReadParams,
+    Actor, AdapterKind, Agent, AgentId, AgentTrust, CompanyId, DeviceId, Event, InboxAnswerParams,
+    InboxAnswerResult, InboxListParams, InboxListResult, InboxMarkAllReadParams,
     InboxMarkAllReadResult, InboxMarkReadParams, InboxMarkReadResult, MemoryAuthor,
     MemoryGraphLink, MemoryGraphLinkKind, MemoryGraphPage, MemoryPlace, MemoryProposalResolution,
     RoutineParams, RoutineResult, RoutineRunNowResult, RoutinesCreateParams, RoutinesListParams,
@@ -309,11 +306,6 @@ pub(crate) fn dispatch(
         "inbox.mark_read" => call(raw, |p| inbox_mark_read(state, p)),
         "inbox.mark_all_read" => call(raw, |p| inbox_mark_all_read(state, p)),
         "inbox.answer" => call(raw, |p| inbox_answer(state, p)),
-        "assistants.list_threads" => call(raw, |p| assistants_list_threads(state, p)),
-        "assistants.create_thread" => call(raw, |p| assistants_create_thread(state, p)),
-        "assistants.send_message" => call(raw, |p| assistants_send_message(state, p)),
-        "assistants.update_thread" => call(raw, |p| assistants_update_thread(state, p)),
-        "assistants.promote_to_task" => call(raw, |p| assistants_promote_to_task(state, p)),
         "fallback.cooldowns" => call(raw, |_: Empty| fallback_cooldowns(state)),
         "fallback.clear_cooldown" => call(raw, |p| fallback_clear_cooldown(state, p)),
         name if name.starts_with("personal_skills.") => {
@@ -1305,17 +1297,6 @@ fn tasks_list(state: &AppState, p: TasksListParams) -> Outcome<TasksListResult> 
     })
 }
 
-// Personal Assistants (API level 33)
-
-fn assistants_list_threads(
-    state: &AppState,
-    p: AssistantsListThreadsParams,
-) -> Outcome<AssistantsListThreadsResult> {
-    let db = state.store.company(&p.company_id)?;
-    let threads = db.list_chat_threads(p.agent_id.as_ref(), p.include_archived == Some(true))?;
-    Ok(AssistantsListThreadsResult { threads })
-}
-
 pub(crate) enum CommentSlash {
     Send(Option<SlashInvocation>),
     ControlNotice { notice: String },
@@ -1326,10 +1307,9 @@ fn reject_native_passthrough(inv: Option<SlashInvocation>) -> Outcome<Option<Sla
         && i.kind == zerohead_core::SlashKind::HarnessCommand
         && i.execution_mode == zerohead_core::SlashExecutionMode::NativePassthrough
     {
-        return Err(RpcError::invalid(
-            "Native harness slash commands are only supported in Standalone Chat.",
-        )
-        .into());
+        return Err(
+            RpcError::invalid("Native harness slash commands are unavailable here.").into(),
+        );
     }
     Ok(inv)
 }
@@ -1366,102 +1346,6 @@ pub(crate) fn resolve_comment_slash(
     }
 }
 
-fn assistants_create_thread(
-    state: &AppState,
-    p: AssistantsCreateThreadParams,
-) -> Outcome<AssistantsCreateThreadResult> {
-    if p.message.trim().is_empty() {
-        return Err(RpcError::invalid("message cannot be empty").into());
-    }
-    let invocation = if p.message.starts_with('/') {
-        let res = crate::slash::execute_sync_for_creation(
-            state,
-            SlashExecuteParams {
-                surface: SlashSurface::Assistants,
-                input: p.message.clone(),
-                company_id: Some(p.company_id.clone()),
-                agent_id: Some(p.agent_id.clone()),
-                task_id: None,
-                chat_id: None,
-                confirm_agent_update: None,
-            },
-        )?;
-        match res.outcome {
-            SlashOutcome::DispatchReady { invocation, .. } => {
-                reject_native_passthrough(invocation)?
-            }
-            SlashOutcome::ControlNotice { .. } | SlashOutcome::ConfirmRequired { .. } => {
-                return Err(RpcError::invalid(
-                    "Use slash.execute or an existing thread to run control commands.",
-                )
-                .into());
-            }
-        }
-    } else {
-        None
-    };
-    let title = p.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
-    let db = state.store.company(&p.company_id)?;
-    let (thread, comment) =
-        db.create_chat_thread_with_invocation(&p.agent_id, &p.message, title, invocation.as_ref())?;
-    state.engine.publish(
-        &p.company_id,
-        Event::TaskCreated {
-            task: thread.clone(),
-        },
-    );
-    state.engine.publish(
-        &p.company_id,
-        Event::CommentCreated {
-            comment: comment.clone(),
-        },
-    );
-    Ok(AssistantsCreateThreadResult { thread, comment })
-}
-
-fn assistants_send_message(
-    state: &AppState,
-    p: AssistantsSendMessageParams,
-) -> Outcome<AssistantsSendMessageResult> {
-    if p.body.trim().is_empty() {
-        return Err(RpcError::invalid("body cannot be empty").into());
-    }
-    if state.store.company(&p.company_id)?.bot_chats_on()? {
-        let comment = say_in_chat(state, &p.company_id, &p.thread_id, &p.body, Vec::new())?;
-        return Ok(AssistantsSendMessageResult { comment });
-    }
-    let invocation = match resolve_comment_slash(
-        state,
-        SlashSurface::Assistants,
-        &p.company_id,
-        Some(&p.thread_id),
-        None,
-        &p.body,
-    )? {
-        CommentSlash::Send(inv) => inv,
-        CommentSlash::ControlNotice { notice } => {
-            let comment =
-                state
-                    .engine
-                    .add_comment(&p.company_id, &Actor::System, &p.thread_id, &notice)?;
-            return Ok(AssistantsSendMessageResult { comment });
-        }
-    };
-    let db = state.store.company(&p.company_id)?;
-    let (thread, comment) =
-        db.send_chat_message_with_invocation(&p.thread_id, &p.body, invocation.as_ref())?;
-    state
-        .engine
-        .publish(&p.company_id, Event::TaskUpdated { task: thread });
-    state.engine.publish(
-        &p.company_id,
-        Event::CommentCreated {
-            comment: comment.clone(),
-        },
-    );
-    Ok(AssistantsSendMessageResult { comment })
-}
-
 /// A message of an app that knows no keys and no generations. It goes the way of
 /// `bot_chats.send`.
 fn say_in_chat(
@@ -1486,74 +1370,6 @@ fn say_in_chat(
     Ok(crate::bot_chats::comment_of(sent, chat))
 }
 
-fn assistants_update_thread(
-    state: &AppState,
-    p: AssistantsUpdateThreadParams,
-) -> Outcome<AssistantsUpdateThreadResult> {
-    let title = match p.title.as_deref() {
-        Some(raw) => Some(required(raw, "title")?),
-        None => None,
-    };
-    let db = state.store.company(&p.company_id)?;
-    if db.bot_chats_on()? {
-        let thread = crate::bot_chats::update_thread(
-            state,
-            &p.company_id,
-            &p.thread_id,
-            title.as_deref(),
-            p.archived,
-        )?;
-        return Ok(AssistantsUpdateThreadResult { thread });
-    }
-    let (_before, thread) = db.update_chat_thread(&p.thread_id, title.as_deref(), p.archived)?;
-    state.engine.publish(
-        &p.company_id,
-        Event::TaskUpdated {
-            task: thread.clone(),
-        },
-    );
-    Ok(AssistantsUpdateThreadResult { thread })
-}
-
-fn assistants_promote_to_task(
-    state: &AppState,
-    p: AssistantsPromoteToTaskParams,
-) -> Outcome<TaskResult> {
-    let title = required(&p.title, "title")?;
-    let db = state.store.company(&p.company_id)?;
-    if let Some(project_id) = &p.project_id {
-        db.get_project(project_id)?;
-    }
-    if let Some(assignee) = &p.assignee_agent_id {
-        db.get_working_agent(assignee)?;
-    }
-    let new = NewTask {
-        title,
-        description: p.description.unwrap_or_default(),
-        status: TaskStatus::Todo,
-        kind: TaskKind::Work,
-        priority: p.priority.unwrap_or(TaskPriority::Medium),
-        project_id: p.project_id.clone(),
-        inherit_default_project: p.project_id.is_none(),
-        assignee_agent_id: p.assignee_agent_id,
-        assignee_team_id: p.assignee_team_id,
-        parent_task_id: None,
-        created_by: Actor::User,
-        blocked_by: Vec::new(),
-        workspace_mode: None,
-        model_override: None,
-        effort_override: None,
-        model_override_set_by: None,
-        invoked_skill_path: None,
-        invocation: None,
-    };
-    let task = db.promote_chat_to_task(&p.thread_id, new)?;
-    state
-        .engine
-        .publish(&p.company_id, Event::TaskCreated { task: task.clone() });
-    Ok(TaskResult { task })
-}
-
 fn tasks_get(state: &AppState, p: TasksGetParams) -> Outcome<TaskResult> {
     Ok(TaskResult {
         task: state.store.company(&p.company_id)?.get_task(&p.task_id)?,
@@ -1567,7 +1383,7 @@ pub(crate) fn tasks_create(
 ) -> Outcome<TaskResult> {
     if p.kind == Some(TaskKind::Chat) {
         return Err(
-            RpcError::invalid("Use assistants.create_thread to start a chat thread.").into(),
+            RpcError::invalid("Use bot_chats.create_thread to start a chat thread.").into(),
         );
     }
     let payload =

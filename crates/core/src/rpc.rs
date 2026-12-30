@@ -144,7 +144,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 310] = [
+pub const METHODS: [&str; 301] = [
     "backup.suggest_password",
     "backup.plan",
     "backup.start",
@@ -319,11 +319,6 @@ pub const METHODS: [&str; 310] = [
     "inbox.mark_read",
     "inbox.mark_all_read",
     "inbox.answer",
-    "assistants.list_threads",
-    "assistants.create_thread",
-    "assistants.send_message",
-    "assistants.update_thread",
-    "assistants.promote_to_task",
     "fallback.cooldowns",
     "fallback.clear_cooldown",
     "personal_skills.list",
@@ -423,10 +418,6 @@ pub const METHODS: [&str; 310] = [
     "operator.promote",
     "standalone_chat.list",
     "standalone_chat.get",
-    "standalone_chat.create",
-    "standalone_chat.send",
-    "standalone_chat.cancel",
-    "standalone_chat.update",
     "standalone_chat.delete",
     "fs.list_dirs",
     "fs.create_dir",
@@ -1967,29 +1958,6 @@ pub struct Methods {
         MethodDef<crate::inbox::InboxMarkAllReadParams, crate::inbox::InboxMarkAllReadResult>,
     #[ts(rename = "inbox.answer")]
     pub inbox_answer: MethodDef<crate::inbox::InboxAnswerParams, crate::inbox::InboxAnswerResult>,
-    #[ts(rename = "assistants.list_threads")]
-    pub assistants_list_threads: MethodDef<
-        crate::assistants::AssistantsListThreadsParams,
-        crate::assistants::AssistantsListThreadsResult,
-    >,
-    #[ts(rename = "assistants.create_thread")]
-    pub assistants_create_thread: MethodDef<
-        crate::assistants::AssistantsCreateThreadParams,
-        crate::assistants::AssistantsCreateThreadResult,
-    >,
-    #[ts(rename = "assistants.send_message")]
-    pub assistants_send_message: MethodDef<
-        crate::assistants::AssistantsSendMessageParams,
-        crate::assistants::AssistantsSendMessageResult,
-    >,
-    #[ts(rename = "assistants.update_thread")]
-    pub assistants_update_thread: MethodDef<
-        crate::assistants::AssistantsUpdateThreadParams,
-        crate::assistants::AssistantsUpdateThreadResult,
-    >,
-    #[ts(rename = "assistants.promote_to_task")]
-    pub assistants_promote_to_task:
-        MethodDef<crate::assistants::AssistantsPromoteToTaskParams, TaskResult>,
     #[ts(rename = "fallback.cooldowns")]
     pub fallback_cooldowns: MethodDef<Empty, crate::fallback::FallbackCooldownsResult>,
     #[ts(rename = "fallback.clear_cooldown")]
@@ -2213,9 +2181,6 @@ pub struct Methods {
     #[ts(rename = "standalone_chat.ui_blocks")]
     pub standalone_chat_ui_blocks:
         MethodDef<StandaloneChatUiBlocksParams, Vec<StandaloneChatUiBlockRecord>>,
-    #[ts(rename = "standalone_chat.resolve_ui_block")]
-    pub standalone_chat_resolve_ui_block:
-        MethodDef<StandaloneChatResolveUiBlockParams, StandaloneChatUiBlockRecord>,
     #[ts(rename = "operator.config_get")]
     pub operator_config_get: MethodDef<Empty, OperatorConfigView>,
     #[ts(rename = "operator.config_set")]
@@ -2227,19 +2192,11 @@ pub struct Methods {
     #[ts(rename = "operator.cancel")]
     pub operator_cancel: MethodDef<OperatorCancelParams, Empty>,
     #[ts(rename = "operator.promote")]
-    pub operator_promote: MethodDef<OperatorPromoteParams, OperatorPromoteResult>,
+    pub operator_promote: MethodDef<OperatorPromoteParams, crate::BotChatResult>,
     #[ts(rename = "standalone_chat.list")]
     pub standalone_chat_list: MethodDef<StandaloneChatListParams, StandaloneChatListResult>,
     #[ts(rename = "standalone_chat.get")]
     pub standalone_chat_get: MethodDef<StandaloneChatGetParams, StandaloneChatGetResult>,
-    #[ts(rename = "standalone_chat.create")]
-    pub standalone_chat_create: MethodDef<StandaloneChatCreateParams, StandaloneChatCreateResult>,
-    #[ts(rename = "standalone_chat.send")]
-    pub standalone_chat_send: MethodDef<StandaloneChatSendParams, StandaloneChatSendResult>,
-    #[ts(rename = "standalone_chat.cancel")]
-    pub standalone_chat_cancel: MethodDef<StandaloneChatCancelParams, StandaloneChatCancelResult>,
-    #[ts(rename = "standalone_chat.update")]
-    pub standalone_chat_update: MethodDef<StandaloneChatUpdateParams, StandaloneChatUpdateResult>,
     #[ts(rename = "standalone_chat.delete")]
     pub standalone_chat_delete: MethodDef<StandaloneChatDeleteParams, StandaloneChatDeleteResult>,
     #[ts(rename = "fs.list_dirs")]

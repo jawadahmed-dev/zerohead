@@ -1,6 +1,5 @@
 //! Agent media attachments (`plan/44`, API level 44):
 //! - Magic-byte validation, symlink/path hardening, atomic copy + SHA-256
-//! - Standalone Chat `zerohead-attach` block extraction
 //! - Encrypted `/ws` RPC handlers (`attachments.list`, `attachments.read`, `attachments.delete`,
 //!   `standalone_chat.attachments`)
 
@@ -14,7 +13,6 @@ use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
 
 use ct_codecs::{Base64, Decoder, Encoder};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zerohead_core::{
     Attachment, AttachmentId, AttachmentKind, AttachmentsDeleteParams, AttachmentsDeleteResult,
@@ -26,8 +24,7 @@ use zerohead_core::{
     MAX_ATTACHMENT_CAPTION_CHARS, MAX_ATTACHMENT_CHUNK_BYTES, MAX_ATTACHMENT_TITLE_CHARS,
     MAX_ATTACHMENT_URL_BYTES, MAX_AUDIO_ATTACHMENT_BYTES, MAX_DOCUMENT_ATTACHMENT_BYTES,
     MAX_IMAGE_ATTACHMENT_BYTES, MAX_VIDEO_ATTACHMENT_BYTES, MediaLibraryItem, MediaSourceKind,
-    RpcError, StandaloneChatAttachmentsParams, StandaloneChatAttachmentsResult, StandaloneChatId,
-    TaskKind,
+    RpcError, StandaloneChatAttachmentsParams, StandaloneChatAttachmentsResult, TaskKind,
 };
 use zerohead_store::{MediaLibraryQuery, OwnerUpload, StoredAttachment};
 
@@ -75,22 +72,8 @@ pub enum PathPolicy<'a> {
         allowed_in_data_dir: Vec<PathBuf>,
         run_cwd: Option<&'a Path>,
     },
-    /// Standalone Chat: strictly confined to `<data dir>/chats/<chat-id>/`.
+    /// Page cards can only read from the run folder.
     Confined { root_dir: &'a Path },
-}
-
-/// One parsed entry from a Standalone Chat `zerohead-attach` block.
-#[derive(Debug, Clone, Deserialize)]
-pub struct RawAttachItem {
-    pub kind: String,
-    #[serde(default)]
-    pub path: Option<String>,
-    #[serde(default)]
-    pub url: Option<String>,
-    #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub caption: Option<String>,
 }
 
 /// Media needs at most 64 bytes. Documents require the entire file.
@@ -968,74 +951,6 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-/// Extracts and strips all fenced ```` ```zerohead-attach ```` blocks from a standalone chat reply.
-pub fn extract_standalone_attach_blocks(content: &str) -> (String, Vec<RawAttachItem>) {
-    let mut kept_lines: Vec<&str> = Vec::new();
-    let mut items: Vec<RawAttachItem> = Vec::new();
-    let mut in_block = false;
-    let mut block_buf = String::new();
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if !in_block {
-            if let Some(rest) = trimmed.strip_prefix("```")
-                && rest.trim().eq_ignore_ascii_case("zerohead-attach")
-            {
-                in_block = true;
-                block_buf.clear();
-                continue;
-            }
-            kept_lines.push(line);
-        } else if trimmed == "```" {
-            in_block = false;
-            parse_attach_block(&block_buf, &mut items);
-            block_buf.clear();
-        } else {
-            if !block_buf.is_empty() {
-                block_buf.push('\n');
-            }
-            block_buf.push_str(line);
-        }
-    }
-
-    // If an unclosed fence was encountered, keep its text rather than silently dropping it.
-    if in_block {
-        kept_lines.push("```zerohead-attach");
-        for l in block_buf.lines() {
-            kept_lines.push(l);
-        }
-    }
-
-    let cleaned = kept_lines.join("\n").trim().to_owned();
-    (cleaned, items)
-}
-
-fn parse_attach_block(block: &str, out: &mut Vec<RawAttachItem>) {
-    let trimmed = block.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    if trimmed.starts_with('[')
-        && let Ok(arr) = serde_json::from_str::<Vec<RawAttachItem>>(trimmed)
-    {
-        out.extend(arr);
-        return;
-    }
-    if let Ok(one) = serde_json::from_str::<RawAttachItem>(trimmed) {
-        out.push(one);
-        return;
-    }
-    for line in trimmed.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Ok(one) = serde_json::from_str::<RawAttachItem>(line) {
-            out.push(one);
-        }
-    }
-}
-
 /// Attaches the local filesystem path onto a `StoredAttachment` when appropriate (local sessions).
 pub fn hydrate_attachment(
     mut stored: StoredAttachment,
@@ -1063,14 +978,8 @@ struct UploadInner {
     sessions: HashMap<String, UploadSession>,
 }
 
-#[derive(PartialEq, Eq)]
-enum UploadTarget {
-    Company(CompanyId),
-    Chat(StandaloneChatId),
-}
-
 struct PendingUpload {
-    target: UploadTarget,
+    target: CompanyId,
     task_id: Option<zerohead_core::TaskId>,
     comment_id: Option<zerohead_core::CommentId>,
     kind: AttachmentKind,
@@ -1081,7 +990,7 @@ struct PendingUpload {
 }
 
 struct UploadSession {
-    target: UploadTarget,
+    target: CompanyId,
     task_id: Option<zerohead_core::TaskId>,
     comment_id: Option<zerohead_core::CommentId>,
     kind: AttachmentKind,
@@ -1311,15 +1220,14 @@ impl AttachmentUploadManager {
         }
         let mut inner = self.lock();
         sweep_expired(&mut inner);
-        Self::validate_staged(&inner, &UploadTarget::Company(company.clone()), ids)?;
+        Self::validate_staged(&inner, company, ids)?;
         ids.iter()
             .map(|id| upload_metadata(&inner.sessions[id]))
             .collect()
     }
 
-    fn validate_staged(inner: &UploadInner, target: &UploadTarget, ids: &[String]) -> Outcome<()> {
+    fn validate_staged(inner: &UploadInner, target: &CompanyId, ids: &[String]) -> Outcome<()> {
         let mut seen = std::collections::HashSet::new();
-        let mut bytes = 0;
         for id in ids {
             if !seen.insert(id) {
                 return Err(RpcError::invalid("staged upload IDs must be unique").into());
@@ -1330,21 +1238,11 @@ impl AttachmentUploadManager {
                 .filter(|session| &session.target == target && session.task_id.is_none())
                 .ok_or_else(|| RpcError::invalid("staged upload not found for this target"))?;
             validate_complete_upload(session)?;
-            bytes += session.total_bytes;
-            if matches!(target, UploadTarget::Chat(_))
-                && (ids.len() > zerohead_core::MAX_ATTACHMENTS_PER_RUN
-                    || bytes > zerohead_core::MAX_MEDIA_BYTES_PER_RUN)
-            {
-                return Err(RpcError::invalid(
-                    "Too many attachments or bytes for one chat message.",
-                )
-                .into());
-            }
         }
         Ok(())
     }
 
-    fn take_staged(&self, target: &UploadTarget, ids: &[String]) -> Outcome<Vec<UploadSession>> {
+    fn take_staged(&self, target: &CompanyId, ids: &[String]) -> Outcome<Vec<UploadSession>> {
         let mut inner = self.lock();
         sweep_expired(&mut inner);
         Self::validate_staged(&inner, target, ids)?;
@@ -1772,9 +1670,9 @@ pub(crate) async fn rpc_delete(
                 },
             );
         } else if let Some(chat_id) = chat_id {
-            state
-                .standalone_chat
-                .emit(InstallEvent::StandaloneChatAttachmentDeleted {
+            let _ = state
+                .install_events
+                .send(InstallEvent::StandaloneChatAttachmentDeleted {
                     chat_id,
                     attachment_id: params.attachment_id,
                 });
@@ -1790,7 +1688,7 @@ pub(crate) async fn rpc_upload_start(
     params: AttachmentsUploadStartParams,
 ) -> Outcome<serde_json::Value> {
     if params.chat_id.is_some() && params.company_id.is_none() {
-        state.standalone_chat.require_writer()?;
+        return Err(crate::standalone_chat::read_only().into());
     }
     if params.kind == AttachmentKind::Link {
         return Err(Failure::from(RpcError::invalid(
@@ -1836,19 +1734,7 @@ pub(crate) async fn rpc_upload_start(
                     return Err(RpcError::invalid("comment_id requires a task_id").into());
                 }
                 let dir = uploads_dir(&store, &company_id);
-                (UploadTarget::Company(company_id), dir)
-            }
-            (None, Some(chat_id)) => {
-                if params.kind == AttachmentKind::Document {
-                    return Err(RpcError::invalid("Old chats cannot accept documents.").into());
-                }
-                if params.task_id.is_some() || params.comment_id.is_some() {
-                    return Err(
-                        RpcError::invalid("Chat uploads cannot target a task or comment.").into(),
-                    );
-                }
-                store.get_standalone_chat_summary(&chat_id)?;
-                (UploadTarget::Chat(chat_id), chat_uploads_dir(&store))
+                (company_id, dir)
             }
             _ => {
                 return Err(
@@ -1962,10 +1848,7 @@ fn finish_upload(
     remote: bool,
 ) -> Outcome<FinishedUpload> {
     let session = uploads.take_direct(upload_id)?;
-    let UploadTarget::Company(company_id) = &session.target else {
-        return Err(RpcError::invalid("Chat uploads must be sent with a message.").into());
-    };
-    let company_id = company_id.clone();
+    let company_id = session.target.clone();
     let task_id = session
         .task_id
         .clone()
@@ -2059,32 +1942,15 @@ impl StagedUploads {
         company_id: &CompanyId,
         ids: Option<Vec<String>>,
     ) -> Outcome<Self> {
-        let mut batch = Self::prepare_for(state, UploadTarget::Company(company_id.clone()), ids)?;
-        batch.place(&state.store.company_attachments_dir(company_id))?;
-        Ok(batch)
-    }
-
-    pub(crate) fn prepare_chat(
-        state: &AppState,
-        chat_id: StandaloneChatId,
-        ids: Vec<String>,
-    ) -> Outcome<Self> {
-        Self::prepare_for(state, UploadTarget::Chat(chat_id), Some(ids))
-    }
-
-    fn prepare_for(
-        state: &AppState,
-        target: UploadTarget,
-        ids: Option<Vec<String>>,
-    ) -> Outcome<Self> {
         let mut batch = Self::default();
         if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
-            for session in state.uploads.take_staged(&target, &ids)? {
+            for session in state.uploads.take_staged(company_id, &ids)? {
                 let (upload, path) = prepare_upload(session)?;
                 batch.uploads.push(upload);
                 batch.paths.push(path);
             }
         }
+        batch.place(&state.store.company_attachments_dir(company_id))?;
         Ok(batch)
     }
 
@@ -2581,18 +2447,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_standalone_attach_blocks_strips_fences_and_parses_items() {
-        let input = "Here is the chart.\n\n```zerohead-attach\n{\"kind\":\"image\",\"path\":\"chart.png\",\"title\":\"Revenue\"}\n{\"kind\":\"link\",\"url\":\"https://example.com\",\"title\":\"Docs\"}\n```\n";
-        let (cleaned, items) = extract_standalone_attach_blocks(input);
-        assert_eq!(cleaned, "Here is the chart.");
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].kind, "image");
-        assert_eq!(items[0].path.as_deref(), Some("chart.png"));
-        assert_eq!(items[1].kind, "link");
-        assert_eq!(items[1].url.as_deref(), Some("https://example.com"));
-    }
-
-    #[test]
     fn remote_company_library_omits_local_paths() {
         let dir = tempfile::tempdir().unwrap();
         let store = zerohead_store::Store::open(dir.path()).unwrap();
@@ -2668,7 +2522,7 @@ mod tests {
     ) -> Result<(String, u32), String> {
         manager.begin(
             PendingUpload {
-                target: UploadTarget::Company(CompanyId::from("c")),
+                target: CompanyId::from("c"),
                 task_id: Some(zerohead_core::TaskId::from("t")),
                 comment_id: None,
                 kind,
