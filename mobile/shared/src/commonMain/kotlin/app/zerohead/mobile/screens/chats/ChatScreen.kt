@@ -120,9 +120,12 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     var center by remember(scope) { mutableStateOf<BotPage?>(null) }
     var older by remember(scope) { mutableStateOf<Boolean?>(null) }
     var firstOpen by rememberSaveable(scope) { mutableStateOf(true) }
-    var jump by remember(scope) { mutableStateOf(if (firstOpen) at ?: api.place(task) else api.place(task)) }
+    // Back restores LazyListState (including the offset within a tall card). Seek only if the
+    // saved page fell outside the latest batch or newer messages moved its first visible row.
+    var anchor by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var offset by rememberSaveable(scope) { mutableStateOf(0) }
-    var restore by remember(scope) { mutableStateOf(if (firstOpen) 0 else offset) }
+    var jump by remember(scope) { mutableStateOf(if (firstOpen) at ?: api.place(task) else anchor) }
+    var restore by remember(scope) { mutableStateOf(!firstOpen) }
     var through by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var unreadAt by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var bringing by remember(scope) { mutableStateOf<BringTarget?>(null) }
@@ -196,17 +199,17 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         paging.run {
             val visible = drawn.indexOfFirst { it.holds(seq) }
             if (visible >= 0) {
-                if (list.firstVisibleItemIndex != visible + 1 || restore == 0) list.scrollToItem(visible + 1, restore)
+                if (!restore || list.firstVisibleItemIndex != visible + 1) list.scrollToItem(visible + 1, if (restore) offset else 0)
             } else {
                 val target = api.entries(task, around = seq)
                 kept = emptyList()
                 center = target
                 older = null
                 val index = drawnEntries(target.entries.asReversed().filter { it.kind !in UNSEEN }).indexOfFirst { it.holds(seq) }
-                if (index >= 0) list.requestScrollToItem(index + 1, restore)
+                if (index >= 0) list.requestScrollToItem(index + 1, if (restore) offset else 0)
                 withFrameNanos {}
             }
-            restore = 0
+            restore = false
             jump = null
             dialog = ""
         }
@@ -215,10 +218,12 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     LaunchedEffect(list, task, jump) {
         if (jump != null) return@LaunchedEffect
         snapshotFlow {
-            if (atBottom && center == null) null else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { row ->
-                row.entrySeq()?.takeIf { row.index >= list.firstVisibleItemIndex }?.let { it to list.firstVisibleItemScrollOffset }
-            }
-        }.collect { place -> offset = place?.second ?: 0; api.keepPlace(task, place?.first) }
+            if (atBottom && center == null) null else list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.entrySeq()?.let { it to list.firstVisibleItemScrollOffset }
+        }.collect { place ->
+            anchor = place?.first
+            offset = place?.second ?: 0
+            api.keepPlace(task, anchor)
+        }
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle

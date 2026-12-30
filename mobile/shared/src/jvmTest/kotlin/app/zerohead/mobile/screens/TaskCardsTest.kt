@@ -179,12 +179,15 @@ class TaskCardsTest {
         phoneChat()
         scrollTo("Compare the prices")
         see("Back to latest")
+        picture("task-card-before-open")
         val y = top("Compare the prices")
         press("Open")
         see("Write to this task")
         press("Back")
         see("Back to latest")
-        waitFor("the place in the chat") { has("Compare the prices") && top("Compare the prices") == y }
+        see("Compare the prices")
+        picture("task-card-after-back")
+        assertEquals(y, top("Compare the prices"), 1f, "Back returns to the same line")
     }
 
     @Test
