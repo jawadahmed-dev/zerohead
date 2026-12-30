@@ -408,8 +408,8 @@ async fn review2_the_second_half_of_a_double_press_opens_no_address() {
     }
 }
 
-// PAGE2-2: the question puts the focus on its first button, which scrolls a long address out of
-// sight. What stands there then is its end, which the page chose, and not where it leads.
+// PAGE2-2: the question puts the focus on its first button, which scrolls a long address up. What
+// stands on a phone then is its middle: neither the question nor where the address leads.
 #[tokio::test]
 async fn review2_a_long_address_is_shown_from_its_beginning() {
     if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
