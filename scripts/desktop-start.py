@@ -121,6 +121,8 @@ class App:
         return round(total / 1_000_000)
 
     def stop(self):
+        if self.process is None:
+            return
         try:
             all = self.processes()
         except psutil.NoSuchProcess:
@@ -207,7 +209,11 @@ def open_chat(app, screen):
 def resting(app, seconds=20):
     """How many processors it keeps busy while nobody does anything."""
     def used():
-        return sum(sum(p.cpu_times()[:2]) for p in app.processes())
+        if not MAC:
+            return sum(sum(p.cpu_times()[:2]) for p in app.processes())
+        # The web views of a Mac belong to the system, which only `ps` may ask.
+        said = subprocess.run(["ps", "-o", "time=", "-p", ",".join(str(p.pid) for p in app.processes())], capture_output=True, text=True).stdout
+        return sum(sum(float(part) * 60 ** at for at, part in enumerate(reversed(line.strip().split(":")))) for line in said.splitlines() if line.strip())
     before = used()
     time.sleep(seconds)
     return round((used() - before) / seconds, 2)
@@ -231,18 +237,18 @@ def threads(app, seconds=10):
 def why(old, new, screen, result):
     """What keeps the app busy while nobody does anything, on Today."""
     fps = "-Dskiko.fps.enabled=true -Dskiko.fps.periodSeconds=5"
-    ways = {"as it is": fps, "characters still": f"{fps} -Dzerohead.still=true", "software": f"{fps} -Dskiko.renderApi=SOFTWARE", "software, still": f"{fps} -Dskiko.renderApi=SOFTWARE -Dzerohead.still=true"}
+    ways = {"as it is": fps, "characters still": f"{fps} -Dzerohead.still=true", "characters as with a graphics card": f"{fps} -Dzerohead.moves=true"}
     rows = []
     measure(old, screen, "why-old")
     time.sleep(10)
-    rows.append(["0.41.0", resting(old), ""])
+    rows.append(["0.41.0", resting(old, 60), ""])
     old.stop()
     for name, flags in ways.items():
         new.env["JAVA_TOOL_OPTIONS"] = flags
         begin = new.log.tell()
         measure(new, screen, f"why-{name}")
         time.sleep(10)
-        row = [name, resting(new), threads(new) if sys.platform == "linux" else ""]
+        row = [name, resting(new, 60), threads(new) if sys.platform == "linux" else ""]
         new.stop()
         with open(new.log.name, "rb") as log:
             log.seek(begin)
@@ -253,6 +259,7 @@ def why(old, new, screen, result):
     new.command.append("--hidden")
     new.start()
     time.sleep(20)
+    screen.save(screen.grab(), "why-hidden")
     rows.append(["hidden", resting(new), ""])
     new.stop()
     new.command.pop()
@@ -297,8 +304,12 @@ def main():
         program, own = pathlib.Path("/usr/bin/zerohead-desktop"), pathlib.Path.home() / ".local/share/app.zerohead.desktop"
     old = App("old", [str(program)], old_env)
     old.start()
-    for _ in range(240):
+    for second in range(240):
         time.sleep(1)
+        if second in (60, 120, 180):
+            # On Windows its setup now and then finds a file of its own still in use.
+            old.stop()
+            old.start()
         try:
             device = json.loads((own / "device.json").read_text())
             if device["delivered"]:

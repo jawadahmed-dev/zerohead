@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -44,8 +45,9 @@ import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -58,6 +60,18 @@ private const val MOST_DENSE = 2f
 /** Seconds between two pictures. */
 private const val QUICK = 1 / 32f
 private const val CALM = 1 / 12f
+
+/**
+ * In a window every picture of a character draws the whole window again, and it is open all day. So one
+ * that does nothing moves for [FIRST] seconds when it comes or changes, then [TURN] of every [EVERY]
+ * seconds, all of them together, and stands still between.
+ */
+private const val FIRST = 6f
+private const val TURN = 3f
+private const val EVERY = 20f
+
+/** How long it takes to come to rest. */
+private const val SETTLE = 0.9f
 
 /** One character on the screen. */
 @Stable
@@ -72,6 +86,13 @@ internal class Actor {
     private var drawnAt = 0f
     private var blinkAt = 0f
 
+    /** What it did at the last picture, and since when. */
+    private var before: Mood? = null
+    private var since = 0f
+
+    /** When it began to come to rest, and null while it moves. */
+    private var restsFrom: Float? = null
+
     /** Read where it is drawn, so a new picture draws only this one and composes nothing. */
     var picture by mutableIntStateOf(0)
         private set
@@ -83,25 +104,57 @@ internal class Actor {
     /** Null until it moved: then it stands in the pose of what it does. */
     val pose: Pose? get() = moving?.pose
 
-    val dueAt: Float get() = drawnAt + if (small && mood.calm) CALM else QUICK
+    /** When it wants its next picture. Never, when it rests and nobody works in the window. */
+    fun dueAt(clock: CharacterClock): Float {
+        if (!clock.saving) return drawnAt + if (small && mood.calm) CALM else QUICK
+        val rests = restsFrom
+        if (mood == before && rests != null && drawnAt - rests >= SETTLE) return if (clock.watched) (floor(drawnAt / EVERY) + 1) * EVERY else Float.POSITIVE_INFINITY
+        return drawnAt + if (clock.watched) QUICK else CALM
+    }
 
-    fun step(now: Float) {
-        t = now + off
+    /** It was drawn before the clock began again. */
+    fun isAhead(now: Float) = now < drawnAt
+
+    fun step(now: Float, clock: CharacterClock) {
+        // The clock begins again after a day.
+        if (now < drawnAt) {
+            drawnAt = now
+            blinkAt = now
+            since = now
+            restsFrom = restsFrom?.let { now }
+        }
+        if (mood != before) {
+            before = mood
+            since = now
+        }
+        val moves = !clock.saving || mood.working || clock.watched && (now - since < FIRST || now % EVERY < TURN)
+        restsFrom = if (moves) null else restsFrom ?: now
+        t = if (moves) now + off else STILL_AT
         val moving = moving ?: Moving(mood, t).also { moving = it }
         moving.step(mood, t, (now - drawnAt).coerceIn(0f, 0.05f))
         drawnAt = now
         if (now > blinkAt + 0.16f) blinkAt = now + 2 + Random.nextFloat() * 3.5f
-        blink = if (now > blinkAt) abs((now - blinkAt) / 0.16f * 2 - 1) else 1f
+        blink = if (moves && now > blinkAt) abs((now - blinkAt) / 0.16f * 2 - 1) else 1f
         picture++
     }
 }
 
-/** One clock for all of them. It sleeps between two pictures, and rests while none is on the screen. */
+/**
+ * One clock for all of them. It sleeps between two pictures, and rests while none is on the screen.
+ * [saving]: in a window, where one that does nothing mostly stands still.
+ */
 @Stable
-class CharacterClock internal constructor(paintOn: CoroutineDispatcher) {
+class CharacterClock internal constructor(paintOn: CoroutineDispatcher, internal val saving: Boolean = false) {
     internal val furs = Furs(paintOn)
     internal val actors = mutableSetOf<Actor>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    /** Whether the owner works in the window. Java cannot tell that another one covers it, and this is close to it. */
+    internal var watched = true
+        set(value) {
+            if (field != value) wake()
+            field = value
+        }
 
     internal fun wake() {
         wake.trySend(Unit)
@@ -110,17 +163,18 @@ class CharacterClock internal constructor(paintOn: CoroutineDispatcher) {
     internal suspend fun run(): Nothing {
         var now = 0f
         while (true) {
-            val next = actors.filter { it.seen }.minOfOrNull { it.dueAt }
-            if (next == null) {
+            val next = actors.filter { it.seen }.minOfOrNull { it.dueAt(this) }
+            if (next == null || next == Float.POSITIVE_INFINITY) {
                 wake.receive()
-                continue
+                if (actors.none { it.seen }) continue
+            } else {
+                // The last stretch is waited for with the screen's own frame.
+                val rest = next - now - 0.012f
+                if (rest > 0) withTimeoutOrNull((rest * 1000).toLong()) { wake.receive() }
             }
-            // The last stretch is waited for with the screen's own frame.
-            val rest = next - now - 0.012f
-            if (rest > 0) delay((rest * 1000).toLong())
             withInfiniteAnimationFrameNanos { nanos ->
                 now = (nanos / 1_000_000 % 100_000_000) / 1000f
-                for (actor in actors) if (actor.seen && now >= actor.dueAt - 0.004f) actor.step(now)
+                for (actor in actors) if (actor.seen && (now >= actor.dueAt(this) - 0.004f || actor.isAhead(now))) actor.step(now, this)
             }
         }
     }
@@ -134,7 +188,10 @@ private val LocalClock = staticCompositionLocalOf { CharacterClock(Dispatchers.D
  */
 @Composable
 fun CharacterStage(paintOn: CoroutineDispatcher = Dispatchers.Default, content: @Composable () -> Unit) {
-    val clock = remember { CharacterClock(paintOn) }
+    val saving = Zh.desk
+    val clock = remember(saving) { CharacterClock(paintOn, saving) }
+    val watched = !saving || LocalWindowInfo.current.isWindowFocused
+    SideEffect { clock.watched = watched }
     val lifecycle = LocalLifecycleOwner.current
     if (!Zh.still) LaunchedEffect(clock, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { clock.run() } }
     CompositionLocalProvider(LocalClock provides clock, content = content)
@@ -155,6 +212,7 @@ fun Character(look: CharacterLook, modifier: Modifier = Modifier, mood: Mood = M
     val paint = remember(tone) { Paint().apply { colorFilter = tone } }
     val actor = remember { Actor() }
     SideEffect {
+        if (actor.mood != mood) clock.wake()
         actor.mood = mood
         actor.small = small
     }

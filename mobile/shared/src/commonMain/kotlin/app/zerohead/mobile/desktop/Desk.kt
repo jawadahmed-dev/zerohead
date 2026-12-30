@@ -1,5 +1,8 @@
 package app.zerohead.mobile.desktop
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -52,6 +55,9 @@ class Desk internal constructor(
     internal val drafts = Drafts(settings)
     internal val holds = androidx.compose.runtime.mutableStateListOf<() -> Boolean>()
     internal val canRestart: Boolean get() = keys.dialogs == 0 && !data.busy && holds.none { it() }
+
+    /** The window is drawn without a graphics card, so nothing in it moves by itself. */
+    var slow by mutableStateOf(false)
 
     /** Whether somebody can see the window. The screens take it for a phone's "in the foreground". */
     val seen = WindowSeen()

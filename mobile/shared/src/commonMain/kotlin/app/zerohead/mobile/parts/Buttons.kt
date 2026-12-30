@@ -1,5 +1,9 @@
 package app.zerohead.mobile.parts
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.core.InfiniteRepeatableSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -215,6 +219,17 @@ fun IconButton(
 @Composable
 fun Spinner(modifier: Modifier = Modifier, size: Dp = 16.dp, color: Color = Zh.ink) {
     if (Zh.still) return Icon(Lucide.Loader2, modifier, size, color)
+    if (Zh.desk) {
+        // Agents work for hours, and each picture draws the whole window: from one spoke to the next is enough.
+        var spoke by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(125)
+                withInfiniteAnimationFrameNanos { spoke = (spoke + 1) % 8 }
+            }
+        }
+        return Icon(Lucide.Loader2, modifier.rotate(spoke * 45f), size, color)
+    }
     val turning = rememberInfiniteTransition("spinner")
     val angle by turning.animateFloat(0f, 360f, InfiniteRepeatableSpec(tween(1000, easing = LinearEasing)), "angle")
     Icon(Lucide.Loader2, modifier.rotate(angle), size, color)

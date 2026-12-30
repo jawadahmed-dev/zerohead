@@ -189,7 +189,7 @@ fun DesktopBackground(desk: Desk, state: DesktopState, gate: AccountGate = NoAcc
 @Composable
 fun DesktopApp(platform: Platform, desk: Desk, state: DesktopState, gate: AccountGate = NoAccountYet, paintOn: CoroutineDispatcher = Dispatchers.Default) {
     val appearance = remember(platform) { Appearance(platform.settings) }
-    ZeroheadTheme(appearance.dark(isSystemInDarkTheme()), appearance.look, rememberStill(), desk = true) {
+    ZeroheadTheme(appearance.dark(isSystemInDarkTheme()), appearance.look, rememberStill() || desk.slow, desk = true) {
         remember(desk) { desk.seen.also { it.begin() } }
         CompositionLocalProvider(LocalDesk provides desk, LocalLifecycleOwner provides desk.seen) {
             CharacterStage(paintOn) {
