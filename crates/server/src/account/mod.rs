@@ -56,7 +56,6 @@ const ENTRIES_AT_ONCE: usize = 200;
 
 const AT_THE_COMPUTER: &str =
     "Only the zerohead app or the zerohead command on the computer itself can do this.";
-/// Why the ways to link a computer or a device from before lists are over here.
 
 /// The account as it is in the database, and its list, verified.
 #[derive(Clone)]

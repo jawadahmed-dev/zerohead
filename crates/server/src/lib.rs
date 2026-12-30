@@ -105,8 +105,7 @@ pub struct Config {
     /// Explicit `--run-timeout-s` / `ZEROHEAD_RUN_TIMEOUT_S` override from the CLI, in seconds. Wins
     /// over any saved `run_minutes` setting for this process.
     pub run_timeout_override: Option<RunTimeoutOverride>,
-    /// The Connect service the app offers to link this computer to when the owner pairs a device
-    /// from the app (`ZEROHEAD_CONNECT_URL`). `None`: [`DEFAULT_CONNECT_URL`].
+    /// The Connect service offered for sign-in (`ZEROHEAD_CONNECT_URL`). `None`: [`DEFAULT_CONNECT_URL`].
     pub connect_url: Option<String>,
     /// Where agent harnesses are looked for; tests replace the installers.
     pub harness: harness::HarnessOptions,
@@ -120,7 +119,7 @@ pub struct Config {
 
 pub use composio_cli::ComposioCliOptions;
 
-/// Where a computer that is not linked yet signs in when the owner pairs a device from the app.
+/// Where a new computer signs in.
 pub const DEFAULT_CONNECT_URL: &str = "https://connect.zerohead.app";
 
 #[derive(Debug, thiserror::Error)]

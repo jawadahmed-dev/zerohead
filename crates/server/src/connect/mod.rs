@@ -596,7 +596,7 @@ pub(crate) async fn supervise(state: AppState) {
                 ),
                 LinkStatus::Unlinked => (
                     RelayState::Unlinked,
-                    Some("the service says this computer is no longer linked; run `zerohead connect --relink`".to_owned()),
+                    Some("The service no longer recognizes this computer. Check your account in zerohead.".to_owned()),
                     None,
                 ),
                 LinkStatus::Replaced => (
