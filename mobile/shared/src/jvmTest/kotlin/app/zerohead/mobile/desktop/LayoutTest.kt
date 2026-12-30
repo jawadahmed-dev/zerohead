@@ -67,11 +67,12 @@ class LayoutTest {
         waitFor("the other task to be asked for") { computer.params("tasks.get").last().word("id") == "t1" || computer.params("tasks.get").last().word("task_id") == "t1" }
         assertEquals(1, count("Hide the list"))
         press("Hide the list")
-        gone("Working now")
+        gone("More filters")
         press("Show the list")
         press("Close")
         gone("Hide the list")
-        assertTrue(has("Working now"))
+        see("More filters")
+        see("Order the parts")
     }
 
     @Test

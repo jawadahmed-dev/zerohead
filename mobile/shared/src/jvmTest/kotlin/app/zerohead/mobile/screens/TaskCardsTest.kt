@@ -121,7 +121,10 @@ class TaskCardsTest {
     }
 
     @Test
-    fun aTaskAndItsDetailsAgreeOnWhatAPartNeeds() = openDesk(answers(running, PARTS), width = 1600, height = 1280) {
+    fun aTaskAndItsDetailsAgreeOnWhatAPartNeeds() = openDesk(answers(running, PARTS) + mapOf(
+        "tasks.list" to PARTS.getValue("tasks.list").replace("\"tasks\":[", "\"tasks\":[${taskJson("t25", 25, "Find a courier", "in_progress", "a2", ""","parent_task_id":"t2","created_at":${NOW - 300000}""")},"),
+        "runs.list" to PARTS.getValue("runs.list").replace("\"runs\":[", """"runs":[{"id":"r25","agent_id":"a2","task_id":"t25","created_at":$NOW,"status":"failed","seen_at":$NOW},"""),
+    ), width = 1600, height = 1500) {
         see("Today")
         press("Tasks")
         see("Test the housing")
@@ -130,8 +133,9 @@ class TaskCardsTest {
         press("Hide the list")
         see("#23 Test the housing")
         see("Waiting on you · 0 of 1 done")
-        see("Waiting on you · 1 of 3 done")
+        see("Waiting on you · 1 of 4 done")
         assertTrue(count("Waiting on you") >= 2, "the question stands on both parts in Details")
+        assertEquals(2, count("Last run failed"), "the failed part in the conversation and in Details")
         picture("task-card-agreement")
     }
 
@@ -325,7 +329,7 @@ class TaskCardsTest {
 
     @Test
     fun cardsInBothLooks() {
-        val scenes = mapOf("parts" to answers(running, PARTS), "result" to answers(finished), "routine" to answers(routine), "failed" to answers(failed),
+        val scenes = mapOf("parts" to answers(running, PARTS), "result" to answers(finished, FINISHED), "routine" to answers(routine), "failed" to answers(failed),
             "part-failed" to answers(withAgent), "approval" to answers(request), "given" to answers("$given,${received.replace("\"seq\":1", "\"seq\":2")}"))
         for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) {
             val chosen = mapOf("zerohead.design" to design)
@@ -338,7 +342,7 @@ class TaskCardsTest {
                     computer.event("bot_chat.changed", """{"task_id":"ch1"}""")
                     when (name) {
                         "parts" -> see("May I spend")
-                        "result" -> see("Packing list")
+                        "result" -> { see("Packing list"); see("Finished "); gone("Waiting on you") }
                         "routine" -> { see("3 earlier"); press("3 earlier") }
                         "failed" -> see("printer is offline")
                         "part-failed" -> see("Waiting for the parts")
