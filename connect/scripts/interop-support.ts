@@ -16,7 +16,6 @@ import { RecordingProxy } from "./interop-proxy.js";
 
 export const connectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const repoRoot = path.resolve(connectDir, "..");
-export const webDir = path.join(repoRoot, "web");
 
 export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -151,8 +150,8 @@ export interface RunningService {
 }
 
 /**
- * The service in the local Workers runtime (`wrangler dev`), serving the hosted app from
- * `web/dist-hosted`, with a fresh database and fresh keys in `tmp`, behind a recording proxy.
+ * The service in the local Workers runtime (`wrangler dev`), with a fresh database and fresh keys
+ * in `tmp`, behind a recording proxy.
  * Nothing is read from or written to `connect/.dev.vars`, the user's wrangler login or their
  * Cloudflare account.
  */
@@ -181,10 +180,7 @@ export async function startService(
       `BETTER_AUTH_SECRET=${randomBytes(32).toString("hex")}`,
       `BETTER_AUTH_URL=${origin}`,
       `ACCESS_PASS_PRIVATE_KEY_JWK='${await es256PrivateJwk(`interop-${randomUUID()}`)}'`,
-      `VAPID_PRIVATE_KEY_JWK='${await es256PrivateJwk()}'`,
-      "VAPID_SUBJECT=mailto:interop@zerohead.example",
       "DEVICE_AUTH_POLL_INTERVAL=1s",
-      "PUSH_ALLOW_LOOPBACK=1",
       ...extraEnv,
       "",
     ].join("\n"),

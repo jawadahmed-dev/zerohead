@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { createAuth } from "./auth.js";
 import { buildJwks, signAccessPass } from "./crypto/access-pass.js";
-import { getVapidPublicKeyBase64Url } from "./crypto/vapid.js";
 import {
   approvalNeeded,
   authenticateComputer,
@@ -74,7 +73,6 @@ import {
 } from "./marketing/resend.js";
 import { renderReturnPage, returnPageHeaders, type ReturnPage } from "./pages/app-sign-in.js";
 import { devicePageHeaders, renderDeviceApprovalPage } from "./pages/device.js";
-import { allowPushLoopback } from "./push/endpoint.js";
 import { fcmAddress } from "./push/fcm.js";
 import { sendPushNotification } from "./push/relay.js";
 import type { PushFetch } from "./push/relay.js";
@@ -459,13 +457,6 @@ export function createApp(options: AppOptions = {}) {
       c.env.ACCESS_PASS_EXTRA_PUBLIC_JWKS,
     );
     return c.json(jwks, 200, {
-      "Cache-Control": "public, max-age=300",
-    });
-  });
-
-  app.get("/v1/push/vapid-public-key", (c) => {
-    const publicKey = getVapidPublicKeyBase64Url(c.env.VAPID_PRIVATE_KEY_JWK);
-    return c.json({ vapid_public_key: publicKey }, 200, {
       "Cache-Control": "public, max-age=300",
     });
   });
@@ -1038,13 +1029,11 @@ export function createApp(options: AppOptions = {}) {
     const deviceId = c.req.param("deviceId");
     const user = { id: (await requireDeviceActor(c, deviceId)).userId };
     const body = await parseJsonBody(c);
+    if ("endpoint" in body) throw new ConnectError(400, "invalid_push_endpoint", "Use the zerohead app for notifications.");
     const subscription = await upsertPushSubscription(c.env.DB, {
       userId: user.id,
       deviceId,
-      endpoint: body["endpoint"],
-      ...(body["fid"] === undefined ? {} : { app: fcmAddress(c.env, body["fid"]) }),
-      extraAllowedHosts: c.env.PUSH_ALLOWED_EXTRA_HOSTS,
-      allowLoopback: allowPushLoopback(c.env.PUSH_ALLOW_LOOPBACK),
+      endpoint: fcmAddress(c.env, body["fid"]),
     });
     return c.json({
       device_id: subscription.device_id,

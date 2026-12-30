@@ -13,15 +13,6 @@ ACCESS_PASS_PRIVATE_KEY_JWK={"kty":"EC","crv":"P-256","kid":"dev-key-1","x":"REP
 # Optional comma-separated or JSON array of additional public JWKs for zero-downtime key rotation
 # ACCESS_PASS_EXTRA_PUBLIC_JWKS=[]
 
-# ES256 private JWK JSON string (kty, crv, x, y, d) used for RFC 8292 VAPID push signing
-VAPID_PRIVATE_KEY_JWK={"kty":"EC","crv":"P-256","x":"REPLACE","y":"REPLACE","d":"REPLACE"}
-
-# Contact URI for VAPID `sub` claim (mailto: or https:)
-VAPID_SUBJECT=mailto:push@zerohead.example
-
-# Optional comma-separated extra push service hosts (exact or .suffix) for local testing only
-# PUSH_ALLOWED_EXTRA_HOSTS=push.test.local
-
 # Signing in with Google (PROTOCOL.md §16). Both, or the button is off.
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=

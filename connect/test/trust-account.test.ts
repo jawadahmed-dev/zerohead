@@ -300,7 +300,9 @@ describe("A signed list at Connect", () => {
     const phone = await identity();
     const added = await add(linked.list, phone);
     const device = (await call(phone.token, "devices")).devices.find(d => d.key_id === phone.id)!;
-    await call(phone.token, `devices/${device.id}/push-subscription`, { endpoint: "https://fcm.googleapis.com/test" }, 200, "PUT");
+    await call(phone.token, `devices/${device.id}/push-subscription`, { fid: crypto.randomUUID() }, 503, "PUT");
+    await env.DB.prepare(`INSERT INTO push_subscriptions(device_id,user_id,endpoint,created_at,updated_at)
+      SELECT id,user_id,?,1,1 FROM devices WHERE id = ?`).bind(`fcm:${crypto.randomUUID()}`, device.id).run();
     const comp = await connectTestWebSocket("/v1/relay/computer", { Authorization: `Bearer ${h.credential}`, "X-Zerohead-Account": "1" });
     const sock = await connectTestWebSocket(`/v1/relay/device/${h.id}?device_id=${device.id}`, { Authorization: `Bearer ${phone.token}` });
     expect(comp.status).toBe(101);

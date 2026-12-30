@@ -36,6 +36,7 @@ async function setup() {
   const calls: Array<{ url: string; auth: string | null; body: string }> = [];
   const answers: Response[] = [];
   const pushFetch: PushFetch = async (input, init) => {
+    expect(init?.redirect).toBe("manual");
     const url = String(input);
     calls.push({ url, auth: new Headers(init?.headers).get("authorization"), body: String(init?.body) });
     if (url === "https://oauth2.googleapis.com/token") {
@@ -71,6 +72,40 @@ async function setup() {
 const code = async (response: Response) => ((await response.json()) as { error: { code: string } }).error.code;
 
 describe("Notifications for the Android app (FCM)", () => {
+  it("refuses cached browser enrollments, never delivers a stale URL and still takes the phone", async () => {
+    const { owner, device, register, stored, send, calls, messages } = await setup();
+    expect((await apiFetch("/v1/push/vapid-public-key")).status).toBe(404);
+    for (const endpoint of ["https://fcm.googleapis.com/send/old", "https://updates.push.services.mozilla.com/old", "http://127.0.0.1:1234/old"]) {
+      expect((await register({ endpoint })).status).toBe(400);
+      expect((await register({ endpoint, fid: FID })).status).toBe(400);
+      await env.DB.prepare(`INSERT OR REPLACE INTO push_subscriptions(device_id,user_id,endpoint,created_at,updated_at)
+        VALUES(?,?,?,1,1)`).bind(device.id, owner.user.id, endpoint).run();
+      expect(await code(await send())).toBe("push_subscription_not_found");
+      expect(await stored()).toBeNull();
+    }
+    expect(calls).toHaveLength(0);
+    expect((await register({ fid: FID })).status).toBe(200);
+    expect((await send()).status).toBe(200);
+    expect(messages()[0].fid).toBe(FID);
+    expect((await apiFetch(`/v1/devices/${device.id}/push-subscription`, { method: "DELETE", headers: { Cookie: owner.cookie } })).status).toBe(200);
+    expect(await code(await send())).toBe("push_subscription_not_found");
+    expect(messages()).toHaveLength(1);
+  });
+
+  it("checks ownership, limits and redirects before delivering", async () => {
+    const a = await setup(), b = await setup();
+    await a.register({ fid: FID });
+    expect((await b.send({ device_id: a.device.id })).status).toBe(404);
+    expect(b.calls).toHaveLength(0);
+    for (const bad of [{ ttl: -1 }, { ttl: 2419201 }, { urgency: "unknown" }, { ciphertext: base64UrlEncode(new Uint8Array(4097)) }]) {
+      expect((await a.send(bad)).status).toBe(400);
+    }
+    expect(a.calls).toHaveLength(0);
+    a.answers.push(Response.redirect("https://other.example/"));
+    expect((await a.send()).status).toBe(502);
+    expect(a.calls).toHaveLength(2);
+    expect(await a.stored()).toBe(`fcm:${FID}`);
+  });
   it("sends only an account hint and gives approval requests high priority", async () => {
     const { owner, register, device, withGoogle, pushFetch, messages } = await setup();
     await register({ fid: FID });

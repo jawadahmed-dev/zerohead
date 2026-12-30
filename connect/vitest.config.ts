@@ -18,7 +18,6 @@ function generateTestEs256Jwk(kid?: string): string {
 const migrations = await readD1Migrations("./migrations");
 const testAuthSecret = randomBytes(32).toString("hex");
 const testAccessPassJwk = generateTestEs256Jwk("test-key-1");
-const testVapidJwk = generateTestEs256Jwk();
 
 export default defineConfig({
   test: {
@@ -37,8 +36,6 @@ export default defineConfig({
                 BETTER_AUTH_SECRET: testAuthSecret,
                 BETTER_AUTH_URL: "https://connect.test",
                 ACCESS_PASS_PRIVATE_KEY_JWK: testAccessPassJwk,
-                VAPID_PRIVATE_KEY_JWK: testVapidJwk,
-                VAPID_SUBJECT: "mailto:test-push@zerohead.example",
                 DEVICE_AUTH_POLL_INTERVAL: "0s",
                 RELAY_MAX_DEVICES_PER_COMPUTER: "4",
                 RELAY_DEVICE_RATE_LIMIT_MAX: "25",

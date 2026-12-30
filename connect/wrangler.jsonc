@@ -35,12 +35,10 @@
   // Every five minutes: changes of an email choice that Resend has not taken yet are tried again
   // (src/index.ts `scheduled`, plan/18 §5).
   "triggers": { "crons": ["*/5 * * * *"] },
-  // The service's own address. Local development and the tests override BETTER_AUTH_URL and
-  // VAPID_SUBJECT (.dev.vars, the test bindings, the interop run).
+  // Local development and the tests override BETTER_AUTH_URL.
   "routes": [{ "pattern": "connect.zerohead.app", "custom_domain": true }],
   "vars": {
     "BETTER_AUTH_URL": "https://connect.zerohead.app",
-    "VAPID_SUBJECT": "https://zerohead.app",
     "RELAY_MAX_DEVICES_PER_COMPUTER": "16",
     "RELAY_DEVICE_RATE_LIMIT_MAX": "120",
     "RELAY_DEVICE_RATE_LIMIT_WINDOW_MS": "10000",

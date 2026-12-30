@@ -257,10 +257,10 @@ export class DeviceClient {
     return pass;
   }
 
-  /** `PUT /v1/devices/:deviceId/push-subscription`. Only the endpoint URL goes to the service. */
-  async setPushSubscription(deviceId: string, endpoint: string): Promise<void> {
+  /** Only the phone's installation ID goes to the service. */
+  async setPushAddress(deviceId: string, fid: string): Promise<void> {
     await this.request("PUT", `/v1/devices/${encodeURIComponent(deviceId)}/push-subscription`, {
-      endpoint,
+      fid,
     });
   }
 
