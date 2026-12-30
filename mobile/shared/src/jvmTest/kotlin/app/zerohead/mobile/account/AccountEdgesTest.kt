@@ -13,7 +13,9 @@ import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.ServerBeside
+import app.zerohead.mobile.platform.SigningKeyStore
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.trust.Body
@@ -35,6 +37,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -61,7 +64,7 @@ class AccountEdgesTest {
         fun device(name: String, system: String = "android", beside: ServerBeside? = null) =
             MemoryPlatform(SERVICE, service = service.engine, deviceName = name, system = system, beside = beside).let { it to account(it) }
 
-        fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
+        fun account(platform: Platform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
 
         suspend fun first(name: String = "Pixel 9"): Pair<MemoryPlatform, Account> = device(name).also { (_, account) ->
             account.signUp(EMAIL, PASSWORD)
@@ -1009,6 +1012,61 @@ class AccountEdgesTest {
     }
 
     // The sixth review
+
+    @Test
+    fun aMissingHelperAfterARefusalOffersAnotherTry() = world {
+        val (platform, _) = device("Office PC", "windows")
+        val keys = platform.signingKeys
+        keys.with = Confirmation.WINDOWS_HELLO
+        keys.refuse = SigningRefused.saidNo()
+        val desktop = account(object : Platform by platform {
+            override val signingKeys = object : SigningKeyStore by keys {
+                override suspend fun asks(): Confirmation {
+                    if (keys.asked.isNotEmpty() && keys.refuse != null) throw SigningRefused.failed("The helper could not start.")
+                    return keys.with
+                }
+            }
+        })
+        desktop.signUp(EMAIL, PASSWORD)
+        desktop.entering().confirmEmail("123456")
+        assertIs<EnterStep.Protect>(desktop.entering().step.value)
+        desktop.entering().protect()
+        assertEquals(EnterStep.Failed("The helper could not start."), desktop.entering().step.value)
+        assertNull(service.list)
+        keys.refuse = null
+        desktop.entering().begin()
+        assertIs<EnterStep.Protect>(desktop.entering().step.value)
+        desktop.entering().protect()
+        assertNotNull(desktop.member)
+    }
+
+    @Test
+    fun askingHowToConfirmDuringRecoveryCanFailOrBeCancelled() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, _) = device("Laptop", "windows")
+        var problem: Exception? = null
+        val laptop = account(object : Platform by platform {
+            override val signingKeys = object : SigningKeyStore by platform.signingKeys {
+                override suspend fun asks(): Confirmation {
+                    problem?.let { throw it }
+                    return Confirmation.WINDOWS_HELLO
+                }
+            }
+        })
+        laptop.signIn(EMAIL, PASSWORD)
+        val entering = laptop.entering()
+        assertIs<EnterStep.Protect>(entering.step.value)
+        problem = CancellationException()
+        assertFailsWith<CancellationException> { entering.recover(code, emptySet(), true) }
+        problem = SigningRefused.failed("The helper could not start.")
+        entering.recover(code, emptySet(), true)
+        assertEquals(EnterStep.Failed("The helper could not start."), entering.step.value)
+        problem = null
+        entering.begin()
+        assertIs<EnterStep.Protect>(entering.step.value)
+        assertEquals(1, service.list!!.devices.size)
+    }
 
     /**
      * Finding A. The app was installed again on the computer it stands on, and its zerohead is still there. The first
