@@ -139,7 +139,8 @@ class CreateTaskTest {
 
     @Test
     fun theFirstStepOpensTheChatOfTheLeadWithTheDialog() = openApp(now + ("tasks.list" to """{"tasks":[]}""")) {
-        see("setup steps left")
+        see("need you")
+        press("More")
         press("2 setup steps left")
         pressFirst("Go")
         see("New task for Ada")

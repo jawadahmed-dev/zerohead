@@ -71,7 +71,7 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 |---|---|
 | `here.go(RunRoute(id))`, `here.replace(…)`, `here.back()` | Moving. Any route opens over any screen |
 | `here.onBack` | For `Screen(here.onBack)`. Null on the first screen of a section |
-| `here.openChat(task, bot)` | A conversation, always in Team |
+| `here.openChat(task, bot)`, `here.openLead()` | A conversation, always in Team, and the lead's |
 | `here.sections.open(Section.TEAM, AgentRoute(id))` | Another section, with something over it |
 | `here.api`, `here.computer` | The company, and the whole computer |
 | `here.all` | The shared lists. Do not read them again: agents, teams, tasks, the newest 100 runs, Inbox, pending approvals, bots, budgets, costs, projects, memory pages, proposals, connectors, triggers, tools |
@@ -82,6 +82,8 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 ## Conversations
 
 A chat and a task (`screens/tasks/TaskTalk.kt`) are drawn from the same parts, in `screens/chats/Talk.kt`: `TalkFrame` with the panel, `TalkList` with its scroll rules, the lines for a day and for new things, `WorkingLine` and `TalkBox`. Change them there and never copy one. What a task's conversation is made of, and why nobody starts on it, is in `lib/TaskTalk.kt`, without a screen.
+
+An agent's task is started only by `CreateTaskSheet` in its chat: the plus, `/task`, Ctrl+N in a window, or `here.openLead(create = true)`. `WhereTasksStartTest` names the few other places that may make a task. Send it again only through its `TaskAttempt`, with the same key.
 
 A message goes through the `Outbox`, in a window for chats and tasks, on a phone for tasks (`rememberTaskOutbox`, kept while the app runs). A chat knows the key of a message, and a task does not: after a lost answer the outbox looks whether the message is in the task, and only the owner's press sends it again. Never send a comment another way.
 

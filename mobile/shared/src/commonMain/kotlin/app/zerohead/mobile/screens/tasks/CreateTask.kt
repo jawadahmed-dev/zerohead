@@ -5,14 +5,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.NewTask
@@ -42,6 +46,7 @@ import app.zerohead.mobile.shared.ModelChoice
 import app.zerohead.mobile.shared.ModelRow
 import app.zerohead.mobile.shared.PickedFiles
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 
 /**
  * A task that was sent and whose answer was lost. It belongs to the chat and not to the dialog, so
@@ -132,6 +137,12 @@ internal fun CreateTaskSheet(here: Here, agent: Agent, chat: String?, words: Str
             }
         },
     ) {
+        // In a window one writes at once. On a phone this would bring up the keyboard over the dialog.
+        val field = remember { FocusRequester() }
+        if (Zh.desk) LaunchedEffect(Unit) {
+            withFrameNanos {}
+            val _ = runCatching { field.requestFocus() }
+        }
         Column(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
             Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 AgentFace(agent.id, agent.name, size = 40.dp)
@@ -139,7 +150,7 @@ internal fun CreateTaskSheet(here: Here, agent: Agent, chat: String?, words: Str
             }
             if (lost != null && work.error == null) Note(LOST)
             Field("Title", action = { DictateButton(here, enabled) { title = appendDictation(title, it) } }) {
-                Input(title, { title = it }, "Title", placeholder = "Compare the prices of three suppliers", enabled = enabled)
+                Input(title, { title = it }, "Title", Modifier.focusRequester(field), placeholder = "Compare the prices of three suppliers", enabled = enabled)
             }
             Field("What to do", action = { DictateButton(here, enabled) { what = appendDictation(what, it) } }) {
                 Input(what, { what = it }, "What to do", placeholder = "What it is for, what matters, and when it is done…", enabled = enabled, rows = 3)

@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.isFocused
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.NOW
@@ -256,6 +257,9 @@ class ChatDeskTest {
             see("Label.png")
             key(at, Key.N, control = true)
             see("New task for Ada")
+            waitFor("the title to have the keys") {
+                ui.onAllNodes(isFocused()).fetchSemanticsNodes().any { SemanticsProperties.EditableText in it.config && it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("Title") }
+            }
             picture("desk-create-task")
             check("the dialog for a task in a window")
             assertTrue(computer.params("attachments.upload_start").isEmpty(), "nothing goes to the computer before the yes")
