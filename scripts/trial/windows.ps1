@@ -6,7 +6,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (!$Marker -or !$env:LOCALAPPDATA) { throw 'Missing trial folder name.' }
-$root = Join-Path $env:LOCALAPPDATA "zerohead-trial-$Marker"
+# Keep the path short for the Java launcher. The full marker still has to agree.
+$root = Join-Path $env:LOCALAPPDATA "zerohead-trial-$($Marker.Substring(0,8))"
 $owner = Join-Path $root 'owner'
 $receipt = Join-Path $root 'process'
 $app = Join-Path $root 'zerohead trial'

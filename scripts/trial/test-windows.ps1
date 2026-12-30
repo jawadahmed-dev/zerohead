@@ -9,7 +9,7 @@ function Registry {
 }
 $before = (Registry) -join "`n"
 $marker = [Guid]::NewGuid().ToString('N')
-$root = Join-Path $env:LOCALAPPDATA "zerohead-trial-$marker"
+$root = Join-Path $env:LOCALAPPDATA "zerohead-trial-$($marker.Substring(0,8))"
 $parameters = @($marker, (Resolve-Path 'packed/windows.zip').Path, '/trial/zerohead', '/trial/data', 'Trial-Ubuntu')
 try {
     # A moved archive with a bad timestamp silently falls back to the slow path by default.
@@ -28,7 +28,7 @@ try {
     if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'running') { throw 'Could not open a second time' }
     'The same app opened a second time with the startup archive required.'
 } catch {
-    if (Test-Path "$root/trial-shared.log") { Get-Content "$root/trial-shared.log" -Tail 25 }
+    if (Test-Path "$root/trial-shared.log") { Get-Content "$root/trial-shared.log" -Tail 25 | Where-Object { $_.Length -lt 512 } }
     throw
 } finally {
     & "$PSScriptRoot/windows.ps1" stop @parameters
