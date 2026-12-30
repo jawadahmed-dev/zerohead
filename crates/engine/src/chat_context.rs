@@ -164,6 +164,7 @@ fn speaker(db: &CompanyDb, line: &ChatLine) -> String {
                 let task = number.map_or_else(String::new, |number| format!(", task #{number}"));
                 format!("{what} from {name}, whom you asked{task} ({at})")
             }
+            (None, Some(number)) if !line.own => format!("Result of task #{number} ({at})"),
             (None, Some(number)) => format!("Result of task #{number}, your own work ({at})"),
             (None, None) => format!("Result of work from this chat ({at})"),
         },
@@ -661,6 +662,16 @@ impl Conversation<'_> {
                 }
             }
             let _ = write!(prompt, "\n{}\n", message(db, line, usize::MAX));
+            if let Some(task) = &line.task
+                && let Some(id) = &line.entry.run_id
+                && let Ok(run) = db.get_run(id)
+            {
+                let _ = writeln!(prompt, "Task #{} (ID {}) failed.", task.number, task.id);
+                prompt::failed_run(prompt, db, &run);
+                if !self.last_run && !self.answer_only {
+                    prompt.push_str("Check what already happened before using task_try_again with a different approach or model.\n");
+                }
+            }
         }
         if !self.named.is_empty() {
             let threads: Vec<String> = self.named.iter().map(|n| format!("Thread {n}")).collect();

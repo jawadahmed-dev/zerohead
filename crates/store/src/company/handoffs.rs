@@ -287,16 +287,16 @@ impl Handoff {
 
     /// Begins the next try of it, which counts only the runs from now on. The caller has replaced
     /// this one.
-    fn again(&self, tx: &Transaction<'_>, root: &str, now: i64) -> Result<()> {
+    fn again(&self, tx: &Transaction<'_>, root: &str, asking_run: &RunId, now: i64) -> Result<()> {
         tx.execute(
             "INSERT INTO handoffs (id, generation, kind, asking_run_id, asking_agent_id,
                  source_chat_id, source_generation, target_agent_id, thread_id, task_id,
                  root_id, after_run_id, created_at)
-             SELECT id, generation + 1, kind, asking_run_id, asking_agent_id, source_chat_id,
+             SELECT id, generation + 1, kind, ?5, asking_agent_id, source_chat_id,
                  source_generation, target_agent_id, thread_id, task_id, ?3,
                  (SELECT id FROM runs WHERE task_id = handoffs.task_id ORDER BY id DESC LIMIT 1), ?4
              FROM handoffs WHERE id = ?1 AND generation = ?2",
-            params![self.id, self.generation, root, now],
+            params![self.id, self.generation, root, now, asking_run.as_str()],
         )?;
         Ok(())
     }
@@ -305,6 +305,48 @@ impl Handoff {
     fn home(&self) -> &TaskId {
         self.thread.as_ref().unwrap_or(&self.source)
     }
+}
+
+/// The conversation that owns a delegation. The worker's main chat, if it has a
+/// copy, is never the authority for a retry or a failure of one of its parts.
+pub(super) fn delegation_chat(conn: &Connection, task: &TaskId) -> Result<Option<BotChat>> {
+    Ok(conn.prepare_cached(
+        "SELECT c.* FROM handoffs h JOIN bot_chats c ON c.task_id=h.source_chat_id
+         JOIN tasks t ON t.id=h.task_id AND t.origin_chat_id=c.task_id
+         WHERE h.task_id=?1 AND h.kind='self_work' AND h.id=h.task_id AND h.state IN ('open','released')
+           AND h.source_generation=c.generation AND c.epoch=t.origin_chat_epoch
+           AND c.archived_at IS NULL AND c.deleted_at IS NULL"
+    )?.query_row([task.as_str()],bot_chats::chat_from_row).optional()?)
+}
+
+/// A retry made by the asking chat is a new try of the same work, grouped with
+/// everything the current reply starts. The card stays at the original request.
+pub(super) fn retry_delegation(
+    tx: &Transaction<'_>,
+    task: &TaskId,
+    last: &RunId,
+    run: &RunId,
+    now: i64,
+) -> Result<()> {
+    let from = asking(tx, run)?;
+    check_places(tx, run, false)?;
+    let mut work = of_task(tx, task)?
+        .filter(|w| {
+            w.delegated()
+                && w.source == from.chat.task_id
+                && w.source_generation == from.chat.generation
+                && w.ended == Some(WorkEnd::Failed)
+                && w.result_run.as_ref() == Some(last)
+        })
+        .ok_or_else(|| {
+            StoreError::Conflict("This work is no longer waiting for a retry here.".into())
+        })?;
+    if !work.swap(tx, State::Released, State::Replaced)? {
+        return Err(StoreError::Conflict(
+            "This work has already moved on.".into(),
+        ));
+    }
+    work.again(tx, &from.root, run, now)
 }
 
 pub(super) fn changed(tx: &Transaction<'_>, chat: &TaskId) -> Result<()> {
@@ -528,11 +570,6 @@ fn check_more(
     thread: bool,
     to: Option<&NewTask>,
 ) -> Result<()> {
-    let (most, what) = if thread {
-        (MAX_THREADS_PER_RUN, "threads")
-    } else {
-        (MAX_WORK_PER_RUN, "pieces of work")
-    };
     let same: Option<i64> = conn
         .query_row(
             "WITH RECURSIVE tries(id) AS (SELECT ?1 UNION
@@ -561,8 +598,17 @@ fn check_more(
             "You started exactly this already, as task #{number}."
         )));
     }
+    check_places(conn, run, thread)
+}
+
+fn check_places(conn: &Connection, run: &RunId, thread: bool) -> Result<()> {
+    let (most, what) = if thread {
+        (MAX_THREADS_PER_RUN, "threads")
+    } else {
+        (MAX_WORK_PER_RUN, "pieces of work")
+    };
     let started: i64 = conn.query_row(
-        "SELECT count(*) FROM handoffs WHERE asking_run_id = ?1 AND generation = 1
+        "SELECT count(DISTINCT id) FROM handoffs WHERE asking_run_id = ?1
              AND kind = 'self_work' AND (thread_id IS NOT NULL) = ?2",
         params![run.as_str(), thread],
         |row| row.get(0),
@@ -1118,8 +1164,10 @@ fn show_result(tx: &Transaction<'_>, work: &Handoff, now: i64) -> Result<i64> {
         work.home(),
         &NewEntry {
             points_to: Some(points_to),
-            // What zerohead says about the end is not the bot's own word.
-            low_trust: has_words && low_trust(tx, &work.agent)?,
+            // A failed delegation can give its error to the reply, unless the worker
+            // has low trust. Keep that decision even if the owner later raises it.
+            low_trust: (has_words || (work.delegated() && work.ended == Some(WorkEnd::Failed)))
+                && low_trust(tx, &work.agent)?,
             text: text.as_deref(),
             run_id: work.result_run.as_ref(),
             ..NewEntry::of(BotEntryKind::Result)
@@ -1375,7 +1423,7 @@ pub(super) fn opened_again(tx: &Transaction<'_>, task: &TaskId, now: i64) -> Res
         State::Held | State::Ended => {
             let from = work.state;
             if work.swap(tx, from, State::Replaced)? {
-                work.again(tx, &work.root, now)?;
+                work.again(tx, &work.root, &work.asking_run, now)?;
             }
         }
         State::Released | State::Dismissed => {
@@ -1630,7 +1678,8 @@ pub(super) fn views(conn: &Connection, about: &BotEntryRef) -> Result<Vec<WorkVi
     match kind.as_str() {
         OF_RUN => read(
             conn,
-            "asking_run_id = ?1 AND kind = 'self_work' AND state != 'replaced'",
+            "id IN (SELECT id FROM handoffs WHERE asking_run_id=?1 AND generation=1
+               AND kind='self_work') AND state != 'replaced'",
             &[id],
         )?,
         ONE => read(conn, "id = ?1 AND state != 'replaced'", &[id])?,
@@ -1750,7 +1799,7 @@ fn retry_in(tx: &Transaction<'_>, mut work: Handoff, key: &str, now: i64) -> Res
         "UPDATE task_causes SET root_id = ?2, revision = revision + 1 WHERE task_id = ?1",
         params![task.id.as_str(), root],
     )?;
-    work.again(tx, &root, now)?;
+    work.again(tx, &root, &work.asking_run, now)?;
     remember_send(tx, &work.agent, key, &payload, (work.home(), 0), now)?;
     Ok(true)
 }

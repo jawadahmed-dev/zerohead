@@ -827,6 +827,7 @@ fn finish(
     )?;
     if let Some(seq) = place
         && !part
+        && !facts.copy
         && chat.archived_at.is_none()
         && let Some((last, status)) = last
         && let Some((run, why)) = (match (end, status) {
@@ -1637,7 +1638,7 @@ impl CompanyDb {
              JOIN bot_chat_entries e ON e.chat_task_id=c.task_id AND e.kind='work'
                  AND e.ref_type='handoffs' AND e.ref_id=h.asking_run_id
              WHERE h.task_id=?1 AND h.id=h.task_id AND h.kind='self_work'
-               AND h.state!='replaced' AND c.deleted_at IS NULL",
+               AND h.generation=1 AND c.deleted_at IS NULL",
             )?
             .query_row([task.as_str()], |row| {
                 Ok((chat_from_row(row)?, row.get("seq")?))
