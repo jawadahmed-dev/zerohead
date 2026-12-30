@@ -211,11 +211,12 @@ class AccountScreensTest {
     fun aRequestIsShownWhenNothingSaysHowTheKeyAsks() = world { width, scale ->
         val platform = device("Office PC", "windows")
         val pc = first(account(platform))
-        platform.signingKeys.person.cannotSay = SigningRefused.failed("A part of zerohead that asks whether it is you is missing.")
+        platform.signingKeys.person.cannotSay = SigningRefused.failed("A part of zerohead that asks whether it is you is missing. Install zerohead again.")
         shows("account-approve-no-key-program", width, pc, platform, scale) {
             val _ = asks(pc, "Laptop")
             press("Look at it")
             see("New sign-in: Laptop, Windows")
+            see("Install zerohead again.")
             see("This was not me")
         }
     }

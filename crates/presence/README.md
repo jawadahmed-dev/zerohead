@@ -24,22 +24,25 @@ AI agents run commands as the same user on the same computer. They can read ever
 **It does not stop**
 
 - A program that shows a question of its own. It can ask Hello or the chip directly with what is in the file, and then with words of its choice. The person sees a real prompt. **So: say no to a prompt that you did not cause.**
-- A program that looks into the app. The app is a Java program, and another program of the same user can read its memory and use its end of the pipes to this one. While a person types an approval password, it can be read there or from the keyboard. With Hello and on a Mac the app never has a secret, but such a program can change what the app asks for. The question then says so.
+- A program that looks into the app. The app is a Java program, and another program of the same user can read its memory and use its end of the pipes to this one. While a person types an approval password, it can be read there or from the keyboard. With Hello and on a Mac the app never has the private key, but such a program can change what the app asks for. Some changes look the same in the question.
 - A program that changes the app or this program, which lie in folders of this user.
 - A program that reads this program's memory during an approval. With Hello and with a password the key is there for a moment, and then wiped as far as a program can: a value that was moved may leave a copy behind until the program ends, which it does right after. On Linux other programs of the same user cannot read it (`PR_SET_DUMPABLE`), which does not help the app at the other end. On a Mac the key is never in memory.
 - Guessing an approval password with a copy of the file. The growing wait is only in this program, and an older copy of the file starts it again. Someone who guesses elsewhere is slowed down by Argon2id alone, about a second and 256 MiB for each try, so a weak password falls.
+- Using an old copy after a password change. The new password locks the same key. Someone with the old file and password can still approve devices. To end that access, remove this computer from your account and add it again.
 - Destroying the key. A program of this user can delete the file or the key of Hello. Nothing is given away, and the computer has to be let in again.
 - Administrators, and whoever controls the system. **Windows Hello also works without a TPM.** Its keys are then only software, and an administrator or whoever has the disk may get further.
 
 Approving on a phone stays the safer place. An AI model has reviewed this, and nobody who works in this field.
 
-**What the question cannot say.** An entry that removes a device has only its ID and not its name, so the question says "remove a device". The app's own page says which.
+**What the question cannot say.** It shows a name, not a key, so two keys under the same name look alike. When a device is removed or gains or loses the right to approve others, the entry has only its ID. The app's own page says which device. A computer with an epoch above one can replace another computer. The question says what that would mean, because only the full list tells whether it does.
 
 **When the key is gone.** Windows Hello was reset (the PIN was removed or forgotten, or the TPM cleared), or the file is lost or comes from another computer. Then nothing brings the key back. The person signs out and in again and is let in by another device that may approve, or with the recovery code.
 
 ## A new key and its first signature
 
-A device that starts a new list signs its first entry right after its key is made. The person should not be asked twice for that. So `create` takes what the entry says (`start`), makes the key, puts it into the entry, signs it and forgets the key, all in one request.
+A device that starts a new list signs its first entry right after its key is made. `create` takes what the entry says (`start`), makes the key, puts it into the entry, signs it and forgets the key, all in one request.
+
+Windows Hello asks twice at setup, whether this device starts a list or joins one: once to make the key and once to check it opens. A silent opening must fail. Then the ordinary opening must give back the exact bytes that were wrapped, before the program asks for a recovery key, signs or writes a file. The check can repeat with the second padding. A no or a lock stops setup. If neither padding works, or a Mac cannot sign the first entry, the app offers an approval password.
 
 One thing in the entry cannot be there before: the recovery key is made for this very key (`connect/PROTOCOL.md` §17.4). So the program says which key it made, `{"need":"recovery_key"}`, and the app sends the recovery key in a line of its own. The new key is only in memory then, or in the chip, and nothing was written. An empty line, something that is no point, or a closed pipe ends it without a key. A program that gets a line of its own into the pipe at that moment can change the recovery key of this one entry and nothing else, and the app refuses an entry that has another one than it sent.
 
@@ -96,7 +99,7 @@ One JSON object on a line on stdin, one on stdout. Nothing is in arguments or th
 
 These need a person, and have not been run yet. Each says what the system answered at every step and ends with one line that says what this computer can do. What they write has no secrets in it, so all of it can be sent on. They say when to answer yes and when no.
 
-- **Windows with Hello:** `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`. Three questions when all goes well. The last line is "This PC: Windows Hello works with OAEP", "works with PKCS#1 v1.5" or "does not work, because …". Where it does not work, the app offers the approval password, and the test tries each way by hand to show why.
+- **Windows with Hello:** `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`. Expect four questions when the first padding works: yes to making the key, checking it and signing two messages together, then cancel the last one. The last line is "This PC: Windows Hello works with OAEP", "works with PKCS#1 v1.5" or "does not work, because …". Where it does not work, the app offers the approval password, and the test tries each way by hand to show why.
 - **A Mac with a Secure Enclave**, in Terminal and not over SSH: `cargo test -p zerohead-presence -- --ignored --nocapture this_mac_asks`. Two questions when all goes well, and it asks how many you saw. The last line begins with "This Mac:". Once more with the lid closed, where it asks for the password.
 
 How long a password takes here (about a second on a PC of 2026): `cargo test --release -p zerohead-presence -- --ignored --nocapture strong`.
