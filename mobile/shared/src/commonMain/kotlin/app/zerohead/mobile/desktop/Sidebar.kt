@@ -224,9 +224,13 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
                 }
                 for (agent in group.agents) item(agent.id) {
                     val bot = bots[agent.id]
-                    TeammateRow(agent, bot, all.lines[agent.id], all.needsOf[agent.id] ?: 0, here.showing(agent, bot), drag?.row(agent, keys) ?: Modifier) {
-                        if (!canChat(agent)) here.sections.start(Section.TEAM, AgentRoute(agent.id))
-                        else work.run { here.sections.start(Section.TEAM, ChatRoute(bot?.taskId ?: here.api.chats.open(agent.id).taskId, agent.name)) }
+                    // The threads belong to it, so they are carried with it and a line to drop at stands under them.
+                    Column(drag?.row(agent, keys) ?: Modifier) {
+                        TeammateRow(agent, bot, all.lines[agent.id], all.needsOf[agent.id] ?: 0, here.showing(agent, bot)) {
+                            if (!canChat(agent)) here.sections.start(Section.TEAM, AgentRoute(agent.id))
+                            else work.run { here.sections.start(Section.TEAM, ChatRoute(bot?.taskId ?: here.api.chats.open(agent.id).taskId, agent.name)) }
+                        }
+                        if (bot != null) SideThreads(here, bot)
                     }
                 }
             }
@@ -241,7 +245,8 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
 @Composable
 private fun Here.showing(agent: Agent, bot: BotRow?): Boolean {
     val at = nowShowing() ?: return false
-    return at == agent.id || (bot != null && (at == bot.taskId || bot.threads.any { it.taskId == at }))
+    // A thread that is open has a row of its own.
+    return at == agent.id || at == bot?.taskId
 }
 
 @Composable

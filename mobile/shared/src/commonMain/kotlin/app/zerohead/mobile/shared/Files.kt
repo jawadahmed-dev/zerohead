@@ -24,6 +24,12 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.data.media
+import app.zerohead.mobile.data.Levels
+import app.zerohead.mobile.desktop.Drafts
+import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.WaitingFile
+import app.zerohead.mobile.desktop.WaitingFiles
+import app.zerohead.mobile.lib.mediaKind
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.words
@@ -59,9 +65,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+/** Where files wait until Send in a window. They go to the computer with the message, so they may wait for days. */
+internal class Hold(val files: WaitingFiles, private val drafts: Drafts, private val key: String) {
+    fun read() = drafts.files(key)
+    fun note(all: List<WaitingFile>) = drafts.setFiles(key, all)
+}
+
 /** Files picked for something that is not sent yet. */
 @Stable
-class Files internal constructor(private val api: ChatMediaApi) {
+class Files internal constructor(private val api: ChatMediaApi, private val hold: Hold? = null) {
     internal val computer get() = api.computer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val picked = mutableStateListOf<PickedFile>()
@@ -70,9 +82,13 @@ class Files internal constructor(private val api: ChatMediaApi) {
         private set
     private var disposed = false
 
+    init {
+        hold?.read()?.forEach { picked.add(PickedFile(it)) }
+    }
+
     /** What `staged_upload_ids` takes: only files that are on the computer completely. */
     val ids: List<String> get() = picked.mapNotNull { it.upload }
-    val busy: Boolean get() = picked.any { it.upload == null && it.error == null }
+    val busy: Boolean get() = picked.any { it.upload == null && it.held == null && it.error == null }
     val empty: Boolean get() = picked.isEmpty()
     val failed: Boolean get() = picked.any { it.error != null }
 
@@ -81,6 +97,20 @@ class Files internal constructor(private val api: ChatMediaApi) {
         picked.clear()
         error = null
     }
+
+    /** For the outbox, which has them from now on. */
+    internal fun give(): List<WaitingFile> = picked.mapNotNull { it.held }.also {
+        clear()
+        hold?.note(emptyList())
+    }
+
+    /** Files of a message that came back into the box. */
+    internal fun takeBack(files: List<WaitingFile>) {
+        files.forEach { picked.add(PickedFile(it)) }
+        note()
+    }
+
+    private fun note() = hold?.note(picked.mapNotNull { it.held }) ?: Unit
 
     internal fun select(result: Result<PhoneFile>) {
         if (disposed) return
@@ -100,13 +130,19 @@ class Files internal constructor(private val api: ChatMediaApi) {
     }
 
     internal fun retry(item: PickedFile) {
-        if (locked || item.job?.isActive == true || item.upload != null) return
+        if (locked || item.job?.isActive == true || item.upload != null || item.held != null) return
         val source = item.source ?: return
         item.error = null
         item.progress = 0
         item.job = scope.launch {
             try {
-                item.upload = api.stage(source) { item.progress = it }
+                if (hold == null) item.upload = api.stage(source) { item.progress = it }
+                else {
+                    // What the computer would refuse is said now and not after Send.
+                    val _ = mediaKind(source.name, source.mime, source.bytes.size, Levels(computer.server?.apiLevel ?: 0).hasDocumentAttachments)
+                    item.held = hold.files.put(source)
+                    note()
+                }
                 item.source = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -120,9 +156,13 @@ class Files internal constructor(private val api: ChatMediaApi) {
         if (locked || !picked.remove(item)) return
         item.job?.cancel()
         item.upload?.let { id -> scope.launch { api.abortAttachment(id) } }
+        item.held?.let { file -> scope.launch { hold?.files?.drop(file) } }
+        note()
     }
 
     internal fun dispose() {
+        // They wait in the draft. One that is being written there now is finished.
+        if (hold != null) return
         disposed = true
         val items = picked.toList()
         picked.clear()
@@ -134,9 +174,12 @@ class Files internal constructor(private val api: ChatMediaApi) {
 }
 
 @Stable
-internal class PickedFile(file: PhoneFile) {
-    val name = file.name
-    var source: PhoneFile? = file
+internal class PickedFile private constructor(val name: String, var source: PhoneFile?, held: WaitingFile?) {
+    constructor(file: PhoneFile) : this(file.name, file, null)
+    constructor(file: WaitingFile) : this(file.name, null, file)
+
+    /** It waits in the draft. */
+    var held by mutableStateOf(held)
     val key = newKey()
     var job: Job? = null
     var upload by mutableStateOf<String?>(null)
@@ -146,8 +189,11 @@ internal class PickedFile(file: PhoneFile) {
 
 /** [key] names what is being written, so that a switch never shows another conversation's files. */
 @Composable
-fun rememberFiles(here: Here, key: String): Files {
-    val files = remember(here.computer, here.company.id, key) { Files(ChatMediaApi(here.api)) }
+fun rememberFiles(here: Here, key: String, /** They stay in the draft of this name until they are sent. Only in a window. */ draft: String? = null): Files {
+    val desk = LocalDesk.current
+    val files = remember(here.computer, here.company.id, key) {
+        Files(ChatMediaApi(here.api), if (desk == null || draft == null) null else Hold(desk.waiting, desk.drafts, draft))
+    }
     DisposableEffect(files) { onDispose(files::dispose) }
     app.zerohead.mobile.desktop.HoldRestart { !files.empty || files.busy || files.locked }
     return files
@@ -217,7 +263,9 @@ fun PickedFiles(files: Files) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(item.name)
-                        if (item.upload == null && item.error == null) Note("Uploading… ${item.progress}%")
+                        val held = item.held
+                        if (held != null) Note(attachmentBytes(held.bytes))
+                        else if (item.upload == null && item.error == null) Note("Uploading… ${item.progress}%")
                         Trouble(item.error)
                         if (item.error != null) PlainButton("Retry upload", enabled = !files.locked) { files.retry(item) }
                     }

@@ -29,29 +29,6 @@ fun botState(state: String): String? = when (state) {
 
 fun threadState(state: String): String = if (state == "needs") "Needs you" else plain(state)
 
-/** Why a message has no answer yet. */
-fun waitWords(why: String, bot: String, project: String? = null): String = when (why) {
-    "project_folder" -> "Choose the folder of ${project ?: "this project"} in Projects."
-    "next_pass" -> "$bot starts in a moment."
-    "run_limit" -> "$bot reached its limit of runs for this. Continue it from the Inbox."
-    "unknown_start" -> "zerohead can’t tell what started this, so it does not begin. Write to $bot again."
-    "updating" -> "zerohead is being updated. It starts by itself after that."
-    "on_hold" -> "All agents on this computer are on hold. It starts by itself once they may work again."
-    "paused" -> "$bot is paused. It answers once you resume it."
-    "lane_busy" -> "Waiting for what $bot does before it. It starts by itself."
-    "threads_busy" -> "Three threads are working already. It starts by itself."
-    "folder_in_use" -> "Waiting: $bot already works in the folder of this project. It starts by itself."
-    "owner_limit", "automatic_limit" -> "$bot reached its limit for this hour. Your message is kept."
-    "spend_fault" -> "What was spent could not be recorded, so nothing starts until you have looked at it."
-    "budget_reached" -> "The monthly budget is used up. Your message is kept."
-    "budget_reserved" -> "Waiting for room in the budget. It starts when something else has ended."
-    "not_connected", "sandbox_required" -> "$bot’s tool needs attention on the computer. Your message is kept."
-    "key_missing" -> "OpenRouter is not set up on this computer, so $bot can’t answer. Your message is kept."
-    "usage_full" -> "No usage left for now. Your message is kept and answered later."
-    "computer_full" -> "The computer runs as much at once as you allow. It starts by itself."
-    else -> "It could not be checked whether this may start. It is tried again by itself."
-}
-
 /** One line under an Inbox item: what it is, who asked and when. */
 fun inboxNote(item: InboxItem, agent: String?, now: Long): String = listOfNotNull(inboxKind(item.kind), agent, relativeTime(item.updatedAt ?: item.createdAt, now)).joinToString(" · ")
 

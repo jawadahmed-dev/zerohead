@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,6 +83,7 @@ import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.StateWords
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
@@ -306,7 +306,7 @@ private fun modelNote(run: Run, primary: String?): String? {
 
 /** The raw log in a window: when, who or what, and what it was, in columns. How it went is at the end. */
 @Composable
-private fun RawRow(line: RawRunLine) = SelectionContainer {
+private fun RawRow(line: RawRunLine) = Selectable {
     val mono = Zh.type.code.copy(fontSize = 12.5.sp, lineHeight = 18.sp)
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), Arrangement.spacedBy(12.dp)) {
         Text(logTime(line.at), Modifier.width(62.dp), mono, Zh.colors.textMuted, maxLines = 1)

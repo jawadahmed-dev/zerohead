@@ -31,11 +31,12 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Path
 import javax.imageio.ImageIO
 
 /** The [Desk] of a real window. */
-fun desktopDesk(settings: SettingsStore, keys: Keys = Keys(Os.now == Os.MAC), system: DeskSystem = DeskSystem.None, computer: ThisComputer = ThisComputer.None): Desk =
-    Desk(keys, ClipboardAndDrops, settings, PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)), system, computer)
+fun desktopDesk(settings: SettingsStore, keys: Keys = Keys(Os.now == Os.MAC), system: DeskSystem = DeskSystem.None, computer: ThisComputer = ThisComputer.None, waiting: Path? = null): Desk =
+    Desk(keys, ClipboardAndDrops, settings, PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)), system, computer, waiting?.let(::OnDisk) ?: InMemory())
 
 /** One file as the picker, the clipboard or a drop names it. */
 internal fun readFile(file: File): PhoneFile {

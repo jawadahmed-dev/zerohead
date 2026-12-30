@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -126,7 +125,7 @@ private fun ActivityEntryRow(here: Here, entry: ActivityEntry) {
             }
             PlainButton("Details", icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
         }
-        if (open) SelectionContainer { Text(more, Modifier.padding(start = 37.dp, end = 10.dp, bottom = 10.dp), Zh.type.code, Zh.colors.textMuted) }
+        if (open) Selectable { Text(more, Modifier.padding(start = 37.dp, end = 10.dp, bottom = 10.dp), Zh.type.code, Zh.colors.textMuted) }
         Hairline()
     }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {

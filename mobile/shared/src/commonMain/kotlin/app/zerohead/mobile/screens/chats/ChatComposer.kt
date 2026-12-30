@@ -39,6 +39,7 @@ import app.zerohead.mobile.desktop.Offers
 import app.zerohead.mobile.desktop.offerKeys
 import app.zerohead.mobile.desktop.pasteFiles
 import app.zerohead.mobile.desktop.sendOnEnter
+import app.zerohead.mobile.desktop.tabLeaves
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.insertDictation
 import app.zerohead.mobile.lib.insertSlash
@@ -154,7 +155,7 @@ internal fun ChatComposer(
                 modifier = Modifier.weight(1f).align(Alignment.CenterVertically).focusRequester(focus).pasteFiles(enabled, files::select)
                     .offerKeys(offers.size, at, { at = it }, { offers[at.coerceIn(offers.indices)].take() }) { dismissed = text }
                     // While a letter is still put together, Enter belongs to that.
-                    .sendOnEnter { if (ready && draft.composition == null) send(draft.text.toString()) }.semantics { contentDescription = label },
+                    .sendOnEnter { if (ready && draft.composition == null) send(draft.text.toString()) }.tabLeaves().semantics { contentDescription = label },
                 enabled = enabled,
                 textStyle = Zh.type.field.copy(color = colors.text),
                 cursorBrush = SolidColor(colors.text),

@@ -3,7 +3,6 @@ package app.zerohead.mobile.screens.work
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,8 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onKeyEvent
@@ -51,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import app.zerohead.mobile.data.forGallery
 import app.zerohead.mobile.data.media
 import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.Frame
 import app.zerohead.mobile.desktop.HeldFile
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.MoreButton
@@ -82,6 +79,7 @@ import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Spinner
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
@@ -228,11 +226,11 @@ internal fun DeskViewer(here: Here, items: List<MediaItem>, open: String, onOpen
     val several = items.size > 1
     fun step(by: Int) = onOpen(items[(at + by + items.size) % items.size].attachment.id)
     var deleting by remember { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
+    val frame = remember { Frame() }
     OverTheDesk()
     Dialog(close, overTheApp()) {
         OverTheApp()
-        LaunchedEffect(Unit) { val _ = focus.requestFocus() }
+        LaunchedEffect(Unit) { frame.take() }
         val held = androidx.compose.runtime.key(file.id) { rememberHeld(here, remember(file) { file.forGallery() }, shows = true, whole = true) }
         val work = rememberWork()
         val acts = rememberActs(here, item, held, work, null) { deleting = true }
@@ -246,7 +244,7 @@ internal fun DeskViewer(here: Here, items: List<MediaItem>, open: String, onOpen
                     keys.pressed(Shortcut.RIGHT, event) -> true.also { step(1) }
                     else -> false
                 }
-            }.focusRequester(focus).focusable(),
+            }.then(frame.stop()),
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -302,7 +300,7 @@ private class Shown(val picture: ImageBitmap? = null, val text: String? = null, 
 private fun CsvPreview(table: CsvTable, cut: Boolean) {
     val columns = table.rows.maxOfOrNull { it.size } ?: 0
     Note("Showing ${table.rows.size} ${if (table.rows.size == 1) "row" else "rows"}." + if (cut) " Open it with its own program for the whole table." else "")
-    SelectionContainer(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState())) {
+    Selectable(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState())) {
         Row {
             repeat(columns) { column ->
                 Column(Modifier.width(IntrinsicSize.Max).widthIn(max = 280.dp)) {
@@ -353,7 +351,7 @@ private fun Stage(file: LibraryAttachment, held: HeldFile, work: Work) {
                 else -> Column {
                     if (shown?.cut == true) Note("Showing the first ${PREVIEW_BYTES / 1024} KB. Open it with its own program for the whole text.", Modifier.padding(bottom = 12.dp))
                     if (file.mimeType == "text/markdown") MarkdownText(words)
-                    else SelectionContainer { Text(words, style = Zh.type.code) }
+                    else Selectable { Text(words, style = Zh.type.code) }
                 }
             }
         }

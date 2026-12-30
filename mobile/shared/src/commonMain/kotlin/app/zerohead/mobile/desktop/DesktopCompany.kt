@@ -38,6 +38,7 @@ import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.approvals.ApprovalsScreen
 import app.zerohead.mobile.screens.chats.ChatRoute
+import app.zerohead.mobile.screens.chats.KeepSending
 import app.zerohead.mobile.screens.connectors.ConnectorsScreen
 import app.zerohead.mobile.screens.data.HoldBanner
 import app.zerohead.mobile.screens.inbox.InboxScreen
@@ -135,7 +136,11 @@ internal fun DesktopCompany(
                     kept.SaveableStateProvider(section.name) {
                         val nav = rememberNavController()
                         val now = remember(company, companies, all, levels, nav) { Here(phone, company, companies, api, levels, all, sections, nav, over, choose = onCompany) }
-                        SideEffect { here = now }
+                        val desk = LocalDesk.current
+                        SideEffect {
+                            here = now
+                            desk?.here = now
+                        }
                         Box(Modifier.weight(1f)) {
                             val list = listOf(section)
                             if (list == null || company.id.isEmpty()) NavHost(nav, section.root, Modifier.fillMaxSize()) { allScreens(now) }
@@ -154,6 +159,7 @@ internal fun DesktopCompany(
             }
         }
         val open = here
+        if (open != null) KeepSending(open)
         if (open != null && company.id.isNotEmpty()) {
             OnKey(Shortcut.SEARCH) { true.also { open.go(SearchRoute) } }
             OnKey(Shortcut.CAPTURE) { true.also { open.go(CaptureRoute) } }
