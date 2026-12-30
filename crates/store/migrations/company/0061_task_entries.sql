@@ -60,8 +60,11 @@ CREATE TABLE task_ends (
     counts_in    TEXT,
     read_at      INTEGER,
     ended_at     INTEGER NOT NULL,
-    -- Frozen when the reply is queued: the card may go on before the chat does.
+    -- Frozen when the reply is queued: NULL for no reply, empty for a failure without a wish.
     go_on_why    TEXT,
+    try_note     TEXT,
+    try_model    TEXT,
+    try_effort   TEXT,
     PRIMARY KEY (task_id, agent_id, turn),
     FOREIGN KEY (task_id, agent_id) REFERENCES task_cards (task_id, agent_id) ON DELETE CASCADE
 ) WITHOUT ROWID;

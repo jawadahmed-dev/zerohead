@@ -312,6 +312,52 @@ fn a_stop_a_failure_or_a_fresh_chat_ends_the_wish() {
 }
 
 #[test]
+fn a_failed_routine_answers_only_once_until_a_success_or_owner_message() {
+    let w = world();
+    let routine = w.routine(&w.ada, RoutineNotify::EachTime);
+    let chat = w.main(&w.ada);
+    for (slot, status, answer) in [
+        (1, RunStatus::Failed, true),
+        (3, RunStatus::Failed, false),
+        (5, RunStatus::Failed, false),
+        (7, DONE, false),
+        (9, RunStatus::Failed, true),
+        (11, RunStatus::Failed, true),
+    ] {
+        if slot == 11 {
+            let talk = w.say(&w.ada, "What happened?", None);
+            w.end(&talk, DONE, "I will check");
+        }
+        let task = w.fire(&routine, slot);
+        let run = start(&w.db, &task.id);
+        w.db.mark_run_running(&run).unwrap();
+        w.end(&run, status, "Mail");
+        assert_eq!(
+            w.db.pending_wakeups().unwrap().len(),
+            usize::from(answer),
+            "{slot}"
+        );
+        if answer {
+            let reply = start(&w.db, &chat);
+            assert_eq!(
+                w.db.chat_for_run(&reply)
+                    .unwrap()
+                    .results
+                    .last()
+                    .unwrap()
+                    .failure
+                    .as_ref(),
+                Some(&run)
+            );
+            w.end(&reply, DONE, "Check the connection");
+        }
+        if status == RunStatus::Failed {
+            w.set(&task.id, TaskStatus::Cancelled, &Actor::User);
+        }
+    }
+}
+
+#[test]
 fn three_answers_while_talking_cost_each_start_one_shared_reply() {
     let w = world();
     let talk = w.say(&w.ada, "Hello", None);

@@ -960,6 +960,31 @@ async fn with_no_runs_per_hour_only_the_owner_starts_something() {
 }
 
 #[tokio::test]
+async fn a_used_up_budget_holds_a_task_reply_even_on_failure() {
+    for outcome in [RunOutcome::Succeeded, RunOutcome::Failed] {
+        let f = fixture(|_| {});
+        let ada = f.bot("Ada");
+        let chat = f.main(&ada);
+        f.budget(100, 60);
+        let task = f.task("Work", &ada, None);
+        f.tick().await;
+        let run = f.run_of(&task.id).unwrap();
+        f.db.go_on_in_chat(&run.id, "Compare").unwrap();
+        f.end(&run.id, outcome).await;
+        f.tick().await;
+        assert!(f.going().is_empty());
+        assert!(matches!(
+            f.why(&chat.task_id),
+            Some(RunWait::BudgetReached { .. })
+        ));
+        f.engine.archive_agent(&f.company.id, &ada.id).unwrap();
+        f.budget(1_000, 60);
+        f.tick().await;
+        assert_eq!(f.runs().len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn a_reservation_holds_the_other_lane_and_shows_there() {
     let f = fixture(|_| {});
     let ada = f.bot("Ada");

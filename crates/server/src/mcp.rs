@@ -1287,6 +1287,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         "chat_search" => parse(arguments).and_then(|args| caller.chat_search(args)),
         "message_react" => parse(arguments).and_then(|args| caller.message_react(args)),
         "go_on_in_chat" => parse(arguments).and_then(|args| caller.go_on_in_chat(args)),
+        "task_try_again" => parse(arguments).and_then(|args| caller.try_again(args)),
         "start_thread" => parse(arguments).and_then(|args| caller.start_thread(args)),
         "start_work" => parse(arguments).and_then(|args| caller.start_work(args)),
         "ask_bot" => parse(arguments).and_then(|args| caller.ask_bot(args)),
@@ -1331,6 +1332,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         && matches!(
             name,
             "task_comment"
+                | "task_try_again"
                 | "task_set_status"
                 | "task_create"
                 | "task_update"

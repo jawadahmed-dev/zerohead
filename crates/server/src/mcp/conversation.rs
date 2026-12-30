@@ -48,6 +48,13 @@ pub(super) const CHAT_SEARCH: Tool = Tool {
     required: &["query"],
 };
 
+const TRY_AGAIN: Tool = Tool {
+    name: "task_try_again",
+    description: "Try an open failed task of yours or an agent below you again. Say what to do differently. Optional model and effort apply only to this try. Check what already happened before repeating an action. After three failures tell the owner what you need.",
+    properties: r#"{"task_id":{"type":"string"},"note":{"type":"string","minLength":1,"maxLength":600},"model":{"type":"string"},"effort":{"type":"string"}}"#,
+    required: &["task_id", "note"],
+};
+
 const GO_ON_IN_CHAT: Tool = Tool {
     name: "go_on_in_chat",
     description: "Ask for one reply in your chat with the owner when this task has an answer. \
@@ -259,6 +266,7 @@ impl Offer {
         let all = std::iter::once(&CHAT_SEARCH)
             .chain(std::iter::once(&MESSAGE_REACT))
             .chain(std::iter::once(&GO_ON_IN_CHAT))
+            .chain(std::iter::once(&TRY_AGAIN))
             .chain(&MAIN_CHAT)
             .chain(std::iter::once(&START_WORK))
             .chain(&ASK);
@@ -282,6 +290,8 @@ impl Offer {
                 self.talk != Talk::None
             } else if tool == GO_ON_IN_CHAT.name {
                 self.task
+            } else if tool == TRY_AGAIN.name {
+                self.task || self.talk != Talk::None
             } else if tool == START_WORK.name {
                 self.talk == Talk::Thread
             } else if ASK.iter().any(|ask| ask.name == tool) {
@@ -299,6 +309,15 @@ pub(super) struct ChatSearchArgs {
     query: String,
     before: Option<i64>,
     limit: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TryArgs {
+    task_id: TaskId,
+    note: String,
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -674,6 +693,24 @@ impl Caller<'_> {
             "more": more,
         })
         .to_string())
+    }
+
+    pub(super) fn try_again(&self, args: TryArgs) -> ToolOutcome {
+        let task = self.task_in_scope(&args.task_id)?;
+        if self.leaves_thread(&task.id)? {
+            return Err(ELSEWHERE.into());
+        }
+        self.state
+            .engine
+            .try_failed_task(
+                self.context,
+                &task,
+                &args.note,
+                args.model.as_deref(),
+                args.effort.as_deref(),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok("The task will try again when it can run.".into())
     }
 
     pub(super) fn go_on_in_chat(&self, args: GoOnArgs) -> ToolOutcome {

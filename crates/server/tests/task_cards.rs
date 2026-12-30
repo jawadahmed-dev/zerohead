@@ -19,6 +19,7 @@ struct Stage(mpsc::UnboundedSender<Held>);
 
 struct Held {
     task: String,
+    prompt: String,
     token: String,
     end: oneshot::Sender<Option<String>>,
 }
@@ -33,6 +34,7 @@ impl AgentAdapter for Stage {
         let (end, ended) = oneshot::channel();
         let _ = self.0.send(Held {
             task: spec.task_id.unwrap_or_default(),
+            prompt: spec.prompt,
             token: spec.mcp.map(|mcp| mcp.token).unwrap_or_default(),
             end,
         });
@@ -244,6 +246,45 @@ async fn a_task_from_a_chat_is_handed_on_and_its_result_comes_back_once() {
         assert_eq!(told[0]["task_card"]["from_agent_id"], json!(from));
         assert_eq!(w.unread(agent).await, 0, "he hears it from Ada");
     }
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn the_agent_tries_a_failed_task_again_from_its_chat() {
+    let mut w = World::new().await;
+    let ada = w.agent("Ada", None).await;
+    let chat = w.chat(&ada).await;
+    let task = w
+        .ok(
+            "tasks.create",
+            json!({"title":"Mail","assignee_agent_id":ada,"model_override":"opus"}),
+        )
+        .await["task"]["id"]
+        .clone();
+    let id = task.as_str().unwrap();
+    w.run(id).await.end.send(None).unwrap();
+    let reply = w.run(&chat).await;
+    assert!(
+        reply.prompt.contains("opus") && reply.prompt.contains("> it broke"),
+        "{}",
+        reply.prompt
+    );
+    let call = |effort: &str| json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_try_again","arguments":{"task_id":task,"note":"Read yesterday's mail","effort":effort,"model":"sonnet"}}});
+    for (effort, bad) in [("wrong", true), ("high", false), ("high", true)] {
+        let answer = post(&w.server.url("/mcp"), Some(&reply.token), call(effort))
+            .await
+            .1;
+        assert_eq!(answer["result"]["isError"] == true, bad, "{answer}");
+    }
+    reply.end.send(Some("Trying".into())).unwrap();
+    let second = w.run(id).await;
+    assert!(second.prompt.contains("> Read yesterday's mail"));
+    second.end.send(Some("Found it".into())).unwrap();
+    w.until(&chat, "second result", |entries| {
+        results(entries).len() == 2
+    })
+    .await;
+    assert_eq!(w.runs().await, 3);
     w.server.stop().await;
 }
 

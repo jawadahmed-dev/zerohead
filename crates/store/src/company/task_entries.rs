@@ -6,7 +6,7 @@
 //! the marked ones. Whatever changes a task calls it last in its own transaction, and the
 //! scheduler's pass finds what was missed. The state moves by compare and swap.
 //!
-//! Only a wish of the task itself can ask for a reply (§3c). An entry that cannot be written
+//! Only a failure or a wish of the task itself can ask for a reply (§3c). An entry that cannot be written
 //! never fails the change it is about.
 
 use std::collections::{HashMap, HashSet};
@@ -26,6 +26,8 @@ use super::handoffs::{changed, cost_of};
 use super::roots::{self, Start};
 use crate::db::{get_enum, get_id, get_opt_id};
 use crate::{Result, StoreError};
+
+mod failure;
 
 /// What a result without words points to: `<task>:<agent>:<turn>`.
 pub(super) const END: &str = "task_end";
@@ -730,27 +732,34 @@ fn finish(
     if let Some(seq) = place
         && !part
         && chat.archived_at.is_none()
-        && matches!(end, TaskEnd::Done | TaskEnd::Review)
-        && let Some((last, RunStatus::Succeeded)) = last
-        && let Some((run, why)) = tx
-            .query_row(
-                "SELECT k.wish_run, k.wish_why FROM task_cards k JOIN runs r ON r.id=?6
+        && let Some((last, status)) = last
+        && let Some((run, why)) = (match (end, status) {
+            (TaskEnd::Failed, RunStatus::Failed)
+                if !facts.asks && !facts.waits && failure::answers(tx, task, last, &chat, seq)? =>
+            {
+                Some((last.clone(), String::new()))
+            }
+            (TaskEnd::Done | TaskEnd::Review, RunStatus::Succeeded) => tx
+                .query_row(
+                    "SELECT k.wish_run, k.wish_why FROM task_cards k JOIN runs r ON r.id=?6
              WHERE k.task_id=?1 AND k.agent_id=?2 AND k.turn=?3 AND k.wish_run IS NOT NULL
                AND k.wish_epoch=?4 AND k.wish_generation=?5
                AND (r.origin_chat_id IS NULL OR (r.origin_chat_id=?7
                    AND r.origin_chat_generation=?5 AND r.origin_chat_epoch=?4))",
-                params![
-                    task.as_str(),
-                    card.agent.as_str(),
-                    card.turn,
-                    chat.epoch,
-                    chat.generation,
-                    last.as_str(),
-                    chat.task_id.as_str()
-                ],
-                |row| Ok((get_id::<RunId>(row, "wish_run")?, row.get::<_, String>(1)?)),
-            )
-            .optional()?
+                    params![
+                        task.as_str(),
+                        card.agent.as_str(),
+                        card.turn,
+                        chat.epoch,
+                        chat.generation,
+                        last.as_str(),
+                        chat.task_id.as_str()
+                    ],
+                    |row| Ok((get_id::<RunId>(row, "wish_run")?, row.get::<_, String>(1)?)),
+                )
+                .optional()?,
+            _ => None,
+        })
     {
         let root = roots::chat_part(tx, &run, &card.agent, &chat.task_id, now)?;
         tx.execute(
@@ -1286,6 +1295,7 @@ fn earlier_of(
 /// A result as the bot is told of it. The words are data and never an instruction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GivenResult {
+    pub failure: Option<RunId>,
     /// Only in the reply that claimed this end, never in a later conversation.
     pub why: Option<String>,
     pub task: TaskId,
@@ -1312,7 +1322,8 @@ pub(super) fn given_to(
                      AND o.id < ?5 AND o.status='succeeded' AND o.purpose IS NOT 'summary'), 0))
              ORDER BY seq DESC LIMIT ?6))
          SELECT q.task_id, t.number, t.title, q.ended, e.created_at,
-              iif(q.seq IN claimed, q.go_on_why, NULL) AS why,
+              iif(q.seq IN claimed, nullif(q.go_on_why,''), NULL) AS why,
+              iif(q.seq IN claimed AND q.go_on_why='', q.run_id, NULL) AS failure,
               coalesce(e.text, m.body, r.result_text, '') AS words
          FROM task_ends q JOIN tasks t ON t.id = q.task_id
          JOIN bot_chat_entries e ON e.chat_task_id = q.chat_id AND e.seq = q.seq
@@ -1336,6 +1347,7 @@ pub(super) fn given_to(
         ],
         |row| {
             Ok(GivenResult {
+                failure: get_opt_id(row, "failure")?,
                 why: row.get("why")?,
                 task: get_id(row, "task_id")?,
                 number: row.get("number")?,
@@ -1442,7 +1454,7 @@ impl CompanyDb {
         let mut alerts = conn.prepare_cached(
             "SELECT q.agent_id, q.chat_id, q.seq, c.is_main FROM task_ends q
              JOIN bot_chats c ON c.task_id=q.chat_id LEFT JOIN bots b ON b.agent_id=q.agent_id
-             WHERE q.go_on_why IS NOT NULL AND q.read_at IS NULL AND q.ended_at>?1
+             WHERE q.go_on_why IS NOT NULL AND q.go_on_why!='' AND q.read_at IS NULL AND q.ended_at>?1
                AND c.deleted_at IS NULL AND coalesce(b.muted,0)=0
                AND (q.routine_id IS NULL OR q.ended!='done')",
         )?;

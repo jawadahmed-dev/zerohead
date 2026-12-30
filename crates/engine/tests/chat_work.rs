@@ -818,7 +818,7 @@ async fn work_started_by_the_reply_shares_its_twelve_runs() {
 }
 
 #[tokio::test]
-async fn how_tasks_end_is_told_in_the_chat_and_no_run_comes_of_it() {
+async fn only_the_failure_of_a_run_gets_a_reply_without_a_wish() {
     let mut runs = Vec::new();
     for cards in [true, false] {
         let f = fixture();
@@ -862,10 +862,64 @@ async fn how_tasks_end_is_told_in_the_chat_and_no_run_comes_of_it() {
         // A message in the chat starts one reply, however many tasks ended before it.
         f.say(&f.main, "How did it go?");
         f.until_quiet(|_, _| RunOutcome::Succeeded).await;
-        assert_eq!(of(&f.main), 1);
+        assert_eq!(of(&f.main), if cards { 2 } else { 1 });
         runs.push(f.runs().len());
     }
-    assert_eq!(runs[0], runs[1], "with and without cards");
+    assert_eq!(runs[0], runs[1] + 1, "one reply for the failure");
+}
+
+#[tokio::test]
+async fn a_failed_task_can_be_tried_twice_and_a_failed_reply_starts_nothing() {
+    let f = fixture();
+    let task = f.give("Prices");
+    for n in 1..=3 {
+        f.tick().await;
+        let run = f.run_of(&task.id);
+        if n == 1 {
+            f.db.go_on_in_chat(&run.id, "Not this note").unwrap();
+        } else {
+            assert!(f.prompt(&run).contains("> Read the saved prices"));
+            assert_eq!(run.effective_model.as_deref(), Some("sonnet"));
+        }
+        f.end(&run, RunOutcome::Failed, "").await;
+        if n == 1 {
+            f.engine.recover().unwrap();
+            f.db.sweep_task_entries(now_ms()).unwrap();
+        }
+        f.tick().await;
+        let reply = f.run_of(&f.main);
+        let prompt = f.prompt(&reply);
+        assert!(
+            prompt.contains("> it ended") && !prompt.contains("Not this note"),
+            "{prompt}"
+        );
+        assert_ne!(reply.effective_model.as_deref(), Some("sonnet"));
+        let task = f.db.get_task(&task.id).unwrap();
+        let again = || {
+            f.engine.try_failed_task(
+                &f.context(&reply),
+                &task,
+                "Read the saved prices",
+                Some("sonnet"),
+                None,
+            )
+        };
+        if n < 3 {
+            again().unwrap();
+            assert!(again().is_err());
+            f.end(&reply, RunOutcome::Succeeded, "Trying").await;
+        } else {
+            assert!(again().unwrap_err().to_string().contains("three times"));
+            f.end(&reply, RunOutcome::Failed, "").await;
+        }
+    }
+    f.tick().await;
+    assert_eq!(f.runs().len(), 6);
+    assert!(f.db.pending_wakeups().unwrap().is_empty());
+    assert_eq!(f.kinds(&f.main, BotEntryKind::Result), 3);
+    assert!(f.db.get_task(&task.id).unwrap().model_override.is_none());
+    let root = f.db.run_cause(&f.runs()[0].id).unwrap().root_id;
+    assert_eq!(f.db.run_root(&root).unwrap().used, 5);
 }
 
 #[tokio::test]

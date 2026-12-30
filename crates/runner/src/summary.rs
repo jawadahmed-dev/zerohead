@@ -87,6 +87,7 @@ pub(crate) fn tool_input(name: &str, input: &serde_json::Value) -> String {
         "thread_send" => &["message"],
         "message_react" => &["emoji"],
         "go_on_in_chat" => &["why"],
+        "task_try_again" => &["note"],
         "ask_bot" => &["brief"],
         "bot_directory" => &["query"],
         "task_update" => &[

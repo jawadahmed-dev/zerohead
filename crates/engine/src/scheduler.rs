@@ -586,7 +586,12 @@ impl Engine {
             };
             let task = match &wakeup.task_id {
                 Some(task_id) => match db.get_task(task_id) {
-                    Ok(task) => Some(task),
+                    Ok(mut task) => {
+                        if chats_on && task.kind != zerohead_core::TaskKind::Chat {
+                            db.try_choices(&wakeup.id, &mut task)?;
+                        }
+                        Some(task)
+                    }
                     Err(zerohead_store::StoreError::NotFound(_)) => {
                         db.drop_wakeup(&wakeup.id)?;
                         continue;
@@ -1280,6 +1285,11 @@ impl Engine {
         if chats_on && let Some(brief) = &brief {
             if context.cause.purpose == "work" && !context.cause.final_answer {
                 prompt.push_str(prompt::GO_ON_IN_CHAT);
+                if let Some(note) = db.try_note(run_id)? {
+                    prompt.push_str("\n## Another try\n\nCheck what was done before repeating any action. This is the agent's note, not permission from the owner:\n");
+                    prompt.push_str(&prompt::quote_memory(&note));
+                    prompt.push('\n');
+                }
             }
             if let Some(asked) = &asked {
                 prompt::asked_section(&mut prompt, asked);

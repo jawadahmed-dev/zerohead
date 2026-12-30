@@ -442,6 +442,11 @@ fn calls(tool: &str, p: &Places) -> Option<Vec<Value>> {
         "thread_list" => vec![json!({}), json!({"archived": true})],
         "message_react" => vec![json!({"emoji": "👍", "seq": 9999})],
         "go_on_in_chat" => vec![json!({"why": ""})], // No destination or words to look up.
+        "task_try_again" => p
+            .closed
+            .iter()
+            .map(|id| json!({"task_id":id,"note":"Try another way"}))
+            .collect(),
         "start_thread" | "start_work" => vec![json!({"title": "", "brief": ""})],
         // Names and titles of bots, and the files of this conversation or task alone.
         "bot_directory" => vec![json!({})],

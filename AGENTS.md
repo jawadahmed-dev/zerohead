@@ -721,7 +721,7 @@ Needs stable Rust 1.89 or newer. Run from the repo root.
   trigger names up to five more steps, and each makes one task when the one before is done, exactly
   once, under the start of the first. A cancelled step, a pause, a change or a missing agent stops the
   rest and wakes nobody. While a step is open its routine or trigger makes nothing. Go on is the
-  owner's, one call per press, and gives no new budget of runs. **`go_on_in_chat`** on a whole task asks for one automatic reply only when its turn succeeds and its result is told (Done or In review). Keep the calling run's bounded start, or one shared 12-run chat start per unbounded start (`roots::chat_part`). **A message in a chat** starts one reply and is the start of
+  owner's, one call per press, and gives no new budget of runs. **`go_on_in_chat`** on a whole task asks for one automatic reply only when its turn succeeds and its result is told (Done or In review). A failed turn asks by itself, once per streak for a routine or trigger (`task_entries/failure.rs`). `task_try_again` takes the caller's start and a model for just that try. Count failed turns, not fallback attempts, and refuse after three. Keep the calling run's bounded start, or one shared 12-run chat start per unbounded start (`roots::chat_part`). **A message in a chat** starts one reply and is the start of
   at most 12 runs (`roots.continue` for more), under `owner_per_hour`. A retry by the owner counts
   as a message, and so do Retry of work and Continue as work. In those 12 runs a bot may start at most
   three threads and four pieces of work in one reply. Their runs, and the one reply about their
