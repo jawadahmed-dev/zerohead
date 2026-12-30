@@ -46,7 +46,6 @@ import app.zerohead.mobile.screens.library.LibraryScreen
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
 import app.zerohead.mobile.screens.settings.UpdateLine
-import app.zerohead.mobile.screens.tasks.NewTaskRoute
 import app.zerohead.mobile.screens.tasks.RunsScreen
 import app.zerohead.mobile.screens.tasks.TasksScreen
 import app.zerohead.mobile.screens.team.AgentRoute
@@ -163,7 +162,6 @@ internal fun DesktopCompany(
         if (open != null && company.id.isNotEmpty()) {
             OnKey(Shortcut.SEARCH) { true.also { open.go(SearchRoute) } }
             OnKey(Shortcut.CAPTURE) { true.also { open.go(CaptureRoute) } }
-            OnKey(Shortcut.NEW_TASK) { true.also { open.go(NewTaskRoute()) } }
         }
         val route = over.route
         if (open != null && route != null) OverScreen(route, remember(open) { open.inside() })

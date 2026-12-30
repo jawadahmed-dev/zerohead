@@ -5,11 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
@@ -21,7 +19,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,7 +75,6 @@ import app.zerohead.mobile.screens.home.SetupSheet
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
 import app.zerohead.mobile.screens.spending.UsageRoute
-import app.zerohead.mobile.screens.tasks.NewTaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.team.TeamRoute
 import app.zerohead.mobile.shell.CompanyItems
@@ -109,7 +105,6 @@ internal fun Sidebar(here: Here) = Column(Modifier.fillMaxSize().padding(start =
             val ink = Zh.colors.text
             IconButton(Lucide.Search, "Search workspace", color = ink, size = 18.dp, key = Shortcut.SEARCH) { here.go(SearchRoute) }
             IconButton(Lucide.NotebookPen, "Capture", color = ink, size = 18.dp, key = Shortcut.CAPTURE) { here.go(CaptureRoute) }
-            IconButton(Lucide.Plus, "New task", color = ink, size = 18.dp, key = Shortcut.NEW_TASK) { here.go(NewTaskRoute()) }
         }
     }
     LocalPlaces.current?.let { ComputerRow(it) }

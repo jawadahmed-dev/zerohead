@@ -78,7 +78,7 @@ enum class TestLook(val dark: Boolean) {
 
 /**
  * Answers every request from a table and remembers what was asked for. An answer that starts with "!" is
- * the computer's no in these words, and "?" is one that never comes. `<id>` in an answer is the `id` that was sent.
+ * the computer's no in these words, "!!internal" an error with that code, and "?" is one that never comes. `<id>` in an answer is the `id` that was sent.
  */
 class TableComputer(answers: Map<String, String>) : MessageChannel {
     /** Can be changed while the screen is open, followed by an event with [say]. */
@@ -106,6 +106,7 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
         if (wrong != null) refused += wrong
         out.send(
             if (wrong != null) """{"id":${request["id"]},"ok":false,"error":{"code":"invalid","message":${JsonPrimitive("bad params: $wrong")}}}"""
+            else if (answer?.startsWith("!!") == true) """{"id":${request["id"]},"ok":false,"error":{"code":"${answer.drop(2)}","message":"It broke."}}"""
             else if (answer?.startsWith("!") == true) """{"id":${request["id"]},"ok":false,"error":{"code":"conflict","message":${JsonPrimitive(answer.drop(1))}}}"""
             else if (answer != null) """{"id":${request["id"]},"ok":true,"result":${answer.replace("<id>", (params["id"] as? JsonPrimitive)?.content.orEmpty())}}"""
             else """{"id":${request["id"]},"ok":false,"error":{"code":"not_found","message":"No answer for $method."}}""",

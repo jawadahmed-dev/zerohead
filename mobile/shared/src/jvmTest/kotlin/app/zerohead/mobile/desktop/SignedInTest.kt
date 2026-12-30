@@ -207,6 +207,7 @@ class SignedInTest {
             type("The 6 digits", "123456")
             press("Go on")
             see("Confirm with Windows Hello")
+            see("Windows Hello asks twice during setup")
             see("Say no whenever it asks and you did not just press something in zerohead.")
             check("protect")
             stops("protect", window.desk)
@@ -982,6 +983,8 @@ class SignedInTest {
             type("Once more", "the second one")
             press("Change it")
             see("It is changed")
+            see("can still use the old password")
+            see("remove this computer from your account and add it again")
             assertEquals("the first one" to "the second one", platform.signingKeys.changed)
         }
     }
