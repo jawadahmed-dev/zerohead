@@ -129,6 +129,8 @@ class AccountScreensTest {
         keepTextForTest = KeepText(save = { _, _ -> true }, share = { shared += it; true })
         shows("account-first", width, account(platform), platform, scale) {
             see("Create your account")
+            see("Use the same account on this phone and that computer.")
+            assertFalse(has("Skip sign"))
             check("welcome")
             press("Create account")
             see("Enter your email and a password.")

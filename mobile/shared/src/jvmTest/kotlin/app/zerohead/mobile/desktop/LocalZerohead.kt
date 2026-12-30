@@ -68,15 +68,21 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
     fun status() = of(
         "state" to state, "service" to (service.list?.service ?: linked?.let { SERVICE }), "account_id" to list?.accountId, "email" to email, "list_id" to list?.id, "head" to list?.head,
         "computer_id" to (computerId ?: linked?.first), "server_id" to serverId, "host_key" to key.toBase64Url(), "name" to name, "platform" to "windows", "epoch" to 1,
-        "runs_elsewhere" to runsElsewhere, "agents_held" to false, "new_list_id" to null,
+        "runs_elsewhere" to runsElsewhere, "agents_held" to (stopped == true), "new_list_id" to null,
         "belongs_to" to belongs?.let { (account, list) -> of("account_id" to account, "list_id" to list, "head" to null) }, "branches" to branches,
         "devices_from_before" to fromBefore.map { (id, name) -> of("connect_device_id" to id, "name" to name) }, "commands_may_approve" to commandsMayApprove, "link_problem" to null,
     )
 
     private fun say(method: String, params: JsonObject): JsonObject {
         fun word(name: String) = params.getValue(name).jsonPrimitive.content
-        if (method !in setOf("account.status", "account.host_offer", "account.link_credential")) changes += method
+        if (method !in setOf("account.status", "account.host_offer", "account.link_credential", "agents.hold_status")) changes += method
         when (method) {
+            "agents.hold_status" -> return of("holds" to if (stopped == true) listOf(of("reason" to (if (state == "closed") "closed" else "signed_out"), "since" to 1)) else emptyList())
+            "agents.release_hold" -> {
+                check(word("reason") == if (state == "closed") "closed" else "signed_out")
+                stopped = false
+                return of("holds" to emptyList<String>())
+            }
             "connect.refuse" -> fromBefore = fromBefore.filter { it.first != word("connect_device_id") }
             "account.host_offer" -> {
                 if (params["anew"]?.jsonPrimitive?.boolean == true) {
@@ -146,7 +152,7 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
             override suspend fun send(text: String) {
                 val request = Json.parseToJsonElement(text).jsonObject
                 val method = request.getValue("method").jsonPrimitive.content
-                if (!method.startsWith("account.") && method != "connect.refuse") return rest.send(text)
+                if (!method.startsWith("account.") && method !in setOf("connect.refuse", "agents.hold_status", "agents.release_hold")) return rest.send(text)
                 val params = request["params"] as? JsonObject ?: JsonObject(emptyMap())
                 refusal(method, params)?.let { table.refused += it }
                 val answer = try {
@@ -155,7 +161,7 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
                     """"ok":false,"error":{"code":"conflict","message":${JsonPrimitive(error.message)}}"""
                 }
                 mine.send("""{"id":${request["id"]},$answer}""")
-                if (method !in setOf("account.status", "account.host_offer", "account.link_credential")) table.event("account.changed")
+                if (method !in setOf("account.status", "account.host_offer", "account.link_credential", "agents.hold_status")) table.event("account.changed")
             }
 
             override suspend fun receive(onMessage: suspend (String) -> Unit) = coroutineScope {

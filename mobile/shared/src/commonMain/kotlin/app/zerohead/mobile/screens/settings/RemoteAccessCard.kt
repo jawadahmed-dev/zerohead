@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import app.zerohead.mobile.data.DeviceSettingsChanges
 import app.zerohead.mobile.data.deviceSettings
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.relativeTime
 import app.zerohead.mobile.model.RemoteDevice
@@ -25,8 +26,16 @@ private val relayWords = mapOf(
 )
 
 @Composable
-internal fun RemoteAccessCard(here: Here) {
+internal fun NeedsAccount(words: String) {
+    Note(words)
+    val places = LocalPlaces.current ?: return
+    places.manage?.let { PlainButton(if (places.localOnly) "Sign in or create an account" else "Account and devices", onClick = it) }
+}
+
+@Composable
+internal fun RemoteAccessCard(here: Here, linkedOnly: Boolean = false) {
     val status = rememberLive(here.computer, "remote-access", DeviceSettingsChanges::connected) { here.computer.deviceSettings.status() }
+    if (linkedOnly && status.value?.linked != true) return
     val work = rememberWork()
     val thisDevice = here.phone.stage.signIn.device?.id
     var removing by remember(here.computer) { mutableStateOf<RemoteDevice?>(null) }
@@ -45,7 +54,7 @@ internal fun RemoteAccessCard(here: Here) {
             val retry = current.retryAt?.minus(here.all.now)?.takeIf { it > 0 }?.let { " Next try in ${(it + 999) / 1000}s." }.orEmpty()
             Note((if (current.relay == "online") sentence else current.detail ?: sentence) + retry)
             Label("Devices that connect through Connect")
-            if (current.devices.isEmpty()) Note("None yet. Update zerohead on your computer and sign in there. Then sign in to the same account on your other device.")
+            if (current.devices.isEmpty()) Note("No other device has opened this computer.")
             current.devices.forEach { device ->
                 Hairline()
                 Text(device.name)

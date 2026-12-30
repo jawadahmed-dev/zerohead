@@ -387,8 +387,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
     // Commands
 
     run: (body) => {
-      const server = serverOf(body);
-      const command = new Command(program, argsOf(server, ...(body["args"] as string[])), { cwd: tmp, env: envOf(server) });
+      const home = homes?.get(body["server"]);
+      const args = body["args"] as string[];
+      const command = home
+        ? new Command(program, ["--home", home.data, "--port", String(home.port), ...args], { cwd: home.user, env: home.env })
+        : new Command(program, argsOf(serverOf(body), ...args), { cwd: tmp, env: envOf(serverOf(body)) });
       const id = `command-${commands.size + 1}`;
       commands.set(id, command);
       return { command: id };

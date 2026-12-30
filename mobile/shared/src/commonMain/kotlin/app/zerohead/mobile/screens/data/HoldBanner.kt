@@ -66,6 +66,7 @@ internal fun HoldBanner(computer: Computer, levels: Levels, sections: Sections, 
             if (beside) when {
                 mayRelease(hold) -> Button("Let them work…") { ending = hold }
                 hold.reason == "elsewhere" && account != null -> Button("Run them here again…") { taking = hold }
+                hold.reason == "elsewhere" -> LocalPlaces.current?.manage?.let { Button("Sign in", onClick = it) }
                 hold.reason == "restored" -> Button("What is left to do") { sections.start(Section.SETTINGS, ChecklistRoute) }
                 hold.reason == "export" -> Button("Show") { sections.start(Section.SETTINGS, SettingsRoute("general", "your-data")) }
             }

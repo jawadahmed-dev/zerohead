@@ -3,7 +3,7 @@ status:
   lead: Free.
   text: Open source under MIT.
 trustSource: MIT-licensed
-faqLicense: "zerohead is free and open source under the MIT license. A free account includes three devices. Your AI tools and connected services may charge you separately."
+faqLicense: "zerohead is free and open source under the MIT license. You need no account on one computer. A free account connects up to three devices. Your AI tools and connected services may charge you separately."
 clone: |-
   git clone {repo}.git
   cd {folder}

@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,14 +27,17 @@ import app.zerohead.mobile.account.Member
 import app.zerohead.mobile.account.MemberState
 import app.zerohead.mobile.account.NEW_DEVICE
 import app.zerohead.mobile.account.RequestStep
+import app.zerohead.mobile.account.Standing
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.shown
 import app.zerohead.mobile.account.systemName
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.data.yourData
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.Button
+import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.PlainButton
@@ -93,11 +97,10 @@ internal sealed interface SetUpStep {
     data class NeedsGit(val words: String?) : SetUpStep
 }
 
-/**
- * Somebody signed in on this desktop. Until then only the sign-in is drawn, and afterwards it says where
- * the agents are, puts the zerohead on this computer into the account, and gives the switcher the
- * account's other computers. `main` makes it once and hands it to [DesktopBackground] and [DesktopApp].
- */
+/** One choice on this desktop. Only an approved sign-in can leave Locked. */
+private enum class DesktopAccess { First, Local, Out, Locked, Member }
+
+/** The desktop's local setup and optional account. It outlives the window. */
 @Stable
 class SignedIn(
     base: Platform,
@@ -110,9 +113,21 @@ class SignedIn(
     private val make: (Platform, CoroutineScope) -> Account = { platform, scope -> Account(platform, scope, opens = false) },
 ) : AccountGate {
     private val platform = WithServer(base)
-    override var owner by mutableStateOf<Owner?>(null)
-        private set
-    private val account: Account? get() = owner?.account
+    private var device by mutableStateOf<Owner?>(null)
+    private val account: Account? get() = device?.account
+    override val owner get() = device?.takeUnless { access == DesktopAccess.Local && account?.member == null }
+    private var access by mutableStateOf(DesktopAccess.entries.find { it.name == base.settings.get(ACCESS) } ?: DesktopAccess.First)
+    private var form by mutableStateOf(false)
+    private var joining by mutableStateOf<String?>(null)
+    private var generation by mutableStateOf(0)
+
+    private fun rememberAccess(next: DesktopAccess) {
+        platform.settings.set(ACCESS, next.name)
+        access = next
+        form = false
+    }
+
+    internal fun signIn() { form = true }
     private lateinit var scope: CoroutineScope
 
     private val servers = MutableStateFlow<LocalServer?>(null)
@@ -185,7 +200,9 @@ class SignedIn(
             platform.settings.get(keyOf(THIS_SYSTEM)) == host.record.computerId ||
             said?.let { it.serverId == host.record.serverId && !it.runsElsewhere } == true
 
-    override val manage: (() -> Unit)? get() = account?.takeIf { it.member != null }?.let { { it.showing = true } }
+    override val manage: (() -> Unit)? get() = account?.let { current ->
+        { if (current.member == null) signIn() else current.showing = true }
+    }
 
     /** Not for one inside Linux on Windows: the program that is carried here is for Windows. */
     override fun repair(place: Place): (suspend () -> Unit)? = setUp?.takeIf { place.here && "/" !in place.id }?.let { setUp ->
@@ -201,9 +218,21 @@ class SignedIn(
         LaunchedEffect(this) {
             scope = here
             val account = make(platform, here)
-            account.signedOut = { here.launch { desk.forgetUnsent() } }
-            account.bringsComputer = { servers.value?.account?.value?.let { it.belongsTo == null && it.state == "none" } == true }
-            owner = Owner(account, platform)
+            account.signedOut = { removed ->
+                rememberAccess(if (removed) DesktopAccess.Locked else DesktopAccess.Out)
+                generation++
+                joining = null
+                putOff(null)
+                here.launch { desk.forgetUnsent() }
+            }
+            account.signedInHere = { first ->
+                val local = servers.value?.account?.value
+                joining = local?.takeIf { first && it.unclaimed }?.serverId
+                platform.settings.set(UNLOCKED, local?.removal)
+                rememberAccess(DesktopAccess.Member)
+                putOff(null)
+            }
+            device = Owner(account, platform)
             data = Data(account, AccountData(account, Beside(platform)))
             account.start()
         }
@@ -230,10 +259,20 @@ class SignedIn(
             if (member == null) hosts = emptyList() else member.state.collect { hosts = it.list.hosts }
         }
         if (member == null) return
+        val standing = member.state.collectAsState().value.standing
+        LaunchedEffect(member, standing, account.leaving) {
+            if (account.member !== member || account.leaving) return@LaunchedEffect
+            if (standing == Standing.REMOVED) rememberAccess(DesktopAccess.Locked)
+            else if (access != DesktopAccess.Locked) rememberAccess(DesktopAccess.Member)
+        }
         LaunchedEffect(member) { desk.wordsBelongTo(member.state.value.saved.accountId) }
         LaunchedEffect(member) { account.watch(member) }
         LaunchedEffect(member, said) { member.runsOn(said?.takeIf { it.isIn(member.state.value.saved.accountId, member.state.value.list.id) }?.computerId) }
-        val inList = said != null && member.state.collectAsState().value.let { said.isIn(it.saved.accountId, it.list.id) }
+        // Read the signed end from the computer too. Connect might be gone by the time the app opens.
+        val inList = said != null && member.state.collectAsState().value.let {
+            said.isIn(it.saved.accountId, it.list.id) ||
+                (said.state == "closed" && said.accountId == it.saved.accountId && said.listId == it.list.id)
+        }
         LaunchedEffect(member, server, inList) { if (inList) server?.let { account.followList(it.rpc) } }
         val request = account.approver?.state?.collectAsState()?.value
         val asks = request?.id?.takeIf { request.step == RequestStep.ASKED }
@@ -328,7 +367,7 @@ class SignedIn(
                     // What it is linked to is the proof that the sign-in waited for.
                     entering.withComputer = checkNotNull(account).bringsComputer()
                     checkNotNull(account).stay { entering.begin() }
-                } else if ((there == null || there is Already.InLinux) && said.belongsTo == null && said.state == "none") {
+                } else if (account?.member != null && (there == null || there is Already.InLinux) && said.unclaimed) {
                     // One that was here before is only added after its own question.
                     step = SetUpStep.Working("Adding this computer to your account…")
                     addNow()
@@ -437,19 +476,101 @@ class SignedIn(
     @Composable
     override fun Gate(here: Place?, app: @Composable () -> Unit) {
         val account = account ?: return Opening()
+        val held = androidx.compose.runtime.key(generation) { rememberSaveableStateHolder() }
+        val show: @Composable () -> Unit = { held.SaveableStateProvider("desktop") { app() } }
+        val server by servers.collectAsState()
+        val local = server?.takeIf { it.place === here }
+        val status = local?.account?.collectAsState()?.value
+        val member = account.member
+        val now = member?.state?.collectAsState()?.value
+        // A signed close can arrive on either connection. A failed sign-in or a network error is neither.
+        if (now?.standing == Standing.CLOSED && !account.leaving) {
+            LaunchedEffect(member, local, status) {
+                if (status != null && status.isIn(now.saved.accountId, now.list.id)) {
+                    go { local.followEnd(now) }
+                } else if (here == null && !state.looking || status != null) {
+                    account.forgetMember()
+                    account.notice = "Your account was deleted. Everything on your computers is still there."
+                }
+            }
+        }
+        val removed = status?.removal?.let { it != platform.settings.get(UNLOCKED) } == true
+        if (member != null && !account.leaving && (removed || access == DesktopAccess.Locked) && now?.standing != Standing.REMOVED) {
+            LaunchedEffect(member) { rememberAccess(DesktopAccess.Locked) }
+            return RemovedHere { go { account.signInAgain() } }
+        }
         CompositionLocalProvider(LocalThisComputer provides { Card(account) }) {
             AccountLayer(account, platform, watches = false) {
                 when (val stage = account.stage) {
                     Stage.Starting -> Opening()
                     is Stage.Failed -> Failed(stage.message, modifier = Modifier.padding(16.dp)) { go { account.start() } }
-                    Stage.SignedOut -> WelcomeScreen(account, platform)
+                    Stage.SignedOut -> Local(account, here, local, status, removed, show)
                     is Stage.Entering -> Entering(account, stage.entering, here)
-                    is Stage.Home -> Inside(account, stage.member, here, app)
+                    is Stage.Home -> Inside(account, stage.member, here) {
+                        if (here != null && status == null && local?.old?.collectAsState()?.value != true) WaitingHere(local) else show()
+                    }
                     // Only a phone gets there.
                     is Stage.Computers, is Stage.Open -> app()
                 }
             }
         }
+    }
+
+    @Composable
+    private fun Local(account: Account, here: Place?, server: LocalServer?, status: ServerAccount?, removed: Boolean, app: @Composable () -> Unit) {
+        LaunchedEffect(removed) { if (removed) rememberAccess(DesktopAccess.Locked) }
+        val locked = removed || access == DesktopAccess.Locked
+        val waiting = here != null && status == null && server?.old?.collectAsState()?.value != true
+        val busy = step
+        if (busy != null) return SettingUpScreen(this, busy)
+        if (access != DesktopAccess.Local || locked || (form && here == null)) {
+            var resume by remember(server) { mutableStateOf<String?>(null) }
+            fun skip() {
+                if (locked) return
+                rememberAccess(DesktopAccess.Local)
+                if (state.elsewhere) state.lookAgain()
+            }
+            val returning = access == DesktopAccess.Out || access == DesktopAccess.Member || locked || status?.state == "closed"
+            WelcomeScreen(account, platform, returning, skip = if (locked || state.looking) null else ({
+                if (status?.agentsHeld == true && server != null) go {
+                    val holds = Computer(server.rpc).yourData.holds()
+                    resume = holds.firstOrNull { it.reason == "signed_out" || it.reason == "closed" }?.reason
+                    if (resume == null) skip()
+                } else skip()
+            }))
+            resume?.takeUnless { locked }?.let { reason ->
+                ConfirmSheet("Let your agents work again?", "Work that waits can start at once. You can also leave your agents on hold and open zerohead.", "Let them work", { resume = null; skip() }, out = "Keep them on hold") {
+                    if (servers.value !== server || server == null || server.look().removal != null) throw AccountProblem("This computer changed. Open zerohead again.")
+                    val _ = Computer(server.rpc).yourData.release(reason)
+                    resume = null
+                    skip()
+                }
+            }
+            return
+        }
+        when {
+            waiting -> WaitingHere(server)
+            here != null -> app()
+            state.looking || state.elsewhere -> Opening()
+            else -> {
+                LaunchedEffect(Unit) { lookHere() }
+                val there = already
+                when {
+                    !lookedHere -> Opening("Looking for zerohead on this computer…")
+                    there != null -> AlreadyScreen(this, there, null, setsUp = true) { OtherComputerButton(this) }
+                    else -> LocalSetup(this)
+                }
+            }
+        }
+        if (form) WelcomeScreen(account, platform, back = true) { form = false }
+    }
+
+    @Composable
+    private fun WaitingHere(server: LocalServer?) {
+        val state = server?.rpc?.state?.collectAsState()?.value
+        if (state is ConnectionState.Waiting || state is ConnectionState.Blocked || server?.failed?.collectAsState()?.value == true) {
+            LocalUnavailable(this, repair(server.place), state == ConnectionState.Waiting(Problem.NOT_RUNNING)) { server.rpc.reconnectNow() }
+        } else Opening()
     }
 
     @Composable
@@ -492,6 +613,20 @@ class SignedIn(
         when {
             joiner != null -> AddingScreen(this, account, joiner)
             busy != null -> SettingUpScreen(this, busy)
+            joining != null && said != null && said.serverId == joining && said.unclaimed -> {
+                Opening("Adding this computer to your account…")
+                LaunchedEffect(member, server) {
+                    val expected = joining
+                    go {
+                        try {
+                            val current = server?.look()
+                            if (current != null && current.serverId == expected && current.unclaimed && servers.value === server && account.member === member) addNow()
+                        } finally {
+                            joining = null
+                        }
+                    }
+                }
+            }
             comparing && said != null && said.branches.isNotEmpty() -> BranchScreen(this, said, now.list) { comparing = false }
             said != null && needsAdding(said, now) -> AddThisComputerScreen(this, account, platform, said, now)
             here == null && !state.looking && !state.elsewhere -> {
@@ -526,6 +661,8 @@ class SignedIn(
     }
 
     private companion object {
+        const val ACCESS = "zerohead.desktop_access"
+        const val UNLOCKED = "zerohead.signed_in_after_removal"
         const val LATER = "zerohead.add_computer_later"
 
         /** Each look starts a program. */
