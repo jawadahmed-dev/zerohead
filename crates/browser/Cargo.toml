@@ -25,11 +25,5 @@ tracing.workspace = true
 url.workspace = true
 which = "8"
 
+[dev-dependencies]
 tempfile.workspace = true
-
-# Linux only: a browser that draws a page ends with zerohead (`platform::ends_with_parent`).
-[target.'cfg(target_os = "linux")'.dependencies]
-zerohead-runner.workspace = true
-
-[build-dependencies]
-base64.workspace = true

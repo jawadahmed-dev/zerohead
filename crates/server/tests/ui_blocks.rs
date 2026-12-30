@@ -138,7 +138,7 @@ async fn page_source_is_read_apart_and_can_never_answer() {
     let (server, mut client, c, _, t, token) = setup(false).await;
     let page =
         |html: &str| json!({"kind":"page","title":"Calendar","about":"Three days","html":html});
-    let text = "<p>private page source</p><script>console.error('one report')</script>";
+    let text = "<p>private page source</p><script src='https://example.invalid/file'></script>";
     for bad in [
         page(" "),
         page(&"é".repeat(zerohead_core::PAGE_BYTES / 2 + 1)),
@@ -163,34 +163,14 @@ async fn page_source_is_read_apart_and_can_never_answer() {
             .await,
         json!([card])
     );
-    let read =
-        |width| json!({"company_id":c,"block_id":card["id"],"width":width,"dark":false,"offset":0});
-    let response = client.ok("ui_blocks.read_page", read(0)).await;
+    let mut read = json!({"company_id":c,"block_id":card["id"],"offset":0});
+    let response = client.ok("ui_blocks.read_page", read.clone()).await;
     assert_eq!(response["total_bytes"], text.len());
     assert_eq!(response["mime_type"], "application/octet-stream");
-    if cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some() {
-        assert_eq!(
-            card["payload"]["pictures"].as_array().unwrap().len(),
-            8,
-            "{report}"
-        );
-        assert_eq!(report.matches(".png").count(), 4);
-        assert!(!report.contains("photocopy-"));
-        assert_eq!(report.matches("one report").count(), 1);
-        let preview = client.ok("ui_blocks.read_page", read(360)).await;
-        let mut other = read(360);
-        other["photocopy"] = json!(true);
-        let printed = client.ok("ui_blocks.read_page", other).await;
-        assert_ne!(preview["data_base64"], printed["data_base64"]);
-        assert_eq!(preview["mime_type"], "image/png");
-        assert!(
-            preview["data_base64"]
-                .as_str()
-                .unwrap()
-                .starts_with("iVBORw0KGgo")
-        );
-    }
-    client.fails("ui_blocks.read_page", read(999)).await;
+    assert!(card["payload"].get("pictures").is_none());
+    assert!(report.contains("offline") && !report.contains("example.invalid"));
+    read["width"] = json!(360);
+    client.fails("ui_blocks.read_page", read).await;
     for action in ["dismiss", "apply", "submit"] {
         client
             .fails(
@@ -916,8 +896,6 @@ async fn save_lens_requires_review_tracks_teams_and_rechecks_capacity() {
     }
 }
 
-// PAGE2-4: at most four cards in one run. The fifth is refused only after Chromium has drawn it, so
-// one run can keep the one place for drawing busy for all companies, for as long as it goes on.
 #[cfg(unix)]
 #[tokio::test]
 async fn review2_a_page_over_the_limit_of_cards_starts_no_browser() {
@@ -937,8 +915,7 @@ async fn review2_a_page_over_the_limit_of_cards_starts_no_browser() {
     store.set_browser_config(&config).unwrap();
     let page = json!({"kind":"page","title":"Calendar","about":"Three days","html":"<p>Mon</p>"});
     emit(&server, &token, page.clone(), false).await.unwrap();
-    assert!(started.exists(), "the stand-in for Chromium was not used");
-    std::fs::remove_file(&started).unwrap();
+    assert!(!started.exists(), "posting a page started Chromium");
     for _ in 0..3 {
         emit(&server, &token, checklist(), false).await.unwrap();
     }
@@ -947,7 +924,7 @@ async fn review2_a_page_over_the_limit_of_cards_starts_no_browser() {
     assert!(!started.exists(), "Chromium was started for a refused card");
 }
 
-// PAGE2-5: zerohead writes the words of a page before Chromium draws it, and its card after that.
+// PAGE2-5: zerohead writes the words of a page before inserting its card.
 // When it ends in between (an update, a restart), the words stay. No card names them, so they do
 // not go away with the chat or the task, and they travel with every export.
 #[tokio::test]
@@ -966,7 +943,6 @@ async fn review2_a_page_that_was_cut_off_is_gone_after_the_next_start() {
         .company_attachments_dir(&company)
         .join("pages")
         .join(zerohead_core::UiBlockId::new().as_str());
-    // As `ui_blocks::page::present` leaves it until the pictures are there.
     std::fs::create_dir_all(&cut).unwrap();
     std::fs::write(cut.join("source"), "<p>private page source</p>").unwrap();
     client.close().await;

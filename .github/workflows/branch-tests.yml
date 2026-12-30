@@ -345,7 +345,7 @@ jobs:
         if: "!cancelled()"
         shell: bash
         run: |
-          git add -A -- contract connect/protocol
+          git add -A -- contract connect/protocol crates/engine/tests/fixtures/prompts_today.txt Cargo.lock
           git diff --cached > "$RUNNER_TEMP/changed.patch"
 
       - uses: actions/upload-artifact@v4

@@ -9,26 +9,11 @@ pub const UI_BLOCK_BYTES: usize = 32768;
 pub const PAGE_BYTES: usize = 512 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct PagePicture {
-    pub width: u32,
-    pub height: u32,
-    pub dark: bool,
-    #[serde(default)]
-    pub photocopy: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct UiBlocksReadPageParams {
     pub company_id: CompanyId,
     pub block_id: UiBlockId,
-    // 0 for the source, 360 or 728 for the picture.
-    pub width: u32,
-    pub dark: bool,
-    #[serde(default)]
-    pub photocopy: bool,
     pub offset: u64,
 }
 
@@ -62,7 +47,6 @@ pub enum UiBlockPayload {
     Page {
         title: String,
         about: String,
-        pictures: Vec<PagePicture>,
     },
     DecisionCard {
         title: String,
