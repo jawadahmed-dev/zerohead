@@ -236,6 +236,13 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
     private val trail = ArrayDeque<String>()
 
     private fun esc() {
+        fun top() = layers().let { all -> all.size to all.last().used().map(::name) }
+        val before = top()
+        phone.escape()
+        ui.waitForIdle()
+        if (top() != before) return
+        // Some dialogs do not close in their first second, so that a second press does no harm.
+        ui.mainClock.advanceTimeBy(1_100)
         phone.escape()
         ui.waitForIdle()
     }
