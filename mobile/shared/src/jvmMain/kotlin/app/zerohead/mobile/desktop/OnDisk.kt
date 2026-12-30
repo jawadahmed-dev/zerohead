@@ -26,7 +26,11 @@ internal class OnDisk(private val folder: Path) : WaitingFiles {
 
     /** The folder has nothing but these files. */
     override suspend fun clear() {
-        withContext(Dispatchers.IO) { folder.toFile().listFiles()?.forEach { runCatching { Files.deleteIfExists(it.toPath()) } } }
+        withContext(Dispatchers.IO) {
+            for (file in folder.toFile().listFiles().orEmpty()) {
+                val _ = runCatching { Files.deleteIfExists(file.toPath()) }
+            }
+        }
     }
 
     /** The ID comes back from the settings, so it may only name a file in here. */
