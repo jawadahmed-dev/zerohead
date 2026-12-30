@@ -199,15 +199,6 @@ async fn with_chats_off_every_prompt_is_what_it_was() {
     if std::env::var_os("ZEROHEAD_UPDATE_FIXTURES").is_some() {
         std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
         std::fs::write(path, &text).unwrap();
-        // Collect the fixture with the generated files in the branch-tests artifact.
-        std::fs::write(
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../contract/prompts_today.txt"
-            ),
-            &text,
-        )
-        .unwrap();
     }
     let before = std::fs::read_to_string(path).unwrap();
     for (now, before) in text.lines().zip(before.lines()) {

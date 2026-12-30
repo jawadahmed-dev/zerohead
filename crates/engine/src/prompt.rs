@@ -1905,7 +1905,7 @@ mod tests {
         let after_memory_header = &prompt[mem_idx + "## Company memory".len()..];
         for line in after_memory_header
             .lines()
-            .filter(|line| *line != "## Last run on this task")
+            .filter(|line| !matches!(*line, "## Last run on this task" | "## The owner's time"))
         {
             assert!(
                 !line.starts_with('#'),

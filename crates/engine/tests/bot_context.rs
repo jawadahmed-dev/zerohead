@@ -960,7 +960,7 @@ async fn a_tool_that_takes_less_gets_less_and_a_message_that_does_not_fit_is_kep
         given(true, true, true, &prompt);
         let room = 20_000 - {
             let start = prompt.find("\n## Earlier messages").unwrap();
-            let end = prompt.find("\n## New message").unwrap();
+            let end = prompt.find("\n## The owner's time").unwrap();
             prompt.len() - (end - start)
         };
         for (bytes, older, summary, page) in [
@@ -1550,8 +1550,17 @@ async fn a_summary_leaves_a_decision_to_the_reply() {
 #[tokio::test]
 async fn work_prompts_are_the_same_with_chats_on() {
     let mut prompts = Vec::new();
+    let now = "2026-12-30T12:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_millisecond();
     for on in [false, true] {
         let f = switched_off(|_| {});
+        f.engine
+            .set_time_zones(zerohead_engine::time_zone::TimeZones {
+                desktop: Some(jiff::tz::TimeZone::UTC),
+                chosen: None,
+            });
         if on {
             f.db.reconcile_bot_chats(true).unwrap();
             // How to ask another bot is said only where the owner lets them.
@@ -1568,19 +1577,24 @@ async fn work_prompts_are_the_same_with_chats_on() {
             .add_comment(&f.company.id, &Actor::User, &task.id, "All of them")
             .unwrap();
         ids.push(task.id.to_string());
-        let (run, work) = f.start(&task.id).await;
+        f.engine.tick_at(now).await.unwrap();
+        let run = f.run_of(&task.id).unwrap();
+        let work = f.given(&run.id).prompt;
         f.end(&run.id, RunOutcome::Succeeded, "Done").await;
         f.db.request_owner_run(&ada.id, None).unwrap();
-        f.tick().await;
+        f.engine.tick_at(now).await.unwrap();
         let run = f.runs().pop().unwrap();
-        // Acting on its own is new with chats, and it is all that is. It stands at the end.
+        // Only a task with chats on gets the rule about parts (plan 63).
+        let parts = " Work you give another agent or team is part of this task unless you name another parent or pass parent_task_id: null for separate work; finish any part you give yourself in this run.";
+        assert_eq!(work.contains(parts), on);
+        // Acting on its own stands at the end.
         let without = |prompt: String| {
             let at = prompt.find("\n## Taking the initiative\n");
             assert_eq!(at.is_some(), on, "{prompt}");
             prompt[..at.unwrap_or(prompt.len())].to_owned()
         };
         let next = without(f.given(&run.id).prompt);
-        let mut both = format!("{}\n{next}", without(work));
+        let mut both = format!("{}\n{next}", without(work.replace(parts, "")));
         for id in ids {
             both = both.replace(&id, "<id>");
         }
