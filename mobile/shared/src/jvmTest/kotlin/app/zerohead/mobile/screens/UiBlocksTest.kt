@@ -1,5 +1,6 @@
 package app.zerohead.mobile.screens
 
+import app.zerohead.mobile.desktop.openDesk
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -55,6 +56,14 @@ class UiBlocksTest {
             assertTrue(enabled("Open"))
             picture("page-no-picture")
             assertEquals(0, computer.params("ui_blocks.read_page").size)
+        }
+        // Refuse the read so no system browser opens. A single press must ask for it.
+        openDesk(computerAnswers + ("ui_blocks.read_page" to "!This page is gone."), height = 1100) {
+            press("Tasks")
+            press("Compare the prices of three suppliers")
+            press("Open in browser")
+            assertEquals("0", sent("ui_blocks.read_page").word("width"))
+            assertFalse(has("Open in your browser?"))
         }
     }
 

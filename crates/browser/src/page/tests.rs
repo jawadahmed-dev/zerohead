@@ -3,16 +3,16 @@ use super::*;
 // A test-only observer in the browser. The shipped viewer exposes no DOM bridge.
 tokio::task_local! { static TABS: (); }
 
-pub(super) async fn observe(cdp: &CdpClient, session: &str) -> Result<()> {
+pub(super) fn instrument(viewer: &str) -> String {
     if TABS.try_with(|_| ()).is_err() {
-        return Ok(());
+        return viewer.to_owned();
     }
-    let code = r#"
-    if (window === top) {
+    let outer = r#"
       window.checked = new Promise(resolve => addEventListener('message',e => {
         if (e.data?.checked) resolve(e.data.checked);
       }));
-    } else {
+    "#;
+    let inner = r#"
       const check = () => {
         const list = document.querySelector('#items');
         if (list?.classList.contains('delivered')) {
@@ -25,20 +25,18 @@ pub(super) async fn observe(cdp: &CdpClient, session: &str) -> Result<()> {
         }
       };
       new MutationObserver(check).observe(document,{attributes:true,childList:true,subtree:true});
-    }"#;
-    cdp.send_to_session(
-        session,
-        "Page.addScriptToEvaluateOnNewDocument",
-        json!({"source":code}),
+    "#;
+    viewer.replace(
+        "function draw(source) {",
+        &format!("{outer}\nfunction draw(source) {{\n{inner}"),
     )
-    .await?;
-    Ok(())
 }
 
-pub(super) async fn press(cdp: &CdpClient, session: &str) -> Result<()> {
+pub(super) async fn press(cdp: &CdpClient, session: &str, value: &serde_json::Value) -> Result<()> {
     if TABS.try_with(|_| ()).is_err() {
         return Ok(());
     }
+    eprintln!("Ready: {value}");
     for kind in ["mousePressed", "mouseReleased"] {
         cdp.send_to_session(
             session,

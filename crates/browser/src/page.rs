@@ -30,7 +30,10 @@ pub struct Picture {
 }
 
 fn document(html: &str, dark: bool) -> String {
-    include_str!("../../../contract/page.html")
+    let viewer = include_str!("../../../contract/page.html");
+    #[cfg(test)]
+    let viewer = tests::instrument(viewer);
+    viewer
         .replace("%TOKENS%", include_str!("../../../design/tokens.css"))
         .replace(
             "%FONTS%",
@@ -344,8 +347,6 @@ async fn navigate(cdp: &CdpClient, session: &str, address: &str) -> Result<()> {
 async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<Picture> {
     let send = |method: &'static str, params| cdp.send_to_session(session, method, params);
     send("Page.enable", json!({})).await?;
-    #[cfg(test)]
-    tests::observe(cdp, session).await?;
     send("Network.enable", json!({})).await?;
     send("Network.setBypassServiceWorker", json!({"bypass":true})).await?;
     send(
@@ -375,7 +376,7 @@ async fn shot(cdp: &CdpClient, session: &str, width: u32, dark: bool) -> Result<
     .await?;
     let value = &ready["result"]["value"];
     #[cfg(test)]
-    tests::press(cdp, session).await?;
+    tests::press(cdp, session, value).await?;
     let height = value["height"]
         .as_u64()
         .ok_or_else(|| BrowserError::InvalidArgument("height".into()))?
