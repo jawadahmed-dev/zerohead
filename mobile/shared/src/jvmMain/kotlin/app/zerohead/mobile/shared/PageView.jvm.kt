@@ -69,7 +69,8 @@ internal class PageServer : AutoCloseable {
         client.soTimeout = 1500
         val input = client.getInputStream().buffered()
         val header = StringBuilder()
-        while (header.length < 8192) {
+        // A browser may include cookies from other loopback apps, independent of port.
+        while (header.length < 32 * 1024) {
             val byte = input.read()
             if (byte !in 32..126 && byte != 13 && byte != 10) return null
             header.append(byte.toChar())

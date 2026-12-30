@@ -2,8 +2,55 @@ use super::*;
 
 // A test-only observer in the browser. The shipped viewer exposes no DOM bridge.
 tokio::task_local! { static TABS: (); }
+tokio::task_local! { static DIAGRAM: (); }
 
 pub(super) fn instrument(viewer: &str) -> String {
+    if DIAGRAM.try_with(|_| ()).is_ok() {
+        let probe = r##"
+        const checks = [];
+        function expect(ok, name) { if (!ok) checks.push(name); }
+        expect(errors.length === 0, errors.join('; '));
+        for (const entry of ['marker','linearGradient','radialGradient','clipPath','pattern','use']) {
+          expect(document.querySelector(entry),entry);
+        }
+        expect(document.querySelector('use').getAttribute('href') === '#box', 'use href');
+        expect(document.querySelector('#flow').getAttribute('marker-mid') === 'url(#point)', 'marker-mid');
+        expect(getComputedStyle(document.querySelector('#flow')).markerEnd.includes('#arrow'), 'marker-end');
+        expect(getComputedStyle(document.querySelector('#flow')).markerStart.includes('#point'), 'marker-start');
+        expect(getComputedStyle(document.querySelector('#wash')).fill.includes('#fade'), 'gradient');
+        expect(getComputedStyle(document.querySelector('.step'),'::before').content.includes('•'), 'bullet');
+        expect(css('url( "#a" )') === 'url( "#a" )', 'quoted fragment');
+        expect(css(`url( '#a' )`) === `url( '#a' )`, 'single quoted fragment');
+        expect(css('"/*text*/"') === '"/*text*/"', 'literal comment');
+        expect(css(String.raw`"\2022"`) === String.raw`"\2022"`, 'quoted escape');
+        expect(css('color:red;/*x*/padding:4px','declarations').includes('padding:4px'), 'comment');
+        for (const bad of [String.raw`u\72l(//host)`, 'url(//host)', 'url( "//host" )', 'url(#a/b)',
+            'url(/**/#a)', 'u/**/rl(//host)', 'url/**/(//host)', 'url("#a/**/")',
+            'image-set("//host" 1x)', '-webkit-image-set("//host" 1x)', 'image/**/-set("//host" 1x)',
+            String.raw`url("\23 a")`, 'url(data:image/svg+xml;base64,PHN2Zy8+)', 'src("//host")']) {
+          errors.length = 0;
+          const safe = css('a{color:red;background:' + bad + ';margin:1px}b{display:block}', 'sheet');
+          expect(errors.length && !safe.includes('background') && safe.includes('color:red') &&
+            safe.includes('margin:1px') && safe.includes('display:block'), bad);
+        }
+        for (const bad of ['@import "//host";', '@im/**/port "//host";', '@font-face{src:url(//host)}']) {
+          errors.length = 0;
+          const safe = css(bad + 'p{color:red}', 'sheet');
+          expect(errors.length && !safe.includes('host') && safe.includes('color:red'), bad);
+        }
+        errors.length = 0;
+        expect(css('a{color:red;content:"never ends;url(//host)}','sheet') === 'a{color:red;}' && errors.length, 'unclosed string');
+        const external = document.createElementNS('http://www.w3.org/2000/svg','use');
+        attribute(external,'href','https://example.org/#box');
+        expect(!external.hasAttribute('href'), 'external use');
+        errors.length = 0;
+        for (const name of checks) problem('Failed: ' + name);
+        "##;
+        return viewer.replace(
+            "  initial = false;",
+            &format!("  initial = false;\n{probe}"),
+        );
+    }
     if TABS.try_with(|_| ()).is_err() {
         return viewer.to_owned();
     }
@@ -35,6 +82,32 @@ pub(super) fn instrument(viewer: &str) -> String {
         "function draw(source) {",
         &format!("{outer}\nfunction draw(source) {{\n{inner}"),
     )
+}
+
+#[tokio::test]
+async fn diagram_styles_keep_only_local_references() {
+    if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    let page = include_str!("../../tests/page-diagram.html");
+    let shots = DIAGRAM.scope((), pictures(page, None)).await.unwrap();
+    assert_eq!(shots.len(), 4);
+    for shot in shots {
+        assert!(shot.errors.is_empty(), "{:?}", shot.errors);
+        let theme = if shot.size.dark { "dark" } else { "light" };
+        for (i, line) in STANDARD
+            .encode(&shot.png)
+            .as_bytes()
+            .chunks(6000)
+            .enumerate()
+        {
+            println!(
+                "BOXES-{}-{theme}-{i}:{}",
+                shot.size.width,
+                std::str::from_utf8(line).unwrap()
+            );
+        }
+    }
 }
 
 pub(super) async fn press(cdp: &CdpClient, session: &str, value: &serde_json::Value) -> Result<()> {

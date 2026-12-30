@@ -1,0 +1,36 @@
+<!doctype html>
+<style>
+  /* Width follows the card. */
+  main { background:var(--raised); padding:18px; border-radius:var(--radius) }
+  h2 { font:650 24px/1.15 var(--font-title); margin:0 0 4px }
+  .step { color:var(--muted); font-size:14px }
+  .step::before { content:"\2022"; margin-right:6px; color:var(--water) }
+  svg { display:block; width:100%; margin-top:14px; color:var(--text) }
+  /* Shared fill and connectors */
+  #wash { fill:url( "#fade" ) }
+  #flow { stroke:currentColor; stroke-width:1.5; marker-end:url(#arrow) }
+  text { text-anchor:middle; fill:currentColor; font:650 14px var(--font-body) }
+  .time { font:12px var(--font-code); fill:var(--muted) }
+</style>
+<main>
+  <h2>From order to pickup</h2>
+  <div class="step">Thursday’s packing schedule</div>
+  <svg viewBox="0 0 324 110">
+    <defs>
+      <linearGradient id="fade" x2="1" y2="1"><stop stop-color="var(--water)" stop-opacity=".32"/><stop offset="1" stop-color="var(--water)" stop-opacity=".08"/></linearGradient>
+      <radialGradient id="dot"><stop stop-color="currentColor"/><stop offset="1" stop-color="var(--water)"/></radialGradient>
+      <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" fill="currentColor"/></marker>
+      <marker id="point" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="4" markerHeight="4"><circle cx="4" cy="4" r="4" fill="url(#dot)"/></marker>
+      <clipPath id="corners"><rect width="88" height="62" rx="8"/></clipPath>
+      <pattern id="paper" patternUnits="userSpaceOnUse" width="8" height="8"><circle r="1" cx="3" cy="3" fill="currentColor" opacity=".1"/></pattern>
+      <g id="box" clip-path="url(#corners)">
+        <rect id="wash" width="88" height="62"/><rect width="88" height="62" fill="url(#paper)"/>
+      </g>
+    </defs>
+    <use href="#box" x="0"/><use href="#box" x="118"/><use href="#box" x="236"/>
+    <path id="flow" d="M91 31H100H115" marker-mid="url(#point)" style="marker-start:url( '#point' )"/>
+    <path d="M209 31H233" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="44" y="36">Order</text><text x="162" y="36">Pack</text><text x="280" y="36">Pickup</text>
+    <text class="time" x="44" y="84">09:00</text><text class="time" x="162" y="84">11:30</text><text class="time" x="280" y="84">14:00</text>
+  </svg>
+</main>

@@ -67,10 +67,11 @@ class PageTest {
             val response = request()
             assertEquals(viewer, response.substringAfter("\r\n\r\n"))
             val headers = response.substringBefore("\r\n\r\n")
+            assertEquals(viewer, request(end = "\r\nCookie: other=" + "x".repeat(24000) + "\r\n\r\n").substringAfter("\r\n\r\n"))
             for (header in listOf("200 OK", "Cache-Control: no-store", "Content-Security-Policy: default-src 'none'", "Referrer-Policy: no-referrer",
                 "X-Content-Type-Options: nosniff", "Cross-Origin-Opener-Policy: same-origin", "frame-ancestors 'none'")) assertTrue(header in headers)
             for (bad in listOf(request("POST"), request("HEAD"), request(path = uri.path + "?x"), request(host = "localhost:${uri.port}"),
-                request(host = ""), request(host = uri.authority + "\r\nHost: other"), request(end = "\r\nX: " + "x".repeat(8200) + "\r\n\r\n"), request(end = ""))) {
+                request(host = ""), request(host = uri.authority + "\r\nHost: other"), request(end = "\r\nX: " + "x".repeat(32768) + "\r\n\r\n"), request(end = ""))) {
                 assertTrue(bad.startsWith("HTTP/1.1 404"))
                 assertTrue(bad.substringAfter("\r\n\r\n").isEmpty())
             }

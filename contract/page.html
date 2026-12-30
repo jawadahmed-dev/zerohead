@@ -45,8 +45,8 @@ function draw(source) {
   const template = document.createElement('template');
   template.innerHTML = new TextDecoder().decode(Uint8Array.from(atob(source), c => c.charCodeAt(0)));
   const html = new Set('article aside b blockquote br button caption code dd details div dl dt em fieldset figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i img input label legend li main mark nav ol option output p pre section select small span strong sub summary sup table tbody td tfoot th thead time tr ul'.split(' '));
-  const svg = new Set('svg g title desc defs rect path text tspan line circle polygon polyline ellipse linearGradient radialGradient stop clipPath marker'.split(' '));
-  const attrs = new Set('id class style hidden src alt role aria-label aria-hidden aria-selected aria-expanded title dir lang colspan rowspan open disabled selected checked value min max step placeholder width height viewBox preserveAspectRatio x y dx dy x1 y1 x2 y2 r rx ry cx cy d points fill fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-linecap stroke-linejoin opacity transform text-anchor dominant-baseline font-size font-family font-weight offset stop-color stop-opacity clip-path marker-start marker-end refX refY orient markerWidth markerHeight'.split(' '));
+  const svg = new Set('svg g title desc defs rect path text tspan line circle polygon polyline ellipse linearGradient radialGradient stop clipPath marker pattern use'.split(' '));
+  const attrs = new Set('id class style hidden src href alt role aria-label aria-hidden aria-selected aria-expanded title dir lang colspan rowspan open disabled selected checked value min max step placeholder width height viewBox preserveAspectRatio x y dx dy x1 y1 x2 y2 r rx ry cx cy fx fy fr d points fill fill-opacity stroke stroke-width stroke-opacity stroke-dasharray stroke-linecap stroke-linejoin opacity transform text-anchor dominant-baseline font-size font-family font-weight offset stop-color stop-opacity clip-path marker-start marker-mid marker-end refX refY orient markerWidth markerHeight markerUnits gradientUnits gradientTransform spreadMethod clipPathUnits patternUnits patternContentUnits patternTransform'.split(' '));
   const scripts = [], ids = new Map();
   // Check both the data URL and the signature. The CSP's data: alone would allow SVG.
   function raster(url) {
@@ -62,23 +62,102 @@ function draw(source) {
     }
     return false;
   }
-  // Only literal raster URLs. Reject escapes, imports, alternative image functions and
-  // agent font faces. Apply this also to inline styles and SVG presentation attributes.
-  function css(text) {
-    const rest = text.replace(/url\(\s*(['"]?)(data:image\/[a-z]+;base64,[a-z0-9+/=]+)\1\s*\)/gi,
-      (token, quote, url) => raster(url) ? ' ' : token);
-    if (/\\|\/\*|@(?:import|font-face|namespace|property|function)|(?:url|src|image|image-set|paint|attr)\s*\(|data:/i.test(rest)) {
-      problem('Use only base64 PNG, JPEG, WebP or GIF images in styles');
-      return '';
+  // Scan literal tokens before the CSS parser sees them. A quoted string is opaque, but
+  // the *entire* url() must match here, including quotes, before we allow its argument.
+  // Only cut at balanced boundaries. If a token never ends, discard the uncertain tail.
+  function css(text, mode = 'value') {
+    const literal = /url\([ \t\r\n\f]*(['"]?)(#[a-z_][a-z0-9_-]*|data:image\/[a-z]+;base64,[a-z0-9+/=]+)\1[ \t\r\n\f]*\)/iy;
+    const address = 'Use url(#id) or a base64 PNG, JPEG, WebP or GIF';
+    let out = '', raw = '', code = '', depth = 0, skip = 0, group = '', refusal = '';
+    function reject(why) { refusal ||= why; }
+    function finish(delimiter) {
+      // Look for comments inside names as well as ordinary literal function tokens.
+      const compact = code.replace(/\x01/g,'');
+      const rule = /@(import|font-face|namespace|property|function)\b/i.exec(compact);
+      const fn = /(?:^|[^a-z0-9_])((?:-webkit-)?(?:url|src|image-set|image|paint|attr))\s*\(/i.exec(compact);
+      if (rule) reject('Refused @' + rule[1] + '. Use inline CSS and the supplied fonts');
+      if (fn) reject('Refused ' + fn[1] + '(). ' + address);
+      if (/data:/i.test(compact)) reject('Refused a data address. ' + address);
+      if (refusal && !skip) problem(refusal);
+      if (delimiter === '{') {
+        depth++;
+        if (!skip && refusal) skip = depth;
+        if (!skip) out += raw + '{';
+      } else {
+        if (!skip && !refusal) out += raw + (delimiter === ';' ? ';' : '');
+        if (delimiter === '}') {
+          if (!skip) out += '}';
+          if (skip === depth) skip = 0;
+          depth--;
+        }
+      }
+      raw = code = refusal = '';
     }
-    return text;
+    function incomplete(what) {
+      problem('Unclosed CSS ' + what + '. Close it before the next declaration');
+      return out + '}'.repeat(Math.max(0,skip ? skip-1 : depth));
+    }
+    for (let i=0; i<text.length;) {
+      const c = text[i];
+      if (c === '/' && text[i+1] === '*') {
+        const end = text.indexOf('*/',i+2);
+        if (end < 0) return incomplete('comment');
+        raw += ' '; code += '\x01'; i = end+2; continue;
+      }
+      if (c === '"' || c === "'") {
+        const start = i++;
+        while (i < text.length && text[i] !== c) {
+          if (/[\n\r\f]/.test(text[i])) return incomplete('string');
+          if (text[i] === '\\') {
+            i++;
+            if (text[i] === '\r' && text[i+1] === '\n') i++;
+          }
+          i++;
+        }
+        if (i >= text.length) return incomplete('string');
+        raw += text.slice(start,++i); code += '""'; continue;
+      }
+      if (c === '\\') {
+        reject('Refused an escaped CSS name. Use literal names and url(#id)');
+        i += 2; continue;
+      }
+      if ((c === 'u' || c === 'U') && text.slice(i,i+4).toLowerCase()==='url(') {
+        literal.lastIndex = i;
+        const match = literal.exec(text);
+        if (match && (match[2][0]==='#' || raster(match[2]))) {
+          raw += match[0]; code += ' '; i = literal.lastIndex; continue;
+        }
+        reject('Refused url(). ' + address);
+      }
+      if (c === '(' || c === '[') {
+        if (group.length >= 80) return incomplete('group');
+        group += c === '(' ? ')' : ']';
+      } else if (c === ')' || c === ']') {
+        if (!group.endsWith(c)) return incomplete('group');
+        group = group.slice(0,-1);
+      }
+      if (!group && (c === ';' || c === '{' || c === '}')) {
+        if (mode === 'value' || (mode !== 'sheet' && c !== ';') || (c === '}' && !depth) || depth > 80) {
+          problem('Unexpected CSS separator. Use a single value or a balanced rule'); return '';
+        }
+        finish(c); i++; continue;
+      }
+      raw += c; code += c; i++;
+    }
+    if (group) return incomplete('group');
+    finish('');
+    return depth ? incomplete('rule') : out;
   }
   function attribute(el, name, value) {
     if (!attrs.has(name)) { problem('Unsupported attribute: ' + name); return; }
-    if (name === 'src') {
+    if (name === 'href') {
+      if (el.localName !== 'use' || !/^#[a-z_][a-z0-9_-]*$/i.test(value)) {
+        problem('Refused href. Use #id on SVG use, or an HTML link'); return;
+      }
+    } else if (name === 'src') {
       if (el.localName !== 'img' || !raster(value)) { problem('Use a base64 PNG, JPEG, WebP or GIF'); return; }
     } else if (name === 'style' || el.namespaceURI === 'http://www.w3.org/2000/svg') {
-      value = css(value);
+      value = css(value, name === 'style' ? 'declarations' : 'value');
     }
     if (name === 'id' && (value.length > 256 || ids.has(value))) return;
     el.setAttribute(name, value);
@@ -124,7 +203,7 @@ function draw(source) {
     if (tag === 'style') {
       if (--left < 0) return;
       const sheet = document.createElement('style');
-      sheet.textContent = css(node.textContent);
+      sheet.textContent = css(node.textContent,'sheet');
       append(into, sheet);
       return;
     }
@@ -142,6 +221,7 @@ function draw(source) {
       el.autocomplete = 'off';
     }
     for (const attr of node.attributes) {
+      if (tag === 'a' && attr.name === 'href') continue;
       if (attrs.has(attr.name)) attribute(el, attr.name, attr.value);
       else if (attr.name.startsWith('on')) problem('Use addEventListener in an inline script');
     }
