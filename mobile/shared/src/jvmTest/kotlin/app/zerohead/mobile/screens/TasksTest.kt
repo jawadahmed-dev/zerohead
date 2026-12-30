@@ -197,6 +197,21 @@ class TasksTest {
         assertTrue(computer.params("tasks.update").isEmpty())
     }
 
+    /** Also when nobody works on it now: a part that has not started yet would still start. */
+    @Test
+    fun aTaskThatOnlyWaitsForItsPartsIsStoppedWithThem() = openApp(PARTS + newer + free + mapOf(
+        "tasks.update" to PARTS.getValue("tasks.get"), "runs.list" to """{"runs":[]}""", "runs.list task_id=t2" to """{"runs":[]}""",
+    )) {
+        open()
+        press("Stop")
+        see("Stop this and its parts?")
+        see("Its open parts have not started yet.")
+        picture("task-stop-waiting")
+        press("Stop all of it")
+        gone("Stop this and its parts?")
+        assertEquals("true", sent("tasks.update").word("include_subtasks"))
+    }
+
     @Test
     fun onAnOlderComputerStopAsksAboutThePartsAndClosesNothing() = openApp(PARTS) {
         open()

@@ -133,6 +133,11 @@ private val PARTS = mapOf(
             )),
             // Somebody works on a part of it, with and without the one who handed it on.
             Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON), Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON + ("runs.list task_id=t2" to """{"runs":[]}""")),
+            // The same on a computer that stops a task with all its parts at once.
+            Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON + mapOf(
+                "runs.list task_id=t2" to """{"runs":[]}""", "agents.hold_status" to """{"held":false}""",
+                "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+            )),
         ),
         listOf(Shown(Opening(Section.TEAM, ChatRoute("ch1", "Ada"))) { press("Add files or a task"); press("Create task") }),
     ),
