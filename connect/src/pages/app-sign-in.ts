@@ -1,4 +1,4 @@
-import { HSTS } from "../hosted-app.js";
+import { HSTS } from "./public.js";
 import { sha256Source } from "./device.js";
 
 /** The page's only style, named by its hash in the page's policy. It has no script. */

@@ -45,7 +45,7 @@ internal fun RemoteAccessCard(here: Here) {
             val retry = current.retryAt?.minus(here.all.now)?.takeIf { it > 0 }?.let { " Next try in ${(it + 999) / 1000}s." }.orEmpty()
             Note((if (current.relay == "online") sentence else current.detail ?: sentence) + retry)
             Label("Devices that connect through Connect")
-            if (current.devices.isEmpty()) Note("None yet. Open Pair a device on that computer, or open the hosted app on a phone or another computer, sign in to the same account and choose the computer.")
+            if (current.devices.isEmpty()) Note("None yet. Update zerohead on your computer and sign in there. Then sign in to the same account on your other device.")
             current.devices.forEach { device ->
                 Hairline()
                 Text(device.name)
@@ -90,7 +90,7 @@ internal fun RemoteAccessCard(here: Here) {
     removing?.let { device ->
         val own = if (thisDevice == device.connectId) "This is the device you are using: removing it ends your session. " else ""
         ConfirmSheet("Remove ${device.name}?",
-            "${own}Removing keeps this device out and, if it was paired with a code, deletes it at the service. To use it again it has to be paired again.",
+            "${own}Removing keeps this device out and, if it was paired with a code, deletes it at the service. To use it again, sign in and get it approved.",
             "Remove for good", { removing = null }, calm = true,
         ) {
             here.computer.deviceSettings.remove(device.connectId)

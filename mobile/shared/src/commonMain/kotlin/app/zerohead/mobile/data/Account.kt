@@ -570,13 +570,6 @@ class Account(
 
     // From before there were lists
 
-    /** Uses a pairing code from the computer and opens that computer. */
-    suspend fun pair(code: String) {
-        val signIn = service.pair(code)
-        save(signIn)
-        show(signIn)
-    }
-
     suspend fun computers(signIn: SignIn): List<ConnectComputer> = service.computers(signIn.token)
 
     suspend fun open(signIn: SignIn, computer: ConnectComputer) {
@@ -670,7 +663,5 @@ class Account(
 
 /** What went wrong at the service, in the words of the web app. */
 fun Throwable.accountWords(): String = when ((this as? ServiceError)?.code) {
-    "invalid_pairing_code" -> "That code is not right, or it ran out. Check it, or ask your computer for a new one."
-    "too_many_paired_devices" -> "That computer has as many paired devices as it can. Remove one there, then try again."
     else -> accountTrouble()
 }

@@ -55,11 +55,11 @@ on:
         type: string
         default: ""
       interop:
-        description: The real Connect service, computer and browser together (pnpm --dir connect interop)
+        description: Connect, relay, phone, notifications and public pages together
         type: boolean
         default: false
       interop_accounts:
-        description: 'Accounts end to end (pnpm --dir connect interop:accounts): true, how the names of the steps begin (example: step07), or journey for the whole way of a person'
+        description: 'Accounts end to end: true, a step prefix, journey, mobile for the phone alone, or before for the new apps against the previous Connect service'
         type: string
         default: ""
       site:
@@ -509,16 +509,25 @@ jobs:
         with:
           node-version: 24
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
       - name: Install
         run: |
           pnpm --dir connect install --frozen-lockfile
-          pnpm --dir web install --frozen-lockfile
-          pnpm --dir web exec playwright install --with-deps chromium
+          pnpm --dir site install --frozen-lockfile
+          pnpm --dir site exec playwright install --with-deps chromium
 
       - name: Test
         env:
           ZEROHEAD_E2E_SCREENSHOT_COPY_DIR: ${{ runner.temp }}/pictures
-        run: pnpm --dir connect interop
+        run: |
+          pnpm --dir connect interop
+          pnpm --dir connect interop:mobile
 
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
@@ -572,6 +581,16 @@ jobs:
           ZEROHEAD_SCREENSHOTS: ${{ runner.temp }}/pictures
         run: |
           pnpm --dir connect install --frozen-lockfile
+          if [ "$STEPS" = mobile ]; then
+            exec pnpm --dir connect interop:mobile
+          fi
+          if [ "$STEPS" = before ]; then
+            # Only the previous Worker's handlers. Use today's apps, fixtures,
+            # migrations and asset-free local bindings on the same runner.
+            git fetch --depth=1 origin 3807a49cce529cffff54a4988bc90de2c8bc55ce
+            git restore --source=FETCH_HEAD -- connect/src
+            STEPS=true
+          fi
           [ "$STEPS" != true ] || STEPS=""
           read -ra words <<<"$STEPS"
           pnpm --dir connect interop:accounts "${words[@]}"

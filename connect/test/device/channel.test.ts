@@ -553,13 +553,13 @@ describe("account calls", () => {
     expect(calls[0]!.init.headers).toEqual({});
   });
 
-  it("registers only the endpoint URL of a push subscription", async () => {
+  it("registers only the phone installation ID", async () => {
     const { client, calls } = recordingClient(() => Response.json({}), "tok");
-    await client.setPushSubscription("device-1", "https://fcm.googleapis.com/fcm/send/abc");
+    await client.setPushAddress("device-1", "a-phone-installation");
     expect(calls[0]!.url).toBe("https://connect.example/v1/devices/device-1/push-subscription");
     expect(calls[0]!.init.method).toBe("PUT");
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
-      endpoint: "https://fcm.googleapis.com/fcm/send/abc",
+      fid: "a-phone-installation",
     });
   });
 

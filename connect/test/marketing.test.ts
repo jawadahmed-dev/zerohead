@@ -1,3 +1,4 @@
+import { oldDevice } from "./before.js";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index.js";
@@ -115,17 +116,8 @@ describe("Email about zerohead: the choice", () => {
       headers: { "Content-Type": "application/json", Cookie: owner.cookie },
       body: JSON.stringify({ name: "Mac", public_key: computerKey.base64url }),
     });
-    const { credential } = (await linked.json()) as { credential: string };
-    const made = await apiFetch("/v1/computers/me/pairing-codes", { method: "POST", headers: { Authorization: `Bearer ${credential}` } });
-    const { pairing } = (await made.json()) as { pairing: { code: string } };
-    const deviceKey = await generateP256PublicKey();
-    const redeemed = await apiFetch("/v1/pairing/redeem", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.77" },
-      body: JSON.stringify({ code: pairing.code, name: "Phone", public_key: deviceKey.base64url }),
-    });
-    expect(redeemed.status).toBe(201);
-    const device = (await redeemed.json()) as { credential: string };
+    const { computer } = (await linked.json()) as { computer: { id: string } };
+    const device = await oldDevice(computer.id);
     const asDevice = { Authorization: `Bearer ${device.credential}` };
     expect((await apiFetch("/v1/me/marketing", { headers: asDevice })).status).toBe(401);
     expect((await apiFetch("/v1/me/marketing", { method: "PUT", headers: { ...asDevice, "Content-Type": "application/json" }, body: JSON.stringify({ opt_in: true }) })).status).toBe(401);

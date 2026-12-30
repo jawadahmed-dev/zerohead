@@ -10,15 +10,6 @@
       "enabled": true
     }
   },
-  // The hosted web app: `pnpm --dir web build:hosted` writes it to web/dist-hosted. The Worker
-  // runs first for every request, so its own routes can never be shadowed by a file, and every
-  // response of the app gets its headers. It also answers an address inside the app with the
-  // app's page (src/hosted-app.ts), so the fallback is not left to the platform.
-  "assets": {
-    "directory": "../web/dist-hosted",
-    "binding": "ASSETS",
-    "run_worker_first": true
-  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -44,12 +35,10 @@
   // Every five minutes: changes of an email choice that Resend has not taken yet are tried again
   // (src/index.ts `scheduled`, plan/18 §5).
   "triggers": { "crons": ["*/5 * * * *"] },
-  // The service's own address. Local development and the tests override BETTER_AUTH_URL and
-  // VAPID_SUBJECT (.dev.vars, the test bindings, the interop run).
+  // Local development and the tests override BETTER_AUTH_URL.
   "routes": [{ "pattern": "connect.zerohead.app", "custom_domain": true }],
   "vars": {
     "BETTER_AUTH_URL": "https://connect.zerohead.app",
-    "VAPID_SUBJECT": "https://zerohead.app",
     "RELAY_MAX_DEVICES_PER_COMPUTER": "16",
     "RELAY_DEVICE_RATE_LIMIT_MAX": "120",
     "RELAY_DEVICE_RATE_LIMIT_WINDOW_MS": "10000",

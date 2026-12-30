@@ -58,7 +58,7 @@ fun ComputersScreen(account: Account, stage: Stage.Computers) {
             all == null -> if (loading.error == null) Loading("Loading your computers…")
             all.isEmpty() -> Card(pad = 20.dp) {
                 Name("No computer is linked to this account yet")
-                Text("Linking starts on the computer. Open zerohead there, go to Settings and press Pair a device. It signs in to this account there.", color = Zh.colors.textSecondary)
+                Text("Update zerohead on your computer and sign in there with this account.", color = Zh.colors.textSecondary)
                 Button("Check again", enabled = !busy, icon = Lucide.RefreshCw, onClick = { load() })
             }
             else -> Card(pad = 0.dp) {
