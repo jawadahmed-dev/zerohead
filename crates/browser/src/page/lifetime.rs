@@ -1,5 +1,6 @@
 //! Only the server holding server.lock recovers renderers. Unlike managed sessions these
-//! never reuse a profile. A marker cannot name a directory outside this private subtree.
+//! never reuse a profile. Two matching records bind a short, private temporary directory
+//! to the installation that created it. Chromium needs short Unix socket paths.
 use super::*;
 use crate::runtime::{query_process_start_token, runtime_metadata_dir};
 use process_wrap::tokio::ChildWrapper;
@@ -35,6 +36,7 @@ fn safe_root(dir: &Path) -> bool {
 
 pub(super) struct Workspace {
     folder: tempfile::TempDir,
+    marker: Option<PathBuf>,
     pub profile: PathBuf,
     pub temp: PathBuf,
 }
@@ -43,33 +45,28 @@ impl Workspace {
     pub fn new(home: Option<&Path>) -> Result<Self> {
         let mut builder = tempfile::Builder::new();
         builder.prefix(PREFIX).rand_bytes(20);
-        let folder = if let Some(home) = home {
+        let folder = builder.tempdir()?;
+        let marker = if let Some(home) = home {
             let dir = root(home);
             fs::create_dir_all(&dir)?;
             if !safe_root(&dir) {
                 return Err(BrowserError::PageProfile);
             }
-            builder.tempdir_in(dir)?
+            Some(dir.join(folder.path().file_name().ok_or_else(failed)?))
         } else {
-            builder.tempdir()?
+            None
         };
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o700))?;
         }
-        let profile = if home.is_some() {
-            folder.path().join("profile")
-        } else {
-            folder.path().to_owned()
-        };
-        if home.is_some() {
-            fs::create_dir(&profile)?;
-        }
+        let profile = folder.path().to_owned();
         let temp = folder.path().join("tmp");
         fs::create_dir(&temp)?;
         Ok(Self {
             folder,
+            marker,
             profile,
             temp,
         })
@@ -81,10 +78,11 @@ impl Workspace {
             start: query_process_start_token(pid).ok_or_else(failed)?,
             profile: self.profile.clone(),
         };
-        fs::write(
-            self.folder.path().join(MARKER),
-            serde_json::to_vec(&record)?,
-        )?;
+        let data = serde_json::to_vec(&record)?;
+        fs::write(self.folder.path().join(MARKER), &data)?;
+        let marker = self.marker.as_ref().ok_or_else(failed)?;
+        fs::create_dir(marker)?;
+        fs::write(marker.join(MARKER), data)?;
         Ok(())
     }
 
@@ -107,6 +105,17 @@ impl Workspace {
         number.parse::<u16>().is_ok_and(|n| n != 0)
             && path.starts_with("/devtools/browser/")
             && endpoint == format!("ws://127.0.0.1:{number}{path}")
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        if let Some(marker) = &self.marker
+            && fs::remove_dir_all(self.folder.path()).is_ok()
+        {
+            let _ = fs::remove_file(marker.join(MARKER));
+            let _ = fs::remove_dir(marker);
+        }
     }
 }
 
@@ -139,15 +148,24 @@ pub fn recover(home: &Path) {
         {
             continue;
         }
-        let Some(record) = fs::read(&marker)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Owner>(&b).ok())
-        else {
+        let Ok(bytes) = fs::read(&marker) else {
             continue;
         };
-        if record.profile != folder.join("profile")
+        let Ok(record) = serde_json::from_slice::<Owner>(&bytes) else {
+            continue;
+        };
+        if record.profile != std::env::temp_dir().join(entry.file_name())
             || record.pid == 0
             || !record.start.parse::<u64>().is_ok_and(|n| n != 0)
+        {
+            continue;
+        }
+        let proof = record.profile.join(MARKER);
+        if !ordinary(&record.profile)
+            || !proof
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+            || !fs::read(proof).is_ok_and(|b| b == bytes)
         {
             continue;
         }
@@ -181,7 +199,6 @@ pub fn recover(home: &Path) {
         if fs::remove_dir_all(&record.profile).is_err() && record.profile.exists() {
             continue;
         }
-        let _ = fs::remove_dir_all(folder.join("tmp"));
         let _ = fs::remove_file(marker);
         let _ = fs::remove_dir(folder);
     }
@@ -236,13 +253,20 @@ mod tests {
         assert!(child.try_wait().unwrap().is_none());
         assert!(other.profile.exists());
         work.track(child.id()).unwrap();
-        let marker = work.folder.path().join(MARKER);
+        let marker = work.marker.as_ref().unwrap().join(MARKER);
+        let original = fs::read(&marker).unwrap();
         let mut record: Owner = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
         record.start = "1".into();
         fs::write(&marker, serde_json::to_vec(&record).unwrap()).unwrap();
+        fs::write(
+            work.profile.join(MARKER),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
         recover(home.path());
         assert!(child.try_wait().unwrap().is_none());
-        work.track(child.id()).unwrap();
+        fs::write(&marker, &original).unwrap();
+        fs::write(work.profile.join(MARKER), original).unwrap();
         recover(home.path());
         drop(child.stdin.take());
         assert!(!child.wait().unwrap().success());
