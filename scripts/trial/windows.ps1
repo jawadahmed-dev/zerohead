@@ -88,25 +88,18 @@ function Unpack {
 
 # The two possible keys of this trial only. Send the helper a UTF-8 line even in Windows PowerShell.
 function Forget-Key([string]$File) {
-    $info = New-Object Diagnostics.ProcessStartInfo
-    $info.FileName = Join-Path $app 'app\resources\zerohead-presence.exe'
-    $info.WorkingDirectory = $root
-    $info.UseShellExecute = $false
-    $info.CreateNoWindow = $true
-    $info.RedirectStandardInput = $true
-    $info.RedirectStandardOutput = $true
-    $process = [Diagnostics.Process]::Start($info)
-    try {
-        $line = @{ id=1; command='forget'; file=$File } | ConvertTo-Json -Compress
-        $bytes = [Text.Encoding]::UTF8.GetBytes("$line`n")
-        $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-        $process.StandardInput.BaseStream.Close()
-        if (!$process.WaitForExit(20000)) { $process.Kill(); throw 'No answer.' }
-        $reply = $process.StandardOutput.ReadToEnd() | ConvertFrom-Json
-        if ($process.ExitCode -ne 0 -or $reply.outcome -ne 'ok') {
-            throw "Approval helper exited $($process.ExitCode): $($reply.outcome) $($reply.detail)"
-        }
-    } finally { $process.Dispose() }
+    # .NET Framework's redirected StandardInput can write a BOM before the first byte.
+    $helper = Join-Path $app 'app\resources\zerohead-presence.exe'
+    $request = Join-Path $root 'forget-request'
+    $answer = Join-Path $root 'forget-result'
+    $line = @{ id=1; command='forget'; file=$File } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllBytes($request, [Text.Encoding]::UTF8.GetBytes("$line`n"))
+    $process = Start-Process -FilePath $helper -WorkingDirectory $root -PassThru -RedirectStandardInput $request -RedirectStandardOutput $answer
+    if (!$process.WaitForExit(20000)) { $process.Kill(); throw 'No answer.' }
+    $reply = [IO.File]::ReadAllText($answer) | ConvertFrom-Json
+    if ($process.ExitCode -ne 0 -or $reply.outcome -ne 'ok') {
+        throw "Approval helper exited $($process.ExitCode): $($reply.outcome) $($reply.detail)"
+    }
 }
 
 $running = Running
