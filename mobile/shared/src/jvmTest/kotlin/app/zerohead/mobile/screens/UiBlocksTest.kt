@@ -3,16 +3,23 @@ package app.zerohead.mobile.screens
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class UiBlocksTest {
     @Test
     fun aPageWithoutAPictureHasItsDescriptionAndReadsNothingUntilOpen() {
         val page = """{"id":"page-1","company_id":"c1","task_id":"t2","run_id":"r1","kind":"page","status":"active","payload":{"kind":"page","title":"Schedule","about":"Three days from start to finish","pictures":[]}}"""
-        openApp(ANSWERS + mapOf("ui_blocks.list" to "[$page]", "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"))) {
+        // Leave the run with the page in the current round, before any follow-up message.
+        val computerAnswers = ANSWERS + mapOf(
+            "ui_blocks.list" to "[$page]",
+            "tasks.comments" to """{"comments":[]}""",
+            "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+        )
+        openApp(computerAnswers) {
             press("Tasks")
             press("Compare the prices of three suppliers")
-            scrollTo("Three days from start to finish")
-            scrollTo("Open")
+            see("Three days from start to finish")
+            assertTrue(enabled("Open"))
             picture("page-no-picture")
             assertEquals(0, computer.params("ui_blocks.read_page").size)
         }

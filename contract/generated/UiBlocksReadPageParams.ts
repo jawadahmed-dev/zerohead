@@ -2,8 +2,4 @@
 import type { CompanyId } from "./CompanyId";
 import type { UiBlockId } from "./UiBlockId";
 
-export type UiBlocksReadPageParams = { company_id: CompanyId, block_id: UiBlockId, 
-/**
- * 0 for the source, 360 or 728 for the picture.
- */
-width: number, dark: boolean, offset: number, };
+export type UiBlocksReadPageParams = { company_id: CompanyId, block_id: UiBlockId, width: number, dark: boolean, offset: number, };

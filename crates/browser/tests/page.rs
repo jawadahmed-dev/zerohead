@@ -60,11 +60,14 @@ async fn offline_diagram_and_hostile_pages() {
     let shots = pictures(diagram, None).await.unwrap();
     assert_eq!(shots.len(), 4);
     for (i, shot) in shots.iter().enumerate() {
-        use base64::Engine as _;
-        println!(
-            "DIAGRAM_{i}={}",
-            base64::engine::general_purpose::STANDARD.encode(&shot.png)
-        );
+        if let Some(dir) = std::env::var_os("ZEROHEAD_SCREENSHOTS") {
+            let name = format!(
+                "page-{}-{}.png",
+                shot.size.width,
+                if shot.size.dark { "dark" } else { "light" }
+            );
+            std::fs::write(std::path::Path::new(&dir).join(name), &shot.png).unwrap();
+        }
         assert_eq!(shot.size.width, if i < 2 { 360 } else { 728 });
         assert_eq!(shot.size.dark, i % 2 == 1);
         assert!((90..200).contains(&shot.size.height));

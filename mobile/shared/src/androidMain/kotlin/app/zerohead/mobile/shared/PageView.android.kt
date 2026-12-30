@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.io.encoding.Base64
 
 internal actual suspend fun browsePage(html: String) = Unit
 
@@ -35,6 +36,7 @@ internal actual fun PageView(html: String, modifier: Modifier) {
                 javaScriptEnabled = true
             }
             isSaveEnabled = false
+            if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             setDownloadListener { _, _, _, _, _ -> }
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
@@ -48,7 +50,7 @@ internal actual fun PageView(html: String, modifier: Modifier) {
                     return address.toString() !in setOf("about:blank", "about:srcdoc")
                 }
             }
-            loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+            loadData(Base64.encode(html.encodeToByteArray()), "text/html", "base64")
         }
     }, onRelease = { it.stopLoading(); it.destroy() })
 }

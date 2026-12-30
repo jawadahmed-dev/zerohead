@@ -23,6 +23,8 @@ If you [save everything to a file](/docs/using-zerohead/save-and-restore), the f
 
 Your computer keeps a copy of documents and other files you or your agents attach to tasks, comments and chats. Agents working on them can read those files. Previews are made on your device. If you open a document in another app on your phone, that app receives a copy.
 
+Your computer keeps a page an agent makes and its preview pictures with the company. Your device receives the picture when you view the card and the page when you open it. On a computer, the desktop app makes a private copy for your browser and removes it the next time the app starts. The page works offline. If you choose to follow a link, your browser visits that address.
+
 Once a day, zerohead checks for a new version. It asks our download server which version is the newest and sends nothing about you. You can turn the check off in Settings → Updates, or with `zerohead update --mode off`.
 
 ### Usage statistics
