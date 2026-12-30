@@ -271,7 +271,7 @@ impl<'a> Helper<'a> {
             None => {
                 let system = self.system.ok_or(Failure::Unavailable)?;
                 let way = system.way().ok_or(Failure::Unavailable)?;
-                let (file, key) = system.create(path, &ask_system)?;
+                let (file, key) = system.create(path, &ask_system).map_err(at_setup)?;
                 (file, key, way)
             }
         };
@@ -317,7 +317,9 @@ impl<'a> Helper<'a> {
         let messages = [Bytes(Entry::message(&payload))];
         let signatures = match (key, self.system) {
             (Some(key), _) => sealed::sign(key, &messages),
-            (None, Some(system)) => system.sign(&file.protection, &public_key, &messages, ask)?,
+            (None, Some(system)) => system
+                .sign(&file.protection, &public_key, &messages, ask)
+                .map_err(at_setup)?,
             (None, None) => return Err(Failure::Unavailable),
         };
         let signature = signatures.first().ok_or_else(bad)?;
@@ -419,6 +421,7 @@ impl<'a> Helper<'a> {
     /// Also takes away a file that cannot be read, because nothing can be done with it.
     fn forget(&self, path: &Path) -> Result<Extra, Failure> {
         let _lock = file::lock(path)?;
+        file::forget_unfinished(path).map_err(|_| Failure::Failed(Detail::File))?;
         match file::read(path) {
             Err(Failure::Failed(Detail::Missing)) => return Ok(Extra::Nothing),
             Ok(file) => {
@@ -430,6 +433,15 @@ impl<'a> Helper<'a> {
         }
         std::fs::remove_file(path).map_err(|_| Failure::Failed(Detail::File))?;
         Ok(Extra::Nothing)
+    }
+}
+
+/// Failure of the system's own key during setup leaves the approval password as an option.
+/// Never turn a no or a lock into another question.
+fn at_setup(failure: Failure) -> Failure {
+    match failure {
+        Failure::Failed(_) => Failure::Unavailable,
+        other => other,
     }
 }
 
@@ -880,6 +892,33 @@ mod tests {
         assert_eq!(talk(None, &forget, &[])[0]["outcome"], "ok");
         assert!(!desk.file().exists());
         assert!(!left.exists(), "the key is still in {left:?}");
+    }
+
+    #[test]
+    fn forget_without_the_final_file_takes_only_exact_temporary_names() {
+        let desk = Desk::new();
+        let put = |name| {
+            let path = desk.dir.path().join(name);
+            std::fs::write(&path, b"unfinished").unwrap();
+            path
+        };
+        let left = ["approval-key.00000001.new", "approval-key.abcdefab.new"].map(put);
+        let others = [
+            "approval-key.extra.01234567.new",
+            "other-approval-key.01234567.new",
+            "approval-key.0123456.new",
+            "approval-key.012345678.new",
+            "approval-key.0000000g.new",
+            "approval-key.12345678.new.bak",
+        ]
+        .map(put);
+        let folder = desk.dir.path().join("approval-key.aaaaaaaa.new");
+        std::fs::create_dir(&folder).unwrap();
+        let forget = json!({"id": 4, "command": "forget", "file": desk.file()});
+        assert_eq!(talk(None, &forget, &[])[0]["outcome"], "ok");
+        assert!(left.iter().all(|path| !path.exists()));
+        assert!(others.iter().all(|path| path.exists()));
+        assert!(folder.is_dir());
     }
 
     #[test]

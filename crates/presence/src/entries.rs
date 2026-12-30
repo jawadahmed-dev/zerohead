@@ -139,6 +139,16 @@ fn part(entry: &Entry) -> (u8, String) {
         Body::Right {
             may_approve: false, ..
         } => (7, "stop a device from approving others".to_owned()),
+        // An epoch above one can replace a computer. Only the full list tells whether it does.
+        Body::Host(HostRecord {
+            name: host, epoch, ..
+        }) if *epoch > 1 => (
+            6,
+            format!(
+                "use the computer {} and end access to any computer it replaces",
+                name(host)
+            ),
+        ),
         Body::Host(HostRecord { name: host, .. }) => {
             (8, format!("add the computer {}", name(host)))
         }
@@ -151,7 +161,7 @@ fn name(name: &str) -> String {
         .chars()
         .filter(|&c| !hidden(c))
         .map(|c| {
-            if "\"“”„‟«»".contains(c) {
+            if "\"“”„‟«»❝❞❟〝〞〟＂″‶".contains(c) {
                 '\''
             } else {
                 c
@@ -306,7 +316,10 @@ pub(crate) mod tests {
             words(&[entry(&key, Body::Host(record))])
         };
         assert_eq!(host(1), "add the computer “Desk”");
-        assert_ne!(host(2), host(1));
+        assert_eq!(
+            host(2),
+            "use the computer “Desk” and end access to any computer it replaces"
+        );
     }
 
     #[test]

@@ -278,8 +278,8 @@ pub(crate) fn write(path: &Path, file: &KeyFile) -> Result<(), Failure> {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".{:08x}.new", OsRng.next_u32()));
     let new = PathBuf::from(name);
+    let mut out = private::create_private(&new).map_err(|_| Failure::Failed(Detail::File))?;
     let put = || -> io::Result<()> {
-        let mut out = private::create_private(&new)?;
         out.write_all(&serde_json::to_vec(file)?)?;
         out.sync_all()?;
         drop(out);
@@ -288,7 +288,43 @@ pub(crate) fn write(path: &Path, file: &KeyFile) -> Result<(), Failure> {
     put().map_err(|_| {
         let _ = fs::remove_file(&new);
         Failure::Failed(Detail::File)
-    })
+    })?;
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        fs::File::open(folder)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| Failure::Failed(Detail::File))?;
+    }
+    Ok(())
+}
+
+/// Under this key's lock. A stopped write may be all that is left of a key.
+pub(crate) fn forget_unfinished(path: &Path) -> io::Result<()> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(io::ErrorKind::InvalidInput.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let file = entry.file_name();
+        let number = file
+            .as_encoded_bytes()
+            .strip_prefix(name.as_encoded_bytes())
+            .and_then(|tail| tail.strip_prefix(b"."))
+            .and_then(|tail| tail.strip_suffix(b".new"));
+        if number.is_some_and(|hex| {
+            hex.len() == 8 && hex.iter().all(|&b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }) && entry.file_type()?.is_file()
+        {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Held while a file is read and changed. Two approvals at once would otherwise count one wrong
@@ -384,6 +420,11 @@ mod tests {
         widen();
         symlink(&path, &link).unwrap();
         assert_eq!(read(&link), Err(Failure::Failed(Detail::Damaged)));
+        assert!(forget_unfinished(&link).is_err());
+        let leftover = dir.path().join("key.12345678.new");
+        symlink(&path, &leftover).unwrap();
+        forget_unfinished(&path).unwrap();
+        assert!(leftover.is_symlink());
         // The same for the file that is locked.
         symlink(&path, dir.path().join("other.lock")).unwrap();
         assert!(lock(&dir.path().join("other")).is_err());

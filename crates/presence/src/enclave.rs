@@ -262,9 +262,20 @@ pub(crate) mod macos {
             })?;
             println!("    made, its block has {} bytes", key.len());
 
+            step("Checking a damaged block. Nobody should be asked.");
+            let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
+            if !matches!(
+                Chip.sign(&[0], "check a damaged key", &messages),
+                Err(Failure::Failed(Detail::Gone))
+            ) {
+                return Err(format!(
+                    "could not tell a damaged block from a working key ({})",
+                    last_error()
+                ));
+            }
+
             step("3. Signing two messages. SAY YES, and count how often you are asked.");
             println!("   The words should be: \"zerohead is trying to use the approval key once\"");
-            let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
             let start = std::time::Instant::now();
             let signed = match Chip.sign(&key, "use the approval key once", &messages) {
                 Ok(signed) => signed,

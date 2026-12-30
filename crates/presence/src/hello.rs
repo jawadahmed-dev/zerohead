@@ -128,12 +128,7 @@ impl<H: Hello> HelloKeys<H> {
     }
 
     fn make(&self, name: &str, ask: &Ask<'_>) -> Result<(KeyFile, SigningKey), Failure> {
-        // Whatever else than a no goes wrong here, an approval password still works.
-        let or_password = |failure| match failure {
-            Failure::Failed(_) => Failure::Unavailable,
-            other => other,
-        };
-        let credential = self.hello.create(name, ask).map_err(or_password)?;
+        let credential = self.hello.create(name, ask)?;
         let with: SealingKey = Zeroizing::new(sealed::random());
         let check = Ask {
             reason: CHECK_KEY,
