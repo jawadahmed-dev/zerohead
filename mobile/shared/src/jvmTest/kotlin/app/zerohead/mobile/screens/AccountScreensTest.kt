@@ -635,6 +635,40 @@ class AccountScreensTest {
         on.approver!!.close()
     }
 
+    /** "No code?", so the person starts again and types the digits wrongly. Then the old phone is found after all. */
+    @Test
+    fun noRecoveryCodeIsShownThatFitsNothing() {
+        val world = World(dark = true)
+        try {
+            val old = world.first(world.account(world.device("Old phone")))
+            val platform = world.device("Pixel 9")
+            val phone = world.account(platform)
+            world.does { phone.signIn(EMAIL, PASSWORD) }
+            shows("account-code-of-nothing", 360, phone, platform, 1f) {
+                press("I cannot use any of my other devices")
+                press("Start again…")
+                press("Email me the digits")
+                type("The 8 digits", "87654321")
+                press("Start again")
+                see("That code is not right, or it ran out.")
+                press("Back")
+                press("Back")
+                press("Ask again")
+                see("Open zerohead there.")
+                val joiner = world.joiner(phone)
+                world.does {
+                    joiner.until(JoinStep.WAITING)
+                    old.look(old.member!!)
+                }
+                world.lets(old, joiner, phone)
+                waitFor("the next page") { has("Save your recovery code") || has("Install zerohead on a computer next") }
+                assertFalse(has("Save your recovery code"), "it shows the code of the list that never began")
+            }
+        } finally {
+            world.scope.cancel()
+        }
+    }
+
     /** The first list was sent, its answer was lost, and then the session ended. */
     @Test
     fun anUnfinishedSignInGoesOnWithTheNextOne() = world { width, scale ->

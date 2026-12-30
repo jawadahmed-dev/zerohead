@@ -964,6 +964,27 @@ class AccountEdgesTest {
         assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name }, "the person is told ${laptop.notice}")
     }
 
+    /** The lost phone puts a computer into the account that names no app, as one that was added with a command. */
+    @Test
+    fun aComputerThatTheLostPhoneAddedIsNotKeptQuiet() = world {
+        val (platform, phone) = first()
+        val code = phone.newCode!!
+        val lost = phone.member!!.state.value.saved.keyId
+        val key = checkNotNull(platform.signingKeys.load("test"))
+        val (theirs, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val _ = refusedWayBackIn(theirs, laptop, code)
+        val host = HostRecord("server-x", P256.publicKey(ByteArray(32) { 3 }).toHex(), "computer-x", 1, "Attic", "linux", null)
+        service.lie = { path, answer ->
+            if (path == "POST /v1/trust/recover") runBlocking { meanwhile(lost, key, Body.Host(host)) }
+            answer
+        }
+        laptop.entering().recover(code, setOf(lost), stopAgents = true)
+        service.lie = null
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
+        assertTrue(service.list!!.hosts.isEmpty() || "Attic" in laptop.notice.orEmpty(), "in the account is ${service.list!!.hosts.map { it.record.name }}, and the person is told ${laptop.notice}")
+    }
+
     /** "If one comes online again, its agents should stop." The try before left them working, and its bytes go out first. */
     @Test
     fun agentsOnALostComputerStopWhenThePersonSaysSoNow() = world {

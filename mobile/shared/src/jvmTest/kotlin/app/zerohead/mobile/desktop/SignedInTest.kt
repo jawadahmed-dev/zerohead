@@ -1031,4 +1031,36 @@ class SignedInTest {
             assertTrue(host.computerId != "computer-theirs" && host.hostKey != theirs, "this account's list got ${host.computerId}, the computer of the other account, with its key: ${host.hostKey == theirs}")
         }
     }
+
+    /** The same where the phone has to say yes. It does, and then the zerohead here has to take what the phone signed. */
+    @Test
+    fun aComputerThatWasLinkedBeforeToAnotherAccountIsInAfterThePhoneSaidYes() = world {
+        val phone = phone()
+        val pc = LocalZerohead(service, "server-b", "Laptop").apply {
+            linked = "computer-theirs" to "zhc_theirs"
+            belongs = "somebody-else" to null
+            email = "old@acme.example"
+        }
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            see("May this account use what is on this computer?")
+            press("Yes, add this computer")
+            see("Say yes on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            waitFor("the list to have it") { service.list!!.hosts.isNotEmpty() }
+            waitFor("zerohead to have been told") { "account.attach" in pc.changes }
+            see("Order the parts")
+            press("Switch computer, now This computer")
+            press("Account and devices")
+            see("Devices, 2 of 3")
+            assertEquals("attached", pc.state, "the list has it, the zerohead took it as: ${pc.changes}, and the page says that it is told later: ${has("Your account has it, and it is told as soon as it answers.")}")
+        }
+    }
 }
