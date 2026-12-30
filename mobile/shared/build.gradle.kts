@@ -124,6 +124,9 @@ tasks.withType<Test>().configureEach {
     // One class after the other took an hour on GitHub, whose machines have four processors. A stage with the real
     // programs is one test in several steps.
     if (System.getenv("CI") != null && System.getenv("ZEROHEAD_LIVE_STAGE") == null) maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3)
+    // `-Pwithout=*KeyboardTest` leaves tests out. The keyboard walk takes as long as all the others together, so a
+    // run of everything gives it a machine of its own.
+    providers.gradleProperty("without").orNull?.let { filter { excludeTestsMatching(it) } }
     // scripts/desktop-archive.sh wants to know which classes were used.
     System.getenv("ZEROHEAD_CLASS_LIST")?.let { jvmArgs("-XX:DumpLoadedClassList=$it") }
     inputs.dir(repo.resolve("connect/protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)

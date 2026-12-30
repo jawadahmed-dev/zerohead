@@ -31,12 +31,22 @@ rm -f "$archive"
 app "-XX:DumpLoadedClassList=$(native "$work/window.lst")" --check
 (cd "$root/mobile" && ZEROHEAD_CLASS_LIST=$(native "$work/start.lst") ./gradlew --console=plain -q :shared:jvmTest --rerun --tests '*WholeStartTest')
 # Each list counts its classes. Together they are only names. A class of a test is not in the app and is left out.
-cat "$work/window.lst" "$work/start.lst" | tr -d '\r' | grep -v '^#\|source:' | sed 's/ id: [0-9]*//' | awk '!seen[$0]++' > "$work/all.lst"
+cat "$work/window.lst" "$work/start.lst" | tr -d '\r' | grep -v '^#\|source:' | sed 's/ id: [0-9]*//' \
+  | grep -E '^(@lambda-(proxy|form-invoker) .+|[^ @]+)$' | awk '!seen[$0]++' > "$work/all.lst"
 
 cp -p "$settings" "$work/settings"
 # Only this collector can put objects into an archive. The app's own one can read them.
 sed 's/UseSerialGC/UseG1GC/' "$work/settings" > "$settings"
-app "-Xshare:dump -XX:SharedClassListFile=$(native "$work/all.lst") -Xlog:cds=error,cds+heap=error" > "$work/log" 2>&1 || { cat "$work/log"; exit 1; }
+# Several threads write a list, and now and then a line of it is torn. Java names the first line that it
+# cannot read and stops. Without that line it is asked again.
+for try in $(seq 30); do
+  if app "-Xshare:dump -XX:SharedClassListFile=$(native "$work/all.lst") -Xlog:cds=error,cds+heap=error" > "$work/log" 2>&1; then break; fi
+  torn=$(tr -d '\r' < "$work/log" | sed -n 's/.*class list file .* \([0-9]*\):[0-9]*\.$/\1/p' | head -n 1) || true
+  if [ -z "$torn" ] || [ "$try" = 30 ]; then cat "$work/log"; exit 1; fi
+  echo "left out a torn line: $(sed -n "${torn}p" "$work/all.lst" | cut -c1-160)"
+  sed "${torn}d" "$work/all.lst" > "$work/less.lst"
+  mv "$work/less.lst" "$work/all.lst"
+done
 cp -p "$work/settings" "$settings"
 test -s "$archive" || { cat "$work/log"; exit 1; }
 # With this it does not start at all when the archive does not fit, so it shows that this one is used.
