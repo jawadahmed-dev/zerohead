@@ -16,7 +16,7 @@ start:
     - label: install.ps1
       href: /install.ps1
   requires: "Requires git (for company memory) and at least one supported agent CLI installed and signed in."
-  text: This installs zerohead for your user, and starts it in the background. Then run zerohead sign-in.
+  text: This installs zerohead for your user and starts it in the background. You can use it here without an account.
   note: On Linux (x86_64), macOS (Apple Silicon; Intel Macs are not supported), and Windows 10/11 (x64).
   link:
     label: Read the install guide

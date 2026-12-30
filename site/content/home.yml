@@ -55,7 +55,7 @@ faq:
   title: Common questions
   items:
     - question: Do I need an account?
-      answer: Yes. A free account connects up to three devices. Approve each new device by comparing six digits. Your computer stores your companies and runs your agents. If our service is down, you can still work on that computer.
+      answer: No. On one computer, choose Skip sign-up. To open zerohead from your phone or another computer, use a free account. It connects up to three devices. Your computer keeps your companies and runs your agents.
     - question: Where are my files, memory and passwords kept?
       answer: Your computer keeps each company in its own folder and encrypts saved sign-ins for connected apps. Our account service keeps your email address, a hash of your password and your device list. AI providers and apps can receive parts of your work. You can turn off daily update checks and usage statistics in Settings.
     - question: Which AI agents can I use, and do I pay for them separately?
