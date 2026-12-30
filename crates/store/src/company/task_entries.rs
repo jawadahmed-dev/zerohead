@@ -27,7 +27,9 @@ use super::roots::{self, Start};
 use crate::db::{get_enum, get_id, get_opt_id};
 use crate::{Result, StoreError};
 
+mod failed_parts;
 mod failure;
+pub(super) use failed_parts::give_back;
 
 /// What a result without words points to: `<task>:<agent>:<turn>`.
 pub(super) const END: &str = "task_end";
@@ -704,7 +706,7 @@ fn finish(
     if part {
         // A part that is over wakes the agent that handed it on, and the owner hears it from that
         // one with the whole. One that is still open wakes nobody, so it needs him.
-        if !facts.status.is_closed() {
+        if !facts.status.is_closed() && !failed_parts::with_agent(tx, last)? {
             counts = counts_in(tx, task, now)?;
         }
         seen |= counts.is_none();
@@ -926,6 +928,10 @@ fn settle_due(tx: &Transaction<'_>, most: i64, now: i64) -> Result<Option<StoreE
         let done = apart(tx, || settle_in(tx, &task, now))?;
         wrong = wrong.or(done.err());
     }
+    if failed_parts::waiting(tx)? {
+        let done = apart(tx, || failed_parts::send(tx, now))?;
+        wrong = wrong.or(done.err());
+    }
     Ok(wrong)
 }
 
@@ -996,7 +1002,8 @@ fn part_from_row(row: &Row<'_>) -> rusqlite::Result<PartRow> {
         parent: get_id(row, "parent_task_id")?,
         asks: facts.asks,
         // Nobody goes on while a part is open and at rest.
-        need: matches!(state, ThreadState::Needs | ThreadState::Failed)
+        need: (matches!(state, ThreadState::Needs | ThreadState::Failed)
+            && !row.get::<_, bool>("with_agent")?)
             || (state == ThreadState::Stopped && !facts.status.is_closed()),
         line: BotTaskPart {
             task: line_from_row(row)?,
@@ -1023,7 +1030,9 @@ fn parts_of(conn: &Connection, task: &TaskId, chat: &TaskId) -> Result<Parts> {
              SELECT t.id, 1 FROM tasks t WHERE t.parent_task_id = ?1 AND {PART} UNION ALL
              SELECT t.id, p.depth + 1 FROM parts p JOIN tasks t ON t.parent_task_id = p.id
                  WHERE {PART} AND p.depth < {PARTS_DEEP})
-         SELECT {FACTS}, t.id, t.title, t.kind, t.parent_task_id,
+          SELECT {FACTS}, t.id, t.title, t.kind, t.parent_task_id,
+              EXISTS(SELECT 1 FROM part_failures f WHERE f.run_id=(SELECT max(id) FROM runs
+                  WHERE task_id=t.id) AND f.state IN ('waiting','sent')) AS with_agent,
              (SELECT id FROM runs WHERE task_id = t.id AND status IN ('queued', 'running')
               ORDER BY id LIMIT 1) AS going_run,
              (SELECT r.status FROM runs r WHERE r.task_id = t.id AND r.agent_id = t.assignee_agent_id
@@ -1486,7 +1495,8 @@ impl CompanyDb {
     /// What it cannot write is an error after everything else is stored.
     pub fn sweep_task_entries(&self, now: i64) -> Result<()> {
         // Every pass asks this, so nothing is locked for writing while there is nothing to do.
-        if due(&self.conn(), 1)?.is_empty() {
+        let empty = due(&self.conn(), 1)?.is_empty();
+        if empty && !failed_parts::waiting(&self.conn())? {
             return Ok(());
         }
         self.chat_tx(|tx, _| settle_due(tx, AT_ONCE, now))?

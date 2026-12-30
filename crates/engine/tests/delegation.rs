@@ -481,7 +481,7 @@ async fn everybody_runs_once_and_goes_on_once_after_their_parts() {
 }
 
 #[tokio::test]
-async fn a_part_that_failed_waits_for_the_owner_and_then_all_goes_on() {
+async fn a_failed_part_goes_back_once_when_all_the_others_have_ended() {
     let runs = in_every_way(|way| async move {
         let w = World::new(way);
         w.give("Launch");
@@ -494,13 +494,15 @@ async fn a_part_that_failed_waits_for_the_owner_and_then_all_goes_on() {
             outcome
         })
         .await;
-        // As before, a part whose run failed is still open, so nobody goes on by itself.
-        assert_eq!(w.runs().len(), 5, "{:?}", w.history());
+        assert_eq!(w.runs().len(), 6, "{:?}", w.history());
+        let last = w.runs().pop().unwrap();
+        assert_eq!(w.name(&last), "Ada");
+        assert_eq!(w.db.failed_parts_of(&last.id).unwrap().len(), 1);
         if w.cards() {
             assert_eq!(w.results(&w.ada), 0);
-            assert_eq!(w.unread(), [1, 0, 0, 0], "it counts once, at Ada");
+            assert_eq!(w.unread(), [0, 0, 0, 0]);
             let card = w.card(&w.ada);
-            assert_eq!((card.parts.done, card.parts.need), (1, 1));
+            assert_eq!((card.parts.done, card.parts.need), (1, 0));
             assert_eq!(card.parts.lines[0].state, ThreadState::Failed);
             let place = w.db.place_of_task(&w.part("Text").id).unwrap().unwrap();
             assert_eq!(
@@ -518,9 +520,75 @@ async fn a_part_that_failed_waits_for_the_owner_and_then_all_goes_on() {
     })
     .await;
     assert_eq!(
-        runs[5..],
+        runs[6..],
         ["Milo: Text, succeeded", "Ada: Launch, succeeded"]
     );
+}
+
+#[tokio::test]
+async fn two_failed_parts_make_one_run_and_one_question_if_it_fails() {
+    in_every_way(|way| async move {
+        let w = World::new(way);
+        let task = w.give("Launch");
+        w.until_quiet(|w, run| {
+            if w.name(run) == "Ada" && w.first(run) {
+                return w.play(run);
+            }
+            if w.name(run) == "Ada" {
+                assert_eq!(w.db.failed_parts_of(&run.id).unwrap().len(), 2);
+            }
+            RunOutcome::Failed
+        })
+        .await;
+        assert_eq!(w.runs().len(), 4, "{:?}", w.history());
+        let items = w.db.list_inbox_items(false, now_ms()).unwrap().items;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].task_id.as_ref(), Some(&task.id));
+        assert!(items[0].kind.needs_answer());
+        w.history()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_third_failure_of_one_part_asks_the_owner_once() {
+    for by_tool in [false, true] {
+        let w = World::new(Way::InChat);
+        let whole = w.give("Launch");
+        w.until_quiet(|w, run| {
+            if w.name(run) == "Milo" {
+                return RunOutcome::Failed;
+            }
+            if w.first(run) {
+                w.hand(run, "Text", &w.milo);
+            } else {
+                let task = w.part("Text");
+                if by_tool {
+                    let agent = w.db.get_working_agent(&w.milo.id).unwrap();
+                    w.db.try_failed_task(&run.id, &task, &agent, "Try a new source", None, None)
+                        .unwrap();
+                } else {
+                    w.db.add_comment_with_tool_activity(
+                        &task.id,
+                        &Actor::Agent(w.ada.id.clone()),
+                        "Try another source",
+                        &run.id,
+                    )
+                    .unwrap();
+                }
+            }
+            RunOutcome::Succeeded
+        })
+        .await;
+        assert_eq!(w.runs().len(), 6, "{:?}", w.history());
+        let items = w.db.list_inbox_items(false, now_ms()).unwrap().items;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert!(items[0].kind.needs_answer());
+        assert_eq!(items[0].task_id.as_ref(), Some(&whole.id));
+        assert_eq!(w.asking(), ["Ada"]);
+        assert_eq!(w.card(&w.ada).parts.need, 1);
+        assert_eq!(w.unread(), [1, 0, 0, 0]);
+    }
 }
 
 #[tokio::test]

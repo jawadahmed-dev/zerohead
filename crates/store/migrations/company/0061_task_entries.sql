@@ -74,6 +74,19 @@ CREATE INDEX task_ends_replies ON task_ends (ended_at) WHERE go_on_why IS NOT NU
 CREATE INDEX task_ends_counts ON task_ends (counts_in) WHERE counts_in IS NOT NULL AND read_at IS NULL;
 -- The parts of a task are looked for by it.
 CREATE INDEX tasks_parent ON tasks (parent_task_id) WHERE parent_task_id IS NOT NULL;
+
+-- A failed part waits for its siblings. A single input of the parent can take several such
+-- failures. Keep the receipt independently of cards, including for work from before the migration.
+CREATE TABLE part_failures (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    parent_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    low_trust INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('waiting','sent','owner','closed')),
+    delivery TEXT
+) WITHOUT ROWID;
+CREATE INDEX part_failures_waiting ON part_failures(parent_id) WHERE state='waiting';
+CREATE INDEX part_failures_sent ON part_failures(delivery);
 CREATE INDEX task_ends_routine ON task_ends (chat_id, routine_id, seq)
     WHERE routine_id IS NOT NULL AND seq IS NOT NULL;
 

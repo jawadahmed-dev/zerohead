@@ -131,6 +131,7 @@ fn told_in_chat(state: &AppState, company: &CompanyId, run: &Run) -> bool {
     };
     let told = state.store.company(company).and_then(|db| {
         Ok(db.is_handed_off(task)?
+            || db.part_with_agent(&run.id)?
             || (run.purpose == Some(Purpose::Chat)
                 && db.bot_chats_on()?
                 && (db.bot(&run.agent_id)?.muted || db.answers_task_result(&run.id)?)))

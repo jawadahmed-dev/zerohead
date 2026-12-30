@@ -51,11 +51,13 @@ pub(super) fn answers(
 
 pub(super) fn three(conn: &Connection, task: &TaskId, chat: &TaskId) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT count(*)>=3 FROM task_ends q JOIN runs r ON r.id=q.run_id
-         WHERE q.task_id=?1 AND r.status='failed' AND q.ended_at>=coalesce((
+        "WITH turns AS (SELECT run_id FROM task_ends WHERE task_id=?1 UNION
+                        SELECT run_id FROM part_failures WHERE task_id=?1)
+         SELECT count(*)>=3 FROM turns q JOIN runs r ON r.id=q.run_id
+         WHERE r.status='failed' AND r.finished_at>=coalesce((
              SELECT max(created_at) FROM task_comments WHERE task_id IN (?1,?2) AND author='user'),0)
-           AND NOT EXISTS (SELECT 1 FROM task_ends newer JOIN runs good ON good.id=newer.run_id
-             WHERE newer.task_id=q.task_id AND good.status='succeeded' AND good.id>r.id)",
+           AND NOT EXISTS (SELECT 1 FROM runs good WHERE good.task_id=?1
+             AND good.status='succeeded' AND good.id>r.id)",
         [task.as_str(),chat.as_str()], |r| r.get(0))?)
 }
 

@@ -1499,6 +1499,9 @@ pub(super) fn record_failed_run_inbox(
     if !matches!(run.status, RunStatus::Failed | RunStatus::TimedOut) {
         return Ok(None);
     }
+    if run.status == RunStatus::Failed && super::task_entries::give_back(tx, run, now)? {
+        return Ok(None);
+    }
     let title = match run.status {
         RunStatus::TimedOut => "Ran out of time".to_owned(),
         _ => "Run failed".to_owned(),
