@@ -36,10 +36,12 @@ import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.trust.MAX_TRUSTED
+import kotlinx.coroutines.CancellationException
 
 /** Another device wants to be let in. Opening this lets nobody in: only **They match** on both sides does. */
 @Composable
@@ -122,7 +124,18 @@ private fun Compare(platform: Platform, member: Member, approver: Approver, name
     var stop by remember(request.id) { mutableStateOf(true) }
     var gone by remember(request.id) { mutableStateOf(true) }
     val open = step == RequestStep.COMPARE
-    val asks by produceState<Confirmation?>(null, platform) { value = platform.keys(account.saved.spare).sign.asks() }
+    val spare = account.saved.spare
+    var problem by remember(platform, spare, request.id) { mutableStateOf<String?>(null) }
+    val asks by produceState<Confirmation?>(null, platform, spare, request.id) {
+        value = try {
+            platform.keys(spare).sign.asks()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            problem = (error as? SigningRefused)?.message ?: "This device cannot check that it is you right now. Try again later."
+            null
+        }
+    }
     // This one signs, so it cannot be the one that goes.
     val others = account.installations.filter { it.device?.id != account.saved.keyId }
     val full = account.me?.full == true && request.oneMore
@@ -136,6 +149,7 @@ private fun Compare(platform: Platform, member: Member, approver: Approver, name
             else -> Head("New sign-in: $name", "Is this you? Then ${request.name} shows this same number. If it shows another one, or you have no such device, it is not you.")
         }
         BigNumber(request.number.orEmpty())
+        problem?.let { Alert(it) }
         if (open) when {
             request.joins != null -> Note("With zerohead on ${request.joins}, which is in your account already.")
             request.runsAgents -> Note(if (request.newDevice) "It also runs agents, and your devices can open it." else "It adds a zerohead that runs agents, and your devices can open it.")

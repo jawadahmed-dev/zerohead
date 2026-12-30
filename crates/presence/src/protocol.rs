@@ -30,8 +30,8 @@ pub(crate) enum Request {
         file: PathBuf,
         way: Kind,
         window: Option<u64>,
-        /// Signs the first entry of a new list with the new key in the same step, with one
-        /// question for both. The recovery key in it is asked for once the new key is there,
+        /// Signs the first entry of a new list with the new key in the same request.
+        /// The recovery key in it is asked for once the new key is there,
         /// because it is made for that key (PROTOCOL.md §17.4). Without it `create` signs nothing.
         start: Option<Box<Start>>,
     },

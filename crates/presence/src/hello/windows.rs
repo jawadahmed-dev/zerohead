@@ -110,9 +110,14 @@ impl Hello for WindowsHello {
     }
 
     fn public_key(&self, name: &str) -> Result<Vec<u8>, Failure> {
-        let key = open(name, NCRYPT_SILENT_FLAG)?;
+        // HelloKeys::check retries this lookup itself.
+        let key = open_once(name, NCRYPT_SILENT_FLAG)?;
         key.asks_each_time()?;
         key.public()
+    }
+
+    fn wait(ms: u64) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
 
     fn wrap(&self, name: &str, key: &SealingKey, padding: Padding) -> Result<Vec<u8>, Failure> {
@@ -140,14 +145,20 @@ impl Hello for WindowsHello {
 
     /// Windows has to refuse, and not because it cannot do this at all.
     fn unwrap_silently(&self, name: &str, wrapped: &[u8], padding: Padding) -> Silently {
-        let Ok(key) = open(name, NCRYPT_SILENT_FLAG) else {
-            return Silently::CannotDo;
+        let key = match open(name, NCRYPT_SILENT_FLAG) {
+            Ok(key) => key,
+            Err(no @ (Failure::Cancelled | Failure::Locked { .. })) => {
+                return Silently::Stopped(no);
+            }
+            Err(_) => return Silently::CannotDo,
         };
         let (status, _) = key.decrypt(wrapped, padding, NCRYPT_SILENT_FLAG);
-        heard(
+        if let Err(no @ (Failure::Cancelled | Failure::Locked { .. })) = said(
             format_args!("NCryptDecrypt with {padding:?}, where no question may be shown"),
             status,
-        );
+        ) {
+            return Silently::Stopped(no);
+        }
         match status {
             0.. => Silently::Worked,
             NTE_NOT_SUPPORTED
@@ -242,7 +253,7 @@ impl Handle {
             )
         };
         let value = u32::from_ne_bytes(value);
-        if status >= 0 {
+        if status >= 0 && length == 4 {
             heard(format_args!("read \"{name}\", which is {value:#x}"), status);
             return Ok(value);
         }
@@ -272,7 +283,7 @@ impl Handle {
         if usage & NCRYPT_ALLOW_KEY_IMPORT_FLAG == 0 && cache == AUTH_MANDATORY {
             Ok(())
         } else {
-            Err(Failure::Failed(Detail::Gone))
+            Err(Failure::Failed(Detail::System))
         }
     }
 
@@ -334,14 +345,25 @@ fn storage() -> Result<Handle, Failure> {
 }
 
 fn open(name: &str, flags: NCRYPT_FLAGS) -> Result<Handle, Failure> {
+    super::retry_open(|| open_once(name, flags), WindowsHello::wait)
+}
+
+fn open_once(name: &str, flags: NCRYPT_FLAGS) -> Result<Handle, Failure> {
     let storage = storage()?;
     let name = full_name(name)?;
     let mut key = 0;
     // SAFETY: see the top of this file.
-    said("NCryptOpenKey", unsafe {
-        NCryptOpenKey(storage.0, &mut key, name.as_ptr(), 0, flags)
-    })?;
+    let status = unsafe { NCryptOpenKey(storage.0, &mut key, name.as_ptr(), 0, flags) };
+    opened(status)?;
     Ok(Handle(key))
+}
+
+fn opened(status: HRESULT) -> Result<(), Failure> {
+    if matches!(status, NTE_BAD_KEYSET | NTE_NO_KEY | NTE_NOT_FOUND) {
+        heard("NCryptOpenKey", status);
+        return Err(Failure::Failed(Detail::Gone));
+    }
+    said("NCryptOpenKey", status)
 }
 
 /// Hello's storage has names of this form: the user, a domain, a part of it, and the name.
@@ -378,7 +400,6 @@ fn said(call: impl Display, status: HRESULT) -> Result<(), Failure> {
         TPM_20_E_LOCKOUT | TPM_E_DEFEND_LOCK_RUNNING | SCARD_W_CHV_BLOCKED => {
             Err(Failure::Locked { wait_seconds: None })
         }
-        NTE_BAD_KEYSET | NTE_NO_KEY | NTE_NOT_FOUND => Err(Failure::Failed(Detail::Gone)),
         _ => Err(Failure::Failed(Detail::System)),
     }
 }
@@ -404,6 +425,17 @@ mod tests {
         window: None,
     };
     const AGAIN: &str = "is not known yet, because a question was answered with no. Run it again";
+
+    #[test]
+    fn only_opening_a_key_can_report_it_missing() {
+        for status in [NTE_BAD_KEYSET, NTE_NO_KEY, NTE_NOT_FOUND] {
+            assert_eq!(opened(status), Err(Failure::Failed(Detail::Gone)));
+            assert_eq!(
+                said("read a property", status),
+                Err(Failure::Failed(Detail::System))
+            );
+        }
+    }
 
     thread_local! {
         /// What Windows refused, for the last line.
@@ -469,7 +501,7 @@ mod tests {
         println!("\n{version}");
         println!("Say yes to each question of Windows Hello, until this window says otherwise.");
         println!(
-            "Each one should have these words in it: \"{}\"",
+            "Except for the check of the new key, each should say: \"{}\"",
             sentence(&ASK)
         );
         println!("If one has other words or none, please say so.");
@@ -492,7 +524,16 @@ mod tests {
         }
         println!("    yes");
 
-        step("2. Making a key, as the app does. SAY YES. There should be one question.");
+        step(
+            "2. Making and checking a key. SAY YES TO BOTH. The check may repeat if Windows needs the second padding.",
+        );
+        println!(
+            "    The check should say: \"{}\"",
+            sentence(&Ask {
+                reason: crate::hello::CHECK_KEY,
+                window: None
+            })
+        );
         let file = match keys.create(path, &ASK) {
             Ok((file, _)) => file,
             Err(Failure::Cancelled) => return Err(AGAIN.to_owned()),
