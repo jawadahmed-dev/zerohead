@@ -79,7 +79,7 @@ class UiBlocksTest {
             scrollTo("Open")
             press("Open")
             waitFor("the open page") { count("Sign in to zerohead again") == 2 }
-            assertTrue(has("Page from an agent"))
+            assertTrue(has("Made by an agent"))
         }
     }
 
@@ -101,7 +101,7 @@ class UiBlocksTest {
             scrollTo("Open")
             press("Open")
             waitFor("the open page") { count("Sign in again") == 2 }
-            assertTrue(has("Page from"))
+            assertTrue(has("Made by your agent zerohead"))
             assertFalse(count("Page from zerohead") > 0, "the page says that it is from zerohead, and not that an agent made it")
         }
     }

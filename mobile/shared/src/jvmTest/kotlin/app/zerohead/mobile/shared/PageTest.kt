@@ -11,6 +11,13 @@ import kotlin.test.assertTrue
 
 class PageTest {
     @Test
+    fun review3_theMakerIsOneBoundedLine() {
+        assertEquals("Made by an agent", pageMaker("\u202e\n"))
+        assertEquals("Made by your agent Ada", pageMaker("\u202eAda\n"))
+        assertEquals("Made by your agent " + "a".repeat(47) + "…", pageMaker("a".repeat(100)))
+    }
+
+    @Test
     fun allFacesComeFromTheViewerItself() {
         assertEquals(10, Regex("data:font/woff2;base64,").findAll(PAGE_VIEWER).count())
         assertFalse("./fonts/" in PAGE_VIEWER)
@@ -40,7 +47,7 @@ class PageTest {
     fun aPageCannotWriteIntoTheViewer() {
         val source = "</script><base href='https://example.org'><script>location='file:///secret'</script>".encodeToByteArray()
         for (dark in listOf(false, true)) for (printed in listOf(false, true)) {
-            val maker = "Page from Ada </header>"
+            val maker = pageMaker("Ada </header>")
             val page = offlinePage(source, dark, printed, maker)
             assertFalse(maker in page)
             assertTrue(Base64.encode(maker.encodeToByteArray()) in page)

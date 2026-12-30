@@ -4,7 +4,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-pageHost'; style-src 'unsafe-inline'; font-src data:; img-src data:; worker-src blob:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Page from an agent</title>
+<title>Made by an agent</title>
 <style>%TOKENS%
 %FONTS%
 body { margin:0; font:15px var(--font-body); color:var(--text) }
@@ -12,14 +12,17 @@ body.viewer { display:flex; flex-direction:column; height:100vh; overflow:hidden
 #maker:not(:empty) { padding:10px 14px; background:var(--raised); font-weight:650; overflow-wrap:anywhere; max-height:20vh; overflow:auto }
 iframe { display:block; border:0; width:100%; flex:1; min-height:0 }
 dialog { width:min(80%,40rem); max-height:90vh; overflow-wrap:anywhere; font:inherit; background:var(--raised); color:var(--text); border:1px solid var(--field-line); border-radius:var(--rounded-card) }
-dialog strong { display:block; direction:ltr; unicode-bidi:isolate; max-height:22vh; overflow:auto }
-dialog [dir] { max-height:32vh; overflow:auto; white-space:pre-wrap; word-break:break-all; user-select:text }
+dialog strong { display:block; direction:ltr; unicode-bidi:isolate; word-break:break-all; line-height:1.2; max-height:40vh; overflow:auto }
+dialog [dir] { max-height:21vh; overflow:auto; white-space:pre-wrap; word-break:break-all; user-select:text }
+dialog p { margin:0 0 12px }
+dialog strong + p { margin-top:10px }
+dialog button:disabled { pointer-events:none }
 button { padding:10px; font:inherit }
 button:disabled { opacity:.5 }
 </style>
 <body class="viewer">
 <header id="maker"></header>
-<iframe translate="no" title="Page from an agent" sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe>
+<iframe translate="no" title="Made by an agent" sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe>
 <dialog><p>Open this address in your browser?</p><strong></strong><p dir="ltr" tabindex="0"></p><button autofocus>Go back</button> <button disabled>Open address</button></dialog>
 <script nonce="pageHost">
 // The source is always base64, never HTML in either parser's input stream. The outer
@@ -28,7 +31,20 @@ const frame = document.querySelector('iframe'), question = document.querySelecto
 const author = '%AUTHOR%';
 if (author) document.getElementById('maker').textContent = new TextDecoder().decode(Uint8Array.from(atob(author), c=>c.charCodeAt(0)));
 const [back, openAddress] = question.querySelectorAll('button');
-let opening = 0;
+let opening = 0, reading;
+// Disabled buttons don't get every pointer event. Listen above the dialog and let
+// presses land on the dialog itself until there has been a quiet reading interval.
+function readAgain() {
+  if (!question.open || !openAddress.disabled) return;
+  const token = opening;
+  clearTimeout(reading);
+  reading = setTimeout(()=>{
+    if (question.open && token === opening) openAddress.disabled = false;
+  },700);
+}
+for (const type of ['pointerdown','pointerup','touchstart','touchend','keydown','keyup','click']) {
+  addEventListener(type,readAgain,{capture:true,passive:true});
+}
 back.onclick = () => question.close();
 window.pageReady = new Promise(resolve => {
   addEventListener('message', event => {
@@ -53,10 +69,14 @@ window.pageReady = new Promise(resolve => {
     };
     question.showModal();
     back.focus({preventScroll:true});
-    question.scrollTop = host.scrollTop = address.scrollTop = 0;
-    requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{
-      if (question.open && token === opening) openAddress.disabled = false;
-    },700)));
+    question.scrollTop = address.scrollTop = 0;
+    host.scrollTop = host.scrollHeight;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if (question.open && token === opening) {
+        host.scrollTop = host.scrollHeight;
+        readAgain();
+      }
+    }));
   });
 });
 

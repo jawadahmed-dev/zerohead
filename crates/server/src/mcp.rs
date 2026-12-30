@@ -778,7 +778,7 @@ const TOOLS: [Tool; 50] = [
         properties: r#"{
             "block":{"type":"object","required":["kind"],"properties":{
                 "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","chart","checklist_card","page"]},
-                "html":{"type":"string","maxLength":524288,"description":"Inline CSS and SVG; images only base64 data: PNG/JPEG/WebP/GIF. Scripts run in a worker without window. Use getElementById or querySelector/All('#id'), value, checked, textContent, rebuilt innerHTML (no scripts), className/classList, hidden, style properties, allowed attributes via get/setAttribute, click/input/change handlers. Example: <button id='go'>Show</button><div id='out'></div><script>document.getElementById('go').onclick=()=>document.getElementById('out').innerHTML='<b>Ready</b>'</script>"},
+                "html":{"type":"string","maxLength":524288,"description":"Inline CSS and SVG; images only base64 data: PNG/JPEG/WebP/GIF. Scripts run in an isolated worker without window. Do not rely on crypto.subtle, which may be unavailable there. Use getElementById or querySelector/All('#id'), value, checked, textContent, rebuilt innerHTML (no scripts), className/classList, hidden, style properties, allowed attributes via get/setAttribute, click/input/change handlers. Example: <button id='go'>Show</button><div id='out'></div><script>document.getElementById('go').onclick=()=>document.getElementById('out').innerHTML='<b>Ready</b>'</script>"},
                 "path":{"type":"string","description":"HTML file in this run's folder"},
                 "about":{"type":"string","maxLength":600},
                 "title":{"type":"string","maxLength":140},

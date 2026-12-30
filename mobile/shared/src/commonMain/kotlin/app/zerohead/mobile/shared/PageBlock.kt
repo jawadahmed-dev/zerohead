@@ -56,7 +56,7 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
     val dark = Zh.look.dark
     val printed = Zh.look.printed
     val desktop = Zh.desk
-    val maker = "Page from " + here.all.nameOf(block.agentId).let { if (it == "An agent" || it.isBlank()) "an agent" else it }
+    val maker = pageMaker(here.all.nameOf(block.agentId))
     val pictures = block.payload["pictures"] as? JsonArray
     if (!pictures.isNullOrEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = if (maxWidth < 520.dp) 360 else 728
@@ -120,6 +120,14 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
             }
         }
     }
+}
+
+internal fun pageMaker(name: String): String {
+    val clean = name.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }
+        .replace(Regex("[\\s\\p{Z}]+"), " ").trim()
+    if (clean.isEmpty() || clean == "An agent") return "Made by an agent"
+    val short = if (clean.length <= 48) clean else clean.take(47).dropLastWhile { it.isHighSurrogate() } + "…"
+    return "Made by your agent $short"
 }
 
 internal fun offlinePage(bytes: ByteArray, dark: Boolean, printed: Boolean, maker: String = ""): String {
