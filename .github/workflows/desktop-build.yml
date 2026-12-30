@@ -18,6 +18,10 @@ on:
         description: Portable trial for Windows with Linux, and the same app for the Linux test
         type: boolean
         default: false
+      devices:
+        description: 'Mac and Android trial: shared sign-in origin (or local for the GitHub checks only)'
+        type: string
+        default: ''
       starts:
         description: How many starts of each, or 0 to only see what keeps them busy at rest
         type: string
@@ -38,13 +42,13 @@ permissions:
   contents: read
 jobs:
   web:
-    if: inputs.part == '' && !inputs.start && !inputs.trial
+    if: inputs.part == '' && !inputs.start && !inputs.trial && !inputs.devices
     uses: ./.github/workflows/release-build.yml
     with:
       part: web
 
   hello:
-    if: inputs.part == '' && inputs.system == 'all' && !inputs.start && !inputs.trial
+    if: inputs.part == '' && inputs.system == 'all' && !inputs.start && !inputs.trial && !inputs.devices
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -79,7 +83,7 @@ jobs:
     needs: web
     # In a dry run the same runner builds the server and app, so one missing Mac
     # cannot hold up Windows or Linux or leave a second Mac with nothing to pack.
-    if: ${{ !cancelled() && !failure() && !inputs.start && !inputs.trial }}
+    if: ${{ !cancelled() && !failure() && !inputs.start && !inputs.trial && !inputs.devices }}
     strategy:
       fail-fast: false
       matrix:
@@ -146,7 +150,7 @@ jobs:
 
   # Both apps on one clean machine, by the pictures on its screen (scripts/desktop-start.py).
   start:
-    if: inputs.part == '' && (inputs.start || inputs.trial)
+    if: inputs.part == '' && (inputs.start || inputs.trial) && !inputs.devices
     strategy:
       fail-fast: false
       matrix:
@@ -267,3 +271,24 @@ jobs:
           name: start-${{ matrix.system }}
           path: start
           retention-days: 7
+
+  trial-service:
+    if: inputs.devices != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - working-directory: connect
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm exec wrangler deploy --help | grep -E 'secret|dry-run'
+          pnpm exec tsx scripts/trial-service.ts deploy --dry-run
+          pnpm exec tsx scripts/trial-service.ts test
