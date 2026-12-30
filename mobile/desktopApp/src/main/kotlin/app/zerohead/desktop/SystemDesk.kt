@@ -51,13 +51,14 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
     private val updates = AppUpdates(platform, quit)
     override fun cancelAppUpdate() = updates.cancel()
     override val followsUpdates get() = DesktopProduct.shipping
+    override val portableTrial get() = DesktopProduct.portable
     override val appUpdate get() = updates.notice
     override val repairApp get() = updates.repair
     override fun service(version: String, automatic: Boolean, oldest: String, oldestName: String): Boolean = updates.follow(version, automatic, oldest, oldestName)
     private val login = if (DesktopProduct.portable) null else LoginEntry.find()
     private val state = MenuItem("Starting").apply { isEnabled = false }
     private val starts = CheckboxMenuItem("Start at login")
-    private val icon: TrayIcon? = if (SystemTray.isSupported()) runCatching { TrayIcon(picture(false), "zerohead", menu()).also(::put) }.getOrNull() else null
+    private val icon: TrayIcon? = if (SystemTray.isSupported()) runCatching { TrayIcon(picture(false), DesktopProduct.NAME, menu()).also(::put) }.getOrNull() else null
 
     /** What a press on the first line does, and on a notification of the tray's own. */
     var leads: () -> Unit = openWindow
@@ -94,7 +95,7 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
         state.addActionListener { leads() }
         add(state)
         addSeparator()
-        add(MenuItem("Open zerohead").apply { addActionListener { openWindow() } })
+        add(MenuItem("Open ${DesktopProduct.NAME}").apply { addActionListener { openWindow() } })
         if (login != null) {
             starts.state = login.on
             starts.addItemListener { startsAtLogin = starts.state }
@@ -108,7 +109,7 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
         state.label = board.sentence
         state.isEnabled = board.sentence != "Starting"
         // Windows cuts a longer one, and older ones refuse it.
-        icon?.toolTip = "zerohead: ${board.sentence}".take(120)
+        icon?.toolTip = "${DesktopProduct.NAME}: ${board.sentence}".take(120)
         icon?.image = picture(board.needs)
     }
 

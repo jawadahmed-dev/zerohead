@@ -31,6 +31,7 @@ class CarriedServerTest {
     fun onlyTheTrialAsksItsOwnLinuxProgram() = runBlocking {
         val env = mapOf("ZEROHEAD_TRIAL_PROGRAM" to "/home/test/trial/bin/zerohead", "ZEROHEAD_HOME" to "/home/test/trial/data", "ZEROHEAD_TRIAL_DISTRO" to "Ubuntu")
         assertNull(WslTrial.from(false, env::get))
+        assertNull(WslTrial.from(true, (env + ("ZEROHEAD_HOME" to "/home/test/.local/share/zerohead"))::get))
         for (bad in listOf("relative", "/with space", "/a;command", "/a/../b", "/a\n")) {
             for (key in listOf("ZEROHEAD_TRIAL_PROGRAM", "ZEROHEAD_HOME")) assertNull(WslTrial.from(true, (env + (key to bad))::get))
         }

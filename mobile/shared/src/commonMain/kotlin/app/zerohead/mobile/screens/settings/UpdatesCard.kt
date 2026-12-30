@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import app.zerohead.mobile.data.InstallChanges
 import app.zerohead.mobile.data.install
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.line
 import app.zerohead.mobile.lib.updateModes
@@ -22,6 +23,7 @@ import app.zerohead.mobile.shell.Here
  */
 @Composable
 internal fun UpdatesCard(here: Here) {
+    if (LocalDesk.current?.system?.portableTrial == true) return
     val status = rememberLive(here.computer, "update-status", InstallChanges::updates) { here.computer.install.updates() }
     val may = mayUpdate(here.levels)
     SettingsCard("Updates", Lucide.Download) {

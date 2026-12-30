@@ -126,7 +126,10 @@ internal class WslTrial private constructor(val distribution: String, private va
                 Regex("/[a-zA-Z0-9/._-]+").matches(value) && value.drop(1).split('/').none { it in listOf("", ".", "..") }
             }
             val name = env("ZEROHEAD_TRIAL_DISTRO")?.takeIf { it.isNotBlank() } ?: return null
-            return WslTrial(name, path("ZEROHEAD_TRIAL_PROGRAM") ?: return null, path("ZEROHEAD_HOME") ?: return null)
+            val program = path("ZEROHEAD_TRIAL_PROGRAM") ?: return null
+            val home = path("ZEROHEAD_HOME") ?: return null
+            if (program.endsWith("/.local/bin/zerohead") || home.endsWith("/.local/share/zerohead")) return null
+            return WslTrial(name, program, home)
         }
 
         val here by lazy { from(DesktopProduct.portable, System::getenv) }
@@ -145,7 +148,9 @@ internal class WslAccess(private val distribution: String, private val programs:
         asked?.let { val since = it.elapsedNow(); if (since < PAUSE) delay(PAUSE - since) }
         asked = TimeSource.Monotonic.markNow()
         val command = trial?.ask(listOf("access", "--json")) ?: listOf("wsl.exe", "-d", distribution, "-e", "sh", "-lc", ASK)
-        return programs.run(command)?.let { Access.of(it.decodeToString()) }?.takeUnless { trial != null && URI(it.url).port == 4747 }
+        return programs.run(command)?.let { Access.of(it.decodeToString()) }?.takeIf {
+            trial == null || (it.socket != null && URI(it.url).port != 4747)
+        }
     }
 
     companion object {

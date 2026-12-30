@@ -123,7 +123,7 @@ class CarriedServer internal constructor(
     private suspend fun status() = if (DesktopProduct.portable) null else commands.run(listOf(program.toString(), "service", "status", "--json"), 30.seconds)?.let(ServiceStatus::of)
 
     override suspend fun look(): Already? {
-        if (DesktopProduct.portable) return WslTrial.here?.let { inLinux("", ServiceStatus(true), listOf(it.distribution)) }
+        if (DesktopProduct.portable) return WslTrial.here?.let { inLinux(null, listOf(it.distribution)) }
         val said = status()?.takeIf { it.ok } ?: return null
         val mine = said.version ?: return null
         val old = said.answers?.takeIf { isOlder(it, mine) }
@@ -135,14 +135,14 @@ class CarriedServer internal constructor(
         }
         if (said.answers == null && said.service == "installed" && !said.running) return Already.Stopped(older = runs?.let { isOlder(it.version, mine) } == true)
         // Windows reaches what runs in there at the same address.
-        if (os == Os.WINDOWS) inLinux(mine, said, WslAccess.all(programs))?.let { return it }
+        if (os == Os.WINDOWS) inLinux(said, WslAccess.all(programs))?.let { return it }
         return old?.let { Already.ByHand(it) }
     }
 
-    private suspend fun inLinux(mine: String, said: ServiceStatus, names: List<String>): Already.InLinux? {
+    private suspend fun inLinux(said: ServiceStatus?, names: List<String>): Already.InLinux? {
         for (name in names) {
             val version = WslAccess.version(name, programs) ?: continue
-            return Already.InLinux(name, version, isOlder(version, mine), said.address.takeIf { said.answers == version })
+            return Already.InLinux(name, version, said?.version?.let { isOlder(version, it) } == true, said?.address?.takeIf { said.answers == version })
         }
         return null
     }

@@ -216,6 +216,8 @@ jobs:
           fi
           (cd mobile && ./gradlew --console=plain -PdesktopTestConnect=http://127.0.0.1:47932 :desktopApp:createDistributable :shared:jvmTestClasses)
           image='mobile/desktopApp/build/compose/binaries/main/app/zerohead trial'
+          jar=$(find "$image" -name 'desktopApp*.jar' -print -quit)
+          test "$(unzip -p "$jar" test-connect)" = 'http://127.0.0.1:47932'
           if [ "$RUNNER_OS" = Linux ]; then chmod 755 "$image"/lib/app/resources/zerohead*; fi
           bash scripts/desktop-archive.sh "$image"
           if [ "$RUNNER_OS" = Windows ]; then

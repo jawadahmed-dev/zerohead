@@ -156,6 +156,7 @@ internal fun BrokenApp() {
 @Composable
 internal fun UpdateLine(computer: Computer, levels: Levels) {
     val desk = LocalDesk.current ?: return
+    if (desk.system.portableTrial) return
     val store = desk.settings
     AppUpdateRow(settings = false)
     val live = rememberLive(computer, "update-status", InstallChanges::updates) { computer.install.updates() }
