@@ -684,8 +684,8 @@ fn unit_of(
 }
 
 /// Only with the feature `test-update` (never in a release), and only in a program with the test
-/// trailer that is told `ZEROHEAD_TEST_UPDATE_FAKE_UNIT=1`: the browser test of the app
-/// (`web/e2e/updates.spec.ts`) has a server that says it is the service's main process, so
+/// trailer that is told `ZEROHEAD_TEST_UPDATE_FAKE_UNIT=1`: the test server says it is the
+/// service's main process, so
 /// Update now is accepted and waits for the runs going, and a helper that does nothing, so no
 /// service manager is ever asked and the program is never swapped. The server waits for the
 /// helper, and the test stops it.
@@ -1033,14 +1033,6 @@ mod tests {
         assert_eq!(fixture.archive_requests(), 0);
     }
 
-    struct NoPush;
-
-    impl zerohead_server::PushTransport for NoPush {
-        fn send(&self, _: &zerohead_server::PushMessage) -> Result<u16, String> {
-            Err("tests do not contact push services".into())
-        }
-    }
-
     /// The service's unit as the manager says it: this process is its main one. Starting the
     /// helper runs `helper` on a thread of its own, which plays what the helper does.
     struct FakeUnit {
@@ -1075,10 +1067,8 @@ mod tests {
             home: fixture.home.path().to_owned(),
             bind: std::net::Ipv4Addr::LOCALHOST.into(),
             port: 0,
-            web_dir: Some(fixture.home.path().join("no-web-app")),
             allowed_hosts: Vec::new(),
             engine: Default::default(),
-            push: Some(std::sync::Arc::new(NoPush)),
             connect_url: None,
             update: UpdateOptions {
                 updater: Some(std::sync::Arc::new(

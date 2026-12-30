@@ -1,6 +1,4 @@
-//! Personal Assistants (`plan/31`, API level 33): chat threads backed by `TaskKind::Chat`,
-//! conversational prompts, MCP guards (`task_set_status` refused on chat, `task_list_mine`
-//! excludes chat), thread lifecycle, and promotion to company work tasks.
+//! Thread lifecycle, promotion and MCP guards for company chat tasks.
 
 mod common;
 
@@ -44,7 +42,7 @@ async fn setup_company(client: &mut Client) -> String {
 }
 
 #[tokio::test]
-async fn assistants_rpc_lifecycle_and_promotion() {
+async fn bot_thread_lifecycle_and_promotion() {
     let server = TestServer::start().await;
     let mut client = server.client().await;
     let company_id = setup_company(&mut client).await;
@@ -65,21 +63,6 @@ async fn assistants_rpc_lifecycle_and_promotion() {
         .clone();
     let assistant_id = assistant["id"].as_str().unwrap().to_owned();
 
-    let team_agent = client
-        .ok(
-            "agents.create",
-            json!({
-                "company_id": company_id,
-                "name": "Ada",
-                "title": "Engineer",
-                "adapter": "claude_code",
-                "adapter_config": {"env": {"ZEROHEAD_FAKE_SCENARIO": "text_only"}},
-            }),
-        )
-        .await["agent"]
-        .clone();
-    let team_agent_id = team_agent["id"].as_str().unwrap().to_owned();
-
     // The owner's own script takes tasks and does not chat.
     let script = client
         .ok(
@@ -94,34 +77,19 @@ async fn assistants_rpc_lifecycle_and_promotion() {
         )
         .await["agent"]["id"]
         .clone();
-    let err = client
-        .call(
-            "assistants.create_thread",
-            json!({"company_id": company_id, "agent_id": script, "message": "Hi"}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(zerohead_core::enum_str(&err.code), "invalid");
-
-    // Create a chat thread for Bo; title is auto-derived from the first line.
-    let created = client
-        .ok(
-            "assistants.create_thread",
-            json!({
-                "company_id": company_id,
-                "agent_id": assistant_id,
-                "message": "Plan my Thursday morning\nInclude a gym slot.",
-            }),
-        )
-        .await;
-    let thread_id = created["thread"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(created["thread"]["kind"], "chat");
-    assert_eq!(created["thread"]["status"], "in_progress");
-    assert_eq!(created["thread"]["title"], "Plan my Thursday morning");
-    assert_eq!(
-        created["comment"]["body"],
-        "Plan my Thursday morning\nInclude a gym slot."
+    assert!(
+        client
+            .call(
+                "bot_chats.create_thread",
+                json!({"company_id":company_id,"agent_id":script,"key":"script"})
+            )
+            .await
+            .is_err()
     );
+    let words = "Plan my Thursday morning\nInclude a gym slot.";
+    let created = client.thread(&company_id, &assistant_id, words).await;
+    let thread_id = created["chat"]["task_id"].as_str().unwrap().to_owned();
+    assert_eq!(created["entry"]["text"], words);
 
     // Wait for the assistant's reply run to finish.
     let finished = client.event_named("run.finished").await;
@@ -159,54 +127,25 @@ async fn assistants_rpc_lifecycle_and_promotion() {
     assert_eq!(chat_tasks.len(), 2);
     assert!(chat_tasks.iter().any(|task| task["id"] == thread_id));
 
-    // assistants.list_threads returns the summary.
-    let listed = client
+    let bot = client
         .ok(
-            "assistants.list_threads",
-            json!({"company_id": company_id, "agent_id": assistant_id}),
-        )
-        .await["threads"]
-        .as_array()
-        .unwrap()
-        .clone();
-    assert_eq!(listed.len(), 2);
-    assert_eq!(listed[0]["id"], thread_id);
-    assert_eq!(listed[0]["agent_id"], assistant_id);
-    assert!(!listed[0]["last_preview"].as_str().unwrap().is_empty());
-
-    // Send a follow-up message and wait for the second turn to finish.
-    let sent = client
-        .ok(
-            "assistants.send_message",
-            json!({
-                "company_id": company_id,
-                "thread_id": thread_id,
-                "body": "Move gym to 7am.",
-            }),
+            "bot_chats.open",
+            json!({"company_id":company_id,"agent_id":assistant_id}),
         )
         .await;
-    assert_eq!(sent["comment"]["body"], "Move gym to 7am.");
+    let listed = &bot["bot"]["threads"];
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["task_id"], thread_id);
+    assert!(listed[0]["title"].as_str().unwrap().contains("Thursday"));
+    let sent=client.ok("bot_chats.send",json!({"company_id":company_id,"task_id":thread_id,"key":"follow-up","generation":created["chat"]["generation"],"body":"Move gym to 7am."})).await;
+    assert_eq!(sent["entry"]["text"], "Move gym to 7am.");
     let finished2 = client.event_named("run.finished").await;
     assert_eq!(finished2["data"]["run"]["status"], "succeeded");
 
-    // Promote a turn to a real company task assigned to Ada.
-    let promoted = client
-        .ok(
-            "assistants.promote_to_task",
-            json!({
-                "company_id": company_id,
-                "thread_id": thread_id,
-                "title": "Book Thursday studio",
-                "description": "From chat with Bo.",
-                "assignee_agent_id": team_agent_id,
-                "priority": "high",
-            }),
-        )
-        .await["task"]
-        .clone();
+    let promoted=client.ok("bot_chats.make_task",json!({"company_id":company_id,"task_id":thread_id,"seq":sent["entry"]["seq"],"key":"promote"})).await["task"].clone();
     assert_eq!(promoted["kind"], "work");
-    assert_eq!(promoted["promoted_from_task_id"], thread_id);
-    assert_eq!(promoted["assignee_agent_id"], team_agent_id);
+    assert_eq!(promoted["title"], "Move gym to 7am.");
+    assert!(promoted["assignee_agent_id"].is_null());
 
     // Chat thread stays open; work task now appears in default tasks.list.
     let work_tasks = client
@@ -219,65 +158,30 @@ async fn assistants_rpc_lifecycle_and_promotion() {
     assert_eq!(work_tasks[0]["id"], promoted["id"]);
 
     // Rename & archive thread, then reopen without waking.
-    let updated = client
+    let at = json!({"company_id":company_id,"task_id":thread_id});
+    let renamed = client
         .ok(
-            "assistants.update_thread",
-            json!({
-                "company_id": company_id,
-                "thread_id": thread_id,
-                "title": "Thursday schedule",
-                "archived": true,
-            }),
+            "bot_chats.rename",
+            json!({"company_id":company_id,"task_id":thread_id,"title":"Thursday schedule"}),
         )
-        .await["thread"]
-        .clone();
-    assert_eq!(updated["title"], "Thursday schedule");
-    assert_eq!(updated["status"], "done");
-
-    let open_threads = client
-        .ok(
-            "assistants.list_threads",
-            json!({"company_id": company_id, "agent_id": assistant_id}),
-        )
-        .await["threads"]
-        .as_array()
-        .unwrap()
-        .clone();
-    assert_eq!(open_threads.len(), 1, "only the main chat");
-    let main = open_threads[0]["id"].clone();
-    let archive_main = json!({"company_id": company_id, "thread_id": main, "archived": true});
+        .await;
+    assert_eq!(renamed["chat"]["title"], "Thursday schedule");
     assert_eq!(
-        client.fails("assistants.update_thread", archive_main).await,
-        "invalid"
+        client.ok("bot_chats.archive", at.clone()).await["archived"],
+        true
     );
-
-    let all_threads = client
+    let archived = client
         .ok(
-            "assistants.list_threads",
-            json!({
-                "company_id": company_id,
-                "agent_id": assistant_id,
-                "include_archived": true,
-            }),
+            "bot_chats.archived_threads",
+            json!({"company_id":company_id,"agent_id":assistant_id}),
         )
-        .await["threads"]
-        .as_array()
-        .unwrap()
-        .clone();
-    assert_eq!(all_threads.len(), 2);
-
-    let reopened = client
-        .ok(
-            "assistants.update_thread",
-            json!({
-                "company_id": company_id,
-                "thread_id": thread_id,
-                "archived": false,
-            }),
-        )
-        .await["thread"]
-        .clone();
-    assert_eq!(reopened["status"], "in_progress");
+        .await;
+    assert_eq!(archived["threads"][0]["task_id"], thread_id);
+    client.ok("bot_chats.restore", at.clone()).await;
+    assert_eq!(
+        client.ok("tasks.get", at).await["task"]["status"],
+        "in_progress"
+    );
 
     server.stop().await;
 }
@@ -311,16 +215,9 @@ async fn mcp_refuses_task_set_status_on_chat_and_task_list_mine_excludes_chats()
 
     // Create one chat thread; HoldingAdapter holds the run so we can inspect prompt & call MCP tools.
     let created = client
-        .ok(
-            "assistants.create_thread",
-            json!({
-                "company_id": company_id,
-                "agent_id": assistant_id,
-                "message": "Check my tasks",
-            }),
-        )
+        .thread(&company_id, &assistant_id, "Check my tasks")
         .await;
-    let thread_id = created["thread"]["id"].as_str().unwrap().to_owned();
+    let thread_id = &created["chat"]["task_id"];
     let spec = next_run(&mut specs).await;
     assert!(
         spec.prompt
@@ -393,36 +290,16 @@ async fn tasks_create_refuses_chat_kind_and_chat_preserves_indentation() {
         .await
         .unwrap_err();
     assert!(
-        err.message.contains("assistants.create_thread"),
-        "expected refusal pointing to assistants.create_thread, got: {err:?}"
+        err.message.contains("bot_chats.create_thread"),
+        "expected refusal pointing to bot_chats.create_thread, got: {err:?}"
     );
 
     let indented = "    fn main() {\n        println!(\"hi\");\n    }";
-    let created = client
-        .ok(
-            "assistants.create_thread",
-            json!({
-                "company_id": company_id,
-                "agent_id": agent_id,
-                "message": indented,
-            }),
-        )
-        .await;
-    assert_eq!(created["comment"]["body"].as_str().unwrap(), indented);
-
-    let thread_id = created["thread"]["id"].as_str().unwrap().to_owned();
+    let created = client.thread(&company_id, &agent_id, indented).await;
+    assert_eq!(created["entry"]["text"], indented);
     let follow_up = "  - item 1\n    - nested";
-    let sent = client
-        .ok(
-            "assistants.send_message",
-            json!({
-                "company_id": company_id,
-                "thread_id": thread_id,
-                "body": follow_up,
-            }),
-        )
-        .await;
-    assert_eq!(sent["comment"]["body"].as_str().unwrap(), follow_up);
+    let sent=client.ok("bot_chats.send",json!({"company_id":company_id,"task_id":created["chat"]["task_id"],"generation":created["chat"]["generation"],"body":follow_up,"key":"follow-up"})).await;
+    assert_eq!(sent["entry"]["text"], follow_up);
 
     server.stop().await;
 }

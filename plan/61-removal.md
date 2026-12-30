@@ -75,6 +75,9 @@ The Tauri app of 0.41.0 replaces itself only after it signed in at the server wi
 - With its window closed the old app installs the new one by itself. With the window open it waits until the window is closed. The page at the old addresses therefore says to close the window first, and has the download for everybody else. A `.deb` or `.rpm` cannot replace itself, so there the download is the way.
 - It is tested with the app built from the tag `v0.41.0` with a test key, against the new server.
 
+- **The order of publishing.** `latest/<platform>` of a server moves only after the desktop app of that system is up, and for Linux also after the one for Windows, whose window often shows a zerohead inside WSL. Otherwise an updated computer has no app that can open it, for an hour or, when the old app looks again only the next day, for a day.
+- **A browser that has the old web app in its cache** shows it without asking the server. `/sw.js` of the new server takes the place of its service worker, empties that cache and opens the page about the new app.
+
 A phone that was paired keeps working. A phone that used zerohead in its browser needs the Android app. On an iPhone there is only Telegram, Slack or WhatsApp until there is an iPhone app.
 
 1. Finish C1–12 and D, including account approval, the first list of an old account, recovery, local access proof, data export/restore, uninstall and commands. Run account interop (P14). Resolve the missing rules above. `Approval.kind` is open text, because agents name their requests themselves. So `canApprove` goes by the fields: a request with one this app does not know, or an unknown one that no run made, has no Approve and says to update zerohead.

@@ -1,5 +1,7 @@
 # 44. Chat Media Attachments (Images, Videos, and Rich Links)
 
+> [Plan 61](61-removal.md) replaces browser downloads and cookies with file reads over the app connection.
+
 Status: Built 2026-12-12 (`API_LEVEL = 44`, company migration `0031_attachments.sql`, instance migration `0020_standalone_chat_attachments.sql`, 178 RPCs). Builds on `plan/05` (MCP & `/ws` protocol), `plan/07` (design system), `plan/24` (task page), `plan/31` (Personal Assistants), `plan/34` (worktrees & sandboxes), and `plan/42` (Standalone Chat).
 
 ---

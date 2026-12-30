@@ -1,129 +1,27 @@
-//! `zerohead connect` and `zerohead disconnect`: linking the install to a Connect service.
-//!
-//! These commands change only the data directory: the link file (`connect-link.json`) and the
-//! Connect devices in `instance.sqlite`. A running server notices within half a second, so it
-//! needs no message from here, and unlinking works whether or not the service can be reached.
+//! Device sign-in and management of older devices.
 
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
-use zerohead_core::{ConnectStatus, RelayState, enum_str, now_ms};
+use anyhow::{Result, bail};
+use zerohead_core::{ConnectStatus, RelayState, enum_str};
 use zerohead_link::{
-    AccountSession, ConnectConfig, LinkError, LoginPoll, account_info, generate_computer_keys,
-    poll_device_login, register_computer, start_device_login, unlink_this_computer,
+    AccountSession, ConnectConfig, LinkError, LoginPoll, poll_device_login, start_device_login,
 };
-use zerohead_server::connect_link::{self, StoredLink};
+use zerohead_server::connect_link;
 use zerohead_store::Store;
 
 use crate::owner::safe;
 
-/// How long `disconnect` waits for the service before unlinking locally anyway.
+/// How long to wait for the service to end the sign-in session.
 const UNLINK_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?)
-}
-
-fn default_name() -> String {
-    zerohead_runner::platform::computer_name()
-}
-
-/// `zerohead connect [--url <address>] [--relink] [--name <name>]`
-pub fn link(home: &Path, url: &str, relink: bool, name: Option<&str>) -> Result<()> {
-    if in_an_account(home)? {
-        bail!("this computer is signed in to an account; `zerohead sign-out` signs it out first");
-    }
-    if had_a_list(home) {
-        bail!(
-            "this computer was in an account with trusted devices, so one of them has to let it in again. Use `zerohead sign-in`"
-        );
-    }
-    let existing = connect_link::load(home);
-    if let Ok(Some(current)) = &existing
-        && !relink
-    {
-        println!(
-            "Already linked to {} at {}. Nothing changed; run `zerohead connect --relink` to link again.",
-            safe(&current.account.email),
-            safe(&current.service_url)
-        );
-        return Ok(());
-    }
-    if let Err(error) = &existing
-        && !relink
-    {
-        bail!("{error}. Run `zerohead disconnect`, or link again with --relink.");
-    }
-    let url = connect_link::service_url(url).map_err(anyhow::Error::msg)?;
-    let name = name.map(str::to_owned).unwrap_or_else(default_name);
-    let previous = existing.ok().flatten();
-    if let Some(warning) = key_file_warning(
-        cfg!(windows),
-        &absolute(home),
-        profile_folder().as_deref(),
-        roaming_folder().as_deref(),
-    ) {
-        eprintln!("WARNING: {warning}");
-    }
-
-    runtime()?.block_on(async {
-        let cfg = ConnectConfig::new(url.clone()).context("the service address is not usable")?;
-        let session = sign_in_elsewhere(&cfg, "To link this computer").await?;
-        let account = account_info(&cfg, &session)
-            .await
-            .map_err(|error| anyhow::anyhow!("could not read the account: {error}"))?;
-
-        // The new sign-in is approved: only now let go of the old link, which frees its place
-        // in the plan.
-        let unlinked_previous = match &previous {
-            Some(previous) => unlink_previous(previous).await,
-            None => false,
-        };
-
-        let keys = generate_computer_keys();
-        let registered = register_computer(&cfg, &session, &name, &keys).await;
-        let computer = match registered {
-            Ok(computer) => computer,
-            Err(error) => {
-                sign_out(&cfg, &session).await;
-                if unlinked_previous {
-                    // The old link is dead at the service now; don't leave it looking usable.
-                    let _ = connect_link::remove(home);
-                    bail!(
-                        "{}. This computer is now unlinked: the previous link was removed at the service. Link it again with `zerohead connect --url {}`.",
-                        register_error(&error),
-                        url.as_str().trim_end_matches('/')
-                    );
-                }
-                bail!("{}", register_error(&error));
-            }
-        };
-        sign_out(&cfg, &session).await;
-        drop(session);
-        let stored = StoredLink {
-            service_url: url.as_str().trim_end_matches('/').to_owned(),
-            computer,
-            keys,
-            account,
-            linked_at: now_ms(),
-            list_id: None,
-        };
-        // A running server removes the previous link's devices from the list when it sees the
-        // file change.
-        connect_link::save(home, &stored).context("could not store the link")?;
-        println!(
-            "Linked to {} ({}) as \"{name}\".",
-            safe(&stored.account.email),
-            safe(&stored.service_url)
-        );
-        println!("A running `zerohead serve` connects within a second; otherwise it connects when it starts.");
-        Ok(())
-    })
 }
 
 /// The owner signs in on any device with a screen, with a short code from here.
@@ -153,112 +51,10 @@ pub(crate) async fn sign_in_elsewhere(cfg: &ConnectConfig, to: &str) -> Result<A
     }
 }
 
-/// A computer in an account leaves it with `zerohead sign-out`, which also says so in the list.
-fn in_an_account(home: &Path) -> Result<bool> {
-    // A data folder that this program would have to migrate first has no account yet.
-    match Store::open_read_only(home) {
-        Ok(store) => Ok(store.account()?.is_some()),
-        Err(_) => Ok(false),
-    }
-}
-
-/// Whether the link would be refused, because this computer was in a list of devices before
-/// (PROTOCOL.md §17.6).
-fn had_a_list(home: &Path) -> bool {
-    // As above. And the server decides in any case.
-    Store::open_read_only(home)
-        .and_then(|store| store.account_last())
-        .is_ok_and(|last| last.had.is_some())
-}
-
-fn register_error(error: &LinkError) -> String {
-    match error {
-        LinkError::PlanLimit => "the account's plan allows no more computers. Unlink one in your Connect account, or run this again with --relink on the computer that is linked now".to_owned(),
-        LinkError::Rejected => "the service did not take this computer. If your account has trusted devices already, use `zerohead sign-in`".to_owned(),
-        error => format!("could not link this computer: {error}"),
-    }
-}
-
 /// Signs the account session out at the service. The computer never needs it again; a failure
 /// only leaves it to expire.
 pub(crate) async fn sign_out(cfg: &ConnectConfig, session: &AccountSession) {
     let _ = tokio::time::timeout(UNLINK_TIMEOUT, zerohead_link::sign_out(cfg, session)).await;
-}
-
-/// `true` when the service removed the previous registration.
-async fn unlink_previous(previous: &StoredLink) -> bool {
-    let Ok(url) = connect_link::service_url(&previous.service_url) else {
-        return false;
-    };
-    let Ok(cfg) = ConnectConfig::new(url) else {
-        return false;
-    };
-    match tokio::time::timeout(
-        UNLINK_TIMEOUT,
-        unlink_this_computer(&cfg, &previous.computer),
-    )
-    .await
-    {
-        Ok(Ok(())) => {
-            println!("The previous link was removed at the service.");
-            true
-        }
-        _ => {
-            println!(
-                "The previous link could not be removed at the service; remove it in your Connect account."
-            );
-            false
-        }
-    }
-}
-
-/// `zerohead disconnect`
-pub fn disconnect(home: &Path) -> Result<()> {
-    if in_an_account(home)? {
-        bail!("this computer is signed in to an account; use `zerohead sign-out`");
-    }
-    let stored = match connect_link::load(home) {
-        Ok(Some(stored)) => Some(stored),
-        Ok(None) => {
-            println!("This computer is not linked to Connect.");
-            return Ok(());
-        }
-        Err(error) => {
-            println!("The link file could not be read ({error}); removing it.");
-            None
-        }
-    };
-    if let Some(stored) = &stored {
-        let told = match connect_link::service_url(&stored.service_url)
-            .ok()
-            .and_then(|url| ConnectConfig::new(url).ok())
-        {
-            Some(cfg) => runtime()?.block_on(async {
-                tokio::time::timeout(UNLINK_TIMEOUT, unlink_this_computer(&cfg, &stored.computer))
-                    .await
-            }),
-            None => Ok(Err(LinkError::InvalidConfiguration)),
-        };
-        match told {
-            Ok(Ok(())) => println!(
-                "The service removed this computer from {}.",
-                safe(&stored.account.email)
-            ),
-            Ok(Err(error)) => println!(
-                "The service could not be told ({error}). This computer is unlinked here anyway; remove it in your Connect account too."
-            ),
-            Err(_) => println!(
-                "The service did not answer. This computer is unlinked here anyway; remove it in your Connect account too."
-            ),
-        }
-    }
-    // A running server removes the Connect devices from the list when it sees the file go;
-    // a stopped one does when it next starts.
-    connect_link::remove(home).context("could not remove the link file")?;
-    println!(
-        "Unlinked. A running server drops the relay connection and every remote session within a second."
-    );
-    Ok(())
 }
 
 /// `zerohead connect status`
@@ -485,7 +281,6 @@ mod tests {
             detail: None,
             retry_at: None,
             devices: vec![],
-            pairing: None,
         }
     }
 

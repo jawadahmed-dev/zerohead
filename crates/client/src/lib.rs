@@ -1,6 +1,6 @@
 //! How a program on the same computer signs in to the local zerohead server and calls it over
 //! `/ws`: the access file that the running server leaves for programs of this user, and the request and
-//! event client. The command line and the terminal UI use it.
+//! event client used by the commands.
 
 use std::net::SocketAddr;
 
@@ -31,10 +31,6 @@ pub enum ClientError {
     Rpc { method: String, error: RpcError },
     #[error("connection closed")]
     ConnectionClosed,
-    /// The server closed the socket with this code and reason (a remembered computer that could
-    /// not be reached, `plan/08` §4.3).
-    #[error("connection closed ({code} {reason})")]
-    Closed { code: u16, reason: String },
     #[error("protocol error: {0}")]
     Protocol(String),
     #[error("store error: {0}")]

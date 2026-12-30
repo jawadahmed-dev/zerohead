@@ -20,7 +20,6 @@ use zerohead_link::{
     register_computer, start_device_login,
 };
 use zerohead_server::connect_link::{self, StoredLink};
-use zerohead_server::{PushMessage, PushTransport};
 
 const LAST: u8 = 0x00;
 const MORE: u8 = 0x01;
@@ -221,7 +220,12 @@ async fn a_registered_device_calls_methods_and_receives_events_through_the_relay
     let mut remote = open_remote(&service, &phone).await;
 
     // The verified session is the sign-in: no token, and logging in again is refused.
-    let again = remote.call("auth.login", json!({"token": "x"})).await;
+    let (_, token) = server
+        .server
+        .store()
+        .add_device("Previous desktop app")
+        .unwrap();
+    let again = remote.call("auth.login", json!({"token": token})).await;
     assert_eq!(again.unwrap_err().message, "already logged in");
 
     let company = remote.ok("companies.create", json!({"name": "Acme"})).await["company"].clone();
@@ -827,37 +831,28 @@ async fn the_service_unlinking_the_computer_stops_the_link_for_good() {
     server.stop().await;
 }
 
-#[derive(Default)]
-struct Recorder(Mutex<Vec<PushMessage>>);
-
-impl PushTransport for Recorder {
-    fn send(&self, message: &PushMessage) -> Result<u16, String> {
-        self.0.lock().unwrap().push(message.clone());
-        Ok(201)
-    }
-}
-
 #[tokio::test]
 async fn a_connect_device_gets_its_notifications_through_the_service_encrypted() {
-    let direct = Arc::new(Recorder::default());
-    let transport = direct.clone();
-    let (service, server, _client) =
-        linked_server_with(move |config| config.push = Some(transport)).await;
+    let (service, server, mut client) = linked_server().await;
+    let store = server.server.store();
+    assert!(store.get_setting("vapid_private_b64").unwrap().is_none());
     let phone = service.add_device("phone");
     let mut remote = open_remote(&service, &phone).await;
 
-    // Any P-256 public key will do as the browser's subscription key.
+    // The phone supplies its encryption keys.
     let p256dh = zerohead_link::testing::TestDevice::new().public_key();
     let b64 = |bytes: &[u8]| {
         use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
         Base64UrlSafeNoPadding::encode_to_string(bytes).unwrap()
     };
     let subscription = json!({"subscription": {
-        // A public https address, which the direct sender would accept: a send there would be
-        // caught (the sender is a fake; nothing is contacted).
         "endpoint": "https://push.example.test/push/phone",
         "keys": {"p256dh": b64(&p256dh), "auth": b64(&[3u8; 16])},
     }});
+    assert_eq!(
+        client.fails("push.subscribe", subscription.clone()).await,
+        "invalid"
+    );
     remote.ok("push.subscribe", subscription).await;
     let bad = remote
         .call(
@@ -882,10 +877,7 @@ async fn a_connect_device_gets_its_notifications_through_the_service_encrypted()
         !String::from_utf8_lossy(ciphertext).contains("Push is working"),
         "the service sees only ciphertext"
     );
-    assert!(
-        direct.0.lock().unwrap().is_empty(),
-        "nothing went to a push service directly"
-    );
+    assert!(store.get_setting("vapid_private_b64").unwrap().is_none());
     server.stop().await;
 }
 
@@ -1161,14 +1153,16 @@ async fn a_cli_refusal_or_unlinking_closes_the_session_at_once_once_the_server_s
 
 #[tokio::test]
 async fn a_connect_device_notification_is_not_sent_when_the_device_list_cannot_be_read() {
-    let direct = Arc::new(Recorder::default());
-    let transport = direct.clone();
-    let server = TestServer::start_with(move |config| config.push = Some(transport)).await;
+    let (service, server, _client) = linked_server().await;
     let store = server.server.store();
     let company = store.create_company("Acme").unwrap();
+    let phone = service.add_device("phone");
+    let _remote = open_remote(&service, &phone).await;
     let device = store
-        .connect_session_opened("phone-1", "the-old-computer")
+        .list_devices()
         .unwrap()
+        .into_iter()
+        .find(|d| d.connect_device_id.as_deref() == Some(phone.id.as_str()))
         .unwrap();
     let keys = zerohead_link::testing::TestDevice::new().public_key();
     let b64 = |bytes: &[u8]| {
@@ -1179,8 +1173,6 @@ async fn a_connect_device_notification_is_not_sent_when_the_device_list_cannot_b
         .upsert_push_subscription(
             &device.id,
             &zerohead_core::PushSubscription {
-                // A public https address the direct sender would take, so a fallback to it
-                // shows (the sender is a fake; nothing is contacted).
                 endpoint: "https://push.example.test/push/phone".into(),
                 keys: zerohead_core::PushSubscriptionKeys {
                     p256dh: b64(&keys),
@@ -1206,10 +1198,8 @@ async fn a_connect_device_notification_is_not_sent_when_the_device_list_cannot_b
         },
     );
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(
-        direct.0.lock().unwrap().is_empty(),
-        "a Connect device's subscription went to the direct sender"
-    );
+    assert!(service.pushes().is_empty());
+    assert!(store.get_setting("vapid_private_b64").unwrap().is_none());
     database
         .execute_batch("ALTER TABLE devices_gone RENAME TO devices;")
         .unwrap();
@@ -1599,7 +1589,6 @@ async fn a_relay_session_may_have_four_connection_tests_running_and_is_served_me
         home: dir.path().join("data"),
         bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
         port: 0,
-        web_dir: Some(dir.path().join("no-web-app")),
         allowed_hosts: Vec::new(),
         engine: zerohead_engine::EngineConfig {
             tick: Duration::from_millis(20),
@@ -1608,7 +1597,6 @@ async fn a_relay_session_may_have_four_connection_tests_running_and_is_served_me
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(Recorder::default())),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),
@@ -1770,259 +1758,11 @@ async fn a_steady_stream_reaches_a_relay_session_on_time_and_in_few_frames() {
     server.stop().await;
 }
 
-// Pairing a device by code from the app (PROTOCOL.md §10).
-
-/// A server that is not linked, offering the stand-in as its Connect service.
-async fn unlinked_server() -> (FakeService, TestServer, common::Client) {
-    let service = FakeService::start().await;
-    let url = service.url.as_str().trim_end_matches('/').to_owned();
-    let server = TestServer::start_with(|config| config.connect_url = Some(url)).await;
-    let client = server.client().await;
-    (service, server, client)
-}
-
-/// A made-up password, built at run time.
-fn made_up_password() -> String {
-    format!("pw-{}-{}", std::process::id(), 7_000_123)
-}
-
-async fn account(client: &mut common::Client, mode: &str, email: &str, password: &str) -> Value {
-    client
-        .ok(
-            "connect.account",
-            json!({"mode": mode, "email": email, "password": password, "name": "Owner"}),
-        )
-        .await
-}
-
-async fn until_status(
-    client: &mut common::Client,
-    what: &str,
-    check: impl Fn(&Value) -> bool,
-) -> Value {
-    let deadline = tokio::time::Instant::now() + PATIENCE;
-    loop {
-        let status = client.ok("connect.status", json!({})).await["status"].clone();
-        if check(&status) {
-            return status;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for {what}: {status}"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
 #[tokio::test]
-async fn a_sign_up_carries_the_choice_about_email_only_when_it_was_ticked() {
-    for (choice, sent) in [
-        (None, None),
-        (Some(json!(false)), None),
-        (Some(json!(true)), Some(true)),
-    ] {
-        let (service, server, mut client) = unlinked_server().await;
-        let mut params = json!({
-            "mode": "sign_up",
-            "email": "owner@example.test",
-            "password": made_up_password(),
-            "name": "Owner",
-        });
-        if let Some(choice) = choice {
-            params["marketing_opt_in"] = choice;
-        }
-        client.ok("connect.account", params).await;
-        let said = service.sign_ups();
-        assert_eq!(said.len(), 1);
-        assert_eq!(
-            said[0].get("marketing_opt_in").and_then(Value::as_bool),
-            sent,
-            "{}",
-            said[0]
-        );
-        server.stop().await;
-    }
-}
-
-#[tokio::test]
-async fn a_choice_about_email_that_is_not_true_or_false_is_refused_before_anything_is_sent() {
-    let (service, server, mut client) = unlinked_server().await;
-    let refused = client
-        .call(
-            "connect.account",
-            json!({
-                "mode": "sign_up",
-                "email": "owner@example.test",
-                "password": made_up_password(),
-                "marketing_opt_in": "yes",
-            }),
-        )
-        .await;
-    assert!(refused.is_err(), "{refused:?}");
-    assert_eq!(service.sign_ins(), 0);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn the_app_signs_the_server_up_links_it_and_never_keeps_the_password() {
-    let (service, server, mut client) = unlinked_server().await;
-    let offered = client.ok("connect.status", json!({})).await;
-    assert_eq!(offered["status"]["linked"], false);
-    assert_eq!(
-        offered["default_service_url"],
-        service.url.as_str().trim_end_matches('/')
-    );
-
-    // A code needs a link first.
-    let early = client
-        .call("connect.pair_start", json!({}))
-        .await
-        .unwrap_err();
-    assert_eq!(early.code, zerohead_core::ErrorCode::Invalid);
-
-    let password = made_up_password();
-    // Refused for the owner's sake, in words, and the answer never repeats the password.
-    let wrong = client
-        .call(
-            "connect.account",
-            json!({"mode": "sign_in", "email": "owner@example.test", "password": password}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(wrong.message, "The email or the password is wrong.");
-    let short = client
-        .call(
-            "connect.account",
-            json!({"mode": "sign_up", "email": "owner@example.test", "password": "short"}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(short.message, "Use a password of at least 8 characters.");
-    let taken = client
-        .call(
-            "connect.account",
-            json!({"mode": "sign_up", "email": "taken@example.test", "password": password}),
-        )
-        .await
-        .unwrap_err();
-    assert!(taken.message.contains("already exists"));
-    // A malformed request does not quote the password back either.
-    let odd = client
-        .call(
-            "connect.account",
-            json!({"mode": 5, "email": "owner@example.test", "password": password}),
-        )
-        .await
-        .unwrap_err();
-    assert!(!odd.message.contains(&password), "{odd:?}");
-    let not_text = client
-        .call(
-            "connect.account",
-            json!({"mode": "sign_in", "email": "owner@example.test", "password": 987_654_321}),
-        )
-        .await
-        .unwrap_err();
-    assert!(!not_text.message.contains("987654321"), "{not_text:?}");
-
-    let status =
-        account(&mut client, "sign_up", "owner@example.test", &password).await["status"].clone();
-    assert_eq!(status["linked"], true, "{status}");
-    assert_eq!(status["account"]["email"], "owner@example.test");
-    until_relay(&mut client, "online").await;
-    assert_eq!(service.sign_outs(), 1, "the session was signed out");
-
-    // Nothing the computer keeps holds the password.
-    let link_file = std::fs::read_to_string(connect_link::path(&home(&server))).unwrap();
-    assert!(!link_file.contains(&password));
-    let recorded = server
-        .server
-        .store()
-        .get_setting(zerohead_server::CONNECT_STATUS_SETTING)
-        .unwrap()
-        .unwrap_or_default();
-    assert!(!recorded.contains(&password));
-
-    // Linked once: the app cannot sign in again over it.
-    let again = client
-        .call(
-            "connect.account",
-            json!({"mode": "sign_in", "email": "owner@example.test", "password": password}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(again.code, zerohead_core::ErrorCode::Conflict);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn a_code_is_shown_once_seen_to_be_used_and_the_device_that_used_it_connects() {
-    let (service, server, mut client) = unlinked_server().await;
-    account(
-        &mut client,
-        "sign_up",
-        "owner@example.test",
-        &made_up_password(),
-    )
-    .await;
-    until_relay(&mut client, "online").await;
-
-    let started = client.ok("connect.pair_start", json!({})).await;
-    let code = started["code"].as_str().unwrap().to_owned();
-    assert_eq!(service.pairing_code().as_deref(), Some(code.as_str()));
-    assert_eq!(
-        started["link_url"],
-        format!("{}/#code={code}", started["service_url"].as_str().unwrap())
-    );
-    assert_eq!(started["status"]["pairing"]["phase"], "waiting");
-
-    // The code is in that answer and nowhere else: not in the status other connections see,
-    // not in what the CLI reads.
-    let mut other = server.client().await;
-    let seen = other.ok("connect.status", json!({})).await;
-    assert_eq!(seen["status"]["pairing"]["phase"], "waiting");
-    assert!(!seen.to_string().contains(&code));
-    let recorded = server
-        .server
-        .store()
-        .get_setting(zerohead_server::CONNECT_STATUS_SETTING)
-        .unwrap()
-        .unwrap_or_default();
-    assert!(!recorded.contains(&code));
-    assert!(!recorded.contains(&code.replace('-', "")));
-
-    // The other device enters it at the service.
-    let phone = service
-        .redeem_pairing_code(&code, "Chrome on Mac")
-        .expect("the code works");
-    let paired = until_status(&mut client, "the pairing to be seen", |status| {
-        status["pairing"]["phase"] == "paired"
-    })
-    .await;
-    assert_eq!(paired["pairing"]["device_name"], "Chrome on Mac");
-    assert_eq!(paired["pairing"]["connect_device_id"], phone.id.as_str());
-
-    // It reaches the computer like any device, and is listed under the name it gave.
+async fn removing_a_device_from_before_also_removes_its_registration() {
+    let (service, server, mut client) = linked_server().await;
+    let phone = service.legacy_phone("Phone");
     let mut remote = open_remote(&service, &phone).await;
-    let connected = until_status(&mut client, "the device to be listed", |status| {
-        status["devices"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["connect_device_id"] == phone.id.as_str() && d["sessions"] == 1)
-    })
-    .await;
-    let listed = connected["devices"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|d| d["connect_device_id"] == phone.id.as_str())
-        .unwrap();
-    assert_eq!(listed["name"], "Chrome on Mac");
-    assert_eq!(connected["pairing"]["phase"], "paired");
-
-    // The code is used up.
-    assert!(service.redeem_pairing_code(&code, "Another").is_none());
-
     // Removing it refuses it here and deletes it at the service.
     let removed = client
         .ok(
@@ -2046,14 +1786,7 @@ async fn a_refused_paired_device_stays_out_whatever_the_service_says() {
         config.connect_url = None;
     })
     .await;
-    let started = client.ok("connect.pair_start", json!({})).await;
-    let phone = service
-        .redeem_pairing_code(started["code"].as_str().unwrap(), "Phone")
-        .unwrap();
-    until_status(&mut client, "the pairing", |s| {
-        s["pairing"]["phase"] == "paired"
-    })
-    .await;
+    let phone = service.legacy_phone("Phone");
     let mut first = open_remote(&service, &phone).await;
     client
         .ok("connect.refuse", json!({"connect_device_id": phone.id}))
@@ -2071,68 +1804,6 @@ async fn a_refused_paired_device_stays_out_whatever_the_service_says() {
     );
     server.stop().await;
 }
-
-#[tokio::test]
-async fn a_code_can_be_taken_back_replaced_or_left_to_expire_and_the_service_can_refuse_one() {
-    let (service, server, mut client) = linked_server().await;
-    let first = client.ok("connect.pair_start", json!({})).await["code"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let cancelled = client.ok("connect.pair_cancel", json!({})).await;
-    assert_eq!(cancelled["status"]["pairing"], Value::Null);
-    assert!(service.pairing_code().is_none());
-    assert!(service.redeem_pairing_code(&first, "x").is_none());
-    // Cancelling again, with nothing on show, is not an error.
-    client.ok("connect.pair_cancel", json!({})).await;
-
-    // A new code replaces the one before.
-    client.ok("connect.pair_start", json!({})).await;
-    let second = service.pairing_code().unwrap();
-    let third = client.ok("connect.pair_start", json!({})).await["code"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_ne!(second, third);
-    assert!(service.redeem_pairing_code(&second, "x").is_none());
-
-    // One that nobody uses runs out.
-    service.expire_pairing_code();
-    let expired = until_status(&mut client, "the code to expire", |s| {
-        s["pairing"]["phase"] == "expired"
-    })
-    .await;
-    assert_eq!(expired["pairing"]["device_name"], Value::Null);
-
-    // The service saying no is told to the owner.
-    service.refuse_next_pairing(403, "too_many_paired_devices");
-    let full = client
-        .call("connect.pair_start", json!({}))
-        .await
-        .unwrap_err();
-    assert!(full.message.contains("most devices"), "{full:?}");
-    service.refuse_next_pairing(429, "rate_limited");
-    let busy = client
-        .call("connect.pair_start", json!({}))
-        .await
-        .unwrap_err();
-    assert!(busy.message.contains("Wait"), "{busy:?}");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn a_code_belongs_to_its_link_and_goes_when_the_computer_is_unlinked() {
-    let (_service, server, mut client) = linked_server().await;
-    client.ok("connect.pair_start", json!({})).await;
-    connect_link::remove(&home(&server)).unwrap();
-    until_status(&mut client, "the link to go", |s| {
-        s["linked"] == false && s["pairing"].is_null()
-    })
-    .await;
-    server.stop().await;
-}
-
-// Fix round 1: what a remote session may do, an older service, and one sign-in at a time.
 
 fn git(repo: &std::path::Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
@@ -2284,24 +1955,22 @@ async fn a_remote_session_cannot_mint_access_but_can_take_it_away() {
     let (service, server, mut client) = linked_server().await;
     let phone = service.add_device("phone");
     let mut remote = open_remote(&service, &phone).await;
-    for method in ["connect.pair_start", "connect.account"] {
-        let params = if method == "connect.account" {
-            json!({"mode": "sign_in", "email": "owner@example.test", "password": made_up_password()})
-        } else {
-            json!({})
-        };
-        let refused = remote.call(method, params).await.unwrap_err();
-        assert_eq!(
-            refused.message, "Do this on the computer itself.",
-            "{method}"
-        );
+    for method in [
+        "connect.pair_start",
+        "connect.account",
+        "connect.pair_cancel",
+        "remotes.list",
+    ] {
+        for refused in [
+            remote.call(method, json!({})).await,
+            client.call(method, json!({})).await,
+        ] {
+            assert!(
+                refused.unwrap_err().message.contains("unknown method"),
+                "{method}"
+            );
+        }
     }
-    assert!(service.pairing_code().is_none(), "no code was made");
-
-    // Taking access away from a distance stays open.
-    client.ok("connect.pair_start", json!({})).await;
-    let cancelled = remote.ok("connect.pair_cancel", json!({})).await;
-    assert_eq!(cancelled["status"]["pairing"], Value::Null);
     let other = service.add_device("other");
     let removed = remote
         .ok(
@@ -2316,54 +1985,6 @@ async fn a_remote_session_cannot_mint_access_but_can_take_it_away() {
         .find(|d| d["connect_device_id"] == other.id.as_str())
         .cloned();
     assert_eq!(listed.unwrap()["refused"], true);
-    // And a session on the computer itself may mint a code.
-    client.ok("connect.pair_start", json!({})).await;
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn a_service_without_pairing_says_so_and_does_not_say_it_refused() {
-    let (service, server, mut client) = linked_server().await;
-    service.refuse_next_pairing(404, "not_found");
-    let error = client
-        .call("connect.pair_start", json!({}))
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.message,
-        "This Connect service cannot pair devices yet."
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn only_one_sign_in_runs_at_a_time() {
-    let (service, server, mut first) = unlinked_server().await;
-    let mut second = server.client().await;
-    service.set_sign_in_delay(Duration::from_millis(1_500));
-    let password = made_up_password();
-    let one = first.call(
-        "connect.account",
-        json!({"mode": "sign_up", "email": "owner@example.test", "password": password}),
-    );
-    let two = async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        second
-            .call(
-                "connect.account",
-                json!({"mode": "sign_up", "email": "owner@example.test", "password": password}),
-            )
-            .await
-    };
-    let (one, two) = tokio::join!(one, two);
-    assert!(one.is_ok(), "{one:?}");
-    let refused = two.unwrap_err();
-    assert_eq!(refused.code, zerohead_core::ErrorCode::Conflict);
-    assert_eq!(
-        service.sign_ins(),
-        1,
-        "only one sign-up reached the service"
-    );
     server.stop().await;
 }
 

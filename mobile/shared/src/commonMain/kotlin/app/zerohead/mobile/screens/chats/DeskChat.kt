@@ -67,7 +67,7 @@ import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.delay
 
-/** How wide the messages get, as in the web app. */
+/** How wide the messages get. */
 private val COLUMN = 700.dp
 
 /** A task opened here takes the agent panel's place. The chat keeps its list, draft and files. */

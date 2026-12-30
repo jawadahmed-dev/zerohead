@@ -7,43 +7,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use common::{Client, TestServer, post};
+use common::{TestServer, post};
 use ct_codecs::{Base64UrlSafeNoPadding, Decoder, Encoder};
 use p256::elliptic_curve::sec1::ToSec1Point;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use zerohead_core::{AdapterKind, CompanyId, RunEvent, RunOutcome};
 use zerohead_runner::{AgentAdapter, CancelHandle, RunHandle, RunSpec, RunnerError};
-use zerohead_server::{Config, PushMessage, PushTransport};
+use zerohead_server::Config;
 
 const PATIENCE: Duration = Duration::from_secs(15);
-
-struct Recorder {
-    sent: Mutex<Vec<PushMessage>>,
-}
-
-impl Recorder {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            sent: Mutex::default(),
-        })
-    }
-
-    fn messages(&self) -> Vec<PushMessage> {
-        self.sent.lock().unwrap().clone()
-    }
-
-    fn count(&self) -> usize {
-        self.sent.lock().unwrap().len()
-    }
-}
-
-impl PushTransport for Recorder {
-    fn send(&self, message: &PushMessage) -> Result<u16, String> {
-        self.sent.lock().unwrap().push(message.clone());
-        Ok(201)
-    }
-}
 
 type FinishPayload = (RunOutcome, Option<String>, Option<String>);
 
@@ -140,7 +113,7 @@ fn subscription_keys() -> (String, String) {
     )
 }
 
-async fn subscribe(client: &mut Client, live: bool) {
+async fn subscribe(client: &mut common::relay::Remote, live: bool) {
     let (p256dh, auth) = subscription_keys();
     client
         .ok(
@@ -190,17 +163,15 @@ async fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
 
 #[tokio::test]
 async fn flag_for_owner_limits_replacing_answering_and_read_states() {
-    let recorder = Recorder::new();
-    let push = recorder.clone();
     let mut handle = None;
     let server = TestServer::start_with(|config| {
-        config.push = Some(push);
         handle = Some(ControlledAdapter::install(config));
     })
     .await;
     let (adapter, mut specs) = handle.unwrap();
     let mut client = server.client().await;
-    subscribe(&mut client, false).await;
+    let mut recorder = common::relay::Relayed::open(&server).await;
+    subscribe(&mut recorder, false).await;
 
     let c = client.ok("companies.create", json!({"name": "Acme"})).await["company"]["id"]
         .as_str()
@@ -320,8 +291,8 @@ async fn flag_for_owner_limits_replacing_answering_and_read_states() {
     assert_eq!(answered["task"]["status"], "todo");
 
     // Wait for decision push to settle before measuring note pushes.
-    wait_until("decision push", || recorder.count() >= 1).await;
-    let before_notes_pushes = recorder.count();
+    wait_until("decision push", || !recorder.service.pushes().is_empty()).await;
+    let before_notes_pushes = recorder.service.pushes().len();
 
     // 6. Cap of 5 unread items per agent: create 5 notes on different tasks, 6th refused.
     for i in 0..5 {
@@ -368,7 +339,7 @@ async fn flag_for_owner_limits_replacing_answering_and_read_states() {
     // Notes never send a push!
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(
-        recorder.count(),
+        recorder.service.pushes().len(),
         before_notes_pushes,
         "notes must never push"
     );
@@ -588,17 +559,15 @@ async fn report_up_reaches_manager_propagates_wait_reply_and_routes_top_agents_t
 
 #[tokio::test]
 async fn routine_notify_modes_and_failed_run_seen_sync() {
-    let recorder = Recorder::new();
-    let push = recorder.clone();
     let mut handle = None;
     let server = TestServer::start_with(|config| {
-        config.push = Some(push);
         handle = Some(ControlledAdapter::install(config));
     })
     .await;
     let (adapter, mut specs) = handle.unwrap();
     let mut client = server.client().await;
-    subscribe(&mut client, false).await;
+    let mut recorder = common::relay::Relayed::open(&server).await;
+    subscribe(&mut recorder, false).await;
 
     let c = client.ok("companies.create", json!({"name": "Acme"})).await["company"]["id"]
         .as_str()
@@ -649,8 +618,11 @@ async fn routine_notify_modes_and_failed_run_seen_sync() {
         None,
     );
 
-    wait_until("routine result push", || recorder.count() >= 1).await;
-    let msgs = recorder.messages();
+    wait_until("routine result push", || {
+        !recorder.service.pushes().is_empty()
+    })
+    .await;
+    let msgs = recorder.service.pushes();
     assert_eq!(msgs.len(), 1);
 
     let inbox = client.ok("inbox.list", json!({"company_id": c})).await;
@@ -724,17 +696,15 @@ async fn routine_notify_modes_and_failed_run_seen_sync() {
 
 #[tokio::test]
 async fn action_needed_flag_report_up_and_standalone_blocked_tasks_push_and_unblock() {
-    let recorder = Recorder::new();
-    let push = recorder.clone();
     let mut handle = None;
     let server = TestServer::start_with(|config| {
-        config.push = Some(push);
         handle = Some(ControlledAdapter::install(config));
     })
     .await;
     let (adapter, mut specs) = handle.unwrap();
     let mut client = server.client().await;
-    subscribe(&mut client, false).await;
+    let mut recorder = common::relay::Relayed::open(&server).await;
+    subscribe(&mut recorder, false).await;
 
     let c = client.ok("companies.create", json!({"name": "Acme"})).await["company"]["id"]
         .as_str()
@@ -826,7 +796,10 @@ async fn action_needed_flag_report_up_and_standalone_blocked_tasks_push_and_unbl
     assert_eq!(list["items"][0]["kind"], "action_needed");
     let item_id = list["items"][0]["id"].as_str().unwrap().to_owned();
 
-    wait_until("action_needed flag push", || recorder.count() >= 1).await;
+    wait_until("action_needed flag push", || {
+        !recorder.service.pushes().is_empty()
+    })
+    .await;
 
     // Marking read leaves ActionNeeded open under Needs you.
     client
@@ -959,7 +932,7 @@ async fn action_needed_flag_report_up_and_standalone_blocked_tasks_push_and_unbl
     adapter.finish(&emp_run_2.run_id, RunOutcome::Succeeded, Some("Done"), None);
 
     // 3. Standalone blocked task WITHOUT `?` emits system `action_needed` and pushes.
-    let before_sys_push = recorder.count();
+    let before_sys_push = recorder.service.pushes().len();
     let t_sys = client
         .ok(
             "tasks.create",
@@ -993,7 +966,7 @@ async fn action_needed_flag_report_up_and_standalone_blocked_tasks_push_and_unbl
     );
 
     wait_until("system action_needed push", || {
-        recorder.count() > before_sys_push
+        recorder.service.pushes().len() > before_sys_push
     })
     .await;
     let inbox_sys = client.ok("inbox.list", json!({"company_id": c})).await;
@@ -1007,7 +980,7 @@ async fn action_needed_flag_report_up_and_standalone_blocked_tasks_push_and_unbl
     assert_eq!(sys_item["source"], "system");
 
     // 4. Standalone blocked task WITH `?` still emits system `question` and pushes (preserving PR #167).
-    let before_q_push = recorder.count();
+    let before_q_push = recorder.service.pushes().len();
     let t_q = client
         .ok(
             "tasks.create",
@@ -1040,7 +1013,10 @@ async fn action_needed_flag_report_up_and_standalone_blocked_tasks_push_and_unbl
         None,
     );
 
-    wait_until("system question push", || recorder.count() > before_q_push).await;
+    wait_until("system question push", || {
+        recorder.service.pushes().len() > before_q_push
+    })
+    .await;
     let inbox_q = client.ok("inbox.list", json!({"company_id": c})).await;
     let q_item = inbox_q["items"]
         .as_array()
@@ -1056,17 +1032,15 @@ async fn action_needed_flag_report_up_and_standalone_blocked_tasks_push_and_unbl
 
 #[tokio::test]
 async fn bot_file_inbox_item_pushes_once_per_question_without_starting_a_run() {
-    let recorder = Recorder::new();
-    let push = recorder.clone();
     let mut handle = None;
     let server = TestServer::start_with(|config| {
-        config.push = Some(push);
         handle = Some(ControlledAdapter::install(config));
     })
     .await;
     let (_adapter, mut specs) = handle.unwrap();
     let mut client = server.client().await;
-    subscribe(&mut client, false).await;
+    let mut recorder = common::relay::Relayed::open(&server).await;
+    subscribe(&mut recorder, false).await;
 
     let c = client.ok("companies.create", json!({"name": "Acme"})).await["company"]["id"]
         .as_str()
@@ -1095,7 +1069,7 @@ async fn bot_file_inbox_item_pushes_once_per_question_without_starting_a_run() {
     client
         .ok("bot_files.get", json!({"company_id": c, "agent_id": ada}))
         .await;
-    assert_eq!(recorder.count(), 0);
+    assert_eq!(recorder.service.pushes().len(), 0);
 
     // Edit soul.md outside zerohead and trigger comparison.
     let soul_path = server
@@ -1111,7 +1085,10 @@ async fn bot_file_inbox_item_pushes_once_per_question_without_starting_a_run() {
         .ok("bot_files.get", json!({"company_id": c, "agent_id": ada}))
         .await;
 
-    wait_until("bot_file push alert", || recorder.count() == 1).await;
+    wait_until("bot_file push alert", || {
+        recorder.service.pushes().len() == 1
+    })
+    .await;
     let listed = client.ok("inbox.list", json!({"company_id": c})).await;
     assert_eq!(listed["needs_count"], 1);
     let item_id = listed["items"][0]["id"].as_str().unwrap().to_owned();
@@ -1129,7 +1106,7 @@ async fn bot_file_inbox_item_pushes_once_per_question_without_starting_a_run() {
         )
         .await;
     tokio::time::sleep(Duration::from_millis(150)).await;
-    assert_eq!(recorder.count(), 1);
+    assert_eq!(recorder.service.pushes().len(), 1);
 
     // Resolve the question, then make a new outside edit -> pushes once for the new question.
     let soul_info = view["files"]
@@ -1160,7 +1137,10 @@ async fn bot_file_inbox_item_pushes_once_per_question_without_starting_a_run() {
     client
         .ok("bot_files.get", json!({"company_id": c, "agent_id": ada}))
         .await;
-    wait_until("second bot_file push alert", || recorder.count() == 2).await;
+    wait_until("second bot_file push alert", || {
+        recorder.service.pushes().len() == 2
+    })
+    .await;
 
     // Zero runs started through the entire flow.
     assert!(specs.try_recv().is_err());

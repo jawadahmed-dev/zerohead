@@ -2,40 +2,15 @@
 
 mod common;
 
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{Client, HoldingAdapter, TestServer, next_run};
+use common::{HoldingAdapter, TestServer, next_run};
 use ct_codecs::{Base64UrlSafeNoPadding, Decoder, Encoder};
 use p256::elliptic_curve::sec1::ToSec1Point;
 use serde_json::{Value, json};
 use zerohead_core::{CompanyId, Event, RunEvent, RunId, RunLogEntry, now_ms};
-use zerohead_server::{PushMessage, PushTransport};
 
 const PATIENCE: Duration = Duration::from_secs(15);
-
-struct Recorder {
-    sent: Mutex<Vec<PushMessage>>,
-}
-
-impl Recorder {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            sent: Mutex::default(),
-        })
-    }
-
-    fn count(&self) -> usize {
-        self.sent.lock().unwrap().len()
-    }
-}
-
-impl PushTransport for Recorder {
-    fn send(&self, message: &PushMessage) -> Result<u16, String> {
-        self.sent.lock().unwrap().push(message.clone());
-        Ok(201)
-    }
-}
 
 fn subscription_keys() -> (String, String) {
     let scalar =
@@ -60,7 +35,7 @@ fn subscription(endpoint: &str, live: Option<bool>) -> Value {
     body
 }
 
-async fn subscribe(client: &mut Client, live: Option<bool>) {
+async fn subscribe(client: &mut common::relay::Remote, live: Option<bool>) {
     let result = client
         .ok(
             "push.subscribe",
@@ -91,14 +66,13 @@ async fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
 
 #[tokio::test]
 async fn a_quiet_company_sends_nothing_and_wakes_nothing() {
-    let recorder = Recorder::new();
-    let push = recorder.clone();
-    let server = TestServer::start_with(move |config| config.push = Some(push)).await;
+    let server = TestServer::start().await;
     let mut client = server.client().await;
-    subscribe(&mut client, Some(true)).await;
-    let set = client.ok("push.set_live", json!({"live": false})).await;
+    let mut recorder = common::relay::Relayed::open(&server).await;
+    subscribe(&mut recorder, Some(true)).await;
+    let set = recorder.ok("push.set_live", json!({"live": false})).await;
     assert_eq!(set["live"], false);
-    let set = client.ok("push.set_live", json!({"live": true})).await;
+    let set = recorder.ok("push.set_live", json!({"live": true})).await;
     assert_eq!(set["live"], true);
     assert!(
         server
@@ -129,24 +103,26 @@ async fn a_quiet_company_sends_nothing_and_wakes_nothing() {
         )
         .await;
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(recorder.count(), 0, "a quiet company sends no push");
+    assert_eq!(
+        recorder.service.pushes().len(),
+        0,
+        "a quiet company sends no push"
+    );
     assert_eq!(pending(&server, &company), 0, "nothing was woken");
     server.stop().await;
 }
 
 #[tokio::test]
 async fn a_burst_of_steps_is_one_push_and_wakes_nothing() {
-    let recorder = Recorder::new();
-    let push = recorder.clone();
     let mut specs = None;
     let server = TestServer::start_with(|config| {
-        config.push = Some(push);
         specs = Some(HoldingAdapter::install(config));
     })
     .await;
     let mut specs = specs.unwrap();
     let mut client = server.client().await;
-    subscribe(&mut client, Some(true)).await;
+    let mut recorder = common::relay::Relayed::open(&server).await;
+    subscribe(&mut recorder, Some(true)).await;
 
     let company = client.ok("companies.create", json!({"name": "Busy"})).await["company"]["id"]
         .as_str()
@@ -188,8 +164,11 @@ async fn a_burst_of_steps_is_one_push_and_wakes_nothing() {
         .unwrap()
         .to_owned();
 
-    wait_until("the first live push", || recorder.count() >= 1).await;
-    let before = recorder.count();
+    wait_until("the first live push", || {
+        !recorder.service.pushes().is_empty()
+    })
+    .await;
+    let before = recorder.service.pushes().len();
     let wakeups = pending(&server, &company);
     for seq in 1..=20 {
         server.server.engine().publish(
@@ -209,7 +188,7 @@ async fn a_burst_of_steps_is_one_push_and_wakes_nothing() {
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(
-        recorder.count(),
+        recorder.service.pushes().len(),
         before,
         "a burst of steps inside the window does not send again (was {before})"
     );
@@ -224,12 +203,11 @@ async fn a_burst_of_steps_is_one_push_and_wakes_nothing() {
 
 #[tokio::test]
 async fn a_blocked_question_alerts_once_and_wakes_nothing() {
-    let recorder = Recorder::new();
-    let push = recorder.clone();
-    let server = TestServer::start_with(move |config| config.push = Some(push)).await;
+    let server = TestServer::start().await;
     let mut client = server.client().await;
     // Alerts go out whether or not live status is on.
-    subscribe(&mut client, Some(false)).await;
+    let mut recorder = common::relay::Relayed::open(&server).await;
+    subscribe(&mut recorder, Some(false)).await;
 
     let company = client.ok("companies.create", json!({"name": "Asks"})).await["company"]["id"]
         .as_str()
@@ -285,8 +263,11 @@ async fn a_blocked_question_alerts_once_and_wakes_nothing() {
         &CompanyId::from(company.as_str()),
         Event::TaskUpdated { task: updated },
     );
-    wait_until("the question alert", || recorder.count() >= 1).await;
-    let after_question = recorder.count();
+    wait_until("the question alert", || {
+        !recorder.service.pushes().is_empty()
+    })
+    .await;
+    let after_question = recorder.service.pushes().len();
     client
         .ok(
             "tasks.update",
@@ -295,7 +276,7 @@ async fn a_blocked_question_alerts_once_and_wakes_nothing() {
         .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
-        recorder.count(),
+        recorder.service.pushes().len(),
         after_question,
         "the same question does not alert again"
     );
@@ -309,11 +290,10 @@ async fn a_blocked_question_alerts_once_and_wakes_nothing() {
 
 #[tokio::test]
 async fn non_question_or_delegated_blocked_tasks_do_not_send_question_alerts() {
-    let recorder = Recorder::new();
-    let push = recorder.clone();
-    let server = TestServer::start_with(move |config| config.push = Some(push)).await;
+    let server = TestServer::start().await;
     let mut client = server.client().await;
-    subscribe(&mut client, Some(false)).await;
+    let mut recorder = common::relay::Relayed::open(&server).await;
+    subscribe(&mut recorder, Some(false)).await;
 
     let company = client.ok("companies.create", json!({"name": "Calm"})).await["company"]["id"]
         .as_str()
@@ -375,7 +355,10 @@ async fn non_question_or_delegated_blocked_tasks_do_not_send_question_alerts() {
             task: blocked_status,
         },
     );
-    wait_until("standalone action_needed push", || recorder.count() == 1).await;
+    wait_until("standalone action_needed push", || {
+        recorder.service.pushes().len() == 1
+    })
+    .await;
     let status_items = db.list_inbox_items(false, now_ms()).unwrap().items;
     assert_eq!(status_items.len(), 1);
     assert_eq!(
@@ -427,7 +410,7 @@ async fn non_question_or_delegated_blocked_tasks_do_not_send_question_alerts() {
 
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(
-        recorder.count(),
+        recorder.service.pushes().len(),
         1,
         "delegated blocked parent must never push (only the standalone ActionNeeded task pushed)"
     );

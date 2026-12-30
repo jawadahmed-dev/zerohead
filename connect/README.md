@@ -1,8 +1,6 @@
 # zerohead Connect (`connect/`)
 
-The hosted **zerohead Connect** service: accounts (Better Auth on Cloudflare D1), offline-verifiable ES256 access passes (JWKS), an end-to-end encrypted WebSocket relay (Cloudflare Durable Objects with WebSocket hibernation), and an RFC 8291/8292 Web Push relay.
-
-See [PROTOCOL.md](./PROTOCOL.md) for the full wire specification (HTTP routes, RFC 8628 device-code flow, WebSocket binary framing, access-pass verification, HPKE E2EE, Web Push, and pairing by code).
+Accounts, signed device lists, access passes, an encrypted relay and Android notifications. The service runs on Cloudflare Workers with Better Auth, D1 and a Durable Object per computer. See [PROTOCOL.md](./PROTOCOL.md) for the wire contract and revision history.
 
 ---
 
@@ -32,17 +30,17 @@ See [PROTOCOL.md](./PROTOCOL.md) for the full wire specification (HTTP routes, R
    pnpm run db:migrate:local
    ```
 
-4. **Build the hosted web app** (the Worker serves it from `../web/dist-hosted`, and `wrangler dev` refuses to start without that folder):
-   ```bash
-   pnpm --dir ../web install --frozen-lockfile
-   pnpm --dir ../web build:hosted
-   ```
-
-5. **Start the local Worker + D1 + Durable Objects server:**
+4. **Start the local Worker + D1 + Durable Objects server:**
    ```bash
    pnpm run dev
    ```
-   The service listens on `http://127.0.0.1:8787`. Open it for the app, or visit `/health`, `/.well-known/jwks.json`, `/v1/push/vapid-public-key`, or `/device`.
+   The service listens on `http://127.0.0.1:8787`. Visit `/health`, `/.well-known/jwks.json`, `/device` or the download notice at `/`. No static assets or app build are needed.
+
+## Old addresses and devices
+
+`src/pages/public.ts` serves the download link at the root and former navigation paths. Missing assets and unknown API routes return 404. `/sw.js` stays available for installed copies: the replacement takes over, clears Cache Storage, unregisters and reloads controlled windows. It never clears drafts, IndexedDB or cookies. The pages and worker are `no-store`, with a restrictive Content-Security-Policy and no third-party resources. `/device` and the sign-in returns keep their own policies. Use only the configured custom domain; browser sign-in checks the origin against `BETTER_AUTH_URL`.
+
+An older computer or cached app requesting a pairing code, its status, redemption or the browser pairing session gets `410 update_required`. Update zerohead on the computer and sign in. This change ends no session. Already paired devices keep their own keys and one-computer credentials (§10); the computer separately checks its pins (§17.6). `src/db/credentials.ts` reads legacy and listed credentials. Keep migration 0003: `pairing_attempts` is still used by `src/db/attempts.ts` for account, email and trust limits. The scheduled cleanup drains obsolete codes in batches. Browser push addresses are refused and never contacted; a send to an old address drops it. Tests: `pages.test.ts`, `legacy-devices.test.ts`, `push-app.test.ts`.
 
 ---
 
@@ -71,11 +69,11 @@ A computer signs in to Linear, ClickUp, Notion and Granola itself (`plan/52`). T
 
 ## Email about zerohead
 
-An account can ask for news about zerohead by email, and nobody else is ever emailed (`plan/18`, PROTOCOL.md §13). The pieces here:
+An account can ask for news about zerohead by email (`plan/18`, PROTOCOL.md §13). Account codes and notices are separate. The pieces here:
 
 - `migrations/0006_marketing.sql`: the choice of each account (`off`, `pending`, `on`, with its date; no row is `off`), the confirmation links (hashes only), the outbox, the webhook messages already seen, and a trigger that queues a deleted account's address.
 - `src/marketing/record.ts`: the choice, the links and the limits. `src/marketing/resend.ts`: the settings, the confirmation email, the outbox and the webhook's check. `src/app.ts`: the routes, and the sign-up's `marketing_opt_in`. `src/index.ts`: `scheduled`, which the Cron Trigger in `wrangler.jsonc` runs every 5 minutes.
-- **Double opt-in.** A ticked box is `pending` and sends one email with a link (`/confirm-email#t=…`, a screen of the hosted app). Only the button on that screen makes the choice `on` and adds the contact at Resend. Opting out is immediate and is tried again until Resend takes it.
+- **Double opt-in.** A ticked box is `pending` and sends one link (`/confirm-email#t=…`). The page removes the fragment. Only its button sends the confirmation and adds the contact at Resend. Opting out is immediate and is tried again until Resend takes it.
 - **Dormant without its settings.** With any of the four missing, choices are stored, nothing is sent, and `/webhooks/resend` answers `404`. Merging and deploying this changes nothing a person can see beyond the box.
 - **Codes for an account** (PROTOCOL.md §15, `src/account/codes.ts`) need only `RESEND_API_KEY` and `RESEND_FROM`. Tests: `test/account-codes.test.ts`.
 - **Settings for news** (all four): `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM`, `RESEND_SEGMENT_ID`. `RESEND_API_URL` is only for a local run against a stand-in and takes a loopback `http` address; any other value is ignored.
@@ -103,10 +101,10 @@ An account can ask for news about zerohead by email, and nobody else is ever ema
 
 | Method and path | Caller |
 |---|---|
-| `GET /api/auth/get-session` | Hosted web app, `/device` page and browser interop |
-| `POST /api/auth/sign-up/email` | Hosted web app, computer (`crates/link`) and interop |
-| `POST /api/auth/sign-in/email` | Hosted web app, phone, computer, `/device` page and interop |
-| `POST /api/auth/sign-out` | Hosted web app, phone and computer |
+| `GET /api/auth/get-session` | `/device` and browser interop |
+| `POST /api/auth/sign-up/email` | Apps, older computers and interop |
+| `POST /api/auth/sign-in/email` | Apps, older computers, `/device` and interop |
+| `POST /api/auth/sign-out` | Apps and computers |
 | `POST /api/auth/change-password` | Signed-in account settings (protocol §15.3) |
 | `POST /api/auth/device/code` | Computer requesting a browser sign-in |
 | `POST /api/auth/device/token` | Computer polling for the result |
@@ -135,7 +133,7 @@ Migration 0009 increments `user.password_version` when a password is inserted or
 
 ## Trust lists
 
-**Never deploy the Worker by hand without applying `migrations/0009_trust.sql` first.** Sign-up and sign-in depend on its columns and triggers. Accounts with a list use the signed entries and two-device approval in `PROTOCOL.md` §§17–18. Keep `BETTER_AUTH_URL` stable: a list is signed for that exact address, without the trailing slash. The free plan allows three installations. Accounts without a list still have a separate one-computer limit and can pair by code.
+**Apply `migrations/0009_trust.sql` before deploying the Worker.** Sign-up and sign-in depend on its columns and triggers. Accounts with a list use the signed entries and two-device approval in `PROTOCOL.md` §§17–18. Keep `BETTER_AUTH_URL` stable: a list is signed for that exact address, without the trailing slash. The free plan allows three installations. Accounts without a list still have a separate one-computer limit.
 
 The account emails use the same `RESEND_API_KEY` and `RESEND_FROM` as §15. A self-hosted service without mail can set `ALLOW_UNCONFIRMED_EMAIL=1` for first trust. This does not enable email recovery, or work on `zerohead.app` or its subdomains. Keep the five-minute Cron Trigger enabled: it applies pending restarts and deletions, retries disconnects and expires reservations, requests, codes and old credential hashes. Tests: `pnpm --dir connect exec vitest run test/trust.test.ts test/trust-account.test.ts`.
 
@@ -145,11 +143,6 @@ A direct sign-in is required to close the account immediately. A new password ca
 
 An app and one host share one installation; each extra host counts separately. A lost app's computer still counts. Before joining an already listed host, have that computer call `POST /v1/computers/me/app` with the app's key ID (§18.5). Renaming alone needs no grant. The list stops accepting ordinary additions at 1,000 entries; removal, recovery and closing remain available. Regression tests: `pnpm --dir connect exec vitest run test/trust-lifecycle.test.ts`.
 
-## Pairing by code
-
-A linked computer shows a short code (Settings → Pair a device in the app it serves). A person types it at this service on another device and that device becomes a device of that computer, with no account and no sign-in (PROTOCOL.md §10, revision 2). The pieces here:
-
-- `migrations/0003_pairing.sql`: `computer_id` and `credential_hash` on `devices` (a paired device is a device row that belongs to one computer), the `pairing_codes` table (codes stored only as keyed hashes) and `pairing_attempts` (failed tries per address and across the service). **Deploying this needs the migration applied to the production D1 database before the new Worker serves**: every `devices` query now selects `computer_id`, so the Worker without the migration would break the account flow too. The deploy workflow's token needs the D1 permission for that. This change deploys nothing.
 - `migrations/0004_unlimited_plan.sql`: a plan `unlimited` with no practical limit on computers or account devices. Which account is on it is set by hand in the live database and never written in this repository:
 
   ```sh
@@ -158,18 +151,6 @@ A linked computer shows a short code (Settings → Pair a device in the app it s
   ```
 
   Setting `plan_id` back to `free` undoes it (computers and devices already linked stay).
-- `src/db/pairing.ts`: making, using and checking codes, the device credential (`zhd_...`, stored only as a SHA-256 hash), and the limits. `src/app.ts`: the routes, and how a paired device is told from an account (the credential in `Authorization: Bearer`, or, in a browser, the `HttpOnly` cookie the redeem call sets).
-- A device credential is for one device of one computer: its own access pass and relay socket, its own push subscription, and `DELETE /v1/devices/me`. Every account route answers it with `401`, and so does every computer route.
-- Optional variables (defaults are right for production): `PAIRING_ATTEMPTS_PER_ADDRESS` (10 wrong tries per address in 10 minutes), `PAIRING_ATTEMPTS_GLOBAL` (3000 across the service), `PAIRED_DEVICES_PER_COMPUTER` (8). The tests lower the last two.
-- The address limits use `CF-Connecting-IP`, which Cloudflare sets (an IPv6 client counts by its /64). Behind anything else every client counts as one address.
-- Tests: `test/pairing.test.ts` (the flow, a wrong, used, expired and malformed code answered the same way, the limits, a device that cannot see an account or another computer, a removed device kept out), `test/device/pairing.test.ts`, and the pairing stage of the end-to-end run (below).
-
----
-
-## The hosted web app
-
-The Worker serves the hosted build of `web/` (`pnpm --dir web build:hosted` → `web/dist-hosted`) from its own address, with `assets` in `wrangler.jsonc` and `src/hosted-app.ts`. The Worker runs first for every request, so the service's own routes (`/v1/*`, `/api/auth/*`, the relay socket, `/device`, `/health`, `/.well-known/*`) can never be shadowed by a file or by the app's page; an unknown address under `/v1/`, `/api/` or `/.well-known/` is the service's JSON `404`. Every response that carries the app has a strict Content-Security-Policy (nothing but the service's own address, no inline script or style, no `eval`, no framing), `nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`; the page, the manifest and the service worker are `no-store`, and files with a hash in their name are cached for a year. The exact policy and the reasons are in `plan/05` §9 ("The hosted app"). The page for approving a computer's code (`/device`) is on the same address and has its own policy, with hashes of its script and style computed from the same constants the page is built from. For a request that comes from a browser, the session token is taken out of the answers that carry it (sign-up, sign-in, the session lookup), so a script cannot read a bearer credential. On `https` every response also carries `Strict-Transport-Security`. **Deploy it on one custom domain**: the platform's default host name (`*.workers.dev`) must not serve the app, because the service refuses browser sign-in from any origin other than its own `BETTER_AUTH_URL`; disable the default host name in the Worker's settings. The tests (`test/hosted-app.test.ts`, `test/device-page.test.ts`) serve a small fixture (`test/app-fixture/`), so they do not need the web build.
-
 ---
 
 ## Running Tests and Checks
@@ -199,21 +180,21 @@ pnpm run generate:device-vector    # the third
 
 ## End-to-end check
 
+With the Rust toolchain and Node 24, from the repository root:
+
 ```bash
+pnpm --dir site install --frozen-lockfile
+pnpm --dir site exec playwright install chromium
 pnpm --dir connect interop
 ```
-
-One command, on this machine only, not part of CI. It needs the Rust toolchain (it builds `crates/link` and `zerohead`) and takes about four minutes, one of which is spent waiting for a 60-second pass to expire.
 
 It runs the three real parts against each other over loopback:
 
 - **the service**: this Worker in the local Workers runtime (`wrangler dev`), with a fresh database (migrations applied), fresh relay state and fresh keys, all in a temporary folder;
 - **the computer**: the Rust client `zerohead-link`, as the example program `crates/link/examples/interop_computer.rs`, linked through the real device-code flow;
-- **the device**: the library in [`device/`](./device/README.md);
-- **zerohead itself**: the `zerohead` binary (`serve`, `connect`, `disconnect`), in the last stage.
-- **a browser** (the browser stage, below): Playwright's Chromium drives the hosted web app, served by this Worker, against the real `zerohead serve`.
+- **the device**: the Node test peer in [`device/`](./device/README.md).
 
-Both clients reach the service through a recording proxy (`scripts/interop-proxy.ts`). The proxy sees every HTTP body and every WebSocket frame that enters or leaves the service, tells the computer's requests from the run's own, and can alter a frame in transit the way a hostile relay could. A small local listener stands in for the browser push service.
+It also starts `zerohead serve` with a legacy link in a private home. The recording proxy sees both directions. Only `scripts/interop-worker.ts` substitutes loopback for Firebase. The public pages run in the site's Playwright Chromium with a Resend stand-in.
 
 ### What it checks
 
@@ -227,102 +208,38 @@ Both clients reach the service through a recording proxy (`scripts/interop-proxy
 | Replay | The recorded first handshake message, sent again while its pass is still valid, is refused with `4401`. |
 | Access passes | A pass that was already used, one issued for another computer (by the real service to a second account, and one differing only in the computer id), one with a forged signature, one with an unknown key id, and an expired one are each refused with `4401`, and the computer makes no request to the service while refusing them. The one exception is the unknown key id, where PROTOCOL.md §5.2 rule 5 allows the computer to re-read the public key list once; a second unknown key id causes no request. |
 | Removed device | Its open session closes with `4004`; it gets no pass (`404 device_not_found`) and the relay refuses its socket (`403 device_not_registered`) even with a pass obtained earlier; its push subscription is gone. |
-| Free plan | A second computer (asked directly, and by a second Rust client) and a second device are refused with `plan_limit_exceeded`. |
+| Free plan | A second computer (asked directly, and by a second Rust client) and a fourth device are refused with `plan_limit_exceeded`. |
 | Replacement | A second relay connection for the same computer closes the first with `4001`; the replaced client stops and does not connect again; the device's session closes with `4005`; the new connection serves devices. |
 | Offline and unlinked | A device connecting to a computer that is not connected gets `4002`. Unlinking the computer closes the device's session and the computer's connection with `4003`, and the client stops for good. |
 | Pacing against the relay | The computer sends three windows of data at its full budget (1,500 messages) while the proxy holds its frames back by up to 5 seconds: one window's frames held 5 seconds and the next window's let straight through (the worst case for that spread), then a bunch every 5 seconds. The relay keeps the computer connected, every message arrives, and the relay receives at most 590 frames in any 10 seconds (PROTOCOL.md §6.5 closes a computer past 600). |
-| Push | The computer encrypts a notification for the device's push subscription and asks the service to deliver it. The stand-in receives it with a VAPID signature that verifies against the service's published key, and it decrypts with the subscription's keys. The service only ever held the ciphertext and the endpoint URL. |
-| The real zerohead server | `zerohead serve` with a fresh data directory starts unlinked (that it contacts no service holds by construction: it starts a link only from its link file). `zerohead connect` refuses a plain `http` address, then links the running server through the device-code flow (and says so instead of linking twice). The device library calls zerohead's API through the relay (`companies.list`, `companies.create`, `events.subscribe`, `projects.create`, `connect.status`, `devices.list`) and receives its events; none of that text reaches the service. `push.test` arrives at the stand-in push service through the service, and decrypts. `zerohead connect refuse` closes the device's session with `4401` and turns its next one away until `zerohead connect allow`. After `zerohead disconnect` the session closes with `4003`, the server does not connect again, and the service no longer lists the computer or issues passes for it. The server stops cleanly. |
+| Server | Local access proof, company and project events, a local task, a 1.3 MB comment in both directions, batched run events, refusal and re-admission. |
+| Push | The Rust client and server send encrypted messages to a phone. The stand-in receives the ciphertext, which the test opens with the phone's keys. |
+| Pages | `scripts/interop-email.ts`: a cached worker and fresh visit, approval at `/device`, confirmation on a press only, duplicate, opt-out and signed unsubscribe at 360 and 1280 px (webhook once). |
 | Cleanup | Every process the run started has exited and nothing answers on the service's port. This also happens when a check fails. |
 
-### The browser stage
-
-`scripts/interop-browser.ts` runs after the stages above, once everything has stopped, with its own service, proxy, computer and browser. The run builds the hosted app (`pnpm --dir web build:hosted`) before its first stage, because the service will not start without it; this stage starts the Worker serving it, links a fresh `zerohead serve`, and drives the app in Chromium (the new headless mode of the full browser, which is what lets a notification permission be granted) at 360×740 and 1280×800: a pass for each size, each with its own account.
-
-| Check | How |
-|---|---|
-| The app and its headers | The page, a deep link and the service's own pages (`/device`, `/health`) are served as they should be; every response that carries the app has the policy, `nosniff`, no referrer, no framing, and the page is `no-store`. |
-| Account, device, computer | An account is created in the app; this browser is registered once (its key is checked to be non-extractable and no session is in `localStorage`, `sessionStorage` or a script-readable cookie); `zerohead connect` links the computer, and the app opens it without a tap. |
-| Through the channel | A company is created and shown; a task created by another client on `/ws` appears live. Their text never appears in any frame or body the service handled. |
-| A message larger than one frame | A 1.3 MB comment leaves the app in two channel messages and comes back, in the answer and in the event, in two each; the page shows all of it, and the text is not in anything the service handled. |
-| The service's own approval page | The computer's code is approved on `/device` in the browser (signed in already in the phone pass; signing in through the page's own form in the desktop pass), with its policy (hashes of its script and style) and no framing, and no violation. |
-| The session token | A script on the page can read the session lookup, and it carries no token; the cookie still works. `/health/` and `/device/` with a trailing slash are the service's. |
-| A busy run | The fake agent prints 1,300 lines at 100 a second. The run is opened in the app while it prints (**Stop** is on its page), and its raw log is opened by the link on the page: the session is not closed and not made again, the raw log ends up holding every line with none missing inside them, ending at the last line, the page shows the end within two seconds of the computer's own client, and the computer sent the events in batches (far fewer relay frames than events; the stage prints both numbers). No violation. |
-| A pass the computer will not take | The access-pass answer of the open connection is played back for the next attempt (the computer has used that pass, so it closes with `4401 unauthorized`, not `device_refused`): the app asks for a fresh pass and gets in, with exactly two attempts and no problem screen. No check of the service, the computer or the library is weakened. |
-| Remote access | Linked, online, with this device listed and marked. |
-| Notifications | Turned on (the service's key, the endpoint at the service, the keys at the computer); a test arrives at the stand-in push service through the service, is decrypted with the subscription's keys, and is shown by the app's service worker. A tap's message opens the right screen, and so does a cold start at that path. Turned off removes both. Headless Chromium cannot subscribe (that needs Google's push service), so the page gets a `PushManager` that hands out a subscription whose endpoint is the stand-in on loopback; everything after that is the real code. |
-| States | The computer stopped: the app says it is offline and retries slowly (at most 4 attempts in 12 s) and comes back by itself. The device refused on the computer: the app says so, makes at most one more attempt in 10 s, and returns once allowed and the owner presses Try again. A fourth device on the free plan: the limit is explained; removing the other device shows "removed from your account" on the first browser and lets it register again. |
-| Sign out | The account session ends at the service; the device and its key stay. |
-| Menus and dialogs | A company is created through the app's menu and dialog (the part of the app that adds a `<style>` element, which the policy allows only with the page's nonce). Every other screen is visited too (a rendered Markdown memory page, the sheets for a new agent and a new project, runs, activity, spending), with the policy still unviolated. |
-| Revoking itself | Revoking this device from its own Settings ends the session with the refused screen (never the pairing page); the computer's `connect allow` and Try again bring it back. |
-| Forget this device | Signing in again reuses the device (no second registration); forgetting it removes the registration and the key; registering again makes a new key that matches the registration, and a reload still finds it (no plan limit against the browser's own orphan). |
-| Layout | Every screen only the hosted app has has nothing wider than the screen, fields at 16 px and, on a phone, buttons, tabs and fields at least 44 px tall. |
-| Connectors | The connectors screens and their sheet for adding one run under the policy too. |
-| Throughout | Violations are collected in the test process (they survive page loads, on every page, `/device` included); no console error or warning in any page or in the service worker, no Content-Security-Policy violation, no request to any address but the service's, every app response with the policy and headers, and the right cache header. |
-
-Screenshots of every screen and state are written to `connect/interop-screenshots/` (git-ignored) and, if `ZEROHEAD_E2E_SCREENSHOT_COPY_DIR` is set, to that folder too. `ZEROHEAD_INTEROP_PASS=phone` (or `desktop`) runs one size; run the stage alone with `node node_modules/tsx/dist/cli.mjs scripts/interop-browser.ts` from `connect/`.
-
-### The pairing stage
-
-`scripts/interop-pairing.ts` runs after the browser stage (or alone: `pnpm --dir connect exec tsx scripts/interop-pairing.ts` from the repository root, or `node node_modules/tsx/dist/cli.mjs scripts/interop-pairing.ts` from `connect/`), with its own service, computer and two browsers. It builds both apps (`pnpm --dir web build` and `build:hosted`), starts a `zerohead serve` that is not linked and is offered the local service as its Connect service (`ZEROHEAD_CONNECT_URL`), and walks the flow at 360×740 and 1280×800:
-
-| Check | How |
-|---|---|
-| Pair a device, on the computer | The owner's browser, a paired device of the local app, opens Settings → Pair a device, creates an account there, and a code appears. The password reached the service once, from the server, with no `Origin` header (PROTOCOL.md §3.1); it is not on the page, in the page's storage, in the link file, in the server's log or in `connect status`. |
-| The other device | A second browser with nothing of the owner's opens the service: "Enter your pairing code" is first, sign-in below it. It types the code (lower case, no hyphen) and a name and is in the computer's app, with no call to an account route, the credential in an `HttpOnly`, `SameSite=Strict` cookie the page cannot read and not in any body. |
-| The loop | The computer's screen says "Paired: Chrome on Mac", then "connected now", and lists the device in Remote access, with the code gone from the screen. |
-| Coming back | The device reloads and opens with no code; its Settings say it was paired with a code and offer no account actions. No console problem and no Content-Security-Policy violation. |
-| Refused, allowed, removed | Refused on the computer, the device is turned away, and still is after a reload; allowed, it is in again. Removed on the computer, the service deletes it and the device has to pair again. |
-| Guessing | A wrong code is told in words; ten wrong ones from one address and the next is held off with `429`. Each browser speaks for an address of its own (`CF-Connecting-IP`), so one browser's guesses do not hold up another. |
-
-Screenshots go to `connect/interop-screenshots/` as `pair-code-<phone|desktop>-<screen>.png` (and to `ZEROHEAD_E2E_SCREENSHOT_COPY_DIR`).
-
-### The email stage
-
-`scripts/interop-email.ts` runs after the pairing stage (or alone: `pnpm --dir connect exec tsx scripts/interop-email.ts`), with its own service, computer and browsers, and a stand-in for Resend: a small listener on loopback that the service is pointed at with `RESEND_API_URL`, with a key, a webhook secret, a sender and a segment made up when the stage runs. The real Resend is never contacted. At 360×740 and 1280×800:
-
-| Step | What is checked |
-|---|---|
-| The computer's sign-up | Settings → Pair a device has the box, unticked. A sign-up with it ticked links the computer, and the card then says where the choice is changed. |
-| The email | Exactly one `POST /emails` reaches the stand-in, with the key, a `User-Agent` and an idempotency key, from the sender that was set, with a link to this service's `/confirm-email#t=…`. No contact is made. |
-| The service's forms | Create account has the box, unticked. Settings → News by email shows the choice ticked with "Check your email to confirm." and **Send it again**, and a second email inside five minutes is refused in words and not sent. |
-| The link | Opening it asks the service nothing and confirms nothing, and takes the token out of the address. Pressing **Yes, email me news** confirms; then `POST /contacts` arrives, unsubscribed `false`, in the segment. Opened again, the link changes nothing. |
-| Opting out | Unticking in Settings sends `DELETE /contacts/<email>`. |
-| The webhook | For a second account: a wrongly signed unsubscribe is `401` and changes nothing; a signed one (Svix's scheme, sent as a server sends it) turns the choice off and removes the contact, and the same message again does nothing. |
-
-No console error and no Content-Security-Policy violation on the hosted screens. Screenshots go to `connect/interop-screenshots/` as `email-<screen>-<phone|desktop>-<dark|light>.png` (and to `ZEROHEAD_E2E_SCREENSHOT_COPY_DIR`).
-
-### What it does not prove
-
-Nothing is deployed. No Cloudflare account, no real email and no real push service are involved, and the run contacts nothing outside this machine. So it says nothing about the deployed platform: its WebSocket size limits, hibernation in production, real push services, or TLS. The device library runs in Node in the stages above, and in Chromium in the browser stage; no Safari, Firefox or phone is involved. The end-to-end encryption design itself has not had a security review (PROTOCOL.md §7).
-
-### What the run changes
-
-`PUSH_ALLOW_LOOPBACK=1` is set for this run only, so the stand-in push service can be an `http://127.0.0.1` address (PROTOCOL.md §8.1). Never set it on a deployed service.
+With the prerequisites in `mobile/README.md`, `pnpm --dir connect interop:mobile` runs the shared phone client against a saved link. `--hold` starts a fresh account for manual sign-in. `pnpm --dir connect interop:accounts` exercises signed approval, legacy devices, removal and recovery. In `branch-tests.yml`, `interop=true` runs relay, pages and mobile; `interop_accounts=mobile` runs the phone alone, `true` runs account steps, `journey2` exercises released programs including 0.41.0 (verified archives), and `before` runs today's clients against the pre-removal Worker handlers. The old local `/api/pair` in `interop-homes.ts` is only for those released binaries.
 
 The run does not read or write `connect/.dev.vars`: its keys are generated for the run and kept in the temporary folder, which is deleted at the end. Wrangler's own files for the run are kept there too.
 
 ## Deploying
 
 **Live at `https://connect.zerohead.app`** since 2026-12-01: the Worker `zerohead-connect`, the D1 database
-`zerohead-connect`, the Durable Object `ComputerRelay`, and its three keys (`BETTER_AUTH_SECRET`,
-`ACCESS_PASS_PRIVATE_KEY_JWK`, `VAPID_PRIVATE_KEY_JWK`) as Cloudflare secrets, generated once and kept nowhere
-else. `wrangler.jsonc` holds the production address, the database id and the custom domain; local development
+`zerohead-connect`, the Durable Object `ComputerRelay`, and the secrets `BETTER_AUTH_SECRET` and
+`ACCESS_PASS_PRIVATE_KEY_JWK`. `wrangler.jsonc` holds the production address, database id and custom domain; local development
 and the tests override the address (`.dev.vars`, the test bindings). Sign-up is open to anyone.
 
 **Later deploys are automatic:** `.github/workflows/deploy-connect.yml` runs on every push to `main` that changes
-`connect/`, `web/`, `contract/` or `design/` (and by its button). It applies new migrations, then deploys. The repository's
+`connect/` (and by its button). It applies new migrations, then deploys. The repository's
 `CLOUDFLARE_API_TOKEN` needs the permission **Account, D1, Edit** besides the template "Edit Cloudflare
 Workers" (Cloudflare dashboard, My Profile, API Tokens, edit the token, add the permission).
 
 **Notifications for the Android app** need one more secret, `FCM_SERVICE_ACCOUNT`: the JSON of a Google service
 account of the Firebase project that the app is built with (`mobile/README.md`, PROTOCOL.md §8.3). Without it
-the app says that it cannot get notifications yet, and browsers are not affected. Give it from the file, so that it is
+the app says that it cannot get notifications. Give it from the file, so that it is
 in no command line: `pnpm --dir connect exec wrangler secret put FCM_SERVICE_ACCOUNT < service-account.json`. To
 replace it, make a new key in the Firebase console, put it, and delete the old one there.
 
-**To link a computer:** `zerohead connect --url https://connect.zerohead.app`, then approve the code at
-`https://connect.zerohead.app/device`.
+**To link a computer:** sign in in the desktop app. Without a window, use `zerohead sign-in` and follow the instructions at `/device`.
 
 ### Setting it up from nothing (done once)
 
@@ -344,28 +261,21 @@ The steps used for the first deploy, kept for a new account or a rebuild:
    pnpm exec wrangler d1 migrations apply zerohead-connect --remote
    ```
 
-4. **Pick your domain and configure `BETTER_AUTH_URL` and `VAPID_SUBJECT`:**
-   - Update `vars.BETTER_AUTH_URL` in `wrangler.jsonc` to your production HTTPS origin (e.g., `https://connect.<your-domain>`), with no trailing slash.
-   - Update `vars.VAPID_SUBJECT` to your contact URI (e.g., `mailto:ops@<your-domain>`).
-   - Add a `routes` entry (custom domain) in `wrangler.jsonc` or bind the custom domain in the Cloudflare dashboard.
+4. **Set `BETTER_AUTH_URL`** to your HTTPS origin with no trailing slash. Add a `routes` entry (custom domain) in `wrangler.jsonc` or bind the custom domain in the Cloudflare dashboard.
 
-5. **Build the hosted web app** the Worker serves: `pnpm --dir ../web install --frozen-lockfile && pnpm --dir ../web build:hosted`.
-
-6. **Generate and upload production secrets:**
+5. **Generate and upload production secrets:**
    Generate strong production values locally (e.g. using `pnpm run generate:dev-vars` into a temporary file, or `openssl` / WebCrypto) and upload each secret via Wrangler (never commit them):
    ```bash
    pnpm exec wrangler secret put BETTER_AUTH_SECRET
    pnpm exec wrangler secret put ACCESS_PASS_PRIVATE_KEY_JWK
-   pnpm exec wrangler secret put VAPID_PRIVATE_KEY_JWK
    ```
    - To rotate the access-pass signing key without invalidating existing passes, set `ACCESS_PASS_EXTRA_PUBLIC_JWKS` to a JSON array containing the previous public JWK(s) before rotating `ACCESS_PASS_PRIVATE_KEY_JWK`.
 
-7. **Deploy the Worker:**
+6. **Deploy the Worker:**
    ```bash
    pnpm exec wrangler deploy
    ```
 
-8. **Verify post-deploy:**
+7. **Verify post-deploy:**
    - `GET https://connect.<your-domain>/health` -> `{"ok":true,"service":"zerohead-connect"}`
    - `GET https://connect.<your-domain>/.well-known/jwks.json` -> verify public key only (no `"d"` field)
-   - `GET https://connect.<your-domain>/v1/push/vapid-public-key` -> verify 87-char base64url VAPID public key

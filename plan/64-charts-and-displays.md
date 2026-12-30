@@ -16,13 +16,15 @@ There are cards already (`present_ui`: decisions, proposals, snapshots, tables o
 
 **A page** (`page`): one HTML document of up to 512 KB with its styles and scripts inside, for diagrams, mockups, a timeline, a small calculator.
 * The page gets the app's colours, fonts and radius as CSS variables with a base sheet, and no background of its own, so it looks like a part of the chat.
-* **What stands in the chat is a picture of it**, made once on the computer that runs zerohead with the Chromium the managed browser finds (`crates/browser`), for a phone's and a window's width, light and dark. Scrolling stays smooth, it comes through Connect as any picture does, and nothing of an agent runs inside the app.
-* **Open** shows the live page: on a phone in a web view inside the app, in the window in the person's own browser. Without a Chromium on that computer the card has the title, the agent's one line about it, and **Open**.
-* The agent gets the errors of the page, its height and the path of the picture back, so that it can look at it before it says that it is done.
+* **What stands in the chat is a picture of it, drawn by the app that shows it** (the owner, 2026-12-30: "let's go with app using webview"), with the web view that belongs to the system: WebView2 on Windows, WebKit on a Mac and an iPhone, the Android web view, and WebKitGTK on Linux where it is there. Nobody installs or chooses a browser, and it works for a zerohead inside WSL. It is drawn when the card comes into view, one page at a time, in the app's look, light or dark, for the width it has there. This replaces the picture that the computer made with a hidden Chromium.
+* **Open** shows the live page: on a phone in a web view inside the app, in the window in the person's own browser. Where no picture can be drawn, the card has the title, the agent's one line about it, and **Open**. Nothing asks for a browser.
+* The agent hears that the card is there, and what in its page can never work, such as an address on the internet. It gets no picture and no errors of the page back.
+
+The browser with which agents use websites (`plan/49`) is something else and stays as it is.
 
 ## 3. Safe
 
-A page is written by an agent, which may have read something bad on the way. So: no network at all, also for pictures and fonts, when the picture is made and when it is opened; no files, no cookies, nothing kept; its own origin and never one of zerohead's; no way into the app but its height; a link opens in the browser only after a press and with its whole address shown. The Chromium that makes the picture has a new empty profile, no access to the managed browser's sign-ins, a time limit and a limit of memory. The words of a page never count as the owner's words, and a page can never answer a question, approve or start anything. Those stay cards of the app.
+A page is written by an agent, which may have read something bad on the way. So: no network at all, also for pictures and fonts, when the picture is drawn and when it is opened; no files, no cookies, nothing kept; its own origin and never one of zerohead's; no way into the app but its height; a link opens in the browser only after a press and with its whole address shown. The picture is drawn without a press, so the page's own script runs on every device that shows the card. It therefore runs in the same offline viewer as **Open**, in a process apart from the app, with an empty profile that is gone afterwards, a time limit, and nothing given to it but the page. When it hangs or crashes, the app goes on and the card has no picture. The words of a page never count as the owner's words, and a page can never answer a question, approve or start anything. Those stay cards of the app.
 
 A chart or a page starts no run. At most 4 cards in one run, as today. They are kept, exported and deleted with their company.
 
@@ -30,4 +32,4 @@ On a desktop the app serves its last 12 openings from memory on loopback. The ra
 
 ## 4. Order
 
-1. `chart` in `crates/core`, the tool with its words, the apps, tokens, docs. 2. `page`: storing, the picture, the card. 3. **Open** on phones and in the window. 4. A security review by somebody else. The old web app, the terminal and other chat apps show a chart as its table or as text and a page as its title.
+1. `chart` in `crates/core`, the tool with its words, the apps, tokens, docs. 2. `page`: storing, the card, the picture drawn by the app. 3. **Open** on phones and in the window. 4. A security review by somebody else. The old web app, the terminal and other chat apps show a chart as its table or as text and a page as its title.

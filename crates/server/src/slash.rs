@@ -9,7 +9,7 @@ use zerohead_core::{
     AdapterKind, Agent, CompanyId, Connector, HarnessCommandEntry, HarnessCommandSource, RpcError,
     SkillScope, SkillSource, SlashCatalogParams, SlashCatalogResult, SlashEntry,
     SlashExecuteParams, SlashExecuteResult, SlashExecutionMode, SlashInvocation, SlashKind,
-    SlashOutcome, SlashSurface, StandaloneChat, Task, TaskId, TeamId, enum_str,
+    SlashOutcome, SlashSurface, Task, TaskId, TeamId, enum_str,
 };
 use zerohead_engine::memory::{MemoryScope, TeamMemory};
 use zerohead_engine::skills::{
@@ -26,7 +26,6 @@ use crate::composio::blocking;
 use crate::personal_skills::with_repo;
 use crate::rpc::{self, Outcome};
 use crate::skills::connector_statuses;
-use crate::standalone_chat::CompactionOutcome;
 
 struct Context {
     bots: bool,
@@ -34,7 +33,6 @@ struct Context {
     company: Option<CompanyId>,
     agent: Option<Agent>,
     task: Option<Task>,
-    chat: Option<StandaloneChat>,
     adapter: Option<AdapterKind>,
     teams: TeamMemory,
     team_ids: HashSet<String>,
@@ -118,7 +116,6 @@ impl Context {
             company,
             agent,
             task,
-            chat,
             adapter,
             teams,
             team_ids,
@@ -547,159 +544,36 @@ fn literal(input: String) -> SlashExecuteResult {
     }
 }
 
-/// Runtime chat configuration captured during slash resolution so turn reservation can reject
-/// concurrent `/company`, `/harness`, `/model`, or `/effort` updates atomically.
-#[derive(Debug, Clone)]
-pub(crate) struct ChatConfigSnapshot {
-    pub adapter: AdapterKind,
-    pub model: Option<String>,
-    pub effort: Option<zerohead_core::EffortLevel>,
-    pub company_id: Option<CompanyId>,
-}
-
-enum ExecuteStep {
-    Ready {
-        result: SlashExecuteResult,
-        chat_snapshot: Option<ChatConfigSnapshot>,
-    },
-    CompactChat {
-        chat_id: zerohead_core::StandaloneChatId,
-        focus: Option<String>,
-        invocation: SlashInvocation,
-    },
-}
-
-/// Resolution returned to `standalone_chat` so `send` and `create` can run `/compact` directly
-/// and return the actual `(user_message, assistant_message)` pair while binding turn reservation
-/// to the exact chat config used during slash resolution.
-pub(crate) enum ChatSlashResolution {
-    Ready {
-        result: SlashExecuteResult,
-        chat_snapshot: Option<ChatConfigSnapshot>,
-    },
-    CompactChat {
-        chat_id: zerohead_core::StandaloneChatId,
-        focus: Option<String>,
-        invocation: SlashInvocation,
-    },
-}
-
-/// Resolves a leading `/` Standalone Chat input without collapsing `/compact` into a single notice.
-pub(crate) async fn resolve_chat_input(
-    state: &AppState,
-    p: SlashExecuteParams,
-    allow_controls: bool,
-) -> Outcome<ChatSlashResolution> {
-    let state_for_sync = state.clone();
-    match blocking(move || execute_inner(&state_for_sync, p, allow_controls)).await? {
-        ExecuteStep::Ready {
-            result,
-            chat_snapshot,
-        } => Ok(ChatSlashResolution::Ready {
-            result,
-            chat_snapshot,
-        }),
-        ExecuteStep::CompactChat {
-            chat_id,
-            focus,
-            invocation,
-        } => Ok(ChatSlashResolution::CompactChat {
-            chat_id,
-            focus,
-            invocation,
-        }),
-    }
-}
-
-/// Async WebSocket entry point for `slash.execute` (supports spawning `/compact`).
 pub(crate) async fn dispatch(
     state: &AppState,
     raw: serde_json::Value,
 ) -> Outcome<serde_json::Value> {
     let p: SlashExecuteParams = rpc::params(raw)?;
-    rpc::result(execute(state, p).await?)
-}
-
-/// Async slash execution supporting both synchronous control commands and `/compact`.
-pub(crate) async fn execute(
-    state: &AppState,
-    p: SlashExecuteParams,
-) -> Outcome<SlashExecuteResult> {
-    let state_for_sync = state.clone();
-    match blocking(move || execute_inner(&state_for_sync, p, true)).await? {
-        ExecuteStep::Ready { result, .. } => Ok(result),
-        ExecuteStep::CompactChat {
-            chat_id,
-            focus,
-            invocation,
-        } => {
-            let outcome =
-                match crate::standalone_chat::start_compaction(state, chat_id, focus, invocation)
-                    .await?
-                {
-                    CompactionOutcome::Empty { summary, message } => SlashOutcome::ControlNotice {
-                        notice: message.content.clone(),
-                        updated_chat: Some(Box::new(summary)),
-                        message: Some(message),
-                        created_thread_id: None,
-                    },
-                    CompactionOutcome::Started {
-                        summary,
-                        assistant_message,
-                        compacted_count,
-                        ..
-                    } => {
-                        let noun = if compacted_count == 1 {
-                            "message"
-                        } else {
-                            "messages"
-                        };
-                        SlashOutcome::ControlNotice {
-                            notice: format!("Compacting {compacted_count} earlier {noun}…"),
-                            updated_chat: Some(Box::new(summary)),
-                            message: Some(assistant_message),
-                            created_thread_id: None,
-                        }
-                    }
-                };
-            Ok(SlashExecuteResult { outcome })
-        }
-    }
+    let state = state.clone();
+    rpc::result(blocking(move || execute_sync(&state, p)).await?)
 }
 
 /// Synchronous slash execution for `rpc::dispatch`, tasks/assistants handlers, and Chat Bridge.
 pub(crate) fn execute_sync(state: &AppState, p: SlashExecuteParams) -> Outcome<SlashExecuteResult> {
-    match execute_inner(state, p, true)? {
-        ExecuteStep::Ready { result, .. } => Ok(result),
-        ExecuteStep::CompactChat { .. } => Err(RpcError::invalid(
-            "Use WebSocket slash.execute or standalone_chat.send to compact a chat.",
-        )
-        .into()),
-    }
+    execute_inner(state, p, true)
 }
 
-/// Creation-safe synchronous slash resolution (`tasks.create`, `assistants.create_thread`):
+/// Resolution for a new task:
 /// rejects control-plane commands before any side effect can execute.
 pub(crate) fn execute_sync_for_creation(
     state: &AppState,
     p: SlashExecuteParams,
 ) -> Outcome<SlashExecuteResult> {
-    match execute_inner(state, p, false)? {
-        ExecuteStep::Ready { result, .. } => Ok(result),
-        ExecuteStep::CompactChat { .. } => Err(RpcError::invalid(
-            "Use slash.execute or an existing thread or task to run control commands.",
-        )
-        .into()),
-    }
+    execute_inner(state, p, false)
 }
 
 fn execute_inner(
     state: &AppState,
     p: SlashExecuteParams,
     allow_controls: bool,
-) -> Outcome<ExecuteStep> {
+) -> Outcome<SlashExecuteResult> {
     if p.surface == SlashSurface::Chat {
-        state.standalone_chat.require_writer()?;
+        return Err(crate::standalone_chat::read_only().into());
     }
     let ctx = Context::load(
         state,
@@ -712,27 +586,15 @@ fn execute_inner(
         },
         p.task_id.as_ref(),
     )?;
-    let chat_snapshot = ctx.chat.as_ref().map(|c| ChatConfigSnapshot {
-        adapter: c.adapter,
-        model: c.model.clone(),
-        effort: c.effort,
-        company_id: c.company_id.clone(),
-    });
     let Some(rest) = p.input.strip_prefix('/') else {
-        return Ok(ExecuteStep::Ready {
-            result: literal(p.input),
-            chat_snapshot,
-        });
+        return Ok(literal(p.input));
     };
     let (name, args) = rest
         .split_once(char::is_whitespace)
         .map(|(n, a)| (n, a.trim()))
         .unwrap_or((rest, ""));
     if name.is_empty() || name.contains('/') {
-        return Ok(ExecuteStep::Ready {
-            result: literal(p.input),
-            chat_snapshot,
-        });
+        return Ok(literal(p.input));
     }
     let mut candidate = if reserved(name, p.surface) {
         let control = controls::entries(p.surface, ctx.bots)
@@ -789,10 +651,7 @@ fn execute_inner(
             {
                 return Err(RpcError::invalid("Command unavailable in this context.").into());
             }
-            return Ok(ExecuteStep::Ready {
-                result: literal(p.input),
-                chat_snapshot,
-            });
+            return Ok(literal(p.input));
         };
         c
     };
@@ -816,36 +675,14 @@ fn execute_inner(
     };
     let preview = match e.kind {
         SlashKind::ModelCommand | SlashKind::SessionCommand => {
-            if !allow_controls && p.surface == SlashSurface::Chat {
-                return Err(RpcError::invalid(
-                    "Send attachments separately from chat control commands.",
-                )
-                .into());
-            }
             if !allow_controls {
                 return Err(RpcError::invalid(
                     "Use slash.execute or an existing thread or task to run control commands.",
                 )
                 .into());
             }
-            match controls::resolve(state, &ctx, &p, name, args, &invocation)? {
-                controls::ControlStep::Done(outcome) => {
-                    return Ok(ExecuteStep::Ready {
-                        result: SlashExecuteResult { outcome },
-                        chat_snapshot,
-                    });
-                }
-                controls::ControlStep::CompactChat {
-                    chat_id,
-                    focus,
-                    invocation,
-                } => {
-                    return Ok(ExecuteStep::CompactChat {
-                        chat_id,
-                        focus,
-                        invocation,
-                    });
-                }
+            match controls::resolve(state, &ctx, &p, name, args)? {
+                controls::ControlStep::Done(outcome) => return Ok(SlashExecuteResult { outcome }),
                 controls::ControlStep::DispatchReady => None,
             }
         }
@@ -891,14 +728,11 @@ fn execute_inner(
             })
         }
     };
-    Ok(ExecuteStep::Ready {
-        result: SlashExecuteResult {
-            outcome: SlashOutcome::DispatchReady {
-                invocation: Some(invocation),
-                expanded_prompt_preview: preview,
-            },
+    Ok(SlashExecuteResult {
+        outcome: SlashOutcome::DispatchReady {
+            invocation: Some(invocation),
+            expanded_prompt_preview: preview,
         },
-        chat_snapshot,
     })
 }
 

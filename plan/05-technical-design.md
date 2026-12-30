@@ -1,5 +1,7 @@
 # 05 — Technical Design (First Build)
 
+> The browser client, pairing and browser notifications describe the first build. See [plan 61](61-three-apps-and-sign-in.md) for the current apps.
+
 The contract every contributor builds against: directory ownership, shared formats, the client protocol, the agent adapter interface, the engine's rules and the storage schema. `plan/03` and `plan/04` say *what* to build; this file says *how the pieces fit*.
 
 If you need to deviate, change this file in the same commit and say why in `plan/06-build-log.md`.

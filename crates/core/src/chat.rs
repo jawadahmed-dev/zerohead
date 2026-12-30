@@ -112,7 +112,7 @@ pub struct ChatBridgeConfig {
     #[serde(default)]
     pub confirm_approvals: bool,
     /// When true, `delete_agent` approvals can be confirmed by replying `DELETE <agent name>`.
-    /// Otherwise they are web-app / TUI only. One-tap Approve is never offered for `delete_agent`.
+    /// Otherwise they are app only. One-tap Approve is never offered for `delete_agent`.
     #[serde(default)]
     pub confirm_delete_by_reply: bool,
     /// Mirror `in_review` Inbox items (off by default to reduce noise).

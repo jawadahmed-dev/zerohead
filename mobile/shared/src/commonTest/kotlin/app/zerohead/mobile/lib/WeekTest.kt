@@ -11,7 +11,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 
-/** The cases of `web/src/lib/week.test.ts`. */
 class WeekTest {
     private fun iso(times: List<Long>) = times.map { Instant.fromEpochMilliseconds(it).toString().take(16) }
     private fun utc(text: String) = Instant.parse("$text:00Z").toEpochMilliseconds()

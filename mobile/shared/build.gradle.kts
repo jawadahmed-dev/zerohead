@@ -143,6 +143,7 @@ tasks.withType<Test>().configureEach {
     if (System.getenv("CI") != null) testLogging { events("passed", "failed", "skipped", "standard_out") }
     // One class after the other took an hour on GitHub, whose machines have four processors. A stage with the real
     // programs is one test in several steps.
+    if (System.getenv("ZEROHEAD_LIVE_URL") != null) testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     if (System.getenv("CI") != null && System.getenv("ZEROHEAD_LIVE_STAGE") == null) maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3)
     // `-Pwithout=*KeyboardTest` leaves tests out. The keyboard walk takes half an hour.
     providers.gradleProperty("without").orNull?.let { filter { excludeTestsMatching(it) } }
@@ -187,7 +188,7 @@ tasks.withType<Test>().configureEach {
     inputs.file(repo.resolve("design/tokens.css")).withPathSensitivity(PathSensitivity.RELATIVE)
     // Set by connect/scripts/interop-mobile.ts, which starts a computer and a service for LiveTest, and by
     // interop-accounts.ts, which does it for AccountsEndToEndTest.
-    listOf("ZEROHEAD_LIVE_STAGE", "ZEROHEAD_LIVE_URL", "ZEROHEAD_LIVE_CODE", "ZEROHEAD_LIVE_EMAIL", "ZEROHEAD_LIVE_PASSWORD", "ZEROHEAD_SCREENSHOTS").forEach { name ->
+    listOf("ZEROHEAD_LIVE_STAGE", "ZEROHEAD_LIVE_URL", "ZEROHEAD_LIVE_BROWSER", "ZEROHEAD_LIVE_EMAIL", "ZEROHEAD_LIVE_PASSWORD", "ZEROHEAD_SCREENSHOTS").forEach { name ->
         inputs.property(name, providers.environmentVariable(name).orElse(""))
     }
 }

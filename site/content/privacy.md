@@ -125,9 +125,11 @@ Cloudflare runs Connect for us. Its logs of requests, which include the network 
 - **Composio triggers and WhatsApp:** Connect keeps the computer ID, hashes of the secrets used to check deliveries and when they were set up. Connect receives each event, encrypts it for your computer and queues it for up to 72 hours.
 - **Signing in to an app** such as Linear or Notion from a device that is not your computer: the app sends your browser back through Connect, which seals the answer to your computer's key and passes it on in the same way. The answer holds a code that works once and that only your computer can use. Cloudflare's request logs can include it. Until the answer comes, Connect keeps a hash that says which computer it belongs to, and not which app, for at most about 15 minutes. Connect never gets access to your account in the app.
 
-### Left from an older zerohead
+### Before zerohead had its own apps
 
-An older browser or phone could join with a pairing code. Connect keeps the device name, public key, sign-in hash, computer ID, connection times and any notification address. For a code it keeps a hash, the computer it came from, when it expires and whether a device used it. A new code replaces that record. Once an account has a signed list, old codes cannot add devices. Review old devices under **Account and devices → From before**.
+For devices you paired before, Connect keeps the device name, public key, a hash of the sign-in secret, the computer ID, connection times and any saved notification address. We no longer send browser notifications. Removing the device under **Account and devices → From before** ends its access and deletes its notification address.
+
+Your old browser can still hold unsent drafts and sign-in details until you clear its site data. A saved pairing cookie expires within a year of issue. The download page does not read it. Your computer keeps a record of devices you paired locally so the old desktop app can check for its replacement.
 
 ## Chat apps
 

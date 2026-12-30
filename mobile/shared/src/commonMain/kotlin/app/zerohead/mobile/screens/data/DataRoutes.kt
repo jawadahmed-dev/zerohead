@@ -16,7 +16,7 @@ fun NavGraphBuilder.dataScreens(here: Here) {
     screen<ChecklistRoute> { ChecklistScreen(here) }
 }
 
-/** For the search in Settings. The web app has none of these, so they are not in `settingsIndex`. */
+/** Additional search entries for data settings. */
 internal val yourDataIndex = listOf(
     SettingEntry("general", "your-data", "Save everything to a file", "backup export copy move new computer keep password"),
     SettingEntry("general", "your-data", "Set up from a saved file", "restore import backup open new computer"),

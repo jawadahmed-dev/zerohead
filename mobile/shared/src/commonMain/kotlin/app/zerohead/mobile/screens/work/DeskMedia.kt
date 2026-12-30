@@ -266,7 +266,7 @@ internal fun DeskViewer(here: Here, items: List<MediaItem>, open: String, onOpen
             Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (several) IconButton(Lucide.ChevronLeft, "The file before", Modifier.padding(horizontal = 8.dp), size = 22.dp, key = Shortcut.LEFT) { step(-1) }
                 Box(
-                    // A press beside the file closes it, as in the web app.
+                    // A press beside the file closes it.
                     Modifier.weight(1f).fillMaxHeight().pointerInput(Unit) { detectTapGestures { close() } }.padding(20.dp),
                     Alignment.Center,
                 ) {

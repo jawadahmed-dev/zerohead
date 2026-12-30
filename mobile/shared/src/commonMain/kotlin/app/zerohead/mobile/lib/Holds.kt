@@ -4,7 +4,7 @@ import app.zerohead.mobile.model.BotAsk
 import app.zerohead.mobile.model.BotWait
 import app.zerohead.mobile.parts.Tone
 
-/* Why a bot does not answer yet, and how work is that one bot asked another for. As `wait.ts`, `chatWords.ts` and `handoffWords.ts` of the web app. */
+/* Why a bot is waiting and how work handed to another bot is going. */
 
 /** What a press on a reason does or where it leads. */
 enum class Way(val word: String) {

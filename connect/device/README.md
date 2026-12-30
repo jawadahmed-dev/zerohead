@@ -1,33 +1,6 @@
 # The device library (`connect/device/`)
 
-The phone's half of zerohead Connect: everything [PROTOCOL.md](../PROTOCOL.md) asks of a device (§9). The hosted web app (`web/src/hosted/`) uses it to reach a computer through the relay.
-
-It has no UI and no framework. It uses only WebCrypto, `fetch` and the standard `WebSocket`, so the same code runs in a browser and in Node 22 or newer. Its one dependency is [`@hpke/core`](https://github.com/dajiaji/hpke-js) (MIT) for HPKE.
-
-Import from `connect/device/index.ts`.
-
-## A whole session
-
-```ts
-import { DeviceClient, IndexedDbKeyStore, IndexedDbPinStore } from "./index.js";
-
-const client = new DeviceClient({
-  baseUrl: "https://connect.example",
-  keyStore: new IndexedDbKeyStore(),
-  pins: new IndexedDbPinStore(),
-});
-
-const device = await client.register("Alice's phone"); // once; keep device.id
-const [computer] = await client.listComputers();
-
-const channel = await client.connect({ computerId: computer.id, deviceId: device.id });
-await channel.send(new TextEncoder().encode('{"id":"1","method":"ping"}'));
-const reply = await channel.receive(); // Uint8Array
-
-const end = await channel.closed; // { code, reason }
-```
-
-Messages are bytes. What they mean is between the application and the computer.
+This is the Node test peer for the relay, the vector generator and the Rust interoperability run. It implements [§9](../PROTOCOL.md) for an account from before trust lists. The shipping clients use Kotlin (`mobile/shared`). No part of this fixture is served to a browser.
 
 ## `DeviceClient`
 
@@ -36,9 +9,9 @@ Messages are bytes. What they mean is between the application and the computer.
 | Option | Meaning |
 |---|---|
 | `baseUrl` | The Connect service. |
-| `keyStore` | Where the device key pair lives: `IndexedDbKeyStore` in a browser, `MemoryKeyStore` in tests. |
-| `pins` | Where each computer's public key is remembered: `IndexedDbPinStore` in a browser. Default `MemoryPinStore`, which forgets when the page closes. |
-| `sessionToken` | The account session token, or a paired device's credential (`zhd_...`), sent as `Authorization: Bearer`. Leave it out in a browser that holds the session or device cookie; requests then use `credentials: "include"`. |
+| `keyStore` | A `MemoryKeyStore` for this test. Its P-256 ECDH private key is non-extractable. |
+| `pins` | A `MemoryPinStore`, by default one per client. |
+| `sessionToken` | Account session supplied by the fixture. |
 | `fetch` | Replaces the global `fetch`. |
 | `webSocket` | `(url) => WebSocket`. Default `new WebSocket(url)`, which in a browser authenticates with the session cookie. A Node client passes one that adds the bearer header: `(url) => new WebSocket(url, { headers: { authorization: "Bearer " + token } })`. |
 | `connectTimeoutMs` | How long to wait for the relay socket to open. Default 15000. |
@@ -47,21 +20,12 @@ Messages are bytes. What they mean is between the application and the computer.
 |---|---|
 | `publicKey()` | The device's 65-byte public key. The key pair is created and saved on first use. |
 | `register(name)` | `POST /v1/devices`. Returns the device record; keep its `id`. |
-| `pair(code, name)` | `POST /v1/pairing/redeem`: uses the pairing code a computer shows and makes this device a device of that computer, with no account. A browser is given a cookie; a client that is not a browser gets `credential` in the answer and passes it as `sessionToken` from then on. A wrong, used or expired code all reject with `DeviceRequestError` `invalid_pairing_code`; many wrong ones, `rate_limited`. |
-| `pairedSession()` | `GET /v1/pairing/session`: the paired device and its computer, or `null`. Always answers 200. |
-| `forgetPaired()` | `DELETE /v1/devices/me`: a paired device removes itself. |
-| `listComputers()` | `GET /v1/computers` (an account session), each with `online`. A paired device has no list: its one computer is in `pairedSession()`. |
+| `listComputers()` | `GET /v1/computers` for the signed-in account. |
+| `setPushAddress(deviceId, fid)` | `PUT /v1/devices/:id/push-subscription`. The phone's keys go separately to the computer through the channel. |
 | `fetchAccessPass(computerId, deviceId)` | `POST /v1/computers/:id/access-pass`. A pass lasts 60 seconds and the computer accepts it once. |
-| `setPushSubscription(deviceId, endpoint)` | `PUT /v1/devices/:id/push-subscription`. Only the endpoint URL goes to the service; send the subscription's `p256dh` and `auth` to the computer over a channel. |
 | `connect({ computerId, deviceId, accessPass? })` | Opens a channel. Fetches a pass unless one is given. |
 
 A refused account call throws `DeviceRequestError` with the HTTP `status` and the service's error `code` (`plan_limit_exceeded`, `device_not_found`, `computer_not_found`, ...).
-
-### The device key
-
-The key pair is P-256 ECDH, created with `extractable: false`. Nothing in the library, and no script on the page, can read the private key. `IndexedDbKeyStore` stores the `CryptoKey` objects themselves. A store that returns an extractable private key is refused.
-
-`deleteDeviceStorage()` deletes the key pair and every pin together ("forget this device"); the next `DeviceClient` makes a new key, and the device has to be registered again.
 
 To write your own store, implement `KeyStore` (`load`, `save`) or `ComputerPinStore` (`get`, `pin`).
 
@@ -81,8 +45,6 @@ The service tells the device the computer's public key next to each pass, outsid
 `connect` resolves when the socket is open and the handshake has been sent. **The computer does not acknowledge the handshake.** If it refuses, the channel closes with `4400` or `4401` shortly afterwards, so watch `closed`. If the socket never opens, `connect` rejects with a `DeviceClosed`: `1006` when the service refused the upgrade or the network failed (a browser gives no more detail; `fetchAccessPass` fails with the reason), or the relay's own code such as `4002` when the computer is offline.
 
 The library does not reconnect. Every `connect` needs a new pass.
-
-In a browser the page must be served from the Connect origin: the service refuses account calls and relay sockets whose `Origin` is any other (PROTOCOL.md §3.1).
 
 ### Close codes
 
@@ -120,7 +82,3 @@ A browser cannot send close codes `1003` and `1009`, so for those two the socket
 `pnpm --dir connect test` runs the library's tests in Node (`connect/test/device/`): key handling, the committed vectors, message framing, every refusal and every close code. `protocol/vectors/device-session.json` was produced by this library and is also checked by the Rust client; regenerate it with `pnpm --dir connect run generate:device-vector`.
 
 `pnpm --dir connect interop` runs the library against the real service and the real Rust client (see [../README.md](../README.md)).
-
-## Not verified
-
-Its tests run in Node, where IndexedDB is a stand-in (`fake-indexeddb`); the browser stage of `pnpm --dir connect interop` runs it in Chromium (not Safari or Firefox). The end-to-end encryption design has not had a security review (PROTOCOL.md §7).

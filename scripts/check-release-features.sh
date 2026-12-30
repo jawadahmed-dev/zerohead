@@ -12,7 +12,7 @@
 # on for tests. Used by scripts/release-linux.sh, tested by scripts/test-release-features.sh.
 set -euo pipefail
 
-features="${1:?usage: scripts/check-release-features.sh <features> [<target>]}"
+features="${1?usage: scripts/check-release-features.sh <features> [<target>]}"
 target="${2:-x86_64-unknown-linux-musl}"
 # `{p}` has spaces in it (`zerohead v0.1.4 (/path)`), so the package and its features are
 # told apart by a `|`, and only the features are matched, between commas.
@@ -54,10 +54,10 @@ case ",${server_line##*|}," in
   *,test-openrouter,*) echo "the release program would be built with zerohead-server's test-openrouter: $server_line" >&2; exit 1 ;;
 esac
 case ",${server_line##*|}," in
-  *,test-trackers,*) echo "tracker test support is enabled" >&2; exit 1 ;;
+  *,test-trackers,*) echo "test-trackers is enabled" >&2; exit 1 ;;
   *,test-clock,*) echo "the release program would be built with zerohead-server's test-clock: $server_line" >&2; exit 1 ;;
   *,test-app-sign-in,*) echo "the release program would be built with zerohead-server's test-app-sign-in: $server_line" >&2; exit 1 ;;
-  *,test-old-chat,*) echo "the release program would include test-old-chat" >&2; exit 1 ;;
+  *,test-devices,*) echo "the release program would include test-devices" >&2; exit 1 ;;
   *,test-chat,*) echo "the release program would be built with zerohead-server's test-chat: $server_line" >&2; exit 1 ;;
 esac
 [ -n "$store_line" ] || { echo "the release program does not depend on zerohead-store" >&2; exit 1; }
@@ -68,6 +68,11 @@ esac
 case ",${connectors_line##*|}," in
   *,test-support,*) echo "the release program would be built with zerohead-connectors's test-support: $connectors_line" >&2; exit 1 ;;
 esac
+# Catch future test switches too, including ones enabled on a transitive dependency.
+if grep -E '^zerohead(-[^ ]+)? v[^|]+\|([^,]*,)*test-' <<<"$tree" >&2; then
+  echo "a zerohead crate has a test feature" >&2
+  exit 1
+fi
 echo "$cli_line"
 echo "$update_line"
 echo "$connectors_line"

@@ -51,6 +51,23 @@ for method in sorted(methods):
         print(method, *paths, sep="\n  ")
 
 missing = retained - methods
-stale = {name: sorted(uses[name]) for name in candidates - methods if uses[name]}
+# The tests must keep asking for the retired names to prove the server refuses them.
+# Journey 2 signs in on a released binary before upgrading it. Keep every other hit fatal.
+expected = {
+    'crates/server/tests/api.rs': {name for name in candidates if name.startswith(('remotes.', 'connect.', 'push.'))},
+    'crates/server/tests/old_chats.rs': {name for name in candidates if name.startswith(('assistants.', 'standalone_chat.'))},
+    'crates/server/tests/managed_browser.rs': {'standalone_chat.create'},
+    'crates/server/tests/slash.rs': {'assistants.create_thread'},
+    'crates/server/tests/account.rs': {'connect.account', 'connect.pair_start'},
+    'crates/server/tests/connect.rs': {'connect.account', 'connect.pair_start', 'connect.pair_cancel', 'remotes.list'},
+    'mobile/shared/src/jvmTest/kotlin/app/zerohead/mobile/account/JourneysEndToEndTest.kt': {'connect.account'},
+}
+stale = {}
+for name in sorted(candidates - methods):
+    for path in sorted(uses[name]):
+        if name in expected.get(path, set()):
+            print('Upgrade or refusal test:', name, path)
+        else:
+            stale.setdefault(name, []).append(path)
 if missing or stale:
     sys.exit(f"Missing retained methods: {sorted(missing)}; references to removed methods: {stale}")

@@ -36,7 +36,7 @@ internal fun PairedDevicesCard(here: Here) {
         }
     }
     revoking?.let { device ->
-        val detail = if (device.connectId == null) "This device will have to pair again."
+        val detail = if (device.connectId == null) "This device will lose access."
             else if (own == device.connectId) "Revoking also refuses this device on the computer and ends your own session. Only Allow brings it back."
             else "Revoking also refuses this device on the computer. Only Allow brings it back."
         ConfirmSheet("Revoke ${device.name}?", detail, "Confirm revoke", { revoking = null }, calm = true) {

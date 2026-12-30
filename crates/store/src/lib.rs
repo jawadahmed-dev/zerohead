@@ -95,7 +95,7 @@ pub use instance::Store;
 pub use models::CachedModelCatalog;
 pub use openrouter::StoredOpenRouterConfig;
 pub use operator::OperatorUsage;
-pub use push::{StoredSubscription, VAPID_PRIVATE_SETTING};
+pub use push::StoredSubscription;
 pub use secret::{access_proof, hmac_sha256, new_token};
 pub use standalone_chat::{
     ExpectedStandaloneChatCompaction, ExpectedStandaloneChatConfig, NewStandaloneChat,

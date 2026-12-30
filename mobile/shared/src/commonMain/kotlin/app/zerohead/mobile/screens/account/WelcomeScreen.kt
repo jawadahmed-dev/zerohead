@@ -46,7 +46,6 @@ import app.zerohead.mobile.platform.OverTheApp
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.overTheApp
 import app.zerohead.mobile.screens.start.Frame
-import app.zerohead.mobile.screens.start.PairScreen
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
@@ -54,9 +53,8 @@ import kotlinx.coroutines.CancellationException
 private const val NEW = "new"
 private const val KNOWN = "known"
 private const val FORGOT = "forgot"
-private const val PAIR = "pair"
 
-/** The first screen: an account, new or known. A phone can still use a code of an older computer. */
+/** The first screen: an account, new or known. */
 @Composable
 fun WelcomeScreen(account: Account, platform: Platform, returning: Boolean = false, back: Boolean = false, skip: (() -> Unit)? = null) {
     var place by rememberSaveable { mutableStateOf(if (returning) KNOWN else NEW) }
@@ -70,10 +68,10 @@ fun WelcomeScreen(account: Account, platform: Platform, returning: Boolean = fal
         }
     }
     fun goBack() {
-        if (place == FORGOT || place == PAIR) place = KNOWN
+        if (place == FORGOT) place = KNOWN
         else if (back && !work.busy) skip?.invoke()
     }
-    Back(place == FORGOT || place == PAIR || back) { goBack() }
+    Back(place == FORGOT || back) { goBack() }
     val page: @Composable () -> Unit = {
         when (place) {
             FORGOT -> Frame("zerohead", "A new password") {
@@ -85,7 +83,6 @@ fun WelcomeScreen(account: Account, platform: Platform, returning: Boolean = fal
                 }
                 PlainButton("Back to sign in", icon = Lucide.ArrowLeft) { place = KNOWN }
             }
-            PAIR -> PairScreen(account, platform.deviceName) { place = KNOWN }
             else -> SignInPage(account, platform, email, { email = it }, place == NEW, { place = it }, back, skip, work)
         }
     }
@@ -178,7 +175,7 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
         PlainButton(if (back) "Back" else if (new) "Skip sign-up" else "Skip sign-in", enabled = !work.busy, onClick = skip)
     }
     Note("A password alone opens none of your computers. A new device also has to be approved on one you already have. What your devices say to each other is encrypted, and zerohead cannot read it.")
-    if (platform.noun == "phone") TextLink("I have a pairing code from an older zerohead") { go(PAIR) }
+    if (!new && platform.noun == "phone") Note("Using an older version? Update zerohead on your computer and sign in there first.")
     if (hasOld) PlainButton("Go back to what was here", icon = Lucide.ArrowLeft) { work.run { account.start() } }
 }
 

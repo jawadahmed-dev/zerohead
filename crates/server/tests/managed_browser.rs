@@ -502,7 +502,6 @@ async fn api_level_62_and_agent_browser_enabled_scoping_and_standalone_chat_isol
         config.engine.max_runs = 4;
     })
     .await;
-    server.server.enable_old_chat_for_test();
     let mut specs = specs.unwrap();
     let mut client = server.client().await;
     let company = client.ok("companies.create", json!({"name": "Acme"})).await;
@@ -662,147 +661,19 @@ async fn api_level_62_and_agent_browser_enabled_scoping_and_standalone_chat_isol
         "toggling browser_enabled off must immediately reject calls"
     );
 
-    // 4. Chat memory grants never inherit the company agents’ browser permissions.
-    let chat = client
-        .ok(
+    // Retired requests must never give access to a browser, a run or a memory grant.
+    let error = client
+        .call(
             "standalone_chat.create",
-            json!({
-                "title": "Independent Chat",
-                "adapter": "claude_code",
-                "company_id": company_id,
-                "initial_message": "Hello standalone chat"
-            }),
+            json!({"adapter":"claude_code","company_id":company_id,"initial_message":"Hello"}),
         )
-        .await;
-    let chat_id = chat["chat"]["id"].as_str().unwrap().to_owned();
-    let deadline = tokio::time::Instant::now() + PATIENCE;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let frame = tokio::time::timeout(remaining, client.frame())
-            .await
-            .expect("timed out waiting for standalone_chat.updated")
-            .expect("socket closed");
-        if frame["event"] == "standalone_chat.updated"
-            && frame["data"]["chat"]["id"] == chat_id
-            && let Some(msg) = frame["data"].get("message")
-            && msg["role"] == "assistant"
-            && msg["status"] != "running"
-        {
-            assert_eq!(msg["status"], "complete");
-            break;
-        }
-    }
-    // Confirm HoldingAdapter (which intercepts company MCP runs) received zero runs from
-    // Standalone Chat, which uses a separate memory-only endpoint grant.
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("unknown method"));
     assert!(
         specs.try_recv().is_err(),
         "Standalone Chat must not invoke company engine MCP runs"
     );
-
-    server.stop().await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn attached_chat_allows_memory_without_browser_tools() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let server = TestServer::start_unconnected().await;
-    server.server.enable_old_chat_for_test();
-    let dump_path = server.dir.path().join("standalone-browser-env.txt");
-    let script_path = server.dir.path().join("fake-claude-browser-check.sh");
-    let script = format!(
-        r#"#!/bin/sh
-if [ "$1" = "--version" ]; then
-  echo "claude 1.0.0"
-  exit 0
-fi
-if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
-  echo '{{"loggedIn":true}}'
-  exit 0
-fi
-{{
-  echo "ARGS=$*"
-  echo "ZEROHEAD_MCP_URL=${{ZEROHEAD_MCP_URL:-UNSET}}"
-  echo "ZEROHEAD_MCP_TOKEN=${{ZEROHEAD_MCP_TOKEN:-UNSET}}"
-  echo "ZEROHEAD_AGENT_SESSION=${{ZEROHEAD_AGENT_SESSION:-UNSET}}"
-}} > "{dump}"
-cat >/dev/null
-printf '%s\n' '{{"type":"system","subtype":"init","session_id":"sess-browser-1"}}'
-printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Memory only."}}]}}}}'
-printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"Memory only.","session_id":"sess-browser-1"}}'
-"#,
-        dump = dump_path.display()
-    );
-    std::fs::write(&script_path, script).unwrap();
-    let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script_path, perms).unwrap();
-
-    server
-        .server
-        .harnesses()
-        .connect(zerohead_core::AdapterKind::ClaudeCode, script_path.to_str())
-        .await
-        .unwrap();
-
-    let mut client = server.client().await;
-    let company_id = client
-        .ok("companies.create", json!({"name": "BrowserCo"}))
-        .await["company"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let _ = client
-        .ok(
-            "agents.create",
-            json!({
-                "company_id": company_id,
-                "name": "BrowserAgent",
-                "title": "Researcher",
-                "adapter": "claude_code",
-                "browser_enabled": true
-            }),
-        )
-        .await;
-
-    let created = client
-        .ok(
-            "standalone_chat.create",
-            json!({
-                "adapter": "claude_code",
-                "company_id": company_id,
-                "initial_message": "Check browser isolation"
-            }),
-        )
-        .await;
-    let chat_id = created["chat"]["id"].as_str().unwrap().to_owned();
-    let deadline = tokio::time::Instant::now() + PATIENCE;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let frame = tokio::time::timeout(remaining, client.frame())
-            .await
-            .expect("timed out waiting for standalone_chat.updated")
-            .expect("socket closed");
-        if frame["event"] == "standalone_chat.updated"
-            && frame["data"]["chat"]["id"] == chat_id
-            && let Some(msg) = frame["data"].get("message")
-            && msg["role"] == "assistant"
-            && msg["status"] != "running"
-        {
-            assert_eq!(msg["status"], "complete");
-            break;
-        }
-    }
-
-    let dump = std::fs::read_to_string(&dump_path).unwrap();
-    assert!(dump.contains("ZEROHEAD_MCP_URL=UNSET"), "{dump}");
-    assert!(dump.contains("ZEROHEAD_MCP_TOKEN=UNSET"), "{dump}");
-    assert!(!dump.contains("ZEROHEAD_AGENT_SESSION=UNSET"), "{dump}");
-    assert!(dump.contains("--mcp-config"), "{dump}");
-    assert!(dump.contains("--strict-mcp-config"), "{dump}");
-    assert!(dump.contains("mcp__zerohead__memory_read"), "{dump}");
-    assert!(!dump.contains("browser_"), "{dump}");
 
     server.stop().await;
 }

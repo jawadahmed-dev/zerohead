@@ -1,5 +1,7 @@
 # 56. Base camp: one app, one look
 
+> [Plan 60](60-two-looks.md) replaces the look and [plan 61](61-three-apps-and-sign-in.md) replaces the browser layout.
+
 Status: approved by the owner and built in the web app and on the website on 2026-12-28, on `improvement/redesign-app-interface`: the direction (one app in place of Chats and Workspace, one look in place of Classic and Alpine) and everything in §2, with one request in full and the others as lines on Today. No migration and no API level. §4 says what is left.
 
 **The green look was replaced on 2026-12-29** by Ashfall and Photocopy ([plan 60](60-two-looks.md)). One app and everything else here stays.

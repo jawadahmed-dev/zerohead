@@ -5,7 +5,7 @@ import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
-/* Counts, names and times in words, as `web/src/lib/{agentsState,harness,format,whatHappened}.ts` say them. */
+/* Counts, names and times in words. */
 
 private val NUMBER_WORDS = listOf(
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",

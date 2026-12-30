@@ -2,7 +2,7 @@
 # Uploads a release folder (made by scripts/release-linux.sh, release-macos.sh and
 # release-windows.sh, and signed by release-sign.sh) to the download bucket `zerohead-downloads`.
 # Only `.github/workflows/release.yml` and `release-android.yml` (for `android`) run it, with the bucket's keys, once for each platform as soon
-# as that one is built and signed.
+# as that one is built, signed and cleared by its desktop dependencies.
 #
 #   scripts/release-upload.sh <release folder> <version> [<platform>...]
 #
@@ -14,7 +14,7 @@
 #                      (.zip instead of .tar.gz for windows-x86_64)
 #   releases/<version>/zerohead-desktop-<version>-<name>(.sha256, .signed)      never replaced
 #   latest/<platform>                                                          written last
-#   latest/desktop-<system>.json     what the app's updater reads, only when its file has a .sig
+#   latest/desktop-<system>.json     required for the update from 0.41.0
 #
 # Its rules, where "every platform" is every one named (or all three when none is):
 #   - Every platform is checked before anything is uploaded: a folder missing one, or with no
@@ -33,7 +33,7 @@
 #     signing existed gets no .signed file now.
 #   - The app's updater needs a signature of the very file that is published. It goes up as <file>.sig
 #     before the file (scripts/desktop-update-sign.py), and the .json is made from the published one. A
-#     version published without a .sig gets no .json, and the one of the version before stays.
+#     missing signature stops publication. Recheck the published bridge also on a rerun.
 #   - A question the bucket did not answer is an error. It is never read as "not there".
 #   - Run again for a version that is fully published, it uploads nothing and succeeds; for one
 #     whose upload stopped halfway, it uploads what is missing, platform by platform, and writes
@@ -101,6 +101,13 @@ update_file() {
   esac
 }
 tauri_target() { sed 's/^desktop-//; s/^macos/darwin/' <<<"$1"; }
+for p in "${platforms[@]}"; do
+  f="$(update_file "$p")"
+  if [ -n "$f" ]; then
+    [ -s "$dist/releases/$version/$f.sig" ] || fail "missing $f.sig for the update from 0.41.0"
+    [ -n "$(sed -n 's/^app_version=//p' "$dist/latest/$p")" ] || fail "missing app_version in latest/$p"
+  fi
+done
 
 notes_file="$dist/releases/$version/notes.json"
 notes_signed="$dist/releases/$version/notes.json.signed"
@@ -218,6 +225,28 @@ wait_all "${pids[@]}"
 # latest/<platform>, so a version that latest/ names is finished.
 pids=()
 for p in "${platforms[@]}"; do
+  f="$(update_file "$p")"
+  if [ -n "$f" ]; then
+    key="releases/$version/$f.sig"
+    there "$key" || fail "published $f has no update signature"
+    signature="$(s3 cp "s3://$bucket/$key" - | tr -d '\n')"
+    [ -n "$signature" ] || fail "empty $key"
+    app_version="$(sed -n 's/^app_version=//p' "$dist/latest/$p")"
+    target="$(tauri_target "$p")"
+    url="https://zerohead.app/download/releases/$version/$f"
+    if [ "${current[$p]}" = "$version" ]; then
+      s3 cp "s3://$bucket/latest/$p.json" - | jq -e --arg v "$version" --arg app "$app_version" \
+        --arg target "$target" --arg url "$url" --arg sig "$signature" \
+        '.version == $app and .zerohead == $v and .platforms[$target] == {url:$url,signature:$sig}' >/dev/null ||
+        fail "latest/$p.json does not offer the signed update for $version"
+    else
+      jq -cn --arg v "$version" --arg app "$app_version" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --arg target "$target" --arg url "$url" --arg sig "$signature" \
+        '{version:$app,zerohead:$v,pub_date:$date,platforms:{($target):{url:$url,signature:$sig}}}' >"$work/$p.json"
+      s3 cp "$work/$p.json" "s3://$bucket/latest/$p.json" \
+        --cache-control "no-cache" --content-type "application/json; charset=utf-8"
+    fi
+  fi
   if [ "${current[$p]}" = "$version" ]; then
     echo "latest/$p names $version already."
   else
@@ -228,20 +257,6 @@ for p in "${platforms[@]}"; do
       for f in ${files[$p]}; do
         printf 'file=%s\nsha256=%s\n' "$f" "$(cat "$work/published-$f")" >>"$work/latest-$p"
       done
-      f="$(update_file "$p")"
-      if [ -n "$f" ]; then
-        # A signature goes up just before its file, so it is of that file, also when an upload was finished later.
-        if there "releases/$version/$f.sig"; then
-          # `zerohead` is the server inside: the app takes the update only once the service runs it.
-          printf '{"version":"%s","zerohead":"%s","pub_date":"%s","platforms":{"%s":{"url":"%s","signature":"%s"}}}\n' \
-            "$app_version" "$version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(tauri_target "$p")" \
-            "https://zerohead.app/download/releases/$version/$f" "$(s3 cp "s3://$bucket/releases/$version/$f.sig" - | tr -d '\n')" >"$work/$p.json"
-          s3 cp "$work/$p.json" "s3://$bucket/latest/$p.json" \
-            --cache-control "public, max-age=300" --content-type "application/json; charset=utf-8"
-        else
-          echo "$f has no signature for the app's updater, so latest/$p.json is left as it is."
-        fi
-      fi
       s3 cp "$work/latest-$p" "s3://$bucket/latest/$p" \
         --cache-control "public, max-age=300" --content-type "text/plain; charset=utf-8"
     ) &

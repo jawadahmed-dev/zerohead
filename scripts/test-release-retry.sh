@@ -57,9 +57,11 @@ desktop="$(job 'Desktop Linux / Linux app' failure 9 '[{"name":"Build"}]')"
 run "$linux" "$desktop"
 check "a desktop job that ran and failed is not run again either" [ "$rc" = 0 -a "$(reruns)" = 0 ]
 run "$waited" "$desktop"
-check "but it does not keep a server platform from its machine" [ "$rc" = 0 -a "$(reruns)" = 1 ]
+check "a desktop failure blocks rerun even if a server job waited" [ "$rc" = 0 -a "$(reruns)" = 0 ]
+run "$linux" "$(job 'Desktop macOS / app' cancelled 0 '[]')" "$skipped"
+check "a desktop job without a runner can still be retried" [ "$rc" = 0 -a "$(reruns)" = 1 ]
 run "$waited" "$desktop" "$broken"
-check "which a failed server platform still does" [ "$rc" = 0 -a "$(reruns)" = 0 ]
+check "no retry when both builds failed" [ "$rc" = 0 -a "$(reruns)" = 0 ]
 run "$linux" "$skipped"
 check "nothing failed, nothing is run again" [ "$rc" = 0 -a "$(reruns)" = 0 ]
 GH_FAIL=1 run "$waited"

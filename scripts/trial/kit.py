@@ -147,7 +147,7 @@ def service_files():
         with tempfile.TemporaryDirectory(dir=ROOT) as temp:
             work = Path(temp) / 'connect'
             work.mkdir()
-            for name in ('src', 'migrations', 'test/app-fixture'):
+            for name in ('src', 'migrations'):
                 shutil.copytree(REPO / 'connect' / name, work / name)
             (work / 'scripts').mkdir()
             for name in ('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'wrangler.jsonc', 'scripts/trial.ts',
@@ -324,7 +324,7 @@ def start(args):
         inspector = str(probe.getsockname()[1])
     require(inspector not in ('4747', '47932'), 'Try start again to get another address.')
     launch('service', wrangler + ['dev'] + local + ['--ip', '127.0.0.1', '--port', '47932', '--inspector-port', inspector,
-           '--assets', 'test/app-fixture', '--env-file', ROOT / 'service.env', '--show-interactive-dev-session=false',
+           '--env-file', ROOT / 'service.env', '--show-interactive-dev-session=false',
            '--log-level', 'warn'], CONNECT, runtime, lambda _: bool(get(ORIGIN + '/health')))
     print('Opening your trial computer…')
     with socket.socket() as probe:

@@ -3,7 +3,7 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.model.Budget
 import app.zerohead.mobile.model.CostRow
 
-/* Exact money, as `web/src/lib/{money,governance}.ts`: whole units of $0.0000001, never a float. */
+/* Exact money: whole units of $0.0000001, never a float. */
 
 const val E7_PER_DOLLAR = 10_000_000L
 private const val E7_PER_CENT = E7_PER_DOLLAR / 100

@@ -6,7 +6,6 @@ import app.zerohead.mobile.model.Occasion
 import app.zerohead.mobile.model.OccasionStep
 import kotlin.test.*
 
-/** The same cases as `web/src/lib/steps.test.ts`. */
 class StepsTest {
     private val agents = listOf(Agent(id = "Ada", name = "Ada"), Agent(id = "Bo", name = "Bo"), Agent(id = "Cy", name = "Cy", trust = "low"))
     private fun step(agent: String, what: String = "Check it.") = NextStep(agent, what)

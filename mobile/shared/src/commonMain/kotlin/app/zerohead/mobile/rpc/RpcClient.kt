@@ -324,7 +324,7 @@ class RpcClient(
     private class Stop(val problem: Problem) : Exception()
 
     companion object {
-        /** The app's own level, which a computer can ask for. The same number as the web app's. */
+        /** The app's own level, which a computer can ask for. */
         const val APP_LEVEL = 1
 
         /**

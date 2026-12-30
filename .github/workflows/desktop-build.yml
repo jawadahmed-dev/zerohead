@@ -41,12 +41,6 @@ on:
 permissions:
   contents: read
 jobs:
-  web:
-    if: inputs.part == '' && !inputs.start && !inputs.trial && !inputs.devices
-    uses: ./.github/workflows/release-build.yml
-    with:
-      part: web
-
   hello:
     if: inputs.part == '' && inputs.system == 'all' && !inputs.start && !inputs.trial && !inputs.devices
     runs-on: windows-latest
@@ -80,10 +74,9 @@ jobs:
           retention-days: 7
 
   app:
-    needs: web
     # In a dry run the same runner builds the server and app, so one missing Mac
     # cannot hold up Windows or Linux or leave a second Mac with nothing to pack.
-    if: ${{ !cancelled() && !failure() && !inputs.start && !inputs.trial && !inputs.devices }}
+    if: ${{ !inputs.start && !inputs.trial && !inputs.devices }}
     strategy:
       fail-fast: false
       matrix:
@@ -122,15 +115,8 @@ jobs:
         if: inputs.part == ''
         with:
           shared-key: release-2-${{ matrix.system }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: inputs.part == ''
-        with:
-          name: web-dist
-          path: web/dist
       - name: Build the server for a dry run
         if: inputs.part == ''
-        env:
-          ZEROHEAD_EMBED_WEB_DIR: ${{ github.workspace }}/web/dist
         run: scripts/release-"${SYSTEM%%-*}".sh server
       - name: Build the desktop app and its helpers
         run: bash scripts/desktop-common.sh "$SYSTEM" server dist
@@ -336,7 +322,7 @@ jobs:
 
   trial-mac:
     if: inputs.devices != '' && inputs.system != 'linux-x86_64'
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 70
     env:
       ORIGIN: ${{ inputs.devices == 'local' && 'http://127.0.0.1:47936' || inputs.devices }}

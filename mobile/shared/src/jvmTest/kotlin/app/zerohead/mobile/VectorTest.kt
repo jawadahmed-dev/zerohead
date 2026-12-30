@@ -49,7 +49,7 @@ internal class KnownKey(private val private: ByteArray, override val publicKey: 
 }
 
 /**
- * The same vectors the service, the computer and the web app are held to
+ * The same vectors the service and the computer are held to
  * (`connect/protocol/vectors`, PROTOCOL.md §7.8).
  */
 @OptIn(ExperimentalStdlibApi::class)

@@ -2,7 +2,7 @@ package app.zerohead.mobile.lib
 
 import app.zerohead.mobile.model.SkillArgument
 
-/* The name a skill has behind the slash, and what it makes of the words after it: `web/src/components/skills/SlashFields.tsx`. */
+/* The name a skill has behind the slash and what it makes of the words after it. */
 
 private val taken = "model m effort thinking harness adapter new clear reset compact compress mode company cost usage stop cancel skills help".split(' ').toSet()
 private val takenInOtherApps = "status inbox companies use pause resume pair note".split(' ').toSet()

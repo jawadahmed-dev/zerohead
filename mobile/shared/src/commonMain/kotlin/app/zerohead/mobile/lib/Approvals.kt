@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-/* What a request is about in one line, as `web/src/lib/{connectors,hiring,updates}.ts`. */
+/* What a request is about in one line. */
 
 /** "Task 14, Fix the login redirect". */
 fun taskLabel(task: Task): String = "Task ${task.number}, ${task.title}"

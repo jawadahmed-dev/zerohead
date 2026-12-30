@@ -59,13 +59,14 @@ run aaa bbb ccc
 check "words edited by hand stay" [ "$rc" = 0 -a "$(did)" = view -a "$(tail -n 1 "$tmp/body")" = "by hand" ]
 
 
-# The desktop app comes later, from a job of its own, and platforms can come after it.
+# A server upload can fail after its desktop app is published. A retry keeps the app's rows.
 rm "$tmp/body"
-run aaa "" ccc
 desktop() { grep -c '^| \[zerohead-desktop-0.2.0-' "$tmp/body"; }
 export SHA256_DESKTOP_WINDOWS=ddd SHA256_DESKTOP_DEB=eee
+run "" "" ""
+check "a desktop-only release lists just the published installers" [ "$rc" = 0 -a "$(did)" = create -a "$(desktop)" = 2 -a "$(rows)" = 0 ]
 run aaa "" ccc
-check "the desktop app's files are added when they are published" [ "$rc" = 0 -a "$(did)" = edit -a "$(desktop)" = 2 -a "$(rows)" = 2 ]
+check "the servers join the published installers" [ "$rc" = 0 -a "$(did)" = edit -a "$(desktop)" = 2 -a "$(rows)" = 2 ]
 check "with their own checksum" grep -qF 'zerohead-desktop-0.2.0-windows-x86_64-setup.exe) | `ddd` |' "$tmp/body"
 run "" "" ""
 check "and again changes nothing" [ "$rc" = 0 -a "$(did)" = view ]

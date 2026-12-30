@@ -115,15 +115,14 @@ async function prepare(dir: string) {
     name, main: "src/index.ts", compatibility_date: "2026-11-28", compatibility_flags: ["nodejs_compat"],
     workers_dev: true, preview_urls: false,
     triggers: { crons: ["*/5 * * * *"] },
-    assets: { directory: "public", binding: "ASSETS", run_worker_first: true },
     d1_databases: [{ binding: "DB", database_name: name, database_id: state?.database ?? randomUUID(), migrations_dir: "migrations" }],
     durable_objects: { bindings: [{ name: "COMPUTER_RELAY", class_name: "ComputerRelay" }] },
     migrations: [{ tag: "v1", new_sqlite_classes: ["ComputerRelay"] }],
-    vars: { BETTER_AUTH_URL: address, ALLOW_UNCONFIRMED_EMAIL: "1", VAPID_SUBJECT: "mailto:trial@zerohead.example" },
+    vars: { BETTER_AUTH_URL: address, ALLOW_UNCONFIRMED_EMAIL: "1" },
   };
   const keys = {
     BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
-    ACCESS_PASS_PRIVATE_KEY_JWK: await es256PrivateJwk(`trial-${randomUUID()}`), VAPID_PRIVATE_KEY_JWK: await es256PrivateJwk(),
+    ACCESS_PASS_PRIVATE_KEY_JWK: await es256PrivateJwk(`trial-${randomUUID()}`),
   };
   const file = path.join(dir, "trial.jsonc");
   fs.writeFileSync(file, JSON.stringify(config));
@@ -132,8 +131,6 @@ async function prepare(dir: string) {
   fs.cpSync(path.join(connectDir, "src"), path.join(dir, "src"), { recursive: true });
   fs.cpSync(path.join(connectDir, "migrations"), path.join(dir, "migrations"), { recursive: true });
   fs.symlinkSync(path.join(connectDir, "node_modules"), path.join(dir, "node_modules"), "dir");
-  fs.mkdirSync(path.join(dir, "public"));
-  fs.writeFileSync(path.join(dir, "public/index.html"), "Open zerohead trial on your Mac or phone.");
   const env = { PATH: process.env.PATH, HOME: dir, XDG_CONFIG_HOME: dir, CI: "true", WRANGLER_SEND_METRICS: "false",
     ...(remote ? { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } : {}) };
   const args = [path.join(dir, "node_modules/wrangler/bin/wrangler.js"), "--config", file];

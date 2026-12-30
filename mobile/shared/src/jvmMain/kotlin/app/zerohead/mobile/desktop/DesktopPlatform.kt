@@ -34,8 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 /**
- * What this app is called to the system. It stands beside the app of `desktop/` while it is tried, so
- * nothing of the two may be the same: not the name, not the ID and not the folder.
+ * The trial and the installed app have separate names, IDs and folders.
  */
 object DesktopProduct {
     val shipping = java.lang.Boolean.getBoolean("zerohead.shipping")

@@ -1,7 +1,6 @@
 //! `zerohead service install | uninstall | status` and `zerohead restart`: zerohead as a per-user background service
 //! (`zerohead_runner::platform::service`). Installing starts the server, waits until this
-//! service's own process answers, and prints the address and, while no browser is paired, a
-//! pairing link.
+//! service's own process answers, and prints the address.
 //!
 //! An install keeps the data folder, the bind address and the port the installed unit already
 //! has, unless this command gives one (a flag or its variable), so an update never moves it.
@@ -154,21 +153,18 @@ pub fn ours(service: &Service, port: u16) -> Result<bool> {
 pub fn install(
     service: &Service,
     wanted: &Wanted,
-    no_pairing_link: bool,
+    updating: bool,
     out: &mut dyn Write,
 ) -> Result<()> {
     let program = std::env::current_exe().context("cannot find this program's own path")?;
     let path = std::env::var_os("PATH");
     // The helper of an update writes the service again as it was. Everyone else who types this
     // command makes a service that has nothing to do with the app, whoever made the one before.
-    let from_app = no_pairing_link
+    let from_app = updating
         && service
             .installed()?
             .is_some_and(|installed| installed.from_app);
-    let how = How {
-        from_app,
-        no_pairing_link,
-    };
+    let how = How { from_app };
     install_program(service, wanted, program, path, how, out)
 }
 
@@ -177,7 +173,6 @@ pub fn install(
 pub struct How {
     /// The desktop app made this service, so it removes itself when the app is gone.
     pub from_app: bool,
-    pub no_pairing_link: bool,
 }
 
 /// What the service runs, with the data folder, the bind address and the port it gets.
@@ -195,8 +190,6 @@ pub fn command_for(
         OsString::from("--port"),
         OsString::from(port.to_string()),
         OsString::from("serve"),
-        // The service writes no pairing code to the journal; this command prints the link.
-        OsString::from("--no-pairing-code"),
     ];
     ServiceCommand {
         program,
@@ -251,10 +244,6 @@ pub fn install_program(
                 zerohead_runner::platform::plain_path(program.clone()).display()
             )?;
             writeln!(out)?;
-            writeln!(
-                out,
-                "It prints its address and a link to pair your browser."
-            )?;
             if System::THIS != System::Windows {
                 writeln!(
                     out,
@@ -296,22 +285,7 @@ pub fn install_program(
     writeln!(out, "Service file: {}", unit.display())?;
     writeln!(out, "Data folder: {}", home.display())?;
     writeln!(out, "Address: http://localhost:{port}")?;
-    // The update helper asks for no link: it runs in the journal, which must never hold a code,
-    // and it makes none (`zerohead pair` makes one when the owner asks).
-    if how.no_pairing_link {
-        return Ok(());
-    }
-    let store = Store::open(&home)?;
-    if store.list_devices()?.is_empty() {
-        writeln!(out)?;
-        writeln!(
-            out,
-            "Pair this browser: open the link below. The code works once."
-        )?;
-        super::pair(out, &store, port)?;
-    } else {
-        writeln!(out, "To pair another browser: zerohead pair")?;
-    }
+    let store = Store::open_read_only(&home)?;
     writeln!(out)?;
     // Only a program that may update itself says how (`plan/10` §6); a source build has no updater.
     let updates =
@@ -450,7 +424,6 @@ fn commands(
         },
     );
     line("Follow its log", &follow);
-    line("Pair another browser", "zerohead pair");
     if !runtime {
         // Windows' switch turns the task off altogether, not only at log-on.
         let what = match system {

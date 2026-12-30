@@ -245,7 +245,7 @@ private fun maskAddress(word: String): String =
     addressSecret.replace(addressUser.replace(word, "://…@")) { "${it.groupValues[1]}…" }
 
 /**
- * The words of a command with what looks like a secret cut out, as `hideSecrets` in the web app:
+ * The words of a command with what looks like a secret cut out:
  * every assigned value, and what follows a secret option, `Bearer`, a secret header or `-u name:`.
  */
 private fun hideSecrets(command: String, raw: Boolean = false, hides: (String) -> Boolean = { true }): List<String> = buildList {

@@ -50,15 +50,6 @@ fn run(home: &Path, args: &[&str]) -> String {
     stdout.into_owned()
 }
 
-/// The pairing code in a line like `Pairing code: K7QF-2MXW (works once, for 10 minutes)`.
-fn pairing_code(output: &str) -> &str {
-    let line = output
-        .lines()
-        .find(|line| line.starts_with("Pairing code: "))
-        .expect("a pairing code line");
-    line["Pairing code: ".len()..].split(' ').next().unwrap()
-}
-
 /// Kills the server process when the test ends, however it ends.
 struct Running(Child);
 
@@ -67,22 +58,6 @@ impl Drop for Running {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-#[test]
-fn pair_prints_a_code_that_works_once_and_the_pairing_url() {
-    let home = tempfile::tempdir().unwrap();
-    let output = run(home.path(), &["--port", "5151", "pair"]);
-    let code = pairing_code(&output);
-    assert!(
-        output.contains(&format!("http://localhost:5151/pair#code={code}")),
-        "{output}"
-    );
-    assert!(output.contains("10 minutes"), "{output}");
-
-    let store = Store::open(home.path()).unwrap();
-    assert!(store.redeem_pairing_code(code).unwrap());
-    assert!(!store.redeem_pairing_code(code).unwrap());
 }
 
 #[test]
@@ -100,9 +75,21 @@ fn status_reports_a_stopped_server_without_creating_data() {
 }
 
 #[test]
-fn serve_starts_prints_a_first_pairing_code_and_answers_status() {
+fn serve_accepts_the_old_service_arguments_without_printing_a_code() {
     let home = tempfile::tempdir().unwrap();
-    let mut command = zerohead(home.path(), &["--port", "0", "serve", "--tick-ms", "50"]);
+    let mut command = zerohead(
+        home.path(),
+        &[
+            "--port",
+            "0",
+            "serve",
+            "--tick-ms",
+            "50",
+            "--no-pairing-code",
+            "--web-dir",
+            "old-web",
+        ],
+    );
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -121,7 +108,7 @@ fn serve_starts_prints_a_first_pairing_code_and_answers_status() {
         }
     });
     let mut output = String::new();
-    while !output.contains("/pair#code=") {
+    while !output.contains("Data directory:") {
         let line = lines
             .recv_timeout(PATIENCE)
             .expect("the server did not finish starting");
@@ -137,13 +124,7 @@ fn serve_starts_prints_a_first_pairing_code_and_answers_status() {
         port, "0",
         "port 0 means a free port, and the real one is printed"
     );
-    let code = pairing_code(&output);
-    assert!(
-        output.contains(&format!("http://localhost:{port}/pair#code={code}")),
-        "{output}"
-    );
-
-    // The running server answers `status`, and the first-start code is in its database.
+    assert!(!output.contains("pair"), "{output}");
     let status = run(home.path(), &["--port", port, "status"]);
     assert!(
         status.contains(&format!("Server: running at http://127.0.0.1:{port}")),
@@ -151,14 +132,8 @@ fn serve_starts_prints_a_first_pairing_code_and_answers_status() {
     );
     assert!(status.contains("\"ok\":true"), "{status}");
     assert!(
-        status.contains("Companies: 0") && status.contains("Paired devices: 0"),
+        status.contains("Companies: 0") && !status.contains("Paired devices"),
         "{status}"
-    );
-    assert!(
-        Store::open(home.path())
-            .unwrap()
-            .redeem_pairing_code(code)
-            .unwrap()
     );
 }
 
@@ -246,7 +221,7 @@ fn serve_shuts_down_cleanly_on_sigterm() {
         }
     });
     let mut output = String::new();
-    while !output.contains("/pair#code=") {
+    while !output.contains("Data directory:") {
         output.push_str(&lines.recv_timeout(PATIENCE).expect("server did not start"));
     }
     let signal = Command::new("kill")
@@ -379,18 +354,12 @@ fn harness_connect_adds_cursors_entry_under_the_users_home_and_disconnect_remove
 }
 
 #[test]
-fn tui_reports_missing_data_without_creating_data_directory() {
+fn retired_commands_do_not_create_a_data_directory() {
     let home = tempfile::tempdir().unwrap();
-    let data = home.path().join("never-used");
-    let output = zerohead(&data, &["--port", "9", "tui"]).output().unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("Make sure `zerohead serve` is running"),
-        "it does not say what to do: {stderr}"
-    );
-    assert!(
-        !data.exists(),
-        "tui must not create the data directory when no install exists"
-    );
+    let data = home.path().join("unused");
+    for cmd in ["pair", "tui", "disconnect", "connect"] {
+        let output = zerohead(&data, &[cmd]).output().unwrap();
+        assert!(!output.status.success(), "{cmd}");
+        assert!(!data.exists());
+    }
 }

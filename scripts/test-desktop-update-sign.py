@@ -42,7 +42,7 @@ def make_key(folder, password):
     return wrap("rsign encrypted secret key", raw), wrap("minisign public key", b"Ed" + number + public[-32:]), number, path
 
 
-with tempfile.TemporaryDirectory() as folder:
+def main(folder):
     folder = pathlib.Path(folder)
     releases = folder / "dist" / "releases" / "0.2.0"
     releases.mkdir(parents=True)
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as folder:
         check("the comment names the file and the app's version", comment.endswith(f"\tfile:{file.name}\tversion:0.7.0"), comment)
 
     code, said = run("", "", public)
-    check("with no key nothing is signed, and that is no failure", code == 0 and not sig.exists(), said)
+    check("a missing key stops publication", code != 0 and not sig.exists() and "::error::" in said, said)
     other = make_key(folder, "")
     for name, args in {
         "a wrong password": (private, "wrong", public),
@@ -88,6 +88,11 @@ with tempfile.TemporaryDirectory() as folder:
         code, said = run(*args)
         check(f"{name} signs nothing and fails", code != 0 and not sig.exists() and "::error::" in said and "Traceback" not in said, said)
 
-if failures:
-    sys.exit(f"{failures} check(s) failed.")
-print("All desktop-update-sign checks passed.")
+    if failures:
+        sys.exit(f"{failures} check(s) failed.")
+    print("All desktop-update-sign checks passed.")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as folder:
+        main(folder)

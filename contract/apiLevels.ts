@@ -1,7 +1,7 @@
 /**
  * From which API level the computer has each thing the apps ask for. The server's own number
- * and the whole list are in `crates/core/src/connect.rs`. The web app re-exports these from
- * `api/serverInfo.ts`, and the phone apps' tests read this file.
+ * and the whole list are in `crates/core/src/connect.rs`. The apps' contract tests read this
+ * history. An old entry does not mean a retired method is still available.
  */
 
 /**
@@ -436,7 +436,7 @@ export const REACTIONS_API_LEVEL = 83;
 
 /**
  * From this level the computer sends its alerts and live statuses over `/ws` to a program on it
- * that asks (`notices.listen`, `plan/55`). The desktop app uses it, not this web app.
+ * that asks (`notices.listen`, `plan/55`). The desktop app uses it.
  */
 export const NOTICES_API_LEVEL = 84;
 

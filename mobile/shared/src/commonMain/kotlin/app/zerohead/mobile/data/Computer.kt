@@ -26,7 +26,7 @@ internal val WireJson = Json {
 /**
  * The open computer. What it can do is in a file for each group (`TasksApi.kt`, `BotChatsApi.kt`, …),
  * as `api.tasks.list()` for a company and `computer.install.updates()` for the whole computer. Each of
- * these files also says which events change its data, as `web/src/api/events.ts` does.
+ * these files also says which events change its data.
  */
 class Computer(val rpc: RpcClient) {
     /** What was read last, so a screen that is opened again shows it at once. */

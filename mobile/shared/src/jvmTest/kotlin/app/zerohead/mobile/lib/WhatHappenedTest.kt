@@ -70,7 +70,7 @@ class WhatHappenedTest {
 
     @Test
     fun liveStepAndRedactionUseCommandKinds() {
-        val live = entries("""[{"type":"tool_call","name":"Bash","summary":"cd web && pnpm --dir web test"}]""")
+        val live = entries("""[{"type":"tool_call","name":"Bash","summary":"cd site && pnpm --dir site test"}]""")
         assertEquals("Running the tests.", latestStep(live))
         val value = listOf("made", "up", "123").joinToString("")
         val command = entries("""[{"type":"tool_call","name":"Bash","summary":"echo Bearer $value ok"}]""")
@@ -78,7 +78,6 @@ class WhatHappenedTest {
         assertNull(describeRun(live).pending)
     }
 
-    /** The same cases are in web/src/lib/whatHappened.test.ts and crates/tui/src/what_happened.rs. */
     @Test
     fun commandsHideQuotedValuesHeadersAndAddresses() {
         val value = listOf("made", "up", "123").joinToString("")
@@ -115,7 +114,6 @@ class WhatHappenedTest {
         }
     }
 
-    /** The same cases are in web/src/lib/whatHappenedEdges.test.ts. */
     @Test
     fun rawLogHidesSecretsAndLeavesEverythingElse() {
         val value = listOf("made", "up", "123").joinToString("")

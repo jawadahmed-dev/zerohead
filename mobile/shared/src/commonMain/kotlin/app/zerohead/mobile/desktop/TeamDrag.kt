@@ -61,7 +61,7 @@ import kotlin.math.roundToInt
 private class Landing(val beside: Agent?, val after: Boolean, val team: Team?)
 
 /**
- * The owner puts the team in another order in the sidebar, as `useArrange` of the web app: by
+ * The owner puts the team in another order in the sidebar by
  * dragging a row, or with Alt+↑ and Alt+↓. On another team it asks first, because the teammate then
  * reports to somebody else.
  */

@@ -54,7 +54,7 @@ import app.zerohead.mobile.theme.Zh
 
 /**
  * Whether this app may update that computer's zerohead. A phone never does. The desktop app does it
- * for the one it runs beside, and for another one where the web app may too.
+ * locally or on a computer that accepts remote changes.
  */
 @Composable
 internal fun mayUpdate(levels: Levels): Boolean = LocalDesk.current != null && (LocalPlaces.current?.now?.here == true || levels.hasRemoteSettings)

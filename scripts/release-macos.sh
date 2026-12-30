@@ -12,11 +12,8 @@
 #   <out>/latest/macos-aarch64                                               version=, file=, sha256= lines
 #
 # `site/public/install.sh` reads `latest/macos-aarch64` on a Mac. The program links only to the
-# system's own libraries, so it runs on any Mac with Apple Silicon, with the built web app inside it
-# (the `embedded-web` feature). The Rust linker gives it the ad-hoc signature macOS asks of an
-# Apple Silicon program; it is not signed with a Developer ID (plan/19 §2). Needs: macOS on Apple
-# Silicon, Node 24 and pnpm, Rust with `aarch64-apple-darwin`, python3 and curl (for the check that
-# it serves the web app).
+# system's own libraries. The Rust linker gives it an ad-hoc signature (plan/19 §2).
+# Needs macOS on Apple Silicon, Rust with `aarch64-apple-darwin`, python3 and curl.
 set -euo pipefail
 
 out="${1:?usage: scripts/release-macos.sh <out folder>}"
@@ -28,25 +25,13 @@ name="zerohead-${version}-${platform}"
 [ -n "$version" ] || { echo "no version in Cargo.toml" >&2; exit 1; }
 [ "$(uname -s) $(uname -m)" = "Darwin arm64" ] || { echo "build the macOS release on a Mac with Apple Silicon" >&2; exit 1; }
 
-if [ -n "${ZEROHEAD_EMBED_WEB_DIR:-}" ]; then
-  [ -f "$ZEROHEAD_EMBED_WEB_DIR/index.html" ] || {
-    echo "ZEROHEAD_EMBED_WEB_DIR ($ZEROHEAD_EMBED_WEB_DIR) has no index.html" >&2
-    exit 1
-  }
-  echo "== using prebuilt web app from $ZEROHEAD_EMBED_WEB_DIR"
-else
-  echo "== the web app"
-  pnpm --dir web install --frozen-lockfile
-  pnpm --dir web build
-fi
-
 # The same features as the Linux release, checked the same way before building
 # (scripts/check-release-features.sh, plan/10 §8).
-features="embedded-web,updater"
+features=updater
 echo "== the features of the release program"
 scripts/check-release-features.sh "$features" "$target"
 
-echo "== zerohead $version for $target, with the web app inside and the updater on"
+echo "== zerohead $version for $target with the updater"
 CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=symbols \
   cargo build --release --locked -p zerohead --features "$features" --target "$target"
 bin="${CARGO_TARGET_DIR:-target}/$target/release/zerohead"
@@ -57,8 +42,7 @@ others="$(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -v -e '^/usr/li
 [ -z "$others" ] || { echo "$bin links to libraries outside the system: $others" >&2; exit 1; }
 file "$bin" | grep -q 'arm64' || { echo "$bin is not an Apple Silicon program" >&2; exit 1; }
 [ "$("$bin" --version)" = "zerohead $version" ] || { echo "$bin --version is wrong" >&2; exit 1; }
-# And it must serve the web app that was built into it, not the placeholder page.
-scripts/serves-web-app.sh "$bin"
+scripts/check-server.sh "$bin"
 # And it must have the updater: a build from source refuses `update --mode`, which writes only to
 # the temporary data folder given (and asks nothing of the network).
 updater_home="$(mktemp -d)"
@@ -88,10 +72,10 @@ To install it from this archive instead, put the program in a folder on your PAT
 
   zerohead service install
 
-That starts zerohead in the background as your own LaunchAgent and prints a link to pair your
-browser. The program is not signed with an Apple Developer ID yet. A file downloaded by a browser
-is marked by macOS, which then refuses to open it; the install command above downloads with curl,
-which leaves no mark.
+That starts zerohead in the background at login. Open the zerohead app on this Mac.
+Without a screen, run \`zerohead sign-in\`.
+The program has no Apple Developer ID signature. If macOS refuses to open a browser
+download, use the install command above.
 
 Docs: https://zerohead.app/docs
 License: MIT (LICENSE)
