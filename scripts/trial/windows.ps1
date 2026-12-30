@@ -39,6 +39,24 @@ function Save-Process($Child) {
     if ($Child.Path -ne $exe) { throw 'Wrong window.' }
     [IO.File]::WriteAllText($receipt, "$($Child.Id):$($Child.StartTime.ToUniversalTime().Ticks)")
 }
+
+# Java 21 records the builder's absolute class paths. A different PC cannot use
+# those paths. Warm the cache once with the packed runtime and a disposable app
+# folder, never the owner's settings. No compiler, download or service setup.
+function Place-Archive {
+    if (Test-Path -LiteralPath "$root/cache-ready") { return }
+    $options = $env:JAVA_TOOL_OPTIONS
+    $env:ZEROHEAD_APP_HOME = Join-Path $root 'warmup'
+    try {
+        $env:JAVA_TOOL_OPTIONS = '-Xshare:off -XX:DumpLoadedClassList=window.lst'
+        $warm = Start-Process -FilePath $exe -WorkingDirectory $root -ArgumentList '--check','--offscreen' -PassThru -Wait
+        if ($warm.ExitCode -ne 0) { throw 'The trial could not open.' }
+        $env:JAVA_TOOL_OPTIONS = '-Xshare:dump -XX:SharedClassListFile=window.lst'
+        $dump = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru -Wait
+        if ($dump.ExitCode -eq 0) { [IO.File]::WriteAllText("$root/cache-ready", $Marker) }
+    } finally { $env:JAVA_TOOL_OPTIONS = $options }
+}
+
 $running = Running
 if ($Action -eq 'status') {
     if ($running) { 'running' } else { 'stopped' }
@@ -69,6 +87,7 @@ if ($Action -eq 'start') {
     $env:ZEROHEAD_TRIAL_PROGRAM = $Program
     $env:ZEROHEAD_TRIAL_DISTRO = $Distribution
     $env:ZEROHEAD_HOME = $Data
+    Place-Archive
     $env:ZEROHEAD_APP_HOME = Join-Path $root 'choices'
     $null = [IO.Directory]::CreateDirectory((Split-Path $window))
     [IO.File]::Delete($window)
