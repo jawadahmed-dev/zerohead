@@ -16,7 +16,10 @@ import kotlinx.serialization.Serializable
 
 fun NavGraphBuilder.chatScreens(here: Here) {
     screen<ChatsRoute> { ChatsScreen(here) }
-    screen<ChatRoute>(whole = true) { entry -> entry.toRoute<ChatRoute>().let { ChatScreen(here, it.task, it.bot, it.at, it.focus, it.create) } }
+    screen<ChatRoute>(whole = true) { entry ->
+        val route = entry.toRoute<ChatRoute>()
+        ChatAndTask(here, route.task) { chat -> ChatScreen(chat, route.task, route.bot, route.at, route.focus, route.create) }
+    }
     screen<OldChatsRoute> { OldChatsScreen(here) }
     screen<OldChatRoute>(whole = true) { OldChatScreen(here, it.toRoute<OldChatRoute>().id) }
     screen<BotPanelRoute>(whole = true) { it.toRoute<BotPanelRoute>().let { route -> BotPanel(here, route.agent, route.name) } }

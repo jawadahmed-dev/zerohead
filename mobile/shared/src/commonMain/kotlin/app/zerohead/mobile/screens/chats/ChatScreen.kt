@@ -24,11 +24,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.chats
@@ -115,7 +119,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     var kept by remember(scope) { mutableStateOf<List<BotEntry>>(emptyList()) }
     var center by remember(scope) { mutableStateOf<BotPage?>(null) }
     var older by remember(scope) { mutableStateOf<Boolean?>(null) }
-    var jump by rememberSaveable(scope) { mutableStateOf(at ?: api.place(task)) }
+    var firstOpen by rememberSaveable(scope) { mutableStateOf(true) }
+    var jump by remember(scope) { mutableStateOf(if (firstOpen) at ?: api.place(task) else api.place(task)) }
+    var offset by rememberSaveable(scope) { mutableStateOf(0) }
+    val restore = remember(scope) { if (firstOpen) 0 else offset }
     var through by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var unreadAt by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var bringing by remember(scope) { mutableStateOf<BringTarget?>(null) }
@@ -146,28 +153,58 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         }
     }
     val page = center ?: live?.let { if (it.chat.generation == cleared) it.copy(entries = emptyList(), hasBefore = false) else it }
-    val entries = remember(kept, page) {
-        (kept + page?.entries.orEmpty()).associateBy { it.seq }.values
-            .filter { it.kind !in UNSEEN }.sortedByDescending { it.seq }
+    val loaded = remember(kept, page) { (kept + page?.entries.orEmpty()).associateBy { it.seq } }
+    // While reading back keep the page of the visible cards live too. One request for the window,
+    // not one per card. A new answer replaces entries by sequence, never the list or its scroll state.
+    var around by remember(scope) { mutableStateOf<Long?>(null) }
+    val back = rememberLive(here.computer, "$scope/cards", { BotChatChanges.one(it, task) }, ask = around != null) {
+        api.entries(task, around = around)
+    }
+    val firstLive = live?.entries?.firstOrNull()?.seq
+    LaunchedEffect(loaded, firstLive, jump) {
+        if (!here.levels.hasTasksInChat || firstLive == null || jump != null) return@LaunchedEffect
+        snapshotFlow {
+            if (list.isScrollInProgress) null else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { row ->
+                row.entrySeq()?.takeIf { it < firstLive && loaded[it]?.taskCard != null }
+            }
+        }.collect { seq ->
+            if (seq == null) return@collect
+            if (around == null) around = seq
+            else if (around != seq && back.value?.entries?.none { it.seq == seq } == true) {
+                around = seq
+                back.refresh()
+            }
+        }
+    }
+    val entries = remember(loaded, live, back.value, around) {
+        val visible = loaded.toMutableMap()
+        if (around != null && back.value?.chat?.generation == chat?.generation) {
+            for (one in back.value?.entries.orEmpty()) if (one.seq in visible) visible[one.seq] = one
+        }
+        for (one in live?.entries.orEmpty()) if (one.seq in visible) visible[one.seq] = one
+        val folded = visible.values.mapNotNull { one -> one.taskCard?.earlierFrom?.let { it until one.seq } }
+        visible.values.filter { one -> one.kind !in UNSEEN && folded.none { one.seq in it } }.sortedByDescending { it.seq }
     }
 
     val drawn = remember(entries) { drawnEntries(entries) }
     val cards = rememberTaskCards(here, entries)
 
     LaunchedEffect(jump, live?.chat?.taskId) {
+        firstOpen = false
         val seq = jump ?: return@LaunchedEffect
         if (live == null) return@LaunchedEffect
         paging.run {
             val visible = drawn.indexOfFirst { it.holds(seq) }
             if (visible >= 0) {
-                list.scrollToItem(visible + 1)
+                list.scrollToItem(visible + 1, restore.takeIf { seq == api.place(task) } ?: 0)
             } else {
                 val target = api.entries(task, around = seq)
                 kept = emptyList()
                 center = target
                 older = null
                 val index = drawnEntries(target.entries.asReversed().filter { it.kind !in UNSEEN }).indexOfFirst { it.holds(seq) }
-                if (index >= 0) list.requestScrollToItem(index + 1)
+                if (index >= 0) list.requestScrollToItem(index + 1, restore.takeIf { seq == api.place(task) } ?: 0)
+                withFrameNanos {}
             }
             jump = null
             dialog = ""
@@ -177,27 +214,42 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     LaunchedEffect(list, task, jump) {
         if (jump != null) return@LaunchedEffect
         snapshotFlow {
-            if (atBottom && center == null) null
-            else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { (it.key as? String)?.removePrefix("entry/")?.toLongOrNull() }
-        }.collect { api.keepPlace(task, it) }
+            if (atBottom && center == null) null else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { row -> row.entrySeq()?.let { it to -row.offset } }
+        }.collect { place -> offset = place?.second ?: 0; api.keepPlace(task, place?.first) }
     }
 
-    LaunchedEffect(newest, atBottom, center, chat?.generation) {
-        val latest = newest ?: return@LaunchedEffect
-        if (!atBottom || center != null || chat == null) return@LaunchedEffect
-        if (latest <= chat.lastReadSeq || through?.let { latest <= it } == true) return@LaunchedEffect
-        try {
-            api.read(task, latest)
-            through = latest
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // It stays unread until the next visible message.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(newest, jump, chat?.generation, chat?.unread, lifecycle) {
+        if (newest == null || chat == null || jump != null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            snapshotFlow {
+                val rows = list.layoutInfo.visibleItemsInfo
+                when {
+                    list.isScrollInProgress || rows.isEmpty() -> null
+                    atBottom && center == null && rows.any { it.key == "now" } -> newest
+                    else -> rows.firstNotNullOfOrNull { it.entrySeq() }
+                }
+            }.collect { seen ->
+                if (seen == null) return@collect
+                // A part that needs him can add to unread without a new entry in this chat.
+                val part = seen == newest && chat.unread > 0 && chat.lastReadSeq == newest
+                if (!part && seen <= maxOf(chat.lastReadSeq, through ?: 0)) return@collect
+                try {
+                    api.read(task, seen)
+                    through = seen
+                    here.all.bots.refresh()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // It stays unread until the next visible message.
+                }
+            }
         }
     }
 
     fun latest() {
         center = null
+        around = null
         older = null
         kept = live?.entries.orEmpty()
         jump = null
@@ -281,6 +333,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
 
     fun refresh() {
         livePage.refresh()
+        if (around != null) back.refresh()
         here.all.bots.refresh()
     }
 
@@ -421,7 +474,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 }
             }
         }
-        val news = (newest ?: 0) > (through ?: chat?.lastReadSeq ?: newest ?: 0)
+        val news = (newest ?: 0) > maxOf(through ?: 0, chat?.lastReadSeq ?: 0) || (chat?.unread ?: 0) > 0
         TalkList(list, sides, reading, news, over, { latest() }) {
             if (page == null || chat == null) {
                 live(livePage, "Loading the chat…") {}

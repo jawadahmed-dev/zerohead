@@ -513,18 +513,21 @@ private fun InboxProposal(here: Here, item: InboxItem) {
 }
 
 @Composable
-internal fun MarkInboxTarget(here: Here, task: String? = null, run: String? = null) {
+internal fun MarkInboxTarget(here: Here, task: String? = null, run: String? = null, resultAt: Long? = null) {
     val unread = here.all.inbox.value?.items.orEmpty().any {
         !it.needsYou && it.readAt == null && it.doneAt == null &&
             (task != null && it.taskId == task || run != null && it.runId == run)
     }
-    var sent by remember(here.company.id, task, run) { mutableStateOf(false) }
-    LaunchedEffect(unread) {
-        if (unread && !sent) {
+    // A task result can count in a chat even when it made no Inbox item.
+    val result = resultAt.takeIf { here.levels.hasTasksInChat }
+    var sent by remember(here.company.id, task, run, result) { mutableStateOf(false) }
+    LaunchedEffect(unread, result) {
+        if ((unread || result != null) && !sent) {
             sent = true
             try {
                 here.api.inbox.markTarget(task, run)
                 here.all.inbox.refresh()
+                if (result != null) here.all.bots.refresh()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
