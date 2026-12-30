@@ -854,6 +854,52 @@ mod tests {
         assert_eq!(desk.status(None)["key"]["wait_seconds"], 0);
     }
 
+    /// What another password cannot change, because the key stays the same: a copy of the file from
+    /// before opens with the old one.
+    #[test]
+    fn a_copy_from_before_still_signs_with_the_old_password() {
+        let desk = Desk::new();
+        let made = desk.create(None, &[RIGHT]);
+        let key = &made["public_key"];
+        let copy = std::fs::read(desk.file()).unwrap();
+        let done = change(&desk, key, RIGHT, "another password").pop().unwrap();
+        assert_eq!(done["outcome"], "ok");
+        std::fs::write(desk.file(), copy).unwrap();
+        assert!(signed(&desk.sign(None, key, &[RIGHT]), key));
+    }
+
+    /// A program that is stopped between writing and renaming leaves a second file with the same
+    /// key in it, maybe locked with a password from before.
+    #[test]
+    fn forgetting_a_key_also_takes_what_a_stopped_try_left() {
+        let desk = Desk::new();
+        desk.create(None, &[RIGHT]);
+        let left = desk.dir.path().join("approval-key.0badcafe.new");
+        std::fs::copy(desk.file(), &left).unwrap();
+        let forget = json!({"id": 4, "command": "forget", "file": desk.file()});
+        assert_eq!(talk(None, &forget, &[])[0]["outcome"], "ok");
+        assert!(!desk.file().exists());
+        assert!(!left.exists(), "the key is still in {left:?}");
+    }
+
+    #[test]
+    fn two_that_begin_a_list_at_once_make_one_key() {
+        let desk = Desk::new();
+        let answers = std::thread::scope(|all| {
+            let begin = || create_first(&desk, None, &[RIGHT]);
+            let begun: Vec<_> = (0..4).map(|_| all.spawn(begin)).collect();
+            begun
+                .into_iter()
+                .map(|one| one.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let (made, not): (Vec<_>, Vec<_>) = answers.iter().partition(|one| one["outcome"] == "ok");
+        assert_eq!(made.len(), 1, "{answers:?}");
+        assert!(not.iter().all(|one| one["detail"] == "exists"), "{not:?}");
+        let key = &desk.status(None)["key"]["public_key"];
+        assert_eq!(key_of(key), list_of(made[0]).devices()[0].record.sign_key);
+    }
+
     #[test]
     fn a_password_changes_only_for_who_knows_it() {
         let desk = Desk::new();
