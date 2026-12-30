@@ -120,12 +120,12 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     var center by remember(scope) { mutableStateOf<BotPage?>(null) }
     var older by remember(scope) { mutableStateOf<Boolean?>(null) }
     var firstOpen by rememberSaveable(scope) { mutableStateOf(true) }
-    // Back restores LazyListState (including the offset within a tall card). Seek only if the
-    // saved page fell outside the latest batch or newer messages moved its first visible row.
+    // Back can bring a different page, and the first layout still has the phone's bars. Keep a
+    // sequence and its distance from the bottom of the list, not an index in yesterday's page.
     var anchor by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var offset by rememberSaveable(scope) { mutableStateOf(0) }
     var jump by remember(scope) { mutableStateOf(if (firstOpen) at ?: api.place(task) else anchor) }
-    var restore by remember(scope) { mutableStateOf(!firstOpen) }
+    var restore by remember(scope) { mutableStateOf(!firstOpen && anchor != null) }
     var through by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var unreadAt by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var bringing by remember(scope) { mutableStateOf<BringTarget?>(null) }
@@ -198,16 +198,17 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         if (live == null) return@LaunchedEffect
         paging.run {
             val visible = drawn.indexOfFirst { it.holds(seq) }
-            if (visible >= 0) {
-                if (!restore || list.firstVisibleItemIndex != visible + 1) list.scrollToItem(visible + 1, if (restore) offset else 0)
-            } else {
+            val index = if (visible >= 0) visible else {
                 val target = api.entries(task, around = seq)
                 kept = emptyList()
                 center = target
                 older = null
-                val index = drawnEntries(target.entries.asReversed().filter { it.kind !in UNSEEN }).indexOfFirst { it.holds(seq) }
-                if (index >= 0) list.requestScrollToItem(index + 1, if (restore) offset else 0)
+                drawnEntries(target.entries.asReversed().filter { it.kind !in UNSEEN }).indexOfFirst { it.holds(seq) }
+            }
+            if (index >= 0) {
+                list.requestScrollToItem(index + 1, if (restore) offset else 0)
                 withFrameNanos {}
+                if (restore) list.scrollToItem(index + 1, offset)
             }
             restore = false
             jump = null

@@ -56,6 +56,7 @@ class TaskCardsTest {
         "bot_chats.entries" to page(entries, Regex("\"seq\":(\\d+)").findAll(entries).last().groupValues[1].toInt()), "bot_chats.results" to """{"items":[]}""",
         "bot_chats.content" to """{"text":"**Nordic** can deliver by Friday. Shipping is included."}""",
         "ui_blocks.list" to "[$block,${block.replace("r9", "r8").replace("Packing list", "Older list").replace("b1", "b2")}]",
+        "ui_blocks.list task_id=t2" to "[]",
         "tasks.update" to PARTS.getValue("tasks.get"),
     )
 
@@ -180,14 +181,15 @@ class TaskCardsTest {
         scrollTo("Compare the prices")
         see("Back to latest")
         picture("task-card-before-open")
-        val y = top("Compare the prices")
+        val y = top("Message 8")
+        val before = top("Open")
         press("Open")
         see("Write to this task")
         press("Back")
         see("Back to latest")
         see("Compare the prices")
         picture("task-card-after-back")
-        assertEquals(y, top("Compare the prices"), 1f, "Back returns to the same line")
+        assertEquals(y, top("Message 8"), 1f, "Back returns to the same line (Open: $before to ${top("Open")})")
     }
 
     @Test
