@@ -24,7 +24,7 @@ The iPhone app is not published, so nothing of it holds up this release, and it 
 
 ## On the day
 
-1. **The owner's account to `unlimited`**, by hand in the live database (`connect/README.md`, migration 0004). First, because from the deploy on a list counts devices.
+1. ~~The owner's account to `unlimited`~~ It is already. Checked on 2026-12-31, only by reading and counting: migrations 0001 to 0008 are applied, no row is without its account, no account has two passwords, and the settings for sending email are there. So migration 0009 meets nothing it was not made for.
 2. **One pull request from `feature/three-apps` to `main`** with, in a commit of its own:
    - `version` in `Cargo.toml`, then `cargo update --workspace`. `NEXT` in `connect/scripts/interop-homes.ts` is the version after it.
    - `zerohead.version` and `zerohead.build` in `mobile/gradle.properties`. This publishes the Android app.
