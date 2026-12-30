@@ -65,6 +65,9 @@ internal class MemoryPlatform(
 class Person {
     var refuse: SigningRefused? = null
     var with = Confirmation.SCREEN_LOCK
+
+    /** A desktop's program for the key is not there or does not answer, so nobody can say how it asks. */
+    var cannotSay: SigningRefused? = null
     var refuseMaking: SigningRefused? = null
     var made = 0
     val asked = mutableListOf<String>()
@@ -85,7 +88,10 @@ class MemorySigningKeys(internal val person: Person = Person()) : SigningKeyStor
     /** One for each question to the person, however much was signed with it. */
     val asked get() = person.asked
 
-    override suspend fun asks() = with
+    override suspend fun asks(): Confirmation {
+        person.cannotSay?.let { throw it }
+        return with
+    }
 
     /** What a store with an approval password has for the screens. */
     override var password by person::password

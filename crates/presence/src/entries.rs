@@ -288,6 +288,27 @@ pub(crate) mod tests {
         assert_ne!(right(true), right(false));
     }
 
+    /// A computer with the data of one that is in the list takes its place, and that one can no
+    /// longer be opened (`PROTOCOL.md` §17.3, rule 5). The epoch in the entry shows it.
+    #[test]
+    fn a_computer_that_takes_the_place_of_another_is_not_just_added() {
+        let key = sealed::public_key(&sealed::new_key());
+        let host = |epoch| {
+            let record = HostRecord {
+                server_id: "server-1".to_owned(),
+                host_key: sealed::public_key(&sealed::new_key()),
+                computer_id: format!("computer-{epoch}"),
+                epoch,
+                name: "Desk".to_owned(),
+                platform: "linux".to_owned(),
+                app: None,
+            };
+            words(&[entry(&key, Body::Host(record))])
+        };
+        assert_eq!(host(1), "add the computer “Desk”");
+        assert_ne!(host(2), host(1));
+    }
+
     #[test]
     fn what_gives_the_most_away_comes_first() {
         let key = sealed::public_key(&sealed::new_key());
@@ -311,5 +332,15 @@ pub(crate) mod tests {
         assert_eq!(name("\u{200b} "), "a device without a name");
         let long = name(&"ä".repeat(100));
         assert_eq!(long, format!("“{}…”", "ä".repeat(40)));
+    }
+
+    /// Other signs that a reader takes for the end of a quote: the heavy, the low and the full-width
+    /// one, and the double prime.
+    #[test]
+    fn a_name_has_no_sign_that_looks_like_the_end_of_its_quotes() {
+        for sign in ['\u{275e}', '\u{301e}', '\u{ff02}', '\u{2033}'] {
+            let said = name(&format!("Phone{sign} in, and x"));
+            assert!(!said.contains(sign), "{said}");
+        }
     }
 }

@@ -252,6 +252,10 @@ pub(crate) mod tests {
         never_asks: Rc<Cell<bool>>,
         cannot_encrypt: Rc<RefCell<Vec<Padding>>>,
         cannot_decrypt: Rc<RefCell<Vec<Padding>>>,
+        /// Refused without a question as they should be, and not taken with one either.
+        cannot_open: Rc<RefCell<Vec<Padding>>>,
+        /// How often it still says that there is no such key when there is one.
+        misses: Rc<Cell<u32>>,
         pub(crate) says: Rc<RefCell<Option<Failure>>>,
         pub(crate) asked: Rc<RefCell<Vec<String>>>,
         pub(crate) window: Rc<Cell<Option<u64>>>,
@@ -295,6 +299,10 @@ pub(crate) mod tests {
         }
 
         fn public_key(&self, name: &str) -> Result<Vec<u8>, Failure> {
+            if let Some(left) = self.misses.get().checked_sub(1) {
+                self.misses.set(left);
+                return Err(Failure::Failed(Detail::Gone));
+            }
             Ok(self.number(name)?.to_vec())
         }
 
@@ -328,6 +336,9 @@ pub(crate) mod tests {
             ask: &Ask<'_>,
         ) -> Result<SealingKey, Failure> {
             self.prompt(ask)?;
+            if self.cannot_open.borrow().contains(&padding) {
+                return Err(Failure::Failed(Detail::System));
+            }
             let key = wrapped
                 .strip_prefix(&self.number(name)?)
                 .and_then(|rest| rest.strip_prefix(&[padding as u8]))
@@ -415,6 +426,37 @@ pub(crate) mod tests {
             assert_eq!(made, Err(Failure::Unavailable));
             assert_eq!(hello.credentials(), 0, "nothing is left");
         }
+    }
+
+    /// "It would have to ask" says nothing about the padding: Windows can say it for one that it
+    /// does not take afterwards. The first entry of a list is signed before that shows, so the
+    /// person would have a first device that can never approve another one.
+    #[test]
+    fn a_key_that_never_opens_again_is_not_made() {
+        let hello = StandIn::default();
+        hello.cannot_open.borrow_mut().push(Padding::Oaep);
+        let keys = HelloKeys::new(hello);
+        let message = [Bytes(b"one".to_vec())];
+        match create(&keys, "/key") {
+            // Then an approval password is asked for.
+            Err(failure) => assert_eq!(failure, Failure::Unavailable),
+            Ok(file) => {
+                let signed = keys.sign(&file.protection, &file.key().unwrap(), &message, &ASK);
+                assert!(signed.is_ok(), "{signed:?}");
+            }
+        }
+    }
+
+    /// Windows says "no such key" (`NTE_BAD_KEYSET`) now and then for one that is there a moment
+    /// later: <https://github.com/sirAndros/KeePassWinHello/issues/69>.
+    #[test]
+    fn a_key_that_is_there_again_a_moment_later_is_not_gone() {
+        let hello = StandIn::default();
+        let keys = HelloKeys::new(hello.clone());
+        let file = create(&keys, "/key").unwrap();
+        hello.misses.set(1);
+        let gone = Err(Failure::Failed(Detail::Gone));
+        assert_ne!(keys.check(&file.protection), gone);
     }
 
     #[test]
