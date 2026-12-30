@@ -28,6 +28,7 @@ try {
     if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'running') { throw 'Could not open a second time' }
     'The same app opened a second time with the startup archive required.'
 } catch {
+    Write-Host $_.Exception.Message $_.ScriptStackTrace
     if (Test-Path "$root/trial-shared.log") { Get-Content "$root/trial-shared.log" -Tail 25 | Where-Object { $_.Length -lt 512 } }
     throw
 } finally {

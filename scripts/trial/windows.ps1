@@ -36,7 +36,6 @@ function Running {
     }
 }
 function Save-Process($Child) {
-    if ($Child.Path -ne $exe) { throw 'Wrong window.' }
     [IO.File]::WriteAllText($receipt, "$($Child.Id):$($Child.StartTime.ToUniversalTime().Ticks)")
 }
 
@@ -104,7 +103,12 @@ if ($Action -eq 'start') {
             $null = $watch.WaitForChanged([IO.WatcherChangeTypes]::All, 1000)
         } while ($true)
         # Some jpackage versions keep a second launcher waiting on the JVM.
-        Save-Process (Get-Process -Id ([int]$number))
+        $shown = Get-Process -Id ([int]$number)
+        if ($shown.Path -ne $exe) { throw 'Wrong window.' }
+        Save-Process $shown
+    } catch {
+        if ($child -and !$child.HasExited) { $child.Kill(); $null = $child.WaitForExit(15000) }
+        throw
     } finally { $watch.Dispose() }
 } elseif ($running) {
     $running.Kill()
@@ -112,5 +116,10 @@ if ($Action -eq 'start') {
 }
 if ($Action -eq 'remove') {
     foreach ($child in Get-ChildItem -LiteralPath $root -Force -Recurse) { Check-Folder $child.FullName }
-    Remove-Item -LiteralPath $root -Recurse -Force
+    # Keep the ownership file until the end, so an interrupted removal can be retried.
+    foreach ($child in Get-ChildItem -LiteralPath $root -Force) {
+        if ($child.FullName -ne $owner) { Remove-Item -LiteralPath $child.FullName -Recurse -Force }
+    }
+    [IO.File]::Delete($owner)
+    [IO.Directory]::Delete($root)
 }
