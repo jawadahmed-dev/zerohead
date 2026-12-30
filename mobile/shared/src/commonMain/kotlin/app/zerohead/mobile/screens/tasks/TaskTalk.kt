@@ -73,7 +73,6 @@ import app.zerohead.mobile.lib.Said
 import app.zerohead.mobile.lib.Shown
 import app.zerohead.mobile.lib.TalkPart
 import app.zerohead.mobile.lib.TaskPress
-import app.zerohead.mobile.lib.TaskState
 import app.zerohead.mobile.lib.TaskWait
 import app.zerohead.mobile.lib.actorWords
 import app.zerohead.mobile.lib.adapterLabel
@@ -236,8 +235,8 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     val partAsks = here.all.inbox.value?.items.orEmpty().filter { it.taskId in below && it.needsYou && it.approvalId == null }
     val outOfTime = asks.firstOrNull { it.kind == "time_limit" }
     val questions = asks.filter { it.kind != "time_limit" }
-    val stuck = task.status == "blocked" && going == null && runList.none { !it.isOver } && handed.none { it.open } &&
-        task.blockedBy.none { blocker -> all.firstOrNull { it.id == blocker }?.open != false }
+    val states = rememberTaskStates(here)
+    val stuck = states.stuck(task) && runList.none { !it.isOver }
     // Only while nothing was said after it.
     val answer = parts.filterIsInstance<Said>().firstOrNull()?.takeIf { it.by.startsWith("agent:") && it.key != "asked" }
     val wants: AnswerAsks? = answer?.takeIf { task.status == "in_review" || stuck }?.takeIf { sent.isEmpty() }?.let { needsFromYou(it.text) }
@@ -379,14 +378,8 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     TalkFrame(desk, desk?.panel == true, { DetailsPanel({ desk?.turnPanel() }, about) }) { sides ->
         Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(!work.busy, { over = it }, files::select)) {
             if (!bare) {
-                val state = rememberTaskStates(here)(task)
-                val (tone, words) = when {
-                    pending.isNotEmpty() || partRequests.isNotEmpty() || partAsks.isNotEmpty() -> Tone.YOU to "Waiting on you"
-                    going == null && task.status == "in_review" -> Tone.YOU to "In review, waiting on you"
-                    going == null && stuck -> Tone.YOU to "Blocked, waiting on you"
-                    else -> state.tone to state.text
-                }
-                TaskHead(here, task, tone, listOfNotNull(words, partsWords(handed)).joinToString(" · "), who, partOf(task, all)) {
+                val state = states(task)
+                TaskHead(here, task, state.tone, listOfNotNull(state.text, partsWords(handed)).joinToString(" · "), who, partOf(task, all)) {
                     if (going != null || partRuns.isNotEmpty() || task.open && openParts) OutlineButton("Stop", icon = Lucide.Square) { stopping = true }
                     if (task.open) OutlineButton("Mark as done", enabled = !work.busy, icon = Lucide.Check) { complete() }
                     val open = desk?.panel == true
@@ -553,10 +546,7 @@ private fun HandedPart(here: Here, part: Task) = Column(Modifier.fillMaxWidth().
     val to = part.assigneeAgentId?.let(here.all::nameOf) ?: here.all.teams.value.orEmpty().firstOrNull { it.id == part.assigneeTeamId }?.name
     val all = here.all.tasks.value.orEmpty()
     val below = all.filter { it.parentTaskId == part.id && it.kind != "chat" }
-    // Also when a part of it does.
-    val its = taskDescendants(all, part.id) + part.id
-    val asks = here.all.inbox.value?.items.orEmpty().any { it.taskId in its && it.needsYou } || here.all.approvals.value.orEmpty().any { it.taskId in its && it.status == "pending" }
-    val state = rememberTaskStates(here)(part).let { if (asks) TaskState("Waiting on you", Tone.YOU) else it }
+    val state = rememberTaskStates(here)(part)
     var open by rememberSaveable(part.id) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().press { here.go(TaskRoute(part.id)) }.padding(horizontal = 13.dp, vertical = 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         AgentFace(part.assigneeAgentId, to ?: "Nobody", ring = if (state.tone == Tone.YOU) Ring.YOU else if (state.tone == Tone.ALIVE) Ring.WORKING else null, size = 32.dp)

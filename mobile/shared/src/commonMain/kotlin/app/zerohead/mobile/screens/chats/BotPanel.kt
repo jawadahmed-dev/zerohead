@@ -60,6 +60,7 @@ import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.inbox.ItemRoute
 import app.zerohead.mobile.screens.memory.MemoryRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
+import app.zerohead.mobile.screens.tasks.rememberTaskStates
 import app.zerohead.mobile.screens.team.AgentFileSheet
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
@@ -93,6 +94,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
     val tasks = here.all.tasks.value.orEmpty().filter { it.assigneeAgentId == agent && it.kind in setOf("work", "routine_run") }
         .sortedByDescending { it.updatedAt }
     val done = tasks.filterNot { it.open }
+    val states = rememberTaskStates(here)
     val work = rememberWork()
     val drafts = LocalDesk.current?.drafts
     val config = member?.adapterConfig as? JsonObject
@@ -120,7 +122,16 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
             val waiting = tasks.filter { it.open }
             if (waiting.isNotEmpty()) item { Label("Work") }
             items(waiting, { "work/${it.id}" }) { task ->
-                ListRow(task.title, task.status.replace('_', ' ').replaceFirstChar { it.titlecase() }, { here.go(TaskRoute(task.id)) }, line = false)
+                ListRow(task.title, states(task).text, { here.go(TaskRoute(task.id)) }, line = false)
+            }
+            val team = here.all.inOrder.filter { it.reportsTo == agent }
+            if (team.isNotEmpty()) item { Label("Works for $name") }
+            items(team, { "team/${it.id}" }) { one ->
+                val line = here.all.lines[one.id]
+                ListRow(one.name, line?.text, {
+                    val chat = here.all.bots.value?.bots?.firstOrNull { it.agentId == one.id }?.taskId
+                    if (chat != null) here.openChat(chat, one.name) else here.go(AgentRoute(one.id))
+                }, noteLines = 2, line = false, leading = { AgentFace(one.id, one.name, ring = line?.ring) })
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -134,16 +145,6 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
                         }
                     }
                 }
-            }
-            // Who works for a manager, and what they do now.
-            val team = here.all.inOrder.filter { it.reportsTo == agent }
-            if (team.isNotEmpty()) item { Label("Works for $name") }
-            items(team, { "team/${it.id}" }) { one ->
-                val line = here.all.lines[one.id]
-                ListRow(one.name, line?.text, {
-                    val chat = here.all.bots.value?.bots?.firstOrNull { it.agentId == one.id }?.taskId
-                    if (chat != null) here.openChat(chat, one.name) else here.go(AgentRoute(one.id))
-                }, noteLines = 2, line = false, leading = { AgentFace(one.id, one.name, ring = line?.ring) })
             }
             val threads = orderedThreads(bot?.threads.orEmpty().filter { isListed(it, drafts?.holds(here.key("chat/${it.taskId}")) == true, null) })
             if (threads.isEmpty()) item { Note("No threads yet.") }
@@ -166,7 +167,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
                 Fold("Finished work · ${done.size}", finished) { finished = !finished }
             }
             if (finished) items(done, { "done/${it.id}" }) { task ->
-                ListRow(task.title, (if (task.status == "done") "Done" else "Cancelled") + " · " + clockTime(task.updatedAt, here.all.now),
+                ListRow(task.title, states(task).text,
                     { here.go(TaskRoute(task.id)) }, line = false)
             }
             item { Fold("Files and memory", filesOpen) { filesOpen = !filesOpen } }

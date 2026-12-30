@@ -1,8 +1,12 @@
 package app.zerohead.mobile.lib
 
 import app.zerohead.mobile.model.Agent
+import app.zerohead.mobile.model.Approval
+import app.zerohead.mobile.model.BotTask
+import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Tone
 
 /* A port of `taskState` and `groupByState` in `web/src/lib/tasks.ts`. */
@@ -20,7 +24,46 @@ class TaskStateFacts(
     val runs: List<Run> = emptyList(),
     /** It was given to a team and the owner has to say who does it. */
     val pickAgent: Boolean = false,
+    val stuck: Boolean = false,
+    /** A chat also knows about runs outside the newest hundred. */
+    val live: String? = null,
 )
+
+/** Built once for the list. A question about a part also waits on every task above it. */
+internal class TaskStates(
+    tasks: List<Task>, agents: List<Agent>, runs: List<Run>, unseen: List<Run>, approvals: List<Approval>, inbox: List<InboxItem>,
+    private val now: Long,
+) : (Task) -> TaskState {
+    val byId = tasks.associateBy { it.id }
+    private val byAgent = agents.associateBy { it.id }
+    private val byTask = runs.groupBy { it.taskId }
+    private val parents = tasks.filter { it.open && it.kind != "chat" }.mapNotNull { it.parentTaskId }.toSet()
+    private val failed = unseen.filter { it.status == "failed" && it.seenAt == null }.mapNotNull { it.taskId }.toSet()
+    private val pick = inbox.filter { it.needsYou && it.kind == "team_task" }.mapNotNull { it.taskId }.toSet()
+    private val asking = buildSet {
+        addAll(approvals.filter { it.status == "pending" }.mapNotNull { it.taskId })
+        addAll(inbox.filter { it.needsYou && it.kind != "team_task" }.mapNotNull { it.taskId })
+        for (id in this.toList() + pick) {
+            var parent = byId[id]?.parentTaskId
+            while (parent != null && add(parent)) parent = byId[parent]?.parentTaskId
+        }
+    }
+
+    fun stuck(task: Task) = task.status == "blocked" && task.id !in parents && task.blockedBy.all { byId[it]?.open == false } &&
+        byTask[task.id].orEmpty().none { !it.isOver }
+
+    override fun invoke(task: Task) = state(task, null)
+
+    fun card(line: BotTask, agent: String?, live: String): TaskState {
+        val task = byId[line.id]?.copy(status = line.status, assigneeAgentId = agent)
+            ?: Task(line.id, line.number, line.title, status = line.status, kind = line.kind, assigneeAgentId = agent)
+        return state(task, live)
+    }
+
+    private fun state(task: Task, live: String?) = taskState(task, TaskStateFacts(
+        now, byAgent[task.assigneeAgentId], task.id in asking, task.id in failed, byTask[task.id].orEmpty(), task.id in pick, stuck(task), live,
+    ))
+}
 
 /** A run whose work goes on by itself after its time was over (`plan/57`). */
 const val OUT_OF_TIME_CONTINUING = "Ran out of time, continuing"
@@ -35,11 +78,15 @@ fun taskState(task: Task, facts: TaskStateFacts): TaskState {
     if (facts.approval) return you("Waiting on you")
     if (facts.failedUnseen) return TaskState("Failed", Tone.YOU, failed = true)
     if (facts.pickAgent && task.open) return you("Pick an agent")
-    if (!task.open) return TaskState(if (task.status == "cancelled") "Cancelled" else "Finished ${agoWords(task.updatedAt, facts.now)}")
+    if (!task.open) return TaskState(if (task.status == "cancelled") "Cancelled" else if (task.updatedAt == 0L) "Done" else "Finished ${agoWords(task.updatedAt, facts.now)}")
+    if (facts.live == "needs" && task.status != "in_review" && !facts.stuck) return you("Waiting on you")
     facts.runs.firstOrNull { it.status == "running" }?.let {
         return TaskState("Running, ${shortDuration(it.startedAt ?: it.createdAt, facts.now).replaceFirstChar(Char::lowercase)}", Tone.ALIVE)
     }
     if (facts.runs.any { it.status == "queued" }) return TaskState("Starting")
+    if (facts.live == "working") return TaskState("Running", Tone.ALIVE)
+    if (task.status == "in_review") return you("In review, waiting on you")
+    if (facts.stuck) return you("Blocked, waiting on you")
     facts.agent?.let { agent ->
         if (heldBySpendFault(agent)) return you("Held until you acknowledge")
         if (heldByCompanyBudget(agent)) return you("Held, company budget used up")
@@ -49,7 +96,8 @@ fun taskState(task: Task, facts: TaskStateFacts): TaskState {
     facts.runs.firstOrNull()?.takeIf { it.status == "timed_out" && task.status != "blocked" && task.status != "in_review" }?.let {
         return if (it.continues) TaskState(OUT_OF_TIME_CONTINUING) else TaskState("Ran out of time")
     }
-    if (facts.runs.firstOrNull()?.status == "failed") return TaskState("Last run failed", failed = true)
+    if (facts.live == "failed" || facts.runs.firstOrNull()?.status == "failed") return TaskState("Last run failed", failed = true)
+    if (facts.live == "stopped" || facts.runs.firstOrNull()?.status == "cancelled") return TaskState("Stopped")
     val waits = task.status == "backlog" || task.status == "todo"
     return TaskState(
         when {
