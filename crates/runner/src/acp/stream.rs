@@ -1105,8 +1105,11 @@ mod tests {
     fn a_server_that_calls_itself_zerohead_is_none_of_ours() {
         let mut stream = begun(true);
         stream.is_served_as("zeroheadabcde");
+        let mut asked = 0;
+        // Each with an ID of its own: another name under the same one is never ours.
         let mut ask = |more: Value| {
-            let mut question = json!({"toolCallId": "1", "kind": "other"});
+            asked += 1;
+            let mut question = json!({"toolCallId": asked.to_string(), "kind": "other"});
             for (key, value) in more.as_object().unwrap() {
                 question[key] = value.clone();
             }
