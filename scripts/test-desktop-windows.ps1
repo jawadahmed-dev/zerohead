@@ -42,7 +42,7 @@ if (!(Test-Path "$app\zerohead.exe")) { throw 'Old app not installed' }
 Set-ItemProperty $key InstallLocation $data
 Run-App $setup "/P /UPDATE /D=$data"
 if ((Test-Path "$app\zerohead.exe") -or (Get-ItemProperty $key).DisplayVersion -ne $index.version) { throw 'Upgrade failed' }
-foreach ($helper in 'zerohead','zerohead-presence','zerohead-app-update') {
+foreach ($helper in 'zerohead','zerohead-presence','zerohead-page','zerohead-app-update') {
     if (!(Test-Path "$app\app\resources\$helper.exe")) { throw "Missing $helper" }
 }
 Window
@@ -158,6 +158,9 @@ if ((State) -cne $before) { throw 'Changed the data' }
 
 # A virus scanner took the updater out of the new app. The check that decides whether an update stays must see it.
 Run-App $setup '/S'
+Move-Item "$app\app\resources\zerohead-page.exe" "$work\page.exe"
+if ((Ends "$app\zerohead-desktop.exe" '--check --offscreen' 120) -eq 0) { $problems += 'An app without its page helper passes the check' }
+Move-Item "$work\page.exe" "$app\app\resources\zerohead-page.exe"
 Remove-Item "$app\app\resources\zerohead-app-update.exe"
 if ((Ends "$app\zerohead-desktop.exe" '--check --offscreen' 120) -eq 0) { $problems += 'An app without its updater passes the check, and would never be updated again' }
 Remove-Item "$env:ZEROHEAD_APP_HOME\ready" -ErrorAction SilentlyContinue

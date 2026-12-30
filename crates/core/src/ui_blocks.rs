@@ -7,16 +7,7 @@ use ts_rs::TS;
 pub const MAX_UI_BLOCKS: usize = 4;
 pub const UI_BLOCK_BYTES: usize = 32768;
 pub const PAGE_BYTES: usize = 512 * 1024;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct PagePicture {
-    pub width: u32,
-    pub height: u32,
-    pub dark: bool,
-    #[serde(default)]
-    pub photocopy: bool,
-}
+pub const PAGE_OFFLINE_HINT: &str = " This page works offline. Put scripts and styles inside it, embed pictures as base64 and use the supplied fonts.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -24,11 +15,6 @@ pub struct PagePicture {
 pub struct UiBlocksReadPageParams {
     pub company_id: CompanyId,
     pub block_id: UiBlockId,
-    // 0 for the source, 360 or 728 for the picture.
-    pub width: u32,
-    pub dark: bool,
-    #[serde(default)]
-    pub photocopy: bool,
     pub offset: u64,
 }
 
@@ -62,7 +48,6 @@ pub enum UiBlockPayload {
     Page {
         title: String,
         about: String,
-        pictures: Vec<PagePicture>,
     },
     DecisionCard {
         title: String,

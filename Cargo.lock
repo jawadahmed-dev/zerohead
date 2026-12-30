@@ -4859,7 +4859,6 @@ dependencies = [
  "url",
  "which",
  "zerohead-core",
- "zerohead-runner",
 ]
 
 [[package]]
@@ -5001,6 +5000,17 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "zerohead-git",
+]
+
+[[package]]
+name = "zerohead-page"
+version = "0.41.0"
+dependencies = [
+ "base64 0.22.1",
+ "cc",
+ "libc",
+ "pkg-config",
+ "tempfile",
 ]
 
 [[package]]

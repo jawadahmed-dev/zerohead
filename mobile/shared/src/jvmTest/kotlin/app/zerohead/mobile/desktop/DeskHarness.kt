@@ -71,6 +71,7 @@ internal fun openDesk(
     local: ThisComputer = ThisComputer.None,
     /** The files of messages that were not sent. They stay with the app's folder when it ends. */
     waiting: WaitingFiles = InMemory(),
+    painter: app.zerohead.mobile.shared.PagePainter? = null,
     test: TestPhone.(TestDesk) -> Unit,
 ) {
     val computer = TableComputer(answers)
@@ -87,7 +88,7 @@ internal fun openDesk(
         setContent {
             window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
             DesktopBackground(desk, state, gate)
-            CompositionLocalProvider(LocalDensity provides Density(1f), LocalUriHandler provides links) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
+            CompositionLocalProvider(LocalDensity provides Density(1f), LocalUriHandler provides links, app.zerohead.mobile.shared.LocalPagePainter provides painter) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
         }
         try {
             window.test(TestDesk(desk, platform, files, state))

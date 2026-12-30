@@ -14,7 +14,7 @@ Written on 2026-12-30. **Nothing here is approved by being written down: the own
 | The trial copy of Connect for these two, `zerohead-connect-trial` in the owner's Cloudflare account, deployed and deleted with `connect/scripts/trial-service.ts` of that branch | He said yes on 2026-12-30 | |
 | The removal of the old apps in `feature/three-apps`, with everything tested on the result | `feature/remove-old-apps` | Merged in the night of 2026-12-30 |
 | The desktop app of 0.41.0 finds the new one after the server was updated, and replaces itself (`plan/61-removal.md`, "The installed desktop app") | Tested on GitHub | 2026-12-30: 15 of 15, five situations on each of the three systems, with the real 0.41.0 app |
-| Pictures of pages drawn by the app with the system's web view, without a hidden Chromium (`plan/64` §2). On Android only a real phone can show whether it works, so it is in the test apps | `feature/page-webview` | |
+| Pictures of pages drawn by the app with the system's web view, without a hidden Chromium (`plan/64` §2). On Android only a real phone can show whether it works, so it is in the test apps | `feature/page-webview` | Merged on 2026-12-31. Green on Windows, Mac and Linux |
 | The rules for the list of devices read by somebody who knows encryption (`PROTOCOL.md` §17, §18) | If possible | |
 | Google sign-in | Owner, can come later | Off until its two settings are there (`connect/README.md`), then `google: true` in `site/content/connect.yml` |
 

@@ -4,6 +4,7 @@ Release: 1
 Summary: Your team of AI agents
 License: MIT
 Requires: git, alsa-lib, libX11, libXext, libXi, libXrender, libXtst, libXrandr, libglvnd-glx, fontconfig
+Recommends: webkit2gtk4.1
 AutoReqProv: no
 %global __os_install_post %{nil}
 %global _binary_payload w6.xzdio

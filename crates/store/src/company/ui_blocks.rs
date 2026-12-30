@@ -23,7 +23,7 @@ pub(super) fn read(row: &Row<'_>) -> rusqlite::Result<UiBlockRecord> {
         inbox_item_id: get_opt_id(row, "inbox_item_id")?,
         kind: get_enum(row, "kind")?,
         status: get_enum(row, "status")?,
-        payload: crate::ui_blocks::decode(row, "payload_json")?,
+        payload: crate::ui_blocks::payload(row)?,
         resolution: crate::ui_blocks::resolution(row)?,
         state_hash: row.get("state_hash")?,
         created_at: row.get("created_at")?,

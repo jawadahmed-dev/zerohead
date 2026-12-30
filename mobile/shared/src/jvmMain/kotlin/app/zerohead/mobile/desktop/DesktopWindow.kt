@@ -45,6 +45,6 @@ object DesktopHelpers {
         return folder.resolve(if (Os.now == Os.WINDOWS) "$name.exe" else name).takeIf(Files::isRegularFile)
     }
 
-    /** Those that the app cannot do without and are not there: zerohead itself, the approval key and the updater. A virus scanner can take one away. */
-    fun missing(): List<String> = listOf("zerohead", "zerohead-presence", "zerohead-app-update").filter { find(it) == null }
+    /** The installer and updater check the full bundle. The system web view itself is optional. */
+    fun missing(): List<String> = listOf("zerohead", "zerohead-presence", "zerohead-page", "zerohead-app-update").filter { find(it) == null }
 }

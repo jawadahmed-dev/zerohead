@@ -1516,7 +1516,6 @@ mod tests {
         let page = sample_block(UiBlockPayload::Page {
             title: "Order timeline".into(),
             about: "Three days".into(),
-            pictures: vec![],
         });
         assert_eq!(format_ui_block_plain(None, &page, true), "Order timeline");
         assert_eq!(

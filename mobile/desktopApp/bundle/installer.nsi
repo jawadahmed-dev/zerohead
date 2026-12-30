@@ -108,6 +108,7 @@ Function WaitUntilClosed
   ${For} $2 1 $5
     StrCpy $3 0
     !insertmacro Look "zerohead-desktop.exe"
+    !insertmacro Look "zerohead-page.exe"
     ; The server program that the app from before carried here. While it runs the folder cannot be moved.
     !insertmacro Look "zerohead.exe"
     ${If} $3 == 0

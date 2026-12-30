@@ -6,7 +6,7 @@ app=$work/zerohead.app
 ditto "$work/disk/zerohead.app" "$app"
 hdiutil detach "$work/disk"
 codesign --verify --deep --strict "$app"
-for helper in zerohead zerohead-presence zerohead-app-update; do
+for helper in zerohead zerohead-presence zerohead-page zerohead-app-update; do
   codesign --verify --strict "$app/Contents/app/resources/$helper"
 done
 if spctl --assess --type execute --verbose=4 "$app" > "$work/assessment" 2>&1; then
