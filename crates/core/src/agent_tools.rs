@@ -3,7 +3,7 @@
 //! their own.
 
 /// Every tool but those of the browser, the gated ones after the fixed ones.
-pub const AGENT_TOOL_NAMES: [&str; 73] = [
+pub const AGENT_TOOL_NAMES: [&str; 74] = [
     "task_get",
     "task_list_mine",
     "task_list_below",
@@ -67,6 +67,7 @@ pub const AGENT_TOOL_NAMES: [&str; 73] = [
     "skill_list",
     "chat_search",
     "message_react",
+    "go_on_in_chat",
     "start_thread",
     "start_work",
     "ask_bot",
