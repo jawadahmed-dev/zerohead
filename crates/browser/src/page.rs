@@ -41,6 +41,7 @@ fn document(html: &str, dark: bool, photocopy: bool) -> String {
         )
         .replace("%THEME%", if dark { "dark" } else { "light" })
         .replace("%LOOK%", if photocopy { "photocopy" } else { "ashfall" })
+        .replace("%AUTHOR%", "")
         .replace("%SOURCE%", &STANDARD.encode(html))
 }
 

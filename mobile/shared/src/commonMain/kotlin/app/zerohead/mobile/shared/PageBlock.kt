@@ -55,6 +55,8 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
     val media = remember(here.computer, here.company.id) { ChatMediaApi(here.api) }
     val dark = Zh.look.dark
     val printed = Zh.look.printed
+    val desktop = Zh.desk
+    val maker = "Page from " + here.all.nameOf(block.agentId).let { if (it == "An agent" || it.isBlank()) "an agent" else it }
     val pictures = block.payload["pictures"] as? JsonArray
     if (!pictures.isNullOrEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = if (maxWidth < 520.dp) 360 else 728
@@ -101,9 +103,8 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
     val work = rememberWork()
     val load: suspend () -> String = {
         val bytes = media.page(block.id, 0, dark, printed)
-        withContext(Dispatchers.Default) { offlinePage(bytes, dark, printed) }
+        withContext(Dispatchers.Default) { offlinePage(bytes, dark, printed, if (desktop) maker else "") }
     }
-    val desktop = Zh.desk
     OutlineButton(if (desktop) "Open in browser" else "Open", enabled = !work.busy) {
         work.run { if (desktop) browsePage(load()) else page = load() }
     }
@@ -113,6 +114,7 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
             OverTheApp()
             Column(Modifier.fillMaxSize().background(Zh.colors.raised).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 BackLink { page = null }
+                Note(maker)
                 Label(title)
                 PageView(html, Modifier.weight(1f).fillMaxWidth())
             }
@@ -120,10 +122,11 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
     }
 }
 
-internal fun offlinePage(bytes: ByteArray, dark: Boolean, printed: Boolean): String {
+internal fun offlinePage(bytes: ByteArray, dark: Boolean, printed: Boolean, maker: String = ""): String {
     require(bytes.size in 1..512 * 1024)
     return PAGE_VIEWER.replace("%THEME%", if (dark) "dark" else "light")
         .replace("%LOOK%", if (printed) "photocopy" else "ashfall")
+        .replace("%AUTHOR%", Base64.encode(maker.encodeToByteArray()))
         .replace("%SOURCE%", Base64.encode(bytes))
 }
 

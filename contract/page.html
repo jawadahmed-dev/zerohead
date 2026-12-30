@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-theme="%THEME%" data-design="%LOOK%">
+<html translate="no" data-theme="%THEME%" data-design="%LOOK%">
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-pageHost'; style-src 'unsafe-inline'; font-src data:; img-src data:; worker-src blob:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
@@ -8,18 +8,27 @@
 <style>%TOKENS%
 %FONTS%
 body { margin:0; font:15px var(--font-body); color:var(--text) }
-iframe { display:block; border:0; width:100%; height:100vh }
-dialog { max-width:min(80%,40rem); overflow-wrap:anywhere; font:inherit }
+body.viewer { display:flex; flex-direction:column; height:100vh; overflow:hidden }
+#maker:not(:empty) { padding:10px 14px; background:var(--raised); font-weight:650; overflow-wrap:anywhere; max-height:20vh; overflow:auto }
+iframe { display:block; border:0; width:100%; flex:1; min-height:0 }
+dialog { width:min(80%,40rem); max-height:90vh; overflow-wrap:anywhere; font:inherit; background:var(--raised); color:var(--text); border:1px solid var(--field-line); border-radius:var(--rounded-card) }
+dialog strong { display:block; direction:ltr; unicode-bidi:isolate; max-height:22vh; overflow:auto }
+dialog [dir] { max-height:32vh; overflow:auto; white-space:pre-wrap; word-break:break-all; user-select:text }
 button { padding:10px; font:inherit }
+button:disabled { opacity:.5 }
 </style>
-<body>
-<iframe title="Page from an agent" sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe>
-<dialog><p>Open this address in your browser?</p><p dir="ltr"></p><button>Go back</button> <button>Open address</button></dialog>
+<body class="viewer">
+<header id="maker"></header>
+<iframe translate="no" title="Page from an agent" sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe>
+<dialog><p>Open this address in your browser?</p><strong></strong><p dir="ltr" tabindex="0"></p><button autofocus>Go back</button> <button disabled>Open address</button></dialog>
 <script nonce="pageHost">
 // The source is always base64, never HTML in either parser's input stream. The outer
 // document owns the confirmation and never accepts a navigation instruction.
 const frame = document.querySelector('iframe'), question = document.querySelector('dialog');
+const author = '%AUTHOR%';
+if (author) document.getElementById('maker').textContent = new TextDecoder().decode(Uint8Array.from(atob(author), c=>c.charCodeAt(0)));
 const [back, openAddress] = question.querySelectorAll('button');
+let opening = 0;
 back.onclick = () => question.close();
 window.pageReady = new Promise(resolve => {
   addEventListener('message', event => {
@@ -30,9 +39,24 @@ window.pageReady = new Promise(resolve => {
     let url;
     try { url = new URL(data.link); } catch { return; }
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.href.length > 2048) return;
-    question.querySelector('[dir]').textContent = url.href;
-    openAddress.onclick = e => { if (e.isTrusted) { question.close(); location.assign(url.href); } };
+    const token = ++opening;
+    const host = question.querySelector('strong'), address = question.querySelector('[dir]');
+    host.textContent = url.host;
+    address.textContent = url.href;
+    openAddress.disabled = true;
+    openAddress.onkeydown = e => { if (e.repeat) e.preventDefault(); };
+    openAddress.onclick = e => {
+      if (e.isTrusted && e.detail < 2 && !openAddress.disabled && question.open && token === opening) {
+        openAddress.disabled = true;
+        question.close(); location.assign(url.href);
+      }
+    };
     question.showModal();
+    back.focus({preventScroll:true});
+    question.scrollTop = host.scrollTop = address.scrollTop = 0;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{
+      if (question.open && token === opening) openAddress.disabled = false;
+    },700)));
   });
 });
 
@@ -247,6 +271,14 @@ function draw(source) {
   // This mirror is for synchronous reads by scripts. It has no authority: every worker
   // message, including raw postMessage calls, is independently checked in the frame.
   function controls(values, names, properties) {
+    // Remove constructors before evaluating any agent code, including inherited bindings.
+    for (const root of [self, navigator]) {
+      for (let obj = root; obj; obj = Object.getPrototypeOf(obj)) {
+        for (const key of ['Worker','SharedWorker','serviceWorker','ServiceWorkerContainer','worklet','paintWorklet','audioWorklet']) {
+          if (Object.hasOwn(obj,key) && !Reflect.deleteProperty(obj,key)) throw Error('Cannot isolate this script');
+        }
+      }
+    }
     const items = new Map();
     function unsupported(name) {
       throw Error(String(name).slice(0,55) + ' is unavailable. Use getElementById, innerHTML, textContent, classList, style or click/input/change events.');
@@ -455,7 +487,7 @@ function draw(source) {
   for (const name in document.body.style) {
     if (/^[a-z][a-zA-Z]*$/.test(name) && name !== 'cssText' && typeof document.body.style[name] === 'string') properties.push(name);
   }
-  const blob = new Blob(['(',controls.toString(),')(...',JSON.stringify([values,Array.from(attrs),properties]),');\n',scripts.join('\n;\n'),'\n;postMessage({ready:true})'],{type:'text/javascript'});
+  const blob = new Blob(['(',controls.toString(),')(...',JSON.stringify([values,Array.from(attrs),properties]),');\n(function(){\n',scripts.join('\n;\n'),'\n})();postMessage({ready:true})'],{type:'text/javascript'});
   const src = URL.createObjectURL(blob);
   try { worker = new Worker(src); } catch { problem('Script unavailable'); ready(); return; }
   finally { URL.revokeObjectURL(src); }
@@ -504,7 +536,7 @@ function draw(source) {
     if (data.key === 'checked' && el.localName === 'input') el.checked = data.value === 'true';
   };
 }
-frame.srcdoc = '<!doctype html><html data-theme="%THEME%" data-design="%LOOK%"><head><style>' + document.querySelector('style').textContent +
+frame.srcdoc = '<!doctype html><html translate="no" data-theme="%THEME%" data-design="%LOOK%"><head><style>' + document.querySelector('style').textContent +
   ':root{--background:var(--raised);--foreground:var(--text);--muted:var(--text-muted);--radius:var(--rounded-card);--font-sans:var(--font-body);--font-mono:var(--font-code)} *{box-sizing:border-box;max-height:4000px!important}body{display:flow-root;overflow-wrap:anywhere}button,input,select{font:inherit;color:inherit;background:var(--raised);border:1px solid var(--field-line);border-radius:var(--radius)}svg{max-width:100%}code,pre{font-family:var(--font-code)}h1,h2,h3{font-family:var(--font-title)}' +
   '</style></head><body><script nonce="pageHost">(' + draw.toString() + ')("%SOURCE%")<\/script>';
 </script>

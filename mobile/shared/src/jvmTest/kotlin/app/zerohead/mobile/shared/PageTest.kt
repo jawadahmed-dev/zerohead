@@ -40,7 +40,12 @@ class PageTest {
     fun aPageCannotWriteIntoTheViewer() {
         val source = "</script><base href='https://example.org'><script>location='file:///secret'</script>".encodeToByteArray()
         for (dark in listOf(false, true)) for (printed in listOf(false, true)) {
-            val page = offlinePage(source, dark, printed)
+            val maker = "Page from Ada </header>"
+            val page = offlinePage(source, dark, printed, maker)
+            assertFalse(maker in page)
+            assertTrue(Base64.encode(maker.encodeToByteArray()) in page)
+            assertTrue(page.contains("<html translate=\"no\""))
+            assertTrue(page.contains("<iframe translate=\"no\""))
             assertFalse(page.contains("example.org"))
             assertTrue(page.contains(Base64.encode(source)))
             assertTrue(page.contains("sandbox=\"allow-scripts\""))
