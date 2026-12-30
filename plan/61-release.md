@@ -19,7 +19,7 @@ Written on 2026-12-30. **Nothing here is approved by being written down: the own
 
 `feature/trial-devices` is never merged. It serves this one test, and its special cases don't belong in the program that people get. Its apps are built after `feature/account-optional` was merged here and from here into it, so he tries what goes out.
 
-The iPhone app is not published, so nothing of it holds up this release. Before it is published, a page of an agent has to be opened once on a real iPhone.
+The iPhone app is not published, so nothing of it holds up this release, and it is not tested now (the owner, 2026-12-30). Its code still has to compile. Before it is published, a page of an agent has to be opened once on a real iPhone.
 
 ## On the day
 
