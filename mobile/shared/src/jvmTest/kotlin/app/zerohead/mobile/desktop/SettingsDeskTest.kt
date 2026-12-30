@@ -163,7 +163,7 @@ class SettingsDeskTest {
         val put = { later++; Unit }
         for ((update, words) in mapOf(
             AppUpdate.ByHand("0.42.0", AppUpdate.Why.READ_ONLY, { error("nothing to download") }, put) to "Move it to a folder of your own and open it there.",
-            AppUpdate.NoRoom("0.42.0", put) to "there is no room for it on the disk",
+            AppUpdate.NoRoom("0.42.0", put) to "Look whether the disk is full.",
             AppUpdate.NotPlaced("0.42.0", put) to "could not be put in place when the app was closed",
             AppUpdate.HeldBack("Ubuntu", "0.41.0", put) to "The app waits for Ubuntu, where zerohead is still 0.41.0.",
         )) {

@@ -120,7 +120,7 @@ internal fun AppUpdateRow(settings: Boolean) {
                 // To move the app is enough there.
                 if (update.why != AppUpdate.Why.READ_ONLY) QuietButton("Download", onClick = update.download)
             }
-            is AppUpdate.NoRoom -> Told("zerohead ${update.version} is out, and there is no room for it on the disk. Make some room, and the app updates itself within a day.", update.later)
+            is AppUpdate.NoRoom -> Told("zerohead ${update.version} is out, and it could not be saved on the disk. Look whether the disk is full. The app tries it again tomorrow.", update.later)
             is AppUpdate.NotPlaced -> Told("zerohead ${update.version} could not be put in place when the app was closed. It is tried again. Before you quit the app, close what you opened from it.", update.later)
             is AppUpdate.HeldBack -> Told("The app waits for ${update.name}, where zerohead is still ${update.version}. Open it and update zerohead there, and the app follows.", update.later)
             is AppUpdate.Service -> Unit

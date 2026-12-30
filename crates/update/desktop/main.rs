@@ -150,6 +150,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if answer == "remove\n" {
         drop(staged);
         desktop::discard(&app)?;
+        desktop::clean_elsewhere(&home.join(FOLDERS), true)?;
         return Ok(());
     }
     if answer != "quit\n" && answer != "restart\n" {

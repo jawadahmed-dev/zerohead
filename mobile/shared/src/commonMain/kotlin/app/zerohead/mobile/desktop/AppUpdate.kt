@@ -13,7 +13,7 @@ sealed interface AppUpdate {
     /** The app cannot put it in place itself. */
     data class ByHand(val version: String, val why: Why, val download: () -> Unit, val later: () -> Unit) : AppUpdate
 
-    /** The disk is full. No fault of the version, and it is tried again in a day. */
+    /** The disk did not take it, usually because it is full. No fault of the version, and it is tried again in a day. */
     data class NoRoom(val version: String, val later: () -> Unit) : AppUpdate
 
     /** It opened here, and could not be put in place after the app was closed. */
