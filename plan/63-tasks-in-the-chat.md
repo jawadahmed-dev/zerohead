@@ -32,6 +32,30 @@ What is there already: work a bot starts from its chat is a card in that chat, a
 * Tasks and Inbox stay as the overview. A task opens to the same conversation from everywhere, and in a wide window beside the chat it was opened from.
 * Tasks from before get no card. There is no filling in.
 
+## 3a. An agent's task is started in its chat, and nowhere else (part C, apps)
+
+The owner, 2026-12-30: tasks cannot be started from the Tasks view. Only in a chat, with a slash command or the plus in its box, where **Create task** opens a dialog for the agent of that chat only.
+
+* **In the chat's box** the plus opens a small menu: **Add files** and **Create task**. `/task` does the same as **Create task**, and words behind it, or words that are in the box already, are filled in.
+* **The dialog** is for this agent ("New task for Ada", with its face) and has no choice of another one, no team and no todo: title, what to do, files, and under **More options** priority, project, model, a parent task and what it waits for. After **Create task** one stays in the chat, and the card stands there. In a thread the card and the result stand in the thread.
+* **Gone from everywhere else:** **New task** in Tasks and its box, the plus in the sidebar and in the phone's top bar, the shortcut outside of a chat (in a chat it opens the dialog), the line in Search, the box on an agent's page, and **Add subtask** on a task (one writes it to the agent, or picks the parent in the dialog). The setup step on Today opens the chat of the lead with the dialog.
+* **Quick Capture** gives words for an agent to its chat and makes no task by itself.
+* **Tasks** can only add a todo for the owner himself, which never runs an agent.
+* **Stay as they are:** routines, triggers, steps, agents that make tasks, messages from connected chat apps, the commands, and "make a skill of this" on a finished run. An agent that has no chat (a program or a web service) keeps **Create task** on its own page. A task that is there can still be changed, given to somebody else and opened again.
+* The server refuses nothing new: this is a rule of the screens.
+
+## 3b. Who works for whom stays visible, and handing work on works as before
+
+The owner, 2026-12-30: the hierarchy must not get lost, and delegation has to work as expected.
+
+* **A task made in a main chat is the same ordinary task as one made in Tasks today:** no `origin_chat_id`, no limit of 12 runs, the same start, the same rights. Only its card tells that it began there. So a manager can hand on as many parts as before, and everybody sees what they saw before. Only a task made in a **thread** belongs to that conversation.
+* **The card of a task with parts shows them:** each with the agent's face, its title and state, "2 of 5 done", a part that waits for the owner with its question, and the parts of a part folded below it. The same on the result, and it goes on live.
+* **Inside the task** a line stands in the conversation where a part was handed on ("Ada gave Milo: Write the text"), with its live state and its result, folded, when it is there. At the top: "Part of Launch page, for Ada" with the way up.
+* **In the chat of the agent that got the part** its card says who gave it and for what ("From Ada, for Launch page"). Its result stands there too, but does not count as unread and sends no notification: the owner hears from Ada, once, with the whole. A part that needs him does count, in the chat of the agent he gave the task to, and in the Inbox once.
+* **When all parts are over, the one who handed them on goes on by itself, once,** as today (`ChildrenDone`), also when one failed or was stopped. Then its result comes to the owner's chat.
+* **Stop** on a task with open parts asks whether they stop too. Marking it as done asks as today.
+* Teams, "Reports to", the order of the team, giving a task to a team (its manager is asked), and the filter for parent tasks and subtasks in Tasks stay as they are. In the chat with a manager the panel at the side lists who works for it, with what they do now.
+
 ## 4. How
 
 * Company migration `0061_task_entries.sql`. The entries come from one place in the store, in the transaction that makes, gives, starts, ends or reopens a task, as for `handoffs::settle` (`crates/store/src/company/handoffs.rs`, whose list of such places holds for this too), and a sweep in the scheduler's pass catches what was missed. State moves by compare and swap, so a result comes once for each time a task ends.
@@ -41,3 +65,5 @@ What is there already: work a bot starts from its chat is a card in that chat, a
 ## 5. Checks
 
 A: every kind of task in every look, phone and window; Send shows the message and the work before any answer from the computer; keyboard (`KeyboardTest`); a task with 300 messages. B: one card and one result for each way a task can begin and end, also twice, after a restart and with two devices; no run starts by any of them (count the runs); **Tell me**; reassigning; low trust; privacy (`bot_privacy`); an hourly routine over a week makes one card.
+
+Delegation, with the fake agent and real runs, in `crates/engine/tests` and once through the server: the owner makes a task in Ada's chat, Ada hands parts to Milo and Nia, and Nia one to Tom below her. Every one runs once, Nia goes on once after Tom, Ada once after both, and one result comes to Ada's chat. The same with a part that fails, one that asks the owner, one that is given to somebody else, one whose agent is archived, more than 12 runs in all, a task given to a team, and Stop with and without the parts. Beside each the same task made as in Tasks today: the same runs in the same order.
