@@ -15,9 +15,9 @@ We make zerohead. The facts about OpenBot come from its [pricing page](https://o
 |---|---|---|
 | Personal use | Free | Free |
 | Use at work | Free | Needs a paid license, from €10 a month for one person |
-| License | MIT | PolyForm Noncommercial. The code is public |
+| License | MIT | The code is public, but not for business use |
 | Hosted version | None | From €30 a month |
-| Spending limits for AI use | Monthly dollar limits for the company, a team or one bot | We found none in its documentation. It can switch to a backup AI when a plan runs out |
+| Spending limits for AI use | Monthly dollar limits for the company, a team or one bot | We found none in its guides. It can switch to a backup AI when a plan runs out |
 | Before a bot acts | Calls to apps you connect wait for your yes. What a bot does on your computer depends on its AI tool | Bots start with Full access. You can choose Workspace only or Ask first |
 | Computers | Windows, Mac with Apple Silicon, Linux on Intel or AMD | Windows, any recent Mac, Linux including Arm |
 | Phones | Android app. On an iPhone, answer in Telegram, Slack or WhatsApp | iPhone and Android apps |
