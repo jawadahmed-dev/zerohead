@@ -62,7 +62,7 @@ export const limitPictures = [
   </Picture>,
   <Picture key="spent" className="picture-spent" says="Ada, Bo and Dee each have a monthly limit and show how much of it is spent. Dee has almost reached hers, so her next run waits.">
     {spent.map(([who, amount, width]) => <div key={who}><p>{who} <b>{amount}</b></p><div className="meter"><i className={width} /></div></div>)}
-    <p>Dee <b>Held, budget used up</b></p>
+    <div><p>Held, budget used up</p></div>
   </Picture>,
   <Picture key="failed" className="" says="Bo could not open the order page, and you can let him try again.">
     <div className="sample-line"><Character who="Bo" mood="failed" small /><span><b>Order page</b><small>The site did not open.</small></span><span className="btn small">Try again</span></div>

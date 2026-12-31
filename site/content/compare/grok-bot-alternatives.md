@@ -22,7 +22,7 @@ The facts about the others come from their own pages, read on 31 December 2026.
 
 ## zerohead
 
-You download it, skip the sign-up if you like, and sign in to an AI tool you already use. Then you name a bot and tell it what to help with. Bots can have a manager, split a job between them and write what they learn into pages you can read.
+You download it, skip the sign-up if you like, and sign in to an AI tool on your computer, such as Claude Code. Then you name a bot and tell it what to help with. Bots can have a manager, split a job between them and write what they learn into pages you can read.
 
 It has no hosted version and no iPhone app, and it's made for one owner. [zerohead and Grok Bot](/compare/zerohead-vs-grok-bot) goes into more detail.
 

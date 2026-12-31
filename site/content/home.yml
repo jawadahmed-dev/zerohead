@@ -15,7 +15,7 @@ stage:
   copy: This is a sample company. Answer Dee and Cy, or look around.
 chapters:
   - id: setup
-    headline: No terminal. You press buttons and sign in.
+    headline: You set it up with buttons and a sign-in.
     link:
       label: See every step
       to: /docs/get-started/install
@@ -53,7 +53,7 @@ setup:
   - title: Download it and open it
     copy: Choose Skip sign-up and you can start on this computer. Windows and Mac warn you the first time, and we show you what to press.
   - title: Sign in to the AI you use
-    copy: Pick Claude Code, Codex or another tool. If it is missing, zerohead can install most of them for you. Then sign in with the account you already have.
+    copy: Pick Claude Code, Codex or another tool and sign in with the account you already have. On Mac and Linux, zerohead can install the tool for you. On Windows, you may need to get it from its maker first.
   - title: Name your first bot
     copy: Say what it should help with, in your own words. It writes first, and you answer like in any chat.
 limits:
@@ -67,7 +67,7 @@ faq:
   title: Common questions
   items:
     - question: Is it hard to set up?
-      answer: No. You download the app, sign in to an AI tool you already use and name your first bot. You type no commands. Windows and Mac show a warning the first time, because Microsoft and Apple have not checked zerohead, and the install guide shows what to press.
+      answer: Not if you already use an AI tool such as Claude Code or Codex. You download the app, connect the tool, sign in and name your first bot. If you do not have the tool yet, zerohead can install it on Mac and Linux. On Windows you may have to follow its maker's steps first. Windows and Mac show a warning the first time, because Microsoft and Apple have not checked zerohead, and the install guide shows what to press.
     - question: Do I need an account?
       answer: No. On one computer, choose Skip sign-up. A free account connects up to three devices and lets you receive WhatsApp messages and Composio events. Your computer keeps your companies and runs your agents.
     - question: Where are my files, memory and passwords kept?
