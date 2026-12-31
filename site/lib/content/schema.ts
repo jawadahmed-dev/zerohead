@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 const text = z.string().min(1)
 const link = z.object({ label: text, to: text })
-const chapterIds = ['teams', 'week', 'limits', 'library', 'away'] as const
+const chapterIds = ['setup', 'teams', 'week', 'limits', 'library', 'away'] as const
 const chapter = z.object({
   id: z.enum(chapterIds),
   headline: text,
@@ -21,8 +21,9 @@ export const homeSchema = z.object({
   stage: z.object({ headline: text, copy: text }),
   chapters: z.array(chapter).refine(
     chapters => chapters.map(chapter => chapter.id).join() === chapterIds.join(),
-    'Expected teams, week, limits, library and away in order',
+    'Expected setup, teams, week, limits, library and away in order',
   ),
+  setup: z.array(z.object({ title: text, copy: text })).length(3),
   limits: z.array(z.object({ title: text, copy: text })).length(3),
   faq: z.object({
     title: text,

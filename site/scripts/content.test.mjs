@@ -22,7 +22,7 @@ for (const [ready, everywhere, desktop, file, word, scripts] of [
     await writeFile(join(fixture, 'installer.yml'), `ready: ${ready}\nmacos_windows: ${everywhere}\ndesktop: ${desktop}\n`)
     for (const repo of ['', 'https://example.com/org/repo']) {
       const manifest = loadManifest(fixture, { NUXT_PUBLIC_REPO_URL: repo })
-      assert.equal(manifest.paths.length, 62)
+      assert.equal(manifest.paths.length, 66)
       assert.equal(manifest.docs.length, 51)
       assert.equal(manifest.pages.get('/docs/using-zerohead/library').title, 'Library')
       assert.equal(manifest.pages.get('/docs/get-started/install').file, 'docs/1.get-started/' + file)
@@ -136,14 +136,14 @@ test('emits seven ordered sections and uses a custom canonical site in every fee
     for (const feed of [conciseFeed, fullFeed, sitemap]) assert.ok(feed(manifest).includes(site + path))
   }
   const complete = fullFeed(manifest)
-  assert.deepEqual([...complete.matchAll(/^## (\d)\. (?:Product Summary|Installation Overview|Documentation|Use Cases|Architectural Comparisons|Changelog|Privacy Policy)/gm)].map(match => match[1]), '1234567'.split(''))
+  assert.deepEqual([...complete.matchAll(/^## (\d)\. (?:Product Summary|Installation Overview|Documentation|Use Cases|Comparisons|Changelog|Privacy Policy)/gm)].map(match => match[1]), '1234567'.split(''))
   assert.ok(complete.indexOf('### Company memory') < complete.indexOf('### OpenRouter'))
   assert.ok(complete.indexOf('### Solo founders') < complete.indexOf('### Budget-safe agent runs'))
   assert.match(complete, /\n$/)
   assert.doesNotMatch(complete, /^Source: https:\/\/zerohead\.app/m)
   assert.match(complete, /Source: https:\/\/example\.test\/docs\//)
   assert.match(conciseFeed(manifest), /\(https:\/\/example\.test\/docs\//)
-  assert.equal([...sitemap(manifest).matchAll(/<loc>https:\/\/example\.test/g)].length, 62)
+  assert.equal([...sitemap(manifest).matchAll(/<loc>https:\/\/example\.test/g)].length, 66)
   assert.match(robots(manifest), /Sitemap: https:\/\/example\.test\/sitemap\.xml/)
 })
 
