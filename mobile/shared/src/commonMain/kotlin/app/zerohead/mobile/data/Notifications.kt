@@ -1,6 +1,11 @@
 package app.zerohead.mobile.data
 
+import app.zerohead.mobile.account.MEMBERSHIP
+import app.zerohead.mobile.account.SavedMembership
 import app.zerohead.mobile.account.currentSignIn
+import app.zerohead.mobile.account.list
+import app.zerohead.mobile.account.saved
+import app.zerohead.mobile.account.shown
 import app.zerohead.mobile.connect.ConnectService
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.SignIn
@@ -22,12 +27,22 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 /**
- * [auth] is known to this phone and its computers only. [computers] are the ones that send. [account]:
- * the service itself says when something about the account changed.
+ * [computers] are the ones that send. Each has a secret of its own in [auths], known to it and this phone
+ * only, so what opens a message also says who sealed it. [told] took theirs. [auth] is the one that all of
+ * them shared before, for those that did not. [account]: the service itself says when something about the
+ * account changed.
  */
 @Serializable
-private data class SavedPush(val auth: String, val computers: Set<String> = emptySet(), val account: Boolean = false) {
+private data class SavedPush(
+    val auth: String? = null,
+    val computers: Set<String> = emptySet(),
+    val account: Boolean = false,
+    val auths: Map<String, String> = emptyMap(),
+    val told: Set<String> = emptySet(),
+) {
     val wanted: Boolean get() = account || computers.isNotEmpty()
+
+    fun withSecret(computer: String) = if (computer in auths) this else copy(auths = auths + (computer to CryptographyRandom.nextBytes(16).toBase64Url()))
 }
 
 /**
@@ -50,14 +65,14 @@ class Notifications(private val platform: Platform, val phone: PhoneNotification
 
     /** Lets the service tell this phone that another device wants to be let in. No computer is needed for it. */
     suspend fun turnOnForAccount(signIn: SignIn): Unit = lock.withLock {
-        val saved = saved() ?: SavedPush(CryptographyRandom.nextBytes(16).toBase64Url())
+        val saved = saved() ?: SavedPush()
         service.setPushAddress(signIn, phone.register())
         save(saved.copy(account = true))
     }
 
     /** Turns them on for the open computer, with the live status, and gives whether that is on. */
     suspend fun turnOn(signIn: SignIn, computer: Computer): Boolean = lock.withLock {
-        val before = saved() ?: SavedPush(CryptographyRandom.nextBytes(16).toBase64Url())
+        val before = (saved() ?: SavedPush()).withSecret(signIn.computerId)
         // Kept before the first message can come, or it could not be opened.
         save(before)
         val address = phone.register()
@@ -72,17 +87,25 @@ class Notifications(private val platform: Platform, val phone: PhoneNotification
             }
             throw error
         }
-        save(before.copy(computers = before.computers + signIn.computerId))
+        save(before.copy(computers = before.computers + signIn.computerId, told = before.told + signIn.computerId))
         live
     }
 
     /** Says it again, in case the service or the computer forgot. Null when they are off here. */
     suspend fun repeat(signIn: SignIn, computer: Computer): Boolean? = lock.withLock {
-        val saved = saved()?.takeIf { signIn.computer?.id in it.computers } ?: return null
+        val saved = saved()?.takeIf { signIn.computer?.id in it.computers }?.withSecret(signIn.computerId) ?: return null
+        val told = signIn.computerId in saved.told
+        // Kept before the computer can seal with it.
+        if (!told) save(saved)
         service.setPushAddress(signIn, phone.register())
         // Without `live`, which stays as the owner chose.
-        subscribe(signIn, computer, saved, live = null)
+        val live = subscribe(signIn, computer, saved, live = null)
+        if (!told) save(saved.copy(told = saved.told + signIn.computerId))
+        live
     }
+
+    /** Computers that still seal with the secret they all shared. [repeat] gives each its own. */
+    suspend fun sharing(): Set<String> = saved()?.let { it.computers - it.told }.orEmpty()
 
     /** False when the computer could not be told. Nothing reaches this phone from it all the same. */
     suspend fun turnOff(signIn: SignIn, computer: Computer): Boolean = lock.withLock {
@@ -130,12 +153,40 @@ class Notifications(private val platform: Platform, val phone: PhoneNotification
         val saved = saved() ?: return null
         if (message == null) return unreadableNotice
         return try {
-            readNotice(openWebPush(message.fromBase64Url(), phone.key.loadOrCreate(), saved.auth.fromBase64Url()).decodeToString())
+            val (computer, text) = unseal(message.fromBase64Url(), saved) ?: return unreadableNotice
+            val notice = readNotice(text)
+            if (notice == null || notice === unreadableNotice) notice else notice.sentBy(computer, computer?.let { nameOf(it) })
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             unreadableNotice
         }
+    }
+
+    /** The computer that sealed [message], if that can be told, and what it says. Null when no secret fits. */
+    private suspend fun unseal(message: ByteArray, saved: SavedPush): Pair<String?, String>? {
+        val key = phone.key.loadOrCreate()
+        val shared = saved.auth?.let { listOf(saved.computers.singleOrNull() to it) }.orEmpty()
+        for ((computer, auth) in saved.auths.toList() + shared) {
+            val text = try {
+                openWebPush(message, key, auth.fromBase64Url())
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                continue
+            }
+            return computer to text.decodeToString()
+        }
+        return null
+    }
+
+    /** Null when it is the only one, which needs no name, or not in the account any more. */
+    private suspend fun nameOf(computer: String): String? = try {
+        platform.saved<SavedMembership>(MEMBERSHIP)?.list()?.hosts?.takeIf { it.size > 1 }?.firstOrNull { it.record.computerId == computer }?.record?.name?.let(::shown)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
     }
 
     /** With everything else this phone knows. The service forgot the address with the phone. */
@@ -156,7 +207,7 @@ class Notifications(private val platform: Platform, val phone: PhoneNotification
                 put("endpoint", endpoint(signIn))
                 putJsonObject("keys") {
                     put("p256dh", key)
-                    put("auth", saved.auth)
+                    put("auth", saved.auths.getValue(signIn.computerId))
                 }
             }
             live?.let { put("live", it) }

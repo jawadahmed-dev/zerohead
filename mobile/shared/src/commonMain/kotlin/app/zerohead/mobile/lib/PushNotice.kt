@@ -9,8 +9,19 @@ import kotlinx.serialization.json.booleanOrNull
 /**
  * One notification. [path] is the place in the app it leads to. The live status has a [tag]: it
  * takes the place of the one with the same tag without a sound, or with [close] takes it away.
+ * [computer] sent it, or null when nobody can tell. [from] is its name, where there are several.
  */
-class PushNotice(val title: String, val body: String, val path: String, val tag: String? = null, val close: Boolean = false) {
+class PushNotice(
+    val title: String,
+    val body: String,
+    val path: String,
+    val tag: String? = null,
+    val close: Boolean = false,
+    val computer: String? = null,
+    val from: String? = null,
+) {
+    fun sentBy(computer: String?, from: String?) = PushNotice(title, body, path, tag, close, computer, from)
+
     /** Only the live status says which company it is about. */
     val company: String? get() = tag?.removePrefix(LIVE)
 }

@@ -775,7 +775,7 @@ Both `crates/link` (Rust) and `connect/device` (TypeScript) MUST verify against 
 
 1. The app registers its Firebase installation ID (FID) as in §8.1. The encrypted payload still uses RFC 8291 `aes128gcm`, independently of browser push.
    - `400 invalid_push_endpoint`: not an installation ID. `503 app_push_unavailable`: this service has no `FCM_SERVICE_ACCOUNT`.
-2. Over the E2EE channel it sends the computer `push.subscribe` with its `p256dh` and `auth`. The `endpoint` there is `<CONNECT_URL>/v1/devices/<device_id>`: the computer never contacts it and only needs it to stay the same when Google gives the app another FID. The computer never learns the FID.
+2. Over the E2EE channel it sends the computer `push.subscribe` with its `p256dh` and `auth`. The `endpoint` there is `<CONNECT_URL>/v1/devices/<device_id>`: the computer never contacts it and only needs it to stay the same when Google gives the app another FID. The computer never learns the FID. The app gives every computer another `auth`, and tells by the one that opens a message which computer sealed it.
 3. For `POST /v1/push/send` the service signs in at Google with its service account (`https://oauth2.googleapis.com/token`, scope `firebase.messaging`, the token kept in memory only) and calls FCM's `messages:send` with `data: {"m": "<ciphertext, base64url>"}`.
    - `android.priority` is `HIGH`, so that a sleeping phone gets an alert at once. It is `NORMAL` for urgency `low` or `very-low` and with `replaces`.
    - `replaces` also sets one `collapse_key`: only the newest live status waits for a phone that is away. Google drops everything that waits once more than 100 messages do, and the app then says that something needs attention.

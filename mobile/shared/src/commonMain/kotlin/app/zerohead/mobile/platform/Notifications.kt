@@ -3,8 +3,8 @@ package app.zerohead.mobile.platform
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** A notification the owner pressed. [company] is null when it did not say. */
-data class Pressed(val path: String, val company: String? = null)
+/** A notification the owner pressed. [company] and [computer], which sent it, are null when nobody can tell. */
+data class Pressed(val path: String, val company: String? = null, val computer: String? = null)
 
 /** How this phone gets notifications while the app is closed. */
 interface PhoneNotifications {

@@ -323,6 +323,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
             }
             return of("approval" to view(request, mine = false))
         }
+        if (path.endsWith("/push-subscription")) return of("device_id" to member(token).id)
         if (path.endsWith("/access-pass")) {
             val device = member(token)
             if (body.word("device_id") != device.id) throw Refused(404, "device_not_found")
@@ -539,6 +540,9 @@ internal class StandInHost(private val service: StandInConnect, val id: String, 
     var hears = true
     val hellos = mutableListOf<Hello>()
 
+    /** Every connection there was, with what was asked on it. */
+    val opened = java.util.concurrent.CopyOnWriteArrayList<TableComputer>()
+
     /** How many entries each `trust.follow` had. */
     val told = mutableListOf<Int>()
 
@@ -546,7 +550,7 @@ internal class StandInHost(private val service: StandInConnect, val id: String, 
         hellos += hello
         val why = refusal(agreeKey, computerKey, hello)
         // A connection of its own each time, as a real one is.
-        val computer = TableComputer(answers)
+        val computer = TableComputer(answers).also(opened::add)
         return if (why == null) object : MessageChannel by computer {
             override suspend fun send(text: String) {
                 val request = Json.parseToJsonElement(text).jsonObject

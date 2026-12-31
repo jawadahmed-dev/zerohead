@@ -1,5 +1,6 @@
 package app.zerohead.mobile.screens
 
+import app.zerohead.mobile.MemoryNotifications
 import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.ZeroheadApp
 import app.zerohead.mobile.account.Computers
@@ -13,6 +14,7 @@ import app.zerohead.mobile.account.RequestStep
 import app.zerohead.mobile.account.SERVICE
 import app.zerohead.mobile.account.StandInBeside
 import app.zerohead.mobile.account.StandInConnect
+import app.zerohead.mobile.account.StandInHost
 import app.zerohead.mobile.account.entering
 import app.zerohead.mobile.account.eventually
 import app.zerohead.mobile.account.request
@@ -24,13 +26,16 @@ import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.KeepText
+import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.platform.keepTextForTest
+import app.zerohead.mobile.sealWebPush
 import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.DeviceRecord
 import app.zerohead.mobile.trust.HostRecord
@@ -46,16 +51,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.swing.Swing
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonObject
 
 private const val EMAIL = "jo@acme.example"
@@ -68,7 +77,7 @@ class AccountScreensTest {
         val service = StandInConnect()
         val computers = Computers(service)
 
-        fun device(name: String, system: String = "android", beside: ServerBeside? = null) = MemoryPlatform(SERVICE, beside = beside, chosen = mapOf("zerohead.theme" to if (dark) "dark" else "light", "zerohead.design" to design), service = service.engine, deviceName = name, system = system)
+        fun device(name: String, system: String = "android", beside: ServerBeside? = null, notifications: MemoryNotifications? = null) = MemoryPlatform(SERVICE, beside = beside, notifications = notifications, chosen = mapOf("zerohead.theme" to if (dark) "dark" else "light", "zerohead.design" to design), service = service.engine, deviceName = name, system = system)
         fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
 
         /** Away from the screen, on the thread of the app. */
@@ -1044,5 +1053,61 @@ class AccountScreensTest {
             see("Save your recovery code")
         }
         assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
+    }
+
+    private val sends = ANSWERS + ("push.subscribe" to """{"live":true}""")
+
+    /** With two computers, a notification says which one it is from, and a press opens that one. */
+    @Test
+    fun aPressedNotificationOpensTheComputerItIsFrom() {
+        val world = World(dark = true)
+        try {
+            with(world) {
+                val notifications = MemoryNotifications()
+                val platform = device("Pixel 9", notifications = notifications)
+                val phone = first(account(platform))
+                lateinit var studio: StandInHost
+                lateinit var attic: StandInHost
+                does {
+                    studio = computers.add(phone.member!!, "Studio Mac", sends)
+                    attic = computers.add(phone.member!!, "Attic PC", sends)
+                    // Both have notifications on, from the time when all shared one secret.
+                    platform.secrets.set("push", """{"auth":"${ByteArray(16).toBase64Url()}","computers":["${studio.id}","${attic.id}"]}""")
+                    phone.openComputer(studio.id)
+                }
+                fun open() = (phone.stage as? Stage.Open)?.computer?.id
+                shows("notification-computer", 360, phone, platform, 1f) {
+                    see("need you")
+                    // The one that is not open gets its own secret too.
+                    waitFor("the other computer to be told") { attic.opened.any { it.params("push.subscribe").isNotEmpty() } }
+                    does {
+                        val inbox = checkNotNull(phone.notifications)
+                        withTimeout(10.seconds) { while (inbox.sharing().isNotEmpty()) delay(10.milliseconds) }
+                        val auth = attic.opened.flatMap { it.params("push.subscribe") }.last().getValue("subscription").jsonObject.getValue("keys").jsonObject.word("auth")!!
+                        val notice = checkNotNull(inbox.open(sealWebPush("""{"notification":{"title":"Question","body":"Which colour?","navigate":"/tasks/t2"}}""", notifications.key.loadOrCreate().publicKey, auth.fromBase64Url())))
+                        assertEquals(attic.id to "Attic PC", notice.computer to notice.from)
+                        notifications.pressed.value = Pressed(notice.path, notice.company, notice.computer)
+                    }
+                    see("Mark as done")
+                    assertEquals(attic.id, open())
+                    waitFor("the press to be done") { notifications.pressed.value == null }
+                    assertTrue(studio.opened.all { it.params("tasks.get").isEmpty() })
+
+                    // One that is gone from the account opens nothing.
+                    notifications.pressed.value = Pressed("/tasks/t2", computer = "computer-gone")
+                    see("no longer in your account")
+                    assertEquals(attic.id, open())
+                }
+                // It starts the app too, although another computer was open last.
+                notifications.pressed.value = Pressed("/tasks/t2", computer = studio.id)
+                val again = account(platform)
+                val before = attic.opened.size
+                does { again.start() }
+                assertEquals(studio.id, assertIs<Stage.Open>(again.stage).computer.id)
+                assertEquals(before, attic.opened.size)
+            }
+        } finally {
+            world.scope.cancel()
+        }
     }
 }

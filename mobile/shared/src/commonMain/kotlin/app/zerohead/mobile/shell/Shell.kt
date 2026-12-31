@@ -23,6 +23,8 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -50,14 +52,18 @@ import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.data.HoldBanner
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.start.FirstCompanyScreen
 import app.zerohead.mobile.screens.start.ReachScreen
 import app.zerohead.mobile.theme.Zh
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Everything behind an open computer. */
@@ -84,26 +90,45 @@ fun Shell(phone: Phone) {
     val desk = LocalDesk.current
     val asked = remember(notifications, desk) { desk?.pressed ?: notifications?.phone?.pressed ?: MutableStateFlow<Pressed?>(null) }
     val pressed by asked.collectAsStateWithLifecycle()
-    LaunchedEffect(pressed, all != null, connection is ConnectionState.Connected) {
-        // One about the account is taken before it comes here.
-        val to = pressed?.takeIf { it.path != ACCOUNT_PATH } ?: return@LaunchedEffect
+    // One about the account is taken before it comes here.
+    val to = pressed?.takeIf { it.path != ACCOUNT_PATH }
+    // The account opens that computer in place of this one (`Account.openSender`).
+    val elsewhere = to?.computer != null && to.computer != phone.stage.computer.id && phone.account.member != null
+    var arriving by remember { mutableStateOf(false) }
+    LaunchedEffect(to, elsewhere, all != null, connection is ConnectionState.Connected) {
+        if (to == null || elsewhere) return@LaunchedEffect
         if (all.isNullOrEmpty() || connection !is ConnectionState.Connected) return@LaunchedEffect
         val shown = (all.firstOrNull { it.id == chosen } ?: all.first()).id
-        val link = try {
+        var found: Link? = null
+        while (found == null) found = try {
             findLink(computer, listOf(shown) + all.map { it.id }, to)
         } catch (error: CancellationException) {
             throw error
+        } catch (_: LostError) {
+            // The phone slept, and the connection was dead without knowing it. That says nothing about the place.
+            delay(1.seconds)
+            null
         } catch (_: Exception) {
             Link(Section.INBOX)
         }
+        val link = found
         chosen = link.company?.takeIf { id -> all.any { it.id == id } } ?: shown
         sections.open(link.section, link.route)
+        arriving = true
         asked.value = null
+    }
+    LaunchedEffect(arriving) {
+        if (!arriving) return@LaunchedEffect
+        snapshotFlow { sections.waiting }.first { it == null }
+        // The place is drawn one frame after it was opened.
+        repeat(2) { withFrameNanos { } }
+        arriving = false
     }
     // Google may give the app another address, and the service or the computer may have forgotten it.
     LaunchedEffect(notifications, connection is ConnectionState.Connected) {
         if (connection is ConnectionState.Connected) {
             val _ = runCatching { notifications?.repeat(phone.stage.signIn, computer) }
+            val _ = runCatching { phone.account.sealApart() }
         }
     }
     val company = all?.let { list -> list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
@@ -111,7 +136,9 @@ fun Shell(phone: Phone) {
         // Another company is another shell: no screen, list or draft of the one before stays.
         key(company.id) {
             if (Zh.desk) DesktopCompany(phone, company, all, sections, connection, levels, telemetry) { chosen = it }
-            else CompanyShell(phone, company, all, sections, connection, levels, telemetry) { chosen = it }
+            else OpeningOver(to != null || arriving, to?.computer?.let { phone.account.member?.state?.value?.computer(it)?.name } ?: phone.stage.computer.name, connection, computer.rpc::retryNow, { asked.value = null }) {
+                CompanyShell(phone, company, all, sections, connection, levels, telemetry) { chosen = it }
+            }
         }
         return
     }

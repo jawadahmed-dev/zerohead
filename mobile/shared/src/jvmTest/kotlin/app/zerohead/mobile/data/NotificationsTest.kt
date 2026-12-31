@@ -8,12 +8,14 @@ import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
 import app.zerohead.mobile.connect.ConnectService
 import app.zerohead.mobile.connect.SignIn
+import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.lib.unreadableNotice
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.rpc.start
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.word
+import app.zerohead.mobile.sealWebPush
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -132,6 +134,42 @@ class NotificationsTest {
         assertTrue(notifications.isOn(signIn))
         assertTrue(phone.registered)
         assertTrue(service.none { it.startsWith("DELETE") })
+    }
+
+    /** What the computer of the last `push.subscribe` would send. */
+    private suspend fun Setup.sealed(auth: String = computer.params("push.subscribe").last().getValue("subscription").jsonObject.getValue("keys").jsonObject.word("auth")!!) =
+        sealWebPush("""{"notification":{"title":"Question","body":"Which colour?","navigate":"/tasks/t2"}}""", phone.key.loadOrCreate().publicKey, auth.fromBase64Url())
+
+    @Test
+    fun aMessageSaysWhichComputerSealedIt() = with {
+        notifications.turnOn(signIn, api)
+        val first = sealed()
+        notifications.turnOn(signIn.copy(computer = ConnectComputer("c2", "Laptop")), api)
+        val second = sealed()
+        assertEquals("c1", notifications.open(first)?.computer)
+        assertEquals("c2", notifications.open(second)?.computer)
+        assertEquals("/tasks/t2", notifications.open(second)?.path)
+        assertTrue(notifications.sharing().isEmpty())
+    }
+
+    @Test
+    fun computersFromBeforeGetASecretOfTheirOwn() = with {
+        val old = ByteArray(16) { 7 }.toBase64Url()
+        platform.secrets.set("push", """{"auth":"$old","computers":["c1","c2"]}""")
+        // Both have it, so nobody can tell.
+        assertEquals("Question", notifications.open(sealed(old))?.title)
+        assertNull(notifications.open(sealed(old))?.computer)
+        assertEquals(setOf("c1", "c2"), notifications.sharing())
+
+        val answer = computer.answers.remove("push.subscribe")!!
+        assertFails { notifications.repeat(signIn, api) }
+        assertEquals(setOf("c1", "c2"), notifications.sharing())
+        computer.answers["push.subscribe"] = answer
+        notifications.repeat(signIn, api)
+        assertEquals("c1", notifications.open(sealed())?.computer)
+        assertEquals(setOf("c2"), notifications.sharing())
+        // One that was on its way still opens.
+        assertEquals("Question", notifications.open(sealed(old))?.title)
     }
 
     @Test
