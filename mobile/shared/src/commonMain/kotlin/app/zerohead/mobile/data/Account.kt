@@ -395,6 +395,11 @@ class Account(
 
     suspend fun look(member: Member) {
         attachBeside(member)
+        lookForNews(member)
+    }
+
+    /** What changed at the service: the list, or a device that asks to be let in. */
+    private suspend fun lookForNews(member: Member) {
         val changes = try {
             connect.changes(member.credential)
         } catch (error: ServiceError) {
@@ -632,7 +637,14 @@ class Account(
             }
             val known = { (rpc.state.value as? ConnectionState.Connected)?.server?.let { it.apiLevel >= Levels.ACCOUNT_API_LEVEL } == true }
             launch { rpc.state.collect { if (known()) quietly(::read) } }
-            launch { rpc.events.collect { if (it.name == "account.changed" && known()) quietly { member.sync(); read() } } }
+            launch {
+                rpc.events.collect {
+                    if (it.name != "account.changed" || !known()) return@collect
+                    quietly { member.sync(); read() }
+                    // Somebody at another device may be waiting for this one, so not only at the next minute.
+                    quietly { lookForNews(member) }
+                }
+            }
             launch {
                 // The computer knew the newest entry when the channel opened, so from there on it is told each new one.
                 var told = member.state.value.list.size

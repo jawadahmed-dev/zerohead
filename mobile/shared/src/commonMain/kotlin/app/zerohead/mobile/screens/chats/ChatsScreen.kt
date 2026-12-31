@@ -21,8 +21,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.character.CharacterLook
 import app.zerohead.mobile.data.BotChatChanges
@@ -44,7 +47,6 @@ import app.zerohead.mobile.model.BotThread
 import app.zerohead.mobile.model.Team
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Input
-import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
@@ -90,7 +92,7 @@ fun ChatsScreen(here: Here) = Column {
         here.go(ChatRoute(bot.taskId ?: here.api.chats.open(bot.agentId).taskId, bot.name))
     }
     TeamTop(here, query, { query = it }, { newBot = true })
-    Screen {
+    Screen(top = 0.dp) {
         if (work.error != null) item { Trouble(work.error) }
         live(here.all.bots, "Loading your team…") { list ->
             if (!list.ready) item { Note("Chats are not ready on the computer. Restart zerohead there.") }
@@ -161,7 +163,10 @@ fun ChatsScreen(here: Here) = Column {
 
 /** A team's name over the ones in it. Space and nothing else says where it begins. */
 @Composable
-private fun TeamName(name: String) = Label(name, Modifier.padding(start = 8.dp), top = 8.dp)
+private fun TeamName(name: String) = Text(
+    name, Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 1.dp).semantics { heading() },
+    Zh.type.small.copy(fontSize = 12.sp, fontWeight = FontWeight(500)), Zh.colors.textMuted,
+)
 
 private fun tagOf(here: Here, agent: String, bot: BotRow?): (@Composable () -> Unit)? =
     (if (bot?.lead == true) "Lead" else here.all.agentList.firstOrNull { it.id == agent }?.title?.trim()?.ifEmpty { null })?.let { tag -> { RoleTag(tag) } }

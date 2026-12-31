@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One menu for companies and computers.** The name at the top shows each computer with its companies under it, on the desktop and on the phone. One press opens a company, also on another computer. Companies on a computer that is off stay in the list.
 - **More fits on the screen.** The sidebar, that menu and the team list on the phone stand closer together.
 
+## [0.43.1] - 2026-12-31
+
+### Fixed
+
+- **A new device’s request appears at once.** When a phone or computer asks to join your account, the zerohead app on your computer shows it right away. Before, it could take a minute or longer.
+
 ## [0.43.0] - 2026-12-31
 
 ### Added

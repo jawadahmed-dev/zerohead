@@ -121,6 +121,8 @@ class Approver internal constructor(
         val now = _state.value
         if (!member.state.value.mayApprove || (now != null && now.waits && now.step != RequestStep.ASKED)) return
         val view = service.approval(member.credential)
+        // The person or another look was faster, and what was asked before that is old.
+        if (_state.value != now) return
         if (view == null || view.state !in OPEN) {
             if (now?.waits == true) _state.value = null
             return
