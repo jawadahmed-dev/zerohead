@@ -59,6 +59,30 @@ class NotificationsScreenTest {
     }
 
     @Test
+    fun whatWasOpenIsCoveredUntilThePlaceIsThere() {
+        val phone = MemoryNotifications()
+        openApp(notifications = phone, service = service) {
+            see("need you")
+            val answer = computer.answers.getValue("tasks.get")
+            computer.answers["tasks.get"] = "?"
+            phone.pressed.value = Pressed("/tasks/t2")
+            see("Opening the notification from Studio Mac")
+            assertTrue(!has("need you"))
+            picture("notification-opening")
+            check("opening a notification")
+            // The way out leads back to what was there.
+            press("Not now")
+            see("need you")
+            assertEquals(null, phone.pressed.value)
+            computer.answers["tasks.get"] = answer
+            phone.pressed.value = Pressed("/tasks/t2")
+            see("Compare the prices of three suppliers")
+            see("Mark as done")
+            assertTrue(!has("Opening the notification"))
+        }
+    }
+
+    @Test
     fun aPressFindsTheCompanyItIsIn() {
         val phone = MemoryNotifications()
         openApp(ANSWERS + ("companies.list" to """{"companies":[{"id":"c1","name":"Acme Robotics"},{"id":"c2","name":"Beta"}]}"""), notifications = phone, service = service) {

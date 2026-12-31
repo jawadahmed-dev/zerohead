@@ -40,6 +40,7 @@ import app.zerohead.mobile.account.letIn
 import app.zerohead.mobile.account.noun
 import app.zerohead.mobile.account.shown
 import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Beside
 import app.zerohead.mobile.parts.Button
@@ -118,6 +119,15 @@ private fun Watch(account: Account, member: Member) {
             phone.pressed.value = null
             quietly()
             if (account.approver?.state?.value?.waits == true) account.looking = true else account.showing = true
+        }
+    }
+    // Before the app is open, `Account.start` opens the right one by itself.
+    val stage = account.stage
+    if (stage is Stage.Open || stage is Stage.Home) LaunchedEffect(phone, member, stage) {
+        phone.pressed.collect {
+            if (it == null || it.path == ACCOUNT_PATH) return@collect
+            account.showing = false
+            it.computer?.let { id -> account.openSender(id) }
         }
     }
 }

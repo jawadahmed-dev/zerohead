@@ -54,8 +54,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -527,6 +529,8 @@ class Account(
             return
         }
         val hosts = member.state.value.list.hosts
+        // A pressed notification started the app, and is from another one than was open last.
+        val computerId = platform.notifications?.pressed?.value?.computer?.takeIf { id -> hosts.any { it.record.computerId == id } } ?: computerId
         val id = hosts.firstOrNull { it.record.computerId == computerId }?.record?.computerId ?: hosts.singleOrNull()?.record?.computerId
         if (id != null && member.state.value.standing != Standing.REMOVED && member.state.value.standing != Standing.CLOSED) openComputer(id) else stage = Stage.Home(member)
     }
@@ -537,6 +541,46 @@ class Account(
         member.remember(computerId)
         val signIn = member.signIn(computerId)
         show(signIn) { channels.open(computerId) }
+    }
+
+    /** Opens the computer that a pressed notification is from. Only that one has what it is about. */
+    internal suspend fun openSender(computerId: String) {
+        val member = member ?: return
+        when {
+            (stage as? Stage.Open)?.computer?.id == computerId -> Unit
+            member.state.value.list.host(computerId) != null -> openComputer(computerId)
+            else -> {
+                platform.notifications?.pressed?.value = null
+                if (notice == null) notice = "That notification is from a computer that is no longer in your account."
+            }
+        }
+    }
+
+    /**
+     * Gives the other computers that send here a secret of their own, so that their notifications say who
+     * they are from. One that cannot be reached is asked again the next time.
+     */
+    internal suspend fun sealApart() {
+        val notifications = notifications ?: return
+        val member = member ?: return
+        val channels = channels ?: return
+        for (id in notifications.sharing()) {
+            if (id == (stage as? Stage.Open)?.computer?.id || member.state.value.list.host(id) == null) continue
+            coroutineScope {
+                val rpc = RpcClient { channels.open(id) }
+                val running = rpc.start(this)
+                try {
+                    // Asked first, because `repeat` keeps everybody else waiting.
+                    val state = withTimeoutOrNull(20.seconds) { rpc.state.first { it is ConnectionState.Connected || it is ConnectionState.Blocked } }
+                    if (state is ConnectionState.Connected) notifications.repeat(member.signIn(id), Computer(rpc))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                } finally {
+                    running.cancel()
+                }
+            }
+        }
     }
 
     /** A connection to a computer of the account, for a window that shows it. */
@@ -604,6 +648,8 @@ class Account(
 
     /** Back to the list of computers. A phone paired with a code has only its one. */
     suspend fun leaveComputer() {
+        // What waited for this computer does not wait for the next one.
+        platform.notifications?.pressed?.value = null
         member?.let {
             close()
             it.remember(null)

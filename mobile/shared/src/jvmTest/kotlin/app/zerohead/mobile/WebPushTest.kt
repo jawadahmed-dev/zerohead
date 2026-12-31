@@ -1,7 +1,10 @@
 package app.zerohead.mobile
 
+import app.zerohead.mobile.crypto.Crypto
+import app.zerohead.mobile.crypto.concat
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.openWebPush
+import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.lib.readNotice
 import app.zerohead.mobile.lib.safePath
 import app.zerohead.mobile.lib.unreadableNotice
@@ -21,6 +24,18 @@ internal object PushExample {
     )
     val auth = "BTBZMqHH6r4Tts7J_aSIgg".fromBase64Url()
     const val MESSAGE = "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+}
+
+/** Seals [text] as a computer does (RFC 8291), for what the phone gave it. */
+internal suspend fun sealWebPush(text: String, phoneKey: ByteArray, auth: ByteArray): String {
+    val sender = Crypto.ephemeralKey()
+    val salt = ByteArray(16) { it.toByte() }
+    val shared = Crypto.hmacSha256(auth, sender.agree(phoneKey))
+    val secret = Crypto.hmacSha256(shared, concat("WebPush: info\u0000".encodeToByteArray(), phoneKey, sender.publicKey, byteArrayOf(1)))
+    val keys = Crypto.hmacSha256(salt, secret)
+    suspend fun derive(name: String, size: Int) = Crypto.hmacSha256(keys, "Content-Encoding: $name\u0000\u0001".encodeToByteArray()).copyOf(size)
+    val sealed = Crypto.aesGcmSeal(derive("aes128gcm", 16), derive("nonce", 12), ByteArray(0), text.encodeToByteArray() + 2)
+    return concat(salt, byteArrayOf(0, 0, 16, 0, 65), sender.publicKey, sealed).toBase64Url()
 }
 
 class WebPushTest {

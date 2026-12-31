@@ -37,6 +37,7 @@ private const val ALERTS = "alerts"
 private const val LIVE = "live"
 private const val PATH = "app.zerohead.mobile.PATH"
 private const val COMPANY = "app.zerohead.mobile.COMPANY"
+private const val COMPUTER = "app.zerohead.mobile.COMPUTER"
 
 /** The ones that take the place of the one before. Every alert has a number of its own instead. */
 private const val REPLACED = 1
@@ -95,7 +96,7 @@ class AndroidNotifications(private val context: Context) : PhoneNotifications {
         val live = notice.tag != null
         val tag = notice.tag ?: "unreadable".takeIf { notice === unreadableNotice } ?: "account".takeIf { notice.path == ACCOUNT_PATH }
         val id = if (tag == null) next.getAndIncrement() else REPLACED
-        val open = Intent(context, MainActivity::class.java).putExtra(PATH, notice.path).putExtra(COMPANY, notice.company)
+        val open = Intent(context, MainActivity::class.java).putExtra(PATH, notice.path).putExtra(COMPANY, notice.company).putExtra(COMPUTER, notice.computer)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val request = if (tag == null) id else tag.hashCode()
         fun build(title: String, body: String) = Notification.Builder(context, if (live) LIVE else ALERTS)
@@ -108,6 +109,8 @@ class AndroidNotifications(private val context: Context) : PhoneNotifications {
         manager.notify(
             tag, id,
             build(notice.title, notice.body.replace('\n', ' '))
+                // The name of the computer, beside the app's own.
+                .setSubText(notice.from)
                 .setStyle(Notification.BigTextStyle().bigText(notice.body))
                 .setContentIntent(PendingIntent.getActivity(context, request, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -119,7 +122,7 @@ class AndroidNotifications(private val context: Context) : PhoneNotifications {
     /** Called with what started the app or brought it back. The app checks the path itself. */
     fun opened(intent: Intent) {
         val path = intent.getStringExtra(PATH) ?: return
-        pressed.value = Pressed(path, intent.getStringExtra(COMPANY))
+        pressed.value = Pressed(path, intent.getStringExtra(COMPANY), intent.getStringExtra(COMPUTER))
         intent.removeExtra(PATH)
     }
 }

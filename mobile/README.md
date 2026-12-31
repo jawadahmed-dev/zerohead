@@ -92,6 +92,8 @@ The tests in `contract/` fail when a field, method, event, level or colour used 
 
 `androidApp/google-services.json` names the Firebase project for both app IDs. Git ignores it: get it from the Firebase console (Project settings, Your apps), and never commit it. Without it the app builds and has no notifications, so check that it is there before a release. GitHub builds with the repository secret `GOOGLE_SERVICES_JSON`. The key that may *send* is another file, a secret of the Connect service (`connect/README.md`). Never put it here.
 
+Each computer seals with a secret of its own (`SavedPush.auths` in `data/Notifications.kt`), so the phone knows which one a message is from without the message, Connect or Google saying it. With several computers its name stands on the notification. A press opens that computer first (`Account.openSender`), and `shell/Opening.kt` covers what was open until the place is there.
+
 `pnpm --dir connect interop:mobile --hold` uses a temporary account. Follow the computer's sign-in, then sign in on the phone with the printed details and use the approval command it prints. Notifications are off in this fixture. `pnpm --dir connect interop` checks encrypted delivery with a local Firebase stand-in.
 
 ## Release builds
