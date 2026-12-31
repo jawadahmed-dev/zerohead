@@ -1,6 +1,8 @@
 package app.zerohead.mobile.desktop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -245,8 +248,12 @@ internal fun rememberTeamDrag(here: Here, sections: List<TeamSection>, work: Wor
 internal fun Modifier.takesTeammates(drag: TeamDrag?): Modifier {
     val now by rememberUpdatedState(drag)
     if (drag == null) return this
+    // The one that was pressed: a quick hand is over the next row by the time that the drag begins.
+    var pressed by remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { now?.place = it }.pointerInput(drag) {
-        detectDragGestures({ drag.take(it) }, { drag.drop() }, { drag.letGo() }) { change, _ ->
+        awaitEachGesture { pressed = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position }
+    }.pointerInput(drag) {
+        detectDragGestures({ drag.take(pressed) }, { drag.drop() }, { drag.letGo() }) { change, _ ->
             if (drag.moving != null) change.consume()
             // Where it is and not how far it came: the first step is told twice.
             drag.move(change.position)

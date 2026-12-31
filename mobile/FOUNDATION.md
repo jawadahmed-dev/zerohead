@@ -199,7 +199,7 @@ class RunsTest {
 
 - `openApp` starts the whole app against a table of answers. A method that is not in it gets an error, so add only your group's answers, in your own test.
 - `see`, `gone`, `has`, `scrollTo` (what is further down in a list is not there before), `press`, `type`, `enabled`, `sent`, `picture`, `check`. `computer.event("run.updated", data)` is something that happens by itself.
-- `everyLook` draws light and dark and checks 360 and 412 dp with letters at 1.0 and 1.6: nothing wider than the phone, nothing to press below 44 dp or without a name, no words cut.
+- `everyLook` draws light and dark and checks 360 and 412 dp with letters at 1.0 and 1.6: nothing wider than the phone, nothing to press below 44 dp or without a name, no words cut. The list of companies and computers (`shell/Switcher.kt`) has 40 dp, as DESIGN.md says.
 - One test: `./gradlew :shared:jvmTest --tests '*RunsTest*'`. For pictures set `ZEROHEAD_SCREENSHOTS=<folder>`, and look at them.
 - `compileKotlinIosSimulatorArm64` finds what the JVM allows and the iPhone does not. It works on Linux.
 
