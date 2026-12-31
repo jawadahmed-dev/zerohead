@@ -32,7 +32,7 @@ when Blacksmith does not answer. The $0 limit stays on as a safety stop.
 
 ## To work out
 
-- **An organization.** Blacksmith does not work with personal repositories. `jawadhmed-dev/zerohead`
+- **An organization.** Blacksmith does not work with personal repositories. `jawadahmed-dev/zerohead`
   belongs to an organization, so this no longer stands in the way.
 - **Trust.** Blacksmith would run our code and builds. Signing and publishing stay on GitHub, so the
   release keys never go there.

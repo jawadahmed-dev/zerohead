@@ -28,7 +28,7 @@ try {
   for (const [ready, everywhere, desktop, label] of [
     [false, false, false, 'coming'], [true, false, false, 'linux'], [true, true, false, 'everywhere'], [true, true, true, 'desktop'],
   ]) {
-    for (const [mode, repo] of [['private', ''], ['public', 'https://github.com/jawadhmed-dev/zerohead']]) {
+    for (const [mode, repo] of [['private', ''], ['public', 'https://github.com/jawadahmed-dev/zerohead']]) {
       const env = { ...process.env, NUXT_PUBLIC_REPO_URL: repo, NUXT_PUBLIC_SITE_URL: '' }
       if (ready !== committed.ready || everywhere !== committed.macos_windows || desktop !== committed.desktop) {
         await writeFile(join(fixture, 'installer.yml'), `ready: ${ready}\nmacos_windows: ${everywhere}\ndesktop: ${desktop}\n`)
