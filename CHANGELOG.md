@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-31
+
+### Fixed
+
+- **A new device’s request appears at once.** When a phone or computer asks to join your account, the zerohead app on your computer shows it right away. Before, it could take a minute or longer.
+
 ## [0.43.0] - 2026-12-31
 
 ### Added
