@@ -40,7 +40,9 @@ You want to say how much a bot may spend. Give Ada $45 a month, and when the nex
 
 Install zerohead and give one bot a small job first. You can keep Grok Bot while you try it, because zerohead changes nothing in it.
 
-If you copy a routine across, switch it off in Grok Bot before you switch it on in zerohead. Otherwise the work happens twice.
+[Move from Grok Bot](/docs/using-zerohead/move-from-grok-bot) brings over a bot's instructions, skills, routines and notes. You ask the bot to write them down and paste its reply. Chats and files stay behind.
+
+When a routine comes across, switch it off in Grok Bot before you switch it on in zerohead. Otherwise the work happens twice.
 
 Windows and Mac warn you when you first open zerohead, because Microsoft and Apple haven't checked it. The [install guide](/docs/get-started/install#open-it-the-first-time) shows what to press.
 
