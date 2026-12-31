@@ -103,7 +103,7 @@ def artifacts(folder):
     print('Getting the trial app and the program for Linux…')
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
         if not folder:
-            repo = 'jawadahmedtaj/zerohead'
+            repo = 'jawadhmed-dev/zerohead'
             failure = 'Could not get the trial. Sign in to GitHub CLI or use start --from with the two downloads.'
             result = json.loads(run(['gh', 'api', f'repos/{repo}/actions/artifacts?name=trial-windows-x86_64'], failure=failure))
             for item in result['artifacts']:

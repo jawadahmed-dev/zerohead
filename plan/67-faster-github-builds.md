@@ -32,8 +32,8 @@ when Blacksmith does not answer. The $0 limit stays on as a safety stop.
 
 ## To work out
 
-- **An organization.** Blacksmith does not work with personal repositories, and `jawadahmedtaj/zerohead`
-  is one. Moving it affects links, secrets, deployments and releases.
+- **An organization.** Blacksmith does not work with personal repositories. `jawadhmed-dev/zerohead`
+  belongs to an organization, so this no longer stands in the way.
 - **Trust.** Blacksmith would run our code and builds. Signing and publishing stay on GitHub, so the
   release keys never go there.
 - **Jobs at the limit.** Several jobs that start together can still pass the limit, and then need to be
