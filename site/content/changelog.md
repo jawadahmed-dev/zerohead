@@ -1,11 +1,21 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.44.0, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.45.0, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to switch to notify-only or turn checks off, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.45.0 — 2027-01-01
+
+### Changed
+
+- **The desktop app updates by itself.** Once a new version is fetched and tried, the app closes in a pause, shows a small "Updating zerohead" window and opens again. It waits while you type, record or have a dialog open.
+
+### Fixed
+
+- Closing the app while it tried a new version counted as a failed try, so the app stayed on the old version for hours and did not say so. It now goes on at the next start, and Settings says when the app is getting its update.
 
 ## 0.44.0 — 2026-12-31
 

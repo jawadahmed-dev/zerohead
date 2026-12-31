@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0] - 2027-01-01
+
 ### Changed
 
 - **The desktop app updates by itself.** Once a new version is fetched and tried, the app closes in a pause, shows a small "Updating zerohead" window and opens again. It waits while you type, record or have a dialog open.
