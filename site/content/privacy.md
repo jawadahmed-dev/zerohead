@@ -57,9 +57,9 @@ zerohead.app is a static site hosted by Cloudflare. Your browser stores your cho
 The site sets no cookies.
 
 ::end-if
-Cloudflare Web Analytics counts visits to the site. It sets no cookie and does not follow you to other sites. Cloudflare also keeps request logs, which include your IP address, as part of running the site. Downloads of zerohead come from Cloudflare's storage in the same way. When the installer, zerohead's updater or your browser downloads a release archive, our download server adds one to a daily count in Cloudflare D1. Each count is for one release version, platform, country (the code Cloudflare attaches to the request) and way of downloading. No IP address, cookie or identifier is stored in those counts. The site shows only the total.
+Cloudflare Web Analytics counts visits to the site. It sets no cookie and does not follow you to other sites. Cloudflare also keeps request logs, which include your IP address, as part of running the site. Downloads of zerohead come from Cloudflare's storage in the same way. When the installer or zerohead's updater downloads a release archive, or you press a download button on this site, our download server adds one to a daily count in Cloudflare D1. Each count is for one release version, platform, country (the code Cloudflare attaches to the request) and way of downloading. No IP address, cookie or identifier is stored in those counts. The site shows only the total.
 
-We also count how often visitors copy an install command, press **Get started** or open GitHub: one daily number for each, by country, in the same database, with no IP address, cookie or identifier. A browser that sends Do Not Track or Global Privacy Control is not counted. To stop floods, Cloudflare counts requests from an address for a minute and keeps nothing after that.
+A browser that sends Do Not Track or Global Privacy Control is not counted when you press a button. We also count how often visitors copy an install command, press **Get started** or open GitHub: one daily number for each, by country, in the same database, with no IP address, cookie or identifier. To stop floods, Cloudflare counts requests from an address for a minute and keeps nothing after that.
 
 ::if-analytics
 ### Analytics cookies

@@ -2,6 +2,7 @@
 //   - POST /api/telemetry: one message a day from each zerohead that has them on. The fields are
 //     TelemetryMessage in crates/core/src/telemetry.rs; anything else in it is refused.
 //   - POST /api/count: a press on this website, such as copying the install command. No ID.
+//     A press on a download button names the file and is counted with the downloads (download.js).
 // Neither the sender's IP address nor its user agent is read into the database, only the country
 // Cloudflare names. The owner reads the sums at /stats (appStats).
 
@@ -78,11 +79,18 @@ export async function handleTelemetry(request, env, country) {
   }
 }
 
-export async function handleCount(request, env, country) {
+export async function handleCount(request, env, country, countDownload) {
   if (request.method !== 'POST') return answer(405, { allow: 'POST' })
   if (await flooded(request, env)) return answer(429)
   if (request.headers.get('sec-fetch-site') !== 'same-origin') return answer(403)
-  const event = (await readJson(request))?.event
+  const { event, file } = await readJson(request) ?? {}
+  if (event === 'download') {
+    try {
+      return answer(await countDownload(file) ? 204 : 400)
+    } catch {
+      return answer(204) // The bucket's fault is not the visitor's problem.
+    }
+  }
   if (!SITE_EVENTS.includes(event)) return answer(400)
   try {
     await env.STATS_DB.prepare(

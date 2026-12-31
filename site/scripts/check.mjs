@@ -915,8 +915,16 @@ async function checkAnalytics() {
       assert.equal(config[1], analyticsId)
       if (desktop) {
         await page.evaluate(() => addEventListener('click', event => event.preventDefault()))
+        const presses = []
+        page.on('request', request => { if (request.url() === url + '/api/count') presses.push(request.postData()) })
         await page.locator('.closing a[href="/download/desktop/windows"]').first().evaluate(link => link.click())
         assert.deepEqual((await sent()).at(-1), ['event', 'app_download', { file: 'windows' }])
+        // Only a real press is counted as a download, not the script's above.
+        const button = page.locator('.hero .download-lead a[href^="/download/"]:visible').first()
+        const counted = page.waitForRequest(url + '/api/count')
+        await button.click()
+        await counted
+        assert.deepEqual(presses, [JSON.stringify({ event: 'download', file: (await button.getAttribute('href')).split('/').at(-1) })])
       }
       await page.reload({ waitUntil: 'networkidle' })
       assert.equal(await ask.count(), 0)
