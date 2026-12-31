@@ -23,7 +23,7 @@ for (const [ready, everywhere, desktop, file, word, scripts] of [
     for (const repo of ['', 'https://example.com/org/repo']) {
       const manifest = loadManifest(fixture, { NUXT_PUBLIC_REPO_URL: repo })
       assert.equal(manifest.paths.length, 67)
-      assert.equal(manifest.docs.length, 51)
+      assert.equal(manifest.docs.length, 52)
       assert.equal(manifest.pages.get('/docs/using-zerohead/library').title, 'Library')
       assert.equal(manifest.pages.get('/docs/get-started/install').file, 'docs/1.get-started/' + file)
       assert.equal(manifest.installer.words, word)
