@@ -12,8 +12,10 @@ import app.zerohead.mobile.desktop.UpdateAttempts
 import app.zerohead.mobile.desktop.compareVersions
 import app.zerohead.mobile.desktop.ownAppImage
 import app.zerohead.mobile.desktop.versionNumbers
+import java.awt.AWTEvent
 import java.awt.Desktop
 import java.awt.EventQueue
+import java.awt.Toolkit
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -25,7 +27,7 @@ import kotlin.concurrent.thread
  * Has the app follow the zerohead it is used with. The work is done by a helper outside of the app
  * (`crates/update/desktop/main.rs`), which says in a line what it found and then waits for the app's end.
  */
-internal class AppUpdates(private val platform: DesktopPlatform, private val quit: () -> Unit) {
+internal class AppUpdates(private val platform: DesktopPlatform, private val shown: () -> Boolean, private val quit: () -> Unit) {
     var notice by mutableStateOf<AppUpdate?>(null)
         private set
     private val attempts = UpdateAttempts(platform.settings)
@@ -37,6 +39,12 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
 
     /** The helper is done but for that. */
     @Volatile private var waits = false
+
+    /** The version that is being tried now, which is counted already. */
+    @Volatile private var trying: String? = null
+
+    /** When a key or the mouse was last used in the app. */
+    @Volatile private var touched = System.nanoTime()
     private val installed = System.getProperty("jpackage.app-path")?.let(Path::of)
     private val helper = DesktopHelpers.find("zerohead-app-update")
     private val target = when (Os.now) {
@@ -54,16 +62,30 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
         if (works) {
             Runtime.getRuntime().addShutdownHook(Thread {
                 val child = worker ?: return@Thread
-                if (!waits) stop(child) else if (answer != REMOVE) {
-                    // Only EOF, after all shutdown hooks, lets the helper replace the app.
-                    val _ = runCatching {
-                        child.outputStream.write(answer.toByteArray())
-                        child.outputStream.flush()
-                    }
-                }
+                if (!waits) {
+                    if (child.isAlive && answer != REMOVE) cutShort()
+                    stop(child)
+                } else if (answer == QUIT) tell(child)
+                // Only EOF, after all shutdown hooks, lets the helper replace the app.
             })
+            Toolkit.getDefaultToolkit().addAWTEventListener({ touched = System.nanoTime() }, USED)
             thread(isDaemon = true, name = "clean desktop updates") { clean() }
             lastEnd()
+        }
+    }
+
+    /** The app is closed while a version is tried. That is no fault of the version, and the next start goes on with it. */
+    private fun cutShort() {
+        val version = trying ?: return
+        // The settings may be closed by now. They still take the change, and it is written here.
+        val _ = runCatching { attempts.takeBack(version) }
+        platform.saveBeforeRestart()
+    }
+
+    private fun tell(child: Process) {
+        val _ = runCatching {
+            child.outputStream.write(answer.toByteArray())
+            child.outputStream.flush()
         }
     }
 
@@ -131,26 +153,34 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
         }
         // A private copy can finish after the bundle or AppImage mount goes away.
         val child = runCatching {
-            val copy = home.resolve("${version()}-${program.fileName}")
-            Files.copy(program, copy, StandardCopyOption.REPLACE_EXISTING)
-            check(copy.toFile().setExecutable(true))
+            // The loader is only for the eye, and the update goes on without it.
+            val _ = runCatching { DesktopHelpers.find("zerohead-page")?.let(::copied) }
+            val copy = copied(program)
             ProcessBuilder(listOfNotNull(copy.toString(), oldest, target?.toString(), target?.let { attempts.before() }))
                 .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         }.getOrNull() ?: return false
         waits = false
         worker = child
-        if (notice is AppUpdate.NoRoom || notice is AppUpdate.NotPlaced) notice = null
+        notice = AppUpdate.Preparing(oldest)
         thread(isDaemon = true, name = "desktop update") {
             val lines = child.inputStream.bufferedReader()
             var said = lines.readLine().orEmpty()
             val tried = if (said.startsWith("trying ")) said.removePrefix("trying ") else null
             if (tried != null) {
-                hear(child) { attempts.count(tried, System.currentTimeMillis()) }
+                hear(child) {
+                    attempts.count(tried, System.currentTimeMillis())
+                    trying = tried
+                }
                 said = lines.readLine().orEmpty()
             }
             hear(child) { heard(child, oldest, said.split(' '), tried) }
         }
         return false
+    }
+
+    private fun copied(program: Path): Path = home.resolve("${version()}-${program.fileName}").also {
+        Files.copy(program, it, StandardCopyOption.REPLACE_EXISTING)
+        check(it.toFile().setExecutable(true))
     }
 
     private fun hear(child: Process, what: () -> Unit) = EventQueue.invokeLater { if (worker === child && answer != REMOVE) what() }
@@ -159,6 +189,8 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
     private fun heard(child: Process, wanted: String, said: List<String>, tried: String?) {
         val release = said.getOrNull(1)?.takeIf { versionNumbers(it) != null }
         val why = said.getOrNull(2)
+        trying = null
+        if (notice is AppUpdate.Preparing) notice = null
         when {
             // Nothing newer, or it could not be fetched now.
             said[0] == "nothing" -> Unit
@@ -182,16 +214,18 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
             else -> {
                 val version = tried ?: release ?: wanted
                 if (tried == null) attempts.count(version, System.currentTimeMillis())
-                if (attempts.gaveUp(version)) byHand(version, AppUpdate.Why.FAILED)
+                if (attempts.gaveUp(version)) byHand(version, AppUpdate.Why.FAILED) else notice = AppUpdate.Again(version)
             }
         }
     }
 
     private fun ready(child: Process) {
         waits = true
-        notice = AppUpdate.Ready {
+        notice = AppUpdate.Ready({ System.nanoTime() - touched > PAUSE }) {
             if (child.isAlive && answer == QUIT && platform.saveBeforeRestart()) {
-                answer = "restart\n"
+                answer = if (shown()) RESTART else HIDDEN
+                // Now, so that the loader is there before this window goes.
+                tell(child)
                 quit()
             }
         }
@@ -224,15 +258,31 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
         val _ = runCatching { Desktop.getDesktop().browse(URI("https://zerohead.app/download/desktop/$file")) }
     }
 
-    private companion object {
-        const val QUIT = "quit\n"
-        const val REMOVE = "remove\n"
+    companion object {
+        /** The window is drawn, so the loader of an update can go. */
+        fun opened(folder: Path) {
+            val _ = runCatching { Files.deleteIfExists(folder.resolve(LOADER)) }
+        }
+
+        // What the helper is told. It shows the loader for a restart, and none for an app in the tray.
+        private const val QUIT = "quit\n"
+        private const val RESTART = "restart\n"
+        private const val HIDDEN = "hidden\n"
+        private const val REMOVE = "remove\n"
+
+        private const val USED = AWTEvent.KEY_EVENT_MASK or AWTEvent.INPUT_METHOD_EVENT_MASK or AWTEvent.MOUSE_EVENT_MASK or AWTEvent.MOUSE_MOTION_EVENT_MASK or AWTEvent.MOUSE_WHEEL_EVENT_MASK
+
+        /** So long without a key or the mouse, and the app may restart by itself. */
+        private const val PAUSE = 5_000_000_000L
 
         /** Why it can never work here, in the helper's words. */
-        val WHY = mapOf("folder" to AppUpdate.Why.FOLDER, "readonly" to AppUpdate.Why.READ_ONLY, "disk" to AppUpdate.Why.DISK, "copy" to AppUpdate.Why.COPY)
+        private val WHY = mapOf("folder" to AppUpdate.Why.FOLDER, "readonly" to AppUpdate.Why.READ_ONLY, "disk" to AppUpdate.Why.DISK, "copy" to AppUpdate.Why.COPY)
 
         /** `FAILED` in the helper. */
-        const val NOTE = "app-update.failed"
-        const val TOLD = "zerohead.app_update_waits_told"
+        private const val NOTE = "app-update.failed"
+
+        /** `LOADER` in the helper. */
+        private const val LOADER = "app-update.loader"
+        private const val TOLD = "zerohead.app_update_waits_told"
     }
 }

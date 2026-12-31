@@ -102,6 +102,8 @@ internal fun AppUpdateRow(settings: Boolean) {
     val desk = LocalDesk.current ?: return
     val update = desk.system.appUpdate ?: return
     if (update is AppUpdate.Service) return
+    // Nothing to do about these, so only who looks for them sees them.
+    if (!settings && (update is AppUpdate.Preparing || update is AppUpdate.Again)) return
     val row = if (settings) Modifier else Modifier.background(Zh.colors.hover).padding(horizontal = 16.dp, vertical = 5.dp)
     Row(row.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
         when (update) {
@@ -111,9 +113,11 @@ internal fun AppUpdateRow(settings: Boolean) {
                 QuietButton("Download", onClick = update.download)
             }
             is AppUpdate.Ready -> {
-                Text("The app is updated when you quit it.", Modifier.weight(1f), Zh.type.small)
+                Text("A new version of the app is ready. The app restarts by itself when you pause.", Modifier.weight(1f), Zh.type.small)
                 QuietButton("Restart now", enabled = desk.canRestart) { if (desk.canRestart) update.restart() }
             }
+            is AppUpdate.Preparing -> Text("The app is getting its own update to ${update.version}. You can go on working.", Modifier.weight(1f), Zh.type.small)
+            is AppUpdate.Again -> Text("The app could not open zerohead ${update.version} on this computer. It stays as it is and tries again later.", Modifier.weight(1f), Zh.type.small)
             is AppUpdate.ByHand -> {
                 Text(byHandWords(update, desk.keys.mac), Modifier.weight(1f), Zh.type.small)
                 PlainButton("Not now", onClick = update.later)

@@ -48,7 +48,9 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
         }
     }.flowOn(Dispatchers.IO)
 
-    private val updates = AppUpdates(platform, quit)
+    /** The window is open, and not only the icon in the tray. */
+    var shown: () -> Boolean = { true }
+    private val updates = AppUpdates(platform, { shown() }, quit)
     override fun cancelAppUpdate() = updates.cancel()
     override val followsUpdates get() = DesktopProduct.shipping
     override val portableTrial get() = DesktopProduct.portable

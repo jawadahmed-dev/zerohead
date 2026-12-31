@@ -44,6 +44,15 @@ class AppUpdateTest {
         }
     }
 
+    /** The app was closed while the new one was tried. The next start goes on at once, and not an hour later. */
+    @Test fun closingTheAppInTheMiddleIsNoFailedTry() {
+        val attempts = UpdateAttempts(store)
+        assertTrue(attempts.tries("0.44.0", 0))
+        assertFalse(UpdateAttempts(store).begin("0.44.0", 8_000), "without a word it could have been a crash")
+        attempts.takeBack("0.44.0")
+        assertTrue(UpdateAttempts(store).begin("0.44.0", 8_000))
+    }
+
     /** 250 MB over a slow line, cut off by the network, the time or the end of the app. It goes on for as long as it takes. */
     @Test fun aDownloadThatWasCutOffIsNotATry() {
         repeat(10) { assertTrue(UpdateAttempts(store).begin("0.42.0", it * 1_000L)) }

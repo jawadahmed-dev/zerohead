@@ -1,5 +1,10 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+
 package app.zerohead.mobile.desktop
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import app.zerohead.mobile.screens.SETTINGS_ANSWERS
 import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.word
@@ -83,7 +88,7 @@ class SettingsDeskTest {
             override val appUpdate = AppUpdate.Ready { restarted = true }
         }
         openDesk(SETTINGS_DESK, system = system) { at ->
-            see("The app is updated when you quit it.")
+            see("The app restarts by itself when you pause.")
             val recording = { true }
             main { at.desk.holds.add(recording) }
             waitFor("recording") { !enabled("Restart now") }
@@ -95,6 +100,37 @@ class SettingsDeskTest {
         }
     }
 
+    /** Fetched and tried already, so nobody has to press anything. */
+    @Test
+    fun theAppRestartsByItselfInAPauseAndLosesNothing() {
+        var pause = false
+        var restarts = 0
+        val system = object : DeskSystem by DeskSystem.None {
+            override var appUpdate: AppUpdate? by mutableStateOf(AppUpdate.Preparing("0.44.0"))
+        }
+        openDesk(SETTINGS_DESK, system = system) { at ->
+            settings()
+            see("The app is getting its own update to 0.44.0.")
+            val recording = { true }
+            main {
+                at.desk.holds.add(recording)
+                system.appUpdate = AppUpdate.Ready({ pause }) { restarts++ }
+            }
+            see("The app restarts by itself when you pause.")
+            main { pause = true }
+            ui.mainClock.advanceTimeBy(5_000)
+            assertEquals(0, restarts, "while something is recorded")
+            main {
+                pause = false
+                at.desk.holds.remove(recording)
+            }
+            ui.mainClock.advanceTimeBy(5_000)
+            assertEquals(0, restarts, "while somebody types")
+            main { pause = true }
+            waitFor("the restart") { restarts > 0 }
+        }
+    }
+
     /** What is typed here is kept as in a chat, so an update may come at any time, and the words are there again. */
     private fun keptOverTheUpdate(field: String, words: String, name: String, open: TestPhone.() -> Unit) {
         val system = object : DeskSystem by DeskSystem.None {
@@ -102,7 +138,7 @@ class SettingsDeskTest {
         }
         val key = "zerohead.draft.c1/$name"
         openDesk(OFFICE, system = system) { at ->
-            see("The app is updated when you quit it.")
+            see("The app restarts by itself when you pause.")
             open()
             type(field, words)
             waitFor("the words to be kept") { at.platform.settings.get(key) == words }

@@ -382,6 +382,7 @@ Section Uninstall
     Delete "${HELPERS}\${HELPER}"
     Delete "${HELPERS}\app-update.failed"
     Delete "${HELPERS}\app-update.folders"
+    Delete "${HELPERS}\app-update.loader"
     Delete "${HELPERS}\app-update.lock"
     ; What the app of before kept for itself. zerohead's own data is in another folder.
     !insertmacro RemoveFolder "$LOCALAPPDATA\app.zerohead.desktop"
