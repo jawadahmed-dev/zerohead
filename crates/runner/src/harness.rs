@@ -82,7 +82,7 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         program: "claude",
         vendor_url: "https://code.claude.com/docs/en/setup",
         install: "curl -fsSL https://claude.ai/install.sh | bash",
-        install_windows: None,
+        install_windows: Some("irm https://claude.ai/install.ps1 | iex"),
         sign_in: &["auth", "status"],
         install_env: &[],
         homes: &[".local/bin", ".claude/local"],
@@ -92,20 +92,24 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         program: "codex",
         vendor_url: "https://github.com/openai/codex",
         install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-        install_windows: None,
+        install_windows: Some("irm https://chatgpt.com/codex/install.ps1 | iex"),
         sign_in: &["login", "status"],
         install_env: &[("CODEX_NON_INTERACTIVE", "1")],
-        homes: &[".local/bin", ".codex/bin"],
+        homes: &[
+            ".local/bin",
+            ".codex/bin",
+            "AppData/Local/Programs/OpenAI/Codex/bin",
+        ],
     };
     const CURSOR: Spec = Spec {
         label: "Cursor",
         program: "cursor-agent",
         vendor_url: "https://cursor.com/docs/cli/overview",
         install: "curl -fsS https://cursor.com/install | bash",
-        install_windows: None,
+        install_windows: Some("irm 'https://cursor.com/install?win32=true' | iex"),
         sign_in: &["status"],
         install_env: &[],
-        homes: &[".local/bin", ".cursor/bin"],
+        homes: &[".local/bin", ".cursor/bin", "AppData/Local/cursor-agent"],
     };
     const OPENCODE: Spec = Spec {
         label: "OpenCode",
@@ -132,10 +136,15 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         program: "agy",
         vendor_url: "https://antigravity.google/docs/cli/reference.md",
         install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-        install_windows: None,
+        install_windows: Some("irm https://antigravity.google/cli/install.ps1 | iex"),
         sign_in: &["login", "--status"],
         install_env: &[],
-        homes: &[".local/bin", ".antigravity/bin", ".gemini/bin"],
+        homes: &[
+            ".local/bin",
+            ".antigravity/bin",
+            ".gemini/bin",
+            "AppData/Local/agy/bin",
+        ],
     };
     const GEMINI: Spec = Spec {
         label: "Gemini CLI",
@@ -272,9 +281,7 @@ pub fn install_plan(kind: AdapterKind) -> Option<InstallPlan> {
         )
     } else {
         let line = spec.install_windows?;
-        // PowerShell goes on after a failed download, and would say that all went well. `exit`
-        // hands on how `npm` ended.
-        let strict = format!("$ErrorActionPreference = 'Stop'; {line}; exit $LASTEXITCODE");
+        let strict = strict_powershell(line);
         let flags = [
             "powershell",
             "-NoProfile",
@@ -296,6 +303,19 @@ pub fn install_plan(kind: AdapterKind) -> Option<InstallPlan> {
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect(),
     })
+}
+
+/// PowerShell goes on after a failed download, and would say that all went well, so any error stops
+/// it. `npm` says how it went with its exit code. A script ends in an error or its own `exit` when
+/// it fails: the code left behind by the last program it started can be of a step it does not mind
+/// (Antigravity's), and may not be there at all.
+fn strict_powershell(line: &str) -> String {
+    let ended = if line.starts_with("npm ") {
+        "$LASTEXITCODE"
+    } else {
+        "0"
+    };
+    format!("$ErrorActionPreference = 'Stop'; {line}; exit {ended}")
 }
 
 /// Finds the program of `kind`: the file the owner named, else `PATH` (or only `folders`, when
@@ -900,6 +920,55 @@ mod tests {
             let found = locate(AdapterKind::Pi, None, Some(home.path()), None).unwrap();
             assert_eq!(found, Some(target));
         }
+    }
+
+    #[test]
+    fn the_folders_of_the_windows_installers_are_searched() {
+        for (kind, folder) in [
+            (AdapterKind::ClaudeCode, ".local/bin"),
+            (
+                AdapterKind::Codex,
+                "AppData/Local/Programs/OpenAI/Codex/bin",
+            ),
+            (AdapterKind::Cursor, "AppData/Local/cursor-agent"),
+            (AdapterKind::Antigravity, "AppData/Local/agy/bin"),
+        ] {
+            let spec = spec(kind).unwrap();
+            let line = spec.install_windows.unwrap();
+            assert!(
+                line.starts_with("irm ") && line.ends_with(" | iex"),
+                "{line}"
+            );
+            assert!(spec.homes.contains(&folder), "{}", spec.label);
+        }
+    }
+
+    /// Stand-ins only: no line here downloads or installs anything.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn powershell_says_whether_an_install_went_well() {
+        let run = async |line: &str| {
+            let argv = [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                &strict_powershell(line),
+            ];
+            let plan = InstallPlan {
+                shown: line.to_owned(),
+                argv: argv.map(str::to_owned).to_vec(),
+                env: Vec::new(),
+            };
+            run_install(&plan, None, |_| {}).await
+        };
+        assert_eq!(run("'Write-Output done' | iex").await, Ok(()));
+        // A script that is strict and never started a program, and one that minds no late step.
+        assert_eq!(run("'Set-StrictMode -Version Latest' | iex").await, Ok(()));
+        assert_eq!(run("'cmd /c exit 3' | iex").await, Ok(()));
+        assert!(run("'throw \"no download\"' | iex").await.is_err());
+        assert!(run("'exit 4' | iex").await.is_err());
+        assert!(run("Get-Item C:\\zerohead-nothing-here").await.is_err());
+        assert!(strict_powershell("npm install -g @a/b").ends_with("; exit $LASTEXITCODE"));
     }
 
     #[test]
