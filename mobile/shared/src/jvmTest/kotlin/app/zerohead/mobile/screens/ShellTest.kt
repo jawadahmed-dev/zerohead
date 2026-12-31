@@ -137,7 +137,7 @@ class ShellTest {
         press("Tasks")
         see("Order the parts")
         computer.answers["tasks.list"] = """{"tasks":[${taskJson("x1", 1, "Bake the bread", "todo", null)}]}"""
-        press("Switch company, now Acme Robotics")
+        press("Switch company or computer, now Acme Robotics on Studio Mac")
         picture("companies")
         press("Beta")
         see("Bake the bread")
@@ -148,7 +148,7 @@ class ShellTest {
 
     @Test
     fun theCompanyIsRenamed() = openApp {
-        press("Switch company, now Acme Robotics")
+        press("Switch company or computer, now Acme Robotics on Studio Mac")
         press("Rename company")
         type("Company name", "Acme")
         picture("rename-sheet")

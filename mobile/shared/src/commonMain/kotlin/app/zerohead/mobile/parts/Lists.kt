@@ -82,24 +82,26 @@ fun ListRow(
     under: (@Composable () -> Unit)? = null,
     /** Right after the title, such as a [RoleTag]. */
     beside: (@Composable () -> Unit)? = null,
+    /** Closer to the next one, for the team on a phone. */
+    close: Boolean = false,
 ) {
     val boxed = LocalInListCard.current
     Column(modifier) {
         Row(
             Modifier.fillMaxWidth().then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier)
-                .heightIn(min = 56.dp).padding(horizontal = if (boxed) 16.dp else 8.dp, vertical = if (boxed) 14.dp else 10.dp),
+                .heightIn(min = if (close) 46.dp else 56.dp).padding(horizontal = if (boxed) 16.dp else 8.dp, vertical = if (boxed) 14.dp else if (close) 4.dp else 10.dp),
             Arrangement.spacedBy(12.dp),
             Alignment.CenterVertically,
         ) {
             leading?.invoke()
             Column(Modifier.weight(1f)) {
-                val style = Zh.type.body.copy(lineHeight = 20.sp, fontWeight = FontWeight(600))
+                val style = Zh.type.body.copy(lineHeight = if (close) 19.sp else 20.sp, fontWeight = FontWeight(600))
                 if (beside == null) Text(title, style = style)
                 else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Text(title, style = style)
                     beside()
                 }
-                if (!note.isNullOrBlank()) Text(note, style = Zh.type.small.copy(lineHeight = 17.5.sp), color = noteColor, maxLines = noteLines)
+                if (!note.isNullOrBlank()) Text(note, style = Zh.type.small.copy(lineHeight = if (close) 16.sp else 17.5.sp), color = noteColor, maxLines = noteLines)
                 under?.invoke()
             }
             trailing?.invoke(this)
@@ -122,7 +124,8 @@ fun ListRow(
     under: (@Composable () -> Unit)? = null,
     /** Right after the title, such as a [RoleTag]. */
     beside: (@Composable () -> Unit)? = null,
-) = ListRow(AnnotatedString(title), note, onClick, modifier, noteColor, noteLines, line, leading, trailing, under, beside)
+    close: Boolean = false,
+) = ListRow(AnnotatedString(title), note, onClick, modifier, noteColor, noteLines, line, leading, trailing, under, beside, close)
 
 /** A state in words with its dot. Amber when it waits for the owner. */
 @Composable
@@ -326,9 +329,9 @@ fun NeedsDisc(count: Int, modifier: Modifier = Modifier) = Box(
 
 /** What somebody is here for, beside the name (`.role-tag`). */
 @Composable
-fun RoleTag(text: String, modifier: Modifier = Modifier) = Text(
-    text, modifier.background(Zh.colors.current, ControlShape).padding(horizontal = 7.dp),
-    Zh.type.small.copy(fontSize = 12.sp, lineHeight = 19.sp, fontWeight = FontWeight(500)), Zh.colors.textSecondary, maxLines = 1,
+fun RoleTag(text: String, modifier: Modifier = Modifier, small: Boolean = false) = Text(
+    text, modifier.background(Zh.colors.current, if (small) corner(6.dp) else ControlShape).padding(horizontal = if (small) 6.dp else 7.dp),
+    Zh.type.small.copy(fontSize = if (small) 11.sp else 12.sp, lineHeight = if (small) 15.sp else 19.sp, fontWeight = FontWeight(500)), Zh.colors.textSecondary, maxLines = 1,
 )
 
 /** A number for the eye. [words] say it to a screen reader. */
@@ -342,11 +345,11 @@ fun Count(count: Int, words: String, modifier: Modifier = Modifier, needsYou: Bo
 
 /** How much of a budget is used, 0 to 100, with the point where it warns. */
 @Composable
-fun BudgetBar(percent: Int, label: String, modifier: Modifier = Modifier, warnAt: Int? = null) {
+fun BudgetBar(percent: Int, label: String, modifier: Modifier = Modifier, warnAt: Int? = null, height: Dp = 9.dp) {
     val colors = Zh.colors
     val part = percent.coerceIn(0, 100) / 100f
     Box(
-        modifier.fillMaxWidth().height(9.dp).clip(ControlShape).background(colors.current).semantics {
+        modifier.fillMaxWidth().height(height).clip(ControlShape).background(colors.current).semantics {
             contentDescription = label
             progressBarRangeInfo = ProgressBarRangeInfo(part, 0f..1f)
         },

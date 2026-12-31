@@ -1110,4 +1110,34 @@ class AccountScreensTest {
             world.scope.cancel()
         }
     }
+
+    /** The name at the top of a phone has every computer with its companies, and one press opens both. */
+    @Test
+    fun aPhoneOpensACompanyOnAnotherComputer() {
+        val world = World(dark = true)
+        try {
+            with(world) {
+                val platform = device("Pixel 9")
+                val phone = first(account(platform))
+                does {
+                    val studio = computers.add(phone.member!!, "Studio Mac", ANSWERS)
+                    computers.add(phone.member!!, "Attic PC", ANSWERS + ("companies.list" to """{"companies":[{"id":"c1","name":"Night shift"},{"id":"c2","name":"Bakery"}]}"""))
+                    phone.openComputer(studio.id)
+                }
+                shows("switcher", 360, phone, platform, 1f) {
+                    see("need you")
+                    press("Switch company or computer, now Acme Robotics on Studio Mac")
+                    see("Bakery on Attic PC")
+                    picture("switcher-open-360")
+                    press("Bakery on Attic PC")
+                    see("Switch company or computer, now Bakery on Attic PC")
+                    assertTrue("Night shift" in platform.settings.get("zerohead.known_companies").orEmpty())
+                    does { phone.signOut() }
+                    assertNull(platform.settings.get("zerohead.known_companies"))
+                }
+            }
+        } finally {
+            world.scope.cancel()
+        }
+    }
 }

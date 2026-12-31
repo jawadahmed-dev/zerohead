@@ -37,11 +37,8 @@ import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
-import app.zerohead.mobile.parts.MenuLabel
-import app.zerohead.mobile.parts.MenuLine
 import app.zerohead.mobile.parts.NeedsDisc
 import app.zerohead.mobile.parts.Text
-import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.home.SetupSheet
 import app.zerohead.mobile.theme.Zh
 
@@ -74,14 +71,14 @@ internal fun BottomBar(here: Here) {
 private fun Tab(section: Section, on: Boolean, words: String?, sun: Int, modifier: Modifier, onClick: () -> Unit) {
     val ink = if (on) Zh.colors.text else Zh.colors.textSecondary
     Box(
-        modifier.selectable(on, role = Role.Tab, onClick = onClick).semantics(mergeDescendants = true) { if (words != null) contentDescription = "${section.label}, $words" }.heightIn(min = 64.dp),
+        modifier.selectable(on, role = Role.Tab, onClick = onClick).semantics(mergeDescendants = true) { if (words != null) contentDescription = "${section.label}, $words" }.heightIn(min = 54.dp),
         Alignment.Center,
     ) {
-        Column(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+        Column(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(3.dp), Alignment.CenterHorizontally) {
             Icon(section.icon, size = 22.dp, color = ink)
             Text(section.label, style = Zh.type.small.copy(lineHeight = 17.sp, fontWeight = FontWeight(if (on) 700 else 500)), color = ink, maxLines = 1)
         }
-        if (sun > 0) NeedsDisc(sun, Modifier.align(Alignment.TopCenter).offset(x = 19.dp, y = 4.dp))
+        if (sun > 0) NeedsDisc(sun, Modifier.align(Alignment.TopCenter).offset(x = 19.dp, y = 1.dp))
     }
 }
 
@@ -98,7 +95,7 @@ internal fun MoreButton(here: Here) {
     if (setup) SetupSheet(here) { setup = false }
 }
 
-/** What is not at the bottom, in the web's order, then the first steps and the computer. */
+/** What is not at the bottom, in the web's order, then the first steps. */
 @Composable
 private fun MoreItems(here: Here, onSetup: () -> Unit, onClose: () -> Unit) {
     for (section in Section.entries.filterNot { it.inBar }) {
@@ -110,13 +107,4 @@ private fun MoreItems(here: Here, onSetup: () -> Unit, onClose: () -> Unit) {
     }
     val left = here.all.setup?.count { !it.second } ?: 0
     if (left > 0) MenuItem("$left setup ${if (left == 1) "step" else "steps"} left", { onClose(); onSetup() }, Lucide.ListChecks)
-    val stage = here.phone.stage
-    // A phone that was paired with a code reaches only its one computer.
-    if (!stage.signIn.paired) {
-        val work = rememberWork()
-        MenuLine()
-        MenuLabel("Computer")
-        MenuItem(stage.computer.name, onClose, Lucide.Monitor, current = true, check = true)
-        MenuItem("Choose another computer", { work.run { here.phone.account.leaveComputer() } }, Lucide.Laptop, enabled = !work.busy)
-    }
 }

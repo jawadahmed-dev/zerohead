@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **One menu for companies and computers.** The name at the top shows each computer with its companies under it, on the desktop and on the phone. One press opens a company, also on another computer. Companies on a computer that is off stay in the list.
+- **More fits on the screen.** The sidebar, that menu and the team list on the phone stand closer together.
+
 ## [0.43.0] - 2026-12-31
 
 ### Added

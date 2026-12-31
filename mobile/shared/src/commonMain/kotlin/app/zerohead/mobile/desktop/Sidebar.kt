@@ -58,10 +58,8 @@ import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.parts.BudgetBar
 import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.IconButton
-import app.zerohead.mobile.parts.InputShape
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
-import app.zerohead.mobile.parts.MenuLine
 import app.zerohead.mobile.parts.NeedsDisc
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.RoleTag
@@ -77,9 +75,8 @@ import app.zerohead.mobile.screens.search.SearchRoute
 import app.zerohead.mobile.screens.spending.UsageRoute
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.team.TeamRoute
-import app.zerohead.mobile.shell.CompanyItems
+import app.zerohead.mobile.shell.CompanyButton
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.RenameCompany
 import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
 
@@ -96,18 +93,17 @@ private fun needsWords(n: Int) = "$n ${if (n == 1) "thing needs" else "things ne
  * team with what each does now, and at the foot what is left of the money, More and Settings.
  */
 @Composable
-internal fun Sidebar(here: Here) = Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp)) {
+internal fun Sidebar(here: Here) = Column(Modifier.fillMaxSize().padding(6.dp)) {
     val sections = here.sections
     val some = here.company.id.isNotEmpty()
-    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), Arrangement.spacedBy(1.dp), Alignment.CenterVertically) {
-        CompanyName(here, Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
+        CompanyButton(here, Modifier.weight(1f))
         if (some) {
             val ink = Zh.colors.text
-            IconButton(Lucide.Search, "Search workspace", color = ink, size = 18.dp, key = Shortcut.SEARCH) { here.go(SearchRoute) }
-            IconButton(Lucide.NotebookPen, "Capture", color = ink, size = 18.dp, key = Shortcut.CAPTURE) { here.go(CaptureRoute) }
+            IconButton(Lucide.Search, "Search workspace", Modifier.size(30.dp), color = ink, size = 18.dp, key = Shortcut.SEARCH) { here.go(SearchRoute) }
+            IconButton(Lucide.NotebookPen, "Capture", Modifier.size(30.dp), color = ink, size = 18.dp, key = Shortcut.CAPTURE) { here.go(CaptureRoute) }
         }
     }
-    LocalPlaces.current?.let { ComputerRow(it) }
     if (some) {
         val needs = here.all.result?.needs?.size ?: 0
         for (section in listOf(Section.TODAY, Section.TASKS, Section.LIBRARY)) {
@@ -126,63 +122,17 @@ private fun go(here: Here, section: Section) {
 }
 
 @Composable
-private fun CompanyName(here: Here, modifier: Modifier) {
-    var open by remember { mutableStateOf(false) }
-    var renaming by rememberSaveable { mutableStateOf(false) }
-    Box(modifier) {
-        Row(
-            Modifier.press(enabled = here.companies.isNotEmpty()) { open = true }.semantics(mergeDescendants = true) { contentDescription = "Switch company, now ${here.company.name}" }
-                .heightIn(min = 40.dp).padding(start = 10.dp, end = 4.dp),
-            Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
-        ) {
-            // A long name has a second line, beside the buttons.
-            Text(here.company.name, Modifier.weight(1f, fill = false), Zh.type.cardTitle.copy(fontSize = 18.sp, lineHeight = 20.sp), maxLines = 2)
-            if (here.companies.isNotEmpty()) Icon(Lucide.ChevronsUpDown, size = 14.dp, color = Zh.colors.textMuted)
-        }
-        if (open) Menu("Companies", { open = false }, end = false, minWidth = 220.dp) { CompanyItems(here, { renaming = true }) { open = false } }
-    }
-    if (renaming) RenameCompany(here) { renaming = false }
-}
-
-/** Which computer this is. It is drawn only where there is another one to go to. */
-@Composable
-private fun ComputerRow(places: Places) {
-    val now = places.now ?: return
-    if (places.all.size < 2 && places.manage == null) return
-    var open by remember { mutableStateOf(false) }
-    val colors = Zh.colors
-    Box(Modifier.padding(bottom = 4.dp)) {
-        Row(
-            Modifier.fillMaxWidth().press { open = true }.semantics(mergeDescendants = true) { contentDescription = "Switch computer, now ${now.name}" }
-                .heightIn(min = 28.dp).padding(horizontal = 10.dp),
-            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-        ) {
-            Icon(Lucide.Monitor, size = 14.dp, color = colors.textMuted)
-            Text(now.name, Modifier.weight(1f), Zh.type.small, colors.textSecondary, maxLines = 1)
-            Icon(Lucide.ChevronsUpDown, size = 14.dp, color = colors.textMuted)
-        }
-        if (open) Menu("Computers", { open = false }, end = false, minWidth = 212.dp) {
-            for (place in places.all) MenuItem(place.name, { open = false; places.show(place) }, current = place.id == now.id, check = true, note = place.note)
-            places.manage?.let {
-                MenuLine()
-                MenuItem(if (places.localOnly) USE_ELSEWHERE else "Account and devices", { open = false; it() }, Lucide.Settings2)
-            }
-        }
-    }
-}
-
-@Composable
 private fun NavItem(icon: ImageVector, text: String, on: Boolean, needs: Int = 0, onClick: () -> Unit) {
     val colors = Zh.colors
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 1.dp).clip(ControlShape).background(if (on) colors.current else Color.Transparent)
+        Modifier.fillMaxWidth().clip(ControlShape).background(if (on) colors.current else Color.Transparent)
             .pointerHoverIcon(PointerIcon.Hand).selectable(on, role = Role.Tab, onClick = onClick)
             .semantics(mergeDescendants = true) { if (needs > 0) contentDescription = "$text, ${needsWords(needs)}" }
-            .heightIn(min = 40.dp).padding(horizontal = 12.dp),
-        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+            .heightIn(min = 28.dp).padding(horizontal = 8.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
-        Icon(icon, size = 19.dp, color = colors.text)
-        Text(text, Modifier.weight(1f), Zh.type.body.copy(lineHeight = 19.sp, fontWeight = FontWeight(if (on) 650 else 500)), colors.text, maxLines = 1)
+        Icon(icon, size = 17.dp, color = colors.text)
+        Text(text, Modifier.weight(1f), Zh.type.body.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight(if (on) 650 else 500)), colors.text, maxLines = 1)
         if (needs > 0) NeedsDisc(needs)
     }
 }
@@ -195,15 +145,15 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
     val groups = agentsByTeam(all.agentList, teams)
     val work = rememberWork()
     var adding by rememberSaveable { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 14.dp, bottom = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp, top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(
-            "Team", Modifier.press(label = "Teams and settings") { here.sections.start(Section.TEAM, TeamRoute) }.semantics { heading() }.padding(vertical = 5.dp),
-            Zh.type.cardTitle.copy(fontSize = 15.sp), Zh.colors.textSecondary,
+            "Team", Modifier.press(label = "Teams and settings") { here.sections.start(Section.TEAM, TeamRoute) }.semantics { heading() }.padding(vertical = 4.dp),
+            Zh.type.cardTitle.copy(fontSize = 14.sp, lineHeight = 20.sp), Zh.colors.textSecondary,
         )
-        IconButton(Lucide.Plus, "Add a teammate", size = 18.dp) { adding = true }
+        IconButton(Lucide.Plus, "Add a teammate", Modifier.size(28.dp), size = 16.dp) { adding = true }
     }
-    Trouble(work.error, Modifier.padding(horizontal = 12.dp))
-    if (all.agentList.isEmpty()) Note(if (all.agents.settled) "Nobody here yet." else "Loading…", Modifier.padding(horizontal = 12.dp))
+    Trouble(work.error, Modifier.padding(horizontal = 8.dp))
+    if (all.agentList.isEmpty()) Note(if (all.agents.settled) "Nobody here yet." else "Loading…", Modifier.padding(horizontal = 8.dp))
     val list = rememberLazyListState()
     val drag = rememberTeamDrag(here, groups, work)
     val keys = LocalDesk.current?.keys
@@ -214,7 +164,7 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
             for (group in groups) {
                 group.team?.let { team ->
                     item("team/${team.id}") {
-                        Text(teamPath(team, teams), (drag?.name(team) ?: Modifier).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp).semantics { heading() }, Zh.type.small.copy(fontSize = 11.5.sp, fontWeight = FontWeight(500)), Zh.colors.textMuted, maxLines = 1)
+                        Text(teamPath(team, teams), (drag?.name(team) ?: Modifier).padding(start = 8.dp, end = 8.dp, top = 4.dp).semantics { heading() }, Zh.type.small.copy(fontSize = 11.5.sp, fontWeight = FontWeight(500)), Zh.colors.textMuted, maxLines = 1)
                     }
                 }
                 for (agent in group.agents) item(agent.id) {
@@ -261,32 +211,35 @@ private fun TeammateRow(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int
         agent.name, tag.takeIf { it.isNotEmpty() && line?.text?.startsWith("$it, ") != true }, line?.text, if (waits > 0) needsWords(waits) else if (new > 0) "$new new" else null,
     ).joinToString(", ")
     Row(
-        modifier.fillMaxWidth().clip(InputShape).background(if (on) colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
+        modifier.fillMaxWidth().clip(ControlShape).background(if (on) colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
             .selectable(on, role = Role.Tab, onClick = onClick).semantics(mergeDescendants = true) { contentDescription = words }
-            .heightIn(min = 54.dp).padding(start = 10.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+            .heightIn(min = 34.dp).padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+        Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
     ) {
-        AgentFace(agent.id, agent.name, ring = line?.ring, size = 38.dp)
+        AgentFace(agent.id, agent.name, ring = line?.ring, size = 25.dp)
         Column(Modifier.weight(1f)) {
             NameAndTag(agent.name, tag, lead = bot?.lead == true)
             // The task's title is cut to fit, never what the agent does beside it.
             if (line != null && line.more.isNotEmpty()) Row {
-                Text(line.text.dropLast(line.more.length), Modifier.weight(1f, fill = false), Zh.type.small, colors.textSecondary, maxLines = 1)
-                Text(line.more, style = Zh.type.small, color = colors.textSecondary, maxLines = 1)
-            } else Text(line?.short.orEmpty(), style = Zh.type.small, color = colors.textSecondary, maxLines = 1)
+                Text(line.text.dropLast(line.more.length), Modifier.weight(1f, fill = false), rowNote(), colors.textSecondary, maxLines = 1)
+                Text(line.more, style = rowNote(), color = colors.textSecondary, maxLines = 1)
+            } else Text(line?.short.orEmpty(), style = rowNote(), color = colors.textSecondary, maxLines = 1)
         }
         if (waits > 0) NeedsDisc(waits)
         else if (new > 0) Text("${if (new > 99) "99+" else "$new"} new", style = Zh.type.small.copy(fontWeight = FontWeight(650)), color = colors.textSecondary)
     }
 }
 
+@Composable
+private fun rowNote() = Zh.type.small.copy(fontSize = 11.5.sp, lineHeight = 14.sp)
+
 /** The role stands beside the name when all of it fits, and is left out otherwise. The lead's always shows. */
 @Composable
 private fun NameAndTag(name: String, tag: String, lead: Boolean) = Layout({
-    Text(name, style = Zh.type.strong.copy(lineHeight = 20.sp), maxLines = 1)
-    if (tag.isNotEmpty()) RoleTag(tag)
+    Text(name, style = Zh.type.strong.copy(fontSize = 13.5.sp, lineHeight = 16.sp), maxLines = 1)
+    if (tag.isNotEmpty()) RoleTag(tag, small = true)
 }) { parts, constraints ->
-    val gap = 8.dp.roundToPx()
+    val gap = 6.dp.roundToPx()
     val most = constraints.maxWidth
     val role = parts.getOrNull(1)
     val wanted = role?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
@@ -325,20 +278,20 @@ private fun ColumnScope.Foot(here: Here) {
     var setup by rememberSaveable { mutableStateOf(false) }
     val left = all.setup?.count { !it.second } ?: 0
     if (left > 0) Text(
-        "$left setup ${if (left == 1) "step" else "steps"} left", Modifier.fillMaxWidth().press { setup = true }.padding(horizontal = 12.dp, vertical = 7.dp), Zh.type.small, Zh.colors.textSecondary,
+        "$left setup ${if (left == 1) "step" else "steps"} left", Modifier.fillMaxWidth().press { setup = true }.padding(horizontal = 8.dp, vertical = 5.dp), Zh.type.small, Zh.colors.textSecondary,
     )
     if (setup) SetupSheet(here) { setup = false }
 }
 
 @Composable
 private fun FootLine(label: String, value: String, percent: Int?, what: String, notes: String = "", onClick: () -> Unit) = Column(
-    Modifier.fillMaxWidth().press(onClick = onClick).semantics(mergeDescendants = true) {}.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(6.dp),
+    Modifier.fillMaxWidth().press(onClick = onClick).semantics(mergeDescendants = true) {}.heightIn(min = 26.dp).padding(horizontal = 8.dp, vertical = 4.dp), Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
 ) {
     app.zerohead.mobile.parts.Beside {
-        Text(label, style = Zh.type.small, color = Zh.colors.textSecondary)
-        Text(value, style = Zh.type.small.copy(fontWeight = FontWeight(700)))
+        Text(label, style = Zh.type.small.copy(fontSize = 12.sp, lineHeight = 16.sp), color = Zh.colors.textSecondary)
+        Text(value, style = Zh.type.small.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight(700)))
     }
-    if (percent != null) BudgetBar(percent, what)
+    if (percent != null) BudgetBar(percent, what, height = 5.dp)
     if (notes.isNotEmpty()) Note(notes)
 }
 

@@ -144,7 +144,7 @@ fun ChatsScreen(here: Here) = Column {
                             }
                         }
                         if (threads.size > 3) item("more/${bot.agentId}") {
-                            Box(Modifier.padding(start = 40.dp)) {
+                            Box(Modifier.padding(start = 47.dp)) {
                                 PlainButton(if (all) "Show less" else "${threads.size - 3} more", icon = Lucide.ChevronRight) {
                                     expanded = (expanded.split(',').filter { it.isNotEmpty() && it != bot.agentId } +
                                         if (all) emptyList() else listOf(bot.agentId)).joinToString(",")
@@ -161,7 +161,7 @@ fun ChatsScreen(here: Here) = Column {
 
 /** A team's name over the ones in it. Space and nothing else says where it begins. */
 @Composable
-private fun TeamName(name: String) = Label(name, Modifier.padding(start = 8.dp))
+private fun TeamName(name: String) = Label(name, Modifier.padding(start = 8.dp), top = 8.dp)
 
 private fun tagOf(here: Here, agent: String, bot: BotRow?): (@Composable () -> Unit)? =
     (if (bot?.lead == true) "Lead" else here.all.agentList.firstOrNull { it.id == agent }?.title?.trim()?.ifEmpty { null })?.let { tag -> { RoleTag(tag) } }
@@ -179,7 +179,7 @@ private fun LazyListScope.arranging(here: Here, arrange: Arrange, bots: List<Bot
         items(part.agents, { "bot/${it.id}" }) { agent ->
             ListRow(
                 agent.name, null, null, line = false, beside = tagOf(here, agent.id, bots.firstOrNull { it.agentId == agent.id }),
-                leading = { AgentFace(agent.id, agent.name, size = 42.dp) }, trailing = { arrange.Arrows(agent) },
+                leading = { AgentFace(agent.id, agent.name, size = 32.dp) }, close = true, trailing = { arrange.Arrows(agent) },
             )
         }
     }
@@ -194,7 +194,8 @@ private fun BotLine(here: Here, bot: BotRow, now: Long, open: () -> Unit) {
         line = false,
         noteColor = Zh.colors.textSecondary,
         beside = tagOf(here, bot.agentId, bot),
-        leading = { AgentFace(bot.agentId, bot.name, look = CharacterLook.of(bot.look, bot.agentId), mood = botMood(bot), size = 42.dp) },
+        leading = { AgentFace(bot.agentId, bot.name, look = CharacterLook.of(bot.look, bot.agentId), mood = botMood(bot), size = 32.dp) },
+        close = true,
         trailing = {
             Column(horizontalAlignment = Alignment.End) {
                 bot.lastAt?.takeIf { it > 0 }?.let { Note(clockTime(it, now)) }
@@ -217,14 +218,14 @@ private fun ThreadLine(thread: BotThread, last: Boolean, hasRunning: Boolean, op
     val trunk = if (hasRunning) Zh.colors.water else Zh.colors.textMuted
     Row(
         Modifier.fillMaxWidth().press(onClick = open).heightIn(min = 44.dp).drawBehind {
-            val x = 17.dp.toPx()
+            val x = 24.dp.toPx()
             val end = if (last) center.y else size.height
             val step = 5.dp.toPx()
             val radius = 1.dp.toPx()
             var y = 0f
             while (y <= end) { drawCircle(trunk, radius, Offset(x, y)); y += step }
             for (i in 1..4) drawCircle(color, radius, Offset(x + step * i, center.y))
-        }.padding(start = 41.dp, end = 2.dp),
+        }.padding(start = 48.dp, end = 2.dp),
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
@@ -237,7 +238,7 @@ private fun ThreadLine(thread: BotThread, last: Boolean, hasRunning: Boolean, op
 @Composable
 private fun TeamTop(here: Here, query: String, onQuery: (String) -> Unit, newBot: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Input(query, onQuery, "Search the team and messages", Modifier.weight(1f), placeholder = "Search")
         if (query.isNotEmpty()) IconButton(Lucide.X, "Clear the search") { onQuery("") }
         IconButton(Lucide.Plus, "Add a teammate", onClick = newBot)

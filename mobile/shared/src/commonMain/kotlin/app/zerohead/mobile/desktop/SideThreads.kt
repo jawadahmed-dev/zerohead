@@ -57,8 +57,8 @@ import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.json.JsonObject
 
 /** The middle of the face above, where the line down begins. */
-private val TRUNK = 29.dp
-private val BRANCH = 43.dp
+private val TRUNK = 20.5.dp
+private val BRANCH = 35.dp
 
 /**
  * A bot's threads under it, as `ThreadLines.tsx`: one dotted line from its face down to the last one,
@@ -72,7 +72,7 @@ internal fun SideThreads(here: Here, bot: BotRow) {
     if (threads.isEmpty()) return
     var open by rememberSaveable(bot.agentId) { mutableStateOf(false) }
     val (shown, hideable) = foldThreads(threads, open, now)
-    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
         for (thread in shown) androidx.compose.runtime.key(thread.taskId) {
             ThreadRow(here, bot, thread, thread.taskId == now, last = thread == shown.last() && hideable.isEmpty())
         }
@@ -84,7 +84,7 @@ internal fun SideThreads(here: Here, bot: BotRow) {
                     .semantics(mergeDescendants = true) {
                         contentDescription = listOf("$more, threads of ${bot.name}", hidden).filter { it.isNotEmpty() }.joinToString(", ")
                         stateDescription = if (open) "Open" else "Closed"
-                    }.heightIn(min = 28.dp).padding(horizontal = 7.dp),
+                    }.heightIn(min = 26.dp).padding(horizontal = 7.dp),
                 Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
             ) {
                 Icon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, size = 13.dp, color = Zh.colors.textMuted)
@@ -129,7 +129,7 @@ private fun ThreadRow(here: Here, bot: BotRow, thread: BotThread, on: Boolean, l
             Modifier.fillMaxWidth().wires(tone, last).padding(start = BRANCH).clip(ControlShape).background(if (on) colors.current else Color.Transparent)
                 .pointerHoverIcon(PointerIcon.Hand).selectable(on, role = Role.Tab, onClick = open)
                 .semantics(mergeDescendants = true) { contentDescription = "${thread.title}, thread with ${bot.name}, $word" }
-                .heightIn(min = 28.dp).padding(start = 7.dp, end = 10.dp),
+                .heightIn(min = 26.dp).padding(start = 7.dp, end = 10.dp),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
         ) {
             Text(thread.title, Modifier.weight(1f), Zh.type.small.copy(fontWeight = FontWeight(if (on) 600 else 400)), colors.text, maxLines = 1)

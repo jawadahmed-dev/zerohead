@@ -241,7 +241,7 @@ Bricolage Grotesque sets the titles of Ashfall and Anton those of Photocopy, eac
 
 ## Layout
 
-- The app has a 256 px sidebar: the company with search, note and new task, then Today, Tasks and Library, then the team, and at the foot what is left of a subscription, the month's spend, More and Settings. Everything else is under More. Screens with lists go up to 1240 px wide.
+- The app has a 256 px sidebar: the company over its computer, with search and note beside them, then Today, Tasks and Library, then the team, and at the foot what is left of a subscription, the month's spend, More and Settings. Everything else is under More. Screens with lists go up to 1240 px wide.
 - Below 600 px one row at the top has the company, search, note, new task and More, and the bar at the bottom has Today, Team, Tasks and Library. One chat has the whole screen.
 - What needs the owner comes first on a screen: the first in full on a card, the others as one line each with their answers.
 - Where a list has several rows, a row has at most one button in sight. The others are under ⋯.
@@ -294,6 +294,10 @@ Every dialog is one ticket (`mobile/shared/…/parts/Sheet.kt`), 430 dp wide, or
 The Ctrl/Cmd+K bar, the model picker and menus are not dialogs and keep their own look.
 
 ### Navigation
+
+The name at the top is the company with its computer under it, on a phone too. It opens one list: each computer with its companies under it, one tick, then what can be done. A computer that is off keeps its companies there, in the quietest text colour.
+
+The sidebar is dense: 28 px for a place, 34 px for a teammate with a 25 px character, 26 px for a line of that list. On a phone a teammate takes 46 px, and a line of that list 40 px, the one exception from the 44 px of everything else that is pressed.
 
 Sidebar items: icon, word, and the sun with a number when something needs the owner. The current item has the `current` fill and bold text. A teammate's row has its character, its name with a role tag, and one line that says what it does. It opens the chat.
 

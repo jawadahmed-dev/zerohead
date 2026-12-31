@@ -88,7 +88,7 @@ class NotificationsScreenTest {
         openApp(ANSWERS + ("companies.list" to """{"companies":[{"id":"c1","name":"Acme Robotics"},{"id":"c2","name":"Beta"}]}"""), notifications = phone, service = service) {
             see("need you")
             phone.pressed.value = Pressed("/", "c2")
-            see("Switch company, now Beta")
+            see("Switch company or computer, now Beta on Studio Mac")
         }
     }
 }

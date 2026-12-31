@@ -505,6 +505,7 @@ class Account(
         notice = null
         loop?.second?.cancel()
         notifications?.forget()
+        KnownCompanies.forget(platform.settings)
         platform.secrets.clear()
         platform.keys(spare = false).delete()
         platform.keys(spare = true).delete()
@@ -541,6 +542,31 @@ class Account(
         member.remember(computerId)
         val signIn = member.signIn(computerId)
         show(signIn) { channels.open(computerId) }
+    }
+
+    internal val wanted = WantedCompany()
+
+    /** Opens another computer from the switcher, at one of its companies when that was pressed. The button is gone before it is open. */
+    internal fun switchTo(computerId: String, company: String?) = leaveFor {
+        wanted.of(computerId, company)
+        openComputer(computerId)
+    }
+
+    internal fun chooseAnother() = leaveFor { leaveComputer() }
+
+    private fun leaveFor(work: suspend () -> Unit) {
+        // What waited for this computer does not wait for the next one.
+        platform.notifications?.pressed?.value = null
+        scope.launch {
+            try {
+                work()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                wanted.at = null
+                notice = error.accountTrouble()
+            }
+        }
     }
 
     /** Opens the computer that a pressed notification is from. Only that one has what it is about. */
@@ -692,6 +718,7 @@ class Account(
         }
         close()
         notifications?.forget()
+        KnownCompanies.forget(platform.settings)
         platform.secrets.clear()
         platform.deviceKeys.delete()
         stage = Stage.SignedOut
