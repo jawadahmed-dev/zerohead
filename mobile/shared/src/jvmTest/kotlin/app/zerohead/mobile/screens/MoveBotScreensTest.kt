@@ -37,7 +37,7 @@ class MoveBotScreensTest {
     }
 
     private fun TestPhone.moveOnDesk() {
-        press("Teams and settings")
+        press("Team")
         press(MOVE_BOT)
         see("Review replies")
     }

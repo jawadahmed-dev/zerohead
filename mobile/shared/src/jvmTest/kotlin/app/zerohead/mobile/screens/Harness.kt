@@ -175,11 +175,11 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
     fun see(text: String) = waitFor("“$text” on the screen") { has(text) }
 
     /** Scrolls the list on the screen to [text], which may not be there before. */
-    fun scrollTo(text: String) {
+    fun scrollTo(text: String, exact: Boolean = false) {
         val list = all(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).onFirst()
         ui.waitUntil("“$text” in the list", 10_000) {
             try {
-                list.performScrollToNode(hasText(text, substring = true))
+                list.performScrollToNode(hasText(text, substring = !exact))
                 true
             } catch (_: AssertionError) {
                 false
