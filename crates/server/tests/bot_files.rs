@@ -181,7 +181,10 @@ async fn moving_a_paused_bot_saves_its_setup_without_starting_work() {
     let mut s = setup().await;
     let instructions = "Read the full order before you answer.";
     let agent = s
-        .agent("June", json!({"paused": true, "instructions": instructions}))
+        .agent(
+            "June",
+            json!({"paused": true, "instructions": instructions}),
+        )
         .await;
     let notes = "Look for the blue stamp.";
     let other = "Routine on line 22\nSchedule:\nMonthly at 09:00\nInstructions:\nTally the orders.";
@@ -233,14 +236,13 @@ async fn moving_a_paused_bot_saves_its_setup_without_starting_work() {
         .await
         .unwrap();
     assert_eq!(skill["skill"]["frontmatter"]["name"], "Read an order");
-    assert_eq!(
-        skill["skill"]["body"].as_str().unwrap().trim(),
-        skill_text
-    );
+    assert_eq!(skill["skill"]["body"].as_str().unwrap().trim(), skill_text);
     let sql = s.sql();
     for table in ["tasks", "runs", "wakeups"] {
         let count: i64 = sql
-            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0))
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(count, 0, "the move made rows in {table}");
     }

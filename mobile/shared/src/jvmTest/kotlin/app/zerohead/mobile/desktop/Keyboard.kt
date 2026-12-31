@@ -26,7 +26,7 @@ internal class Opening(val section: Section, val route: Any? = null, /** What th
 internal class Shown(val at: Opening, val open: TestPhone.() -> Unit)
 
 /** Not pressed on the walk, because what they open is not the app's. */
-private val SYSTEMS_OWN = listOf("Attach files", "Add files", "Save a copy", "Attach media", "Choose a file", "Choose file", "Import file")
+private val SYSTEMS_OWN = listOf("Attach files", "Add files", "Save a copy", "Attach media", "Choose a file", "Choose file", "Choose files", "Import file")
 
 private val NUMBER = Regex("\\d+")
 

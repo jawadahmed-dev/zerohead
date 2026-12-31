@@ -285,7 +285,9 @@ private fun hiddenControl(c: Char) = c.isISOControl() && c != '\t' && c != '\n' 
 private val keyShape = Regex("(?<![A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{16,}|gh[psou]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,}|(?:xox[baprs]|xapp)-[A-Za-z0-9_-]{10,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16,}|zh[cd]_[A-Za-z0-9_-]{12,}|re_[A-Za-z0-9_]{20,}|xai-[A-Za-z0-9_-]{16,})")
 private val secretField = Regex("(?:^|[^a-zA-Z0-9])(?:password|passphrase|passwd|api[ _-]?key|access[ _-]?token|secret[ _-]?key|client[ _-]?secret|private[ _-]?key)[`*_'\" ]*[:=]\\s*(.+)", RegexOption.IGNORE_CASE)
 private val bearer = Regex("\\bBearer\\s+[a-zA-Z0-9._~+/-]{12,}", RegexOption.IGNORE_CASE)
-private val urlPassword = Regex("[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s/@:]+:[^\\s/@]+@")
+// Start at the literal separator. Searching for an unbounded scheme before it can try a whole
+// paragraph from every letter and stall on a long line that has no URL.
+private val urlPassword = Regex("://[^\\s/@:]+:[^\\s/@]+@")
 private fun String.lineHasPrivateWords(): Boolean =
     "-----BEGIN " in this && "PRIVATE KEY-----" in this || keyShape.containsMatchIn(this) ||
         bearer.containsMatchIn(this) || urlPassword.containsMatchIn(this) ||
