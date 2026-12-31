@@ -68,7 +68,7 @@ extern "C" void loader(const unsigned char *png, int length) {
     WNDCLASSW kind{};
     kind.lpfnWndProc = heard;
     kind.hInstance = GetModuleHandleW(nullptr);
-    kind.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    kind.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); /* IDC_ARROW, which is no wide string here. */
     kind.lpszClassName = L"zerohead-loader";
     RegisterClassW(&kind);
     /* On the screen that the person works at. */
