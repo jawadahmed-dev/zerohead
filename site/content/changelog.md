@@ -1,11 +1,17 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.43.0, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.43.1, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to switch to notify-only or turn checks off, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.43.1 — 2026-12-31
+
+### Fixed
+
+- **A new device’s request appears at once.** When a phone or computer asks to join your account, the zerohead app on your computer shows it right away. Before, it could take a minute or longer.
 
 ## 0.43.0 — 2026-12-31
 

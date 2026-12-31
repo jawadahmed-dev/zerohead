@@ -394,6 +394,9 @@ impl DevicePins for Pins {
 
     fn account_changed(&self) {
         self.state.account.look_at_service();
+        // A device that asks to be let in is in no list yet, so the look finds nothing new. The open
+        // apps ask the service themselves.
+        crate::account::told(&self.state);
     }
 
     fn get(&self, device_id: &str) -> Option<Vec<u8>> {

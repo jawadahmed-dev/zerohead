@@ -415,9 +415,14 @@ fn ever_keys(entries: &[Vec<u8>]) -> HashSet<Vec<u8>> {
         .collect()
 }
 
-fn announce(state: &AppState) {
+/// Tells the open apps that something about the account may have changed.
+pub(crate) fn told(state: &AppState) {
     // An error only means nobody is listening.
     let _ = state.install_events.send(InstallEvent::AccountChanged {});
+}
+
+fn announce(state: &AppState) {
+    told(state);
     state.connect.publish_blocking();
 }
 
