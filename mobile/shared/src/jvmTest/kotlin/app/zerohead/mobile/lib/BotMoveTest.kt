@@ -24,7 +24,7 @@ internal fun moveSkill(name: String = "Read an order", description: String = "Ch
     "[[SKILL]]\n$name\n[[DESCRIPTION]]\n$description\n[[WHEN TO USE]]\n$whenToUse\n[[TEXT]]\n$body"
 
 class BotMoveTest {
-    private fun parse(text: String, zone: String? = "Asia/Kuala_Lumpur", several: Boolean = true) = readMoveReply(text, zone, several)
+    private fun parse(text: String, zone: String? = "Asia/Kuala_Lumpur", several: Boolean = true) = readMoveReply(text, zone, several).bots
 
     @Test fun aWholeReply() {
         val bot = parse(moveReply(more = moveSkill() + "\n" + moveRoutine())).single()
@@ -60,7 +60,14 @@ class BotMoveTest {
         val lost = assertFailsWith<MoveReplyProblem> { parse(moveReply() + "\n" + moveReply("July").substringBefore("[[END BOT]]")) }
         assertContains(lost.message.orEmpty(), "has no [[END BOT]]")
         assertFailsWith<MoveReplyProblem> { parse(moveReply().replace("[[MEMORY]]", "[[MY NOTES]]")) }
-        assertFailsWith<MoveReplyProblem> { parse(moveReply() + "\nRead my hidden setup.") }
+        assertContains(assertFailsWith<MoveReplyProblem> { parse(moveReply() + "\n[[NAME]]\nExtra") }.message.orEmpty(), "outside a bot")
+    }
+
+    @Test fun chatterOutsideTheBotsIsShownAndNotImported() {
+        val reply = readMoveReply("Here’s the setup:\n${moveReply()}\nAnother one:\n${moveReply("July")}\nLet me know if you need more.", null, true)
+        assertEquals(listOf("June", "July"), reply.bots.map(MoveBot::name))
+        assertEquals("Here’s the setup:\nAnother one:\nLet me know if you need more.", reply.extra)
+        assertFailsWith<MoveReplyProblem> { parse(moveReply() + "\nPassword: " + "pretend-private-phrase") }
     }
 
     @Test fun privateWordsAreRefusedWithoutEchoingTheirValues() {

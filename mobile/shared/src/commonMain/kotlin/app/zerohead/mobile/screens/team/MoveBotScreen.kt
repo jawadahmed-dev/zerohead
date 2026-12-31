@@ -38,7 +38,7 @@ private class MoveChoice(val bot: MoveBot, val reading: Reading, checked: Boolea
     var name by mutableStateOf(bot.name)
 }
 
-private class MoveReview(val choices: List<MoveChoice>, val names: List<String>) {
+private class MoveReview(val choices: List<MoveChoice>, val names: List<String>, val extra: Reading?) {
     var tool by mutableStateOf<String?>(null)
 
     fun nameProblem(choice: MoveChoice): String? {
@@ -109,7 +109,7 @@ private fun MoveBotSheet(
     val chosen = currentReview?.choices.orEmpty().filter { it.add }
     val harness = currentReview?.tool ?: connected.firstOrNull()?.harness
     val canImport = currentReview != null && harness != null && connected.any { it.harness == harness } && tools.error == null &&
-        chosen.isNotEmpty() && chosen.all { it.bot.problem == null && it.reading.done && currentReview.nameProblem(it) == null }
+        currentReview.extra?.done != false && chosen.isNotEmpty() && chosen.all { it.bot.problem == null && it.reading.done && currentReview.nameProblem(it) == null }
     val atTop = remember { BringIntoViewRequester() }
     val field = remember { FocusRequester() }
     fun dismiss() {
@@ -177,12 +177,13 @@ private fun MoveBotSheet(
                         val zone = if (levels.hasTimeZone) api.computer.settings.limits().timeZone else null
                         val names = api.existingMoveNames()
                         val text = reply
-                        val previews = withContext(Dispatchers.Default) {
-                            readMoveReply(text, zone, levels.hasRoutineTimes).map { it to Reading.plain(it.preview()) }
+                        val (previews, extra) = withContext(Dispatchers.Default) {
+                            val parsed = readMoveReply(text, zone, levels.hasRoutineTimes)
+                            parsed.bots.map { it to Reading.plain(it.preview()) } to parsed.extra.takeIf { it.isNotBlank() }?.let { Reading.plain(it) }
                         }
                         review = MoveReview(previews.map { (bot, reading) ->
                             MoveChoice(bot, reading, bot.problem == null && moveNameProblem(bot.name) == null && names.none { it.equals(bot.name, ignoreCase = true) })
-                        }, names)
+                        }, names, extra)
                     }
                 }
             }
@@ -201,6 +202,10 @@ private fun MoveBotSheet(
                     Note("Tick the bots you want. Read what will be saved. Agents and routines start paused.")
                     Label("What stays behind")
                     Note(NOT_MOVED)
+                    if (currentReview.extra != null) {
+                        Note("Text outside the bot sections will be left out.")
+                        WholeChange(currentReview.extra, plain = true)
+                    }
                     if (connected.isNotEmpty()) PickRow("Agent tool", connected.map { Option(it.harness, it.label) }, harness.orEmpty(), { currentReview.tool = it })
                     else if (!tools.settled) Loading("Checking your agent tools…")
                     else if (tools.error == null) {

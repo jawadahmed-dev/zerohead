@@ -177,6 +177,77 @@ fn on_disk(folder: &Path, path: &str) -> String {
 }
 
 #[tokio::test]
+async fn moving_a_paused_bot_saves_its_setup_without_starting_work() {
+    let mut s = setup().await;
+    let instructions = "Read the full order before you answer.";
+    let agent = s
+        .agent("June", json!({"paused": true, "instructions": instructions}))
+        .await;
+    let notes = "Look for the blue stamp.";
+    let other = "Routine on line 22\nSchedule:\nMonthly at 09:00\nInstructions:\nTally the orders.";
+    for (path, content) in [("memory.md", notes), ("notes/moved-notes.md", other)] {
+        s.call(
+            "memory.write",
+            &agent,
+            json!({"path": path, "content": content, "base_revision": "absent"}),
+        )
+        .await
+        .unwrap();
+    }
+    let skill_path = "skills/moved-1.md";
+    let skill_text = "Compare the stamp with the register.";
+    s.call(
+        "skills.save",
+        &agent,
+        json!({"path": skill_path, "base_revision": "absent", "body": skill_text,
+               "frontmatter": {"name": "Read an order", "description": "Check the stamp",
+                               "when_to_use": "When a new order arrives"}}),
+    )
+    .await
+    .unwrap();
+    let routine = s
+        .call(
+            "routines.create",
+            &agent,
+            json!({"title": "Check the queue", "instructions": "Read new orders.",
+                   "schedule": {"kind": "weekdays", "days": ["mon", "wed", "fri"],
+                                "at": "09:00", "also": ["12:30"]},
+                   "time_zone": "Asia/Kuala_Lumpur", "paused": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(routine["routine"]["paused"], true);
+    assert_eq!(routine["routine"]["next_due_at"], Value::Null);
+    let made = s.call("agents.get", &agent, json!({})).await.unwrap();
+    assert_eq!(made["agent"]["status"], "paused");
+    assert_eq!(made["agent"]["instructions"], instructions);
+    for (path, content) in [("memory.md", notes), ("notes/moved-notes.md", other)] {
+        let page = s
+            .call("memory.read", &agent, json!({"path": path}))
+            .await
+            .unwrap();
+        assert_eq!(page["page"]["content"], content);
+    }
+    let skill = s
+        .call("skills.get", &agent, json!({"path": skill_path}))
+        .await
+        .unwrap();
+    assert_eq!(skill["skill"]["frontmatter"]["name"], "Read an order");
+    assert_eq!(
+        skill["skill"]["body"].as_str().unwrap().trim(),
+        skill_text
+    );
+    let sql = s.sql();
+    for table in ["tasks", "runs", "wakeups"] {
+        let count: i64 = sql
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0, "the move made rows in {table}");
+    }
+    assert!(s.specs.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn the_files_follow_the_approved_texts() {
     let mut s = setup().await;
     let ada = s.agent("Ada", json!({"instructions": "Be brief."})).await;

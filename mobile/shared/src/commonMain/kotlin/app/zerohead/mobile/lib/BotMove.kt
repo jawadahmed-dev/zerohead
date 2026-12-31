@@ -47,6 +47,8 @@ internal val moveMessage = """
 
 internal class MoveReplyProblem(message: String) : IllegalArgumentException(message)
 
+internal class MoveReply(val bots: List<MoveBot>, val extra: String)
+
 internal class MoveBot(
     val name: String,
     val title: String,
@@ -94,7 +96,7 @@ private fun markerOf(line: String): String? = marker.matchEntire(line.trim().tri
 
 private class MoveSection(val marker: String, val line: Int, val text: String)
 
-internal fun readMoveReply(reply: String, ownerZone: String?, severalTimes: Boolean): List<MoveBot> {
+internal fun readMoveReply(reply: String, ownerZone: String?, severalTimes: Boolean): MoveReply {
     if (reply.length > MOVE_REPLY_BYTES || reply.encodeToByteArray().size > MOVE_REPLY_BYTES) {
         throw MoveReplyProblem("This reply is bigger than 2 MiB. Bring over fewer bots at a time.")
     }
@@ -104,7 +106,7 @@ internal fun readMoveReply(reply: String, ownerZone: String?, severalTimes: Bool
     var start = 0
     var opened = 0
     var text = StringBuilder()
-    var extras = false
+    val extra = StringBuilder()
     fun close() { field?.let { sections += MoveSection(it, start, text.toString().trim()) } }
     reply.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').lineSequence().forEachIndexed { index, line ->
         val n = index + 1
@@ -126,7 +128,8 @@ internal fun readMoveReply(reply: String, ownerZone: String?, severalTimes: Bool
             sections.clear()
             field = null
             opened = 0
-        } else if (opened != 0 && mark != null) {
+        } else if (mark != null) {
+            if (opened == 0) throw MoveReplyProblem("Line $n has a section marker outside a bot. Copy each reply from [[BOT]] through [[END BOT]].")
             if (mark !in knownMarkers) throw MoveReplyProblem("Line $n has a marker zerohead can’t read. Ask for the reply again.")
             close()
             field = mark
@@ -135,12 +138,11 @@ internal fun readMoveReply(reply: String, ownerZone: String?, severalTimes: Bool
         } else if (opened != 0) {
             if (field != null) text.appendLine(line)
             else if (line.isNotBlank()) throw MoveReplyProblem("Line $n needs a section marker before it. Ask for the reply again.")
-        } else if (line.isNotBlank()) extras = true
+        } else extra.appendLine(line)
     }
     if (opened != 0) throw MoveReplyProblem(missingEnd(opened))
     if (bots.isEmpty()) throw MoveReplyProblem("There’s no marked bot in this reply. Copy from [[BOT]] through [[END BOT]].")
-    if (extras) throw MoveReplyProblem("There’s text outside the bot markers. Copy only from [[BOT]] through [[END BOT]] for each bot.")
-    return bots
+    return MoveReply(bots, extra.toString().trim())
 }
 
 private fun missingEnd(line: Int) = "The bot starting on line $line has no [[END BOT]]. Copy its whole reply."

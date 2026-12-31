@@ -66,7 +66,11 @@ class MoveBotScreensTest {
     @Test fun phoneReviewCanRenameAnExistingNameAndLeaveAnotherBotOut() = openApp(answers) {
         teamOnPhone()
         press(MOVE_BOT)
-        review(moveReply("Ada") + "\n" + moveReply("July"))
+        review("Here’s the setup:\n" + moveReply("Ada") + "\nOne more:\n" + moveReply("July") + "\nLet me know if you need more.")
+        see("Text outside the bot sections will be left out.")
+        see("Here’s the setup:")
+        see("One more:")
+        see("Let me know if you need more.")
         see("An agent already has this name")
         assertFalse(ticked("Ada"))
         assertTrue(ticked("July"))
