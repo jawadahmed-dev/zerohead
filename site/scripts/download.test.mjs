@@ -218,7 +218,7 @@ function reqWithCf(path, init = {}, cf = {}) {
 
 const ARCHIVE = '/download/releases/0.1.0/zerohead-0.1.0-linux-x86_64.tar.gz'
 
-test('counts installers, the updater and browsers, and nothing else', async () => {
+test('counts installers and the updater, and nothing else that asks for a file', async () => {
   const db = makeFakeDb()
   const statsEnv = { ...env, STATS_DB: db }
   const pending = []
@@ -245,11 +245,11 @@ test('counts installers, the updater and browsers, and nothing else', async () =
   await Promise.all(pending)
 
   assert.deepEqual([...db.rows.values()].map(({ kind, platform, count }) => [kind, platform, count]), [
-    ['install', 'linux-x86_64', 1], ['update', 'linux-x86_64', 2], ['direct', 'windows-x86_64', 1],
+    ['install', 'linux-x86_64', 1], ['update', 'linux-x86_64', 2],
   ])
   const res = await worker.fetch(new Request('https://zerohead.app/api/downloads'), statsEnv)
   assert.equal(res.headers.get('cache-control'), 'public, max-age=300')
-  assert.deepEqual(await res.json(), { total: 4 })
+  assert.deepEqual(await res.json(), { total: 3 })
 })
 
 test('desktop: a short way to the newest file of each kind, and 404 before the first release', async () => {
@@ -307,14 +307,10 @@ test('desktop: downloads are counted as platforms of their own', async () => {
     { ...env, STATS_DB: db }, { waitUntil: p => pending.push(p) })
   const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0'
   const release = '/download/releases/0.1.0/zerohead-desktop-0.1.0-'
-  // One press on the site, though the browser asks for the file twice.
+  // A browser that asks for files is counted by its press alone (the next test).
   await ask('/download/desktop/linux-deb', firefox, 'same-origin')
   await ask(release + 'linux-x86_64.deb', firefox, 'same-origin')
-  await ask(release + 'linux-x86_64.deb', firefox, 'same-origin')
-  // Links from elsewhere, to the button's address and to the file.
-  await ask('/download/desktop/linux-rpm', firefox)
   await ask(release + 'linux-x86_64.rpm', firefox)
-  await ask(release + 'windows-x86_64-setup.exe', firefox.replace('X11; Linux x86_64', 'Windows NT 10.0; Win64; x64'))
   await ask(release + 'linux-x86_64.AppImage', 'tauri-plugin-updater/2.9.0')
   // The app's own updater, whose line was cut twice. That is one download.
   await ask(release + 'linux-x86_64.AppImage', 'zerohead')
@@ -326,32 +322,39 @@ test('desktop: downloads are counted as platforms of their own', async () => {
   await ask(ARCHIVE, firefox)
   await Promise.all(pending)
   assert.deepEqual([...db.rows.values()].map(({ kind, version, platform, count }) => [kind, version, platform, count]), [
-    ['direct', '0.1.0', 'desktop-linux-x86_64-deb', 1], ['direct', '0.1.0', 'desktop-linux-x86_64-rpm', 1],
-    ['direct', '0.1.0', 'desktop-windows-x86_64', 1],
-    ['update', '0.1.0', 'desktop-linux-x86_64-appimage', 2], ['direct', '0.1.0', 'linux-x86_64', 1],
+    ['update', '0.1.0', 'desktop-linux-x86_64-appimage', 2],
   ])
   assert.deepEqual(parseArchiveKey('releases/0.1.0/zerohead-desktop-0.1.0-macos-aarch64.dmg'), { version: '0.1.0', platform: 'desktop-macos-aarch64' })
   assert.deepEqual(parseArchiveKey('releases/0.1.0/zerohead-desktop-0.1.0-macos-aarch64.app.tar.gz'), { version: '0.1.0', platform: 'desktop-macos-aarch64' })
 })
 
-test('crawlers that call themselves browsers are not counted', async () => {
+test('a press on a download button is one direct download of the newest file', async () => {
   const db = makeFakeDb()
-  const pending = []
+  const linux = 'Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0'
   const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
   const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 13_2_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.3 Mobile/15E148 Safari/604.1'
-  const browser = { 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'same-origin' }
-  for (const [path, headers] of [
-    ['desktop/windows', { 'user-agent': windows }],
-    ['desktop/linux-deb', { ...browser, 'user-agent': windows }],
-    ['desktop/windows', { ...browser, 'user-agent': iphone }],
-    ['android', { ...browser, 'user-agent': iphone }],
-    ['desktop/windows', { ...browser, 'user-agent': `${windows} (compatible; meta-externalagent/1.1)` }],
-    ['releases/0.1.0/zerohead-desktop-0.1.0-windows-x86_64-setup.exe', { 'user-agent': windows }]
-  ]) {
-    await worker.fetch(reqWithCf(`/download/${path}`, { headers, redirect: 'manual' }), { ...env, STATS_DB: db }, { waitUntil: p => pending.push(p) })
+  const press = async (file, agent, from = 'same-origin') => (await worker.fetch(reqWithCf('/api/count', {
+    method: 'POST', headers: { 'user-agent': agent, 'sec-fetch-site': from }, body: JSON.stringify({ event: 'download', file })
+  }, { country: 'MY' }), { ...env, STATS_DB: db })).status
+
+  assert.equal(await press('linux-deb', linux), 204)
+  assert.equal(await press('windows', windows), 204)
+  assert.equal(await press('windows', windows), 204)
+  // Another system, a crawler that says so, and no Mac app published here: nothing to count.
+  for (const [file, agent] of [['linux-deb', windows], ['android', iphone], ['windows', `${windows} (compatible; meta-externalagent/1.1)`], ['macos', windows]]) {
+    assert.equal(await press(file, agent), 204, file)
   }
-  await Promise.all(pending)
-  assert.equal(db.rows.size, 0)
+  assert.equal(await press('windows', windows, 'cross-site'), 403)
+  for (const file of ['linux', 'toString', '', undefined, 7]) assert.equal(await press(file, windows), 400, String(file))
+  bucket.broken = true
+  try {
+    assert.equal(await press('windows', windows), 204)
+  } finally {
+    bucket.broken = false
+  }
+  assert.deepEqual([...db.rows.values()].map(({ kind, version, platform, country, count }) => [kind, version, platform, country, count]), [
+    ['direct', '0.1.0', 'desktop-linux-x86_64-deb', 'MY', 1], ['direct', '0.1.0', 'desktop-windows-x86_64', 'MY', 2],
+  ])
 })
 
 test('the installers say who they are', async () => {

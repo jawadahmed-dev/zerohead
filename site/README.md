@@ -134,10 +134,10 @@ ranges, another unit) comes back from R2 as the whole file, which the Worker ans
 200; 416 only when R2 refuses a range, and 502 for any other fault of the bucket. Cloudflare routes `/download/*`, `/api/downloads`, `/api/stats`, `/api/telemetry` and `/api/count` to the Worker through `assets.run_worker_first`.
 
 Archive downloads are counted in D1 by who asked, from the `User-Agent`: `zerohead-install`
-(`install.sh`, `install.ps1`) is an install, `zerohead` an update, a person's browser a direct
-download. Plain `curl`, scripts and crawlers count as nothing. Many crawlers call themselves a browser,
-so a direct download also needs `Sec-Fetch-Mode: navigate` and the system the file is for. A press on the
-site's button is counted once, at `/download/desktop/*` or `/download/android`. `/api/downloads` is the public total.
+(`install.sh`, `install.ps1`) is an install, `zerohead` an update. Every other request for a file counts as nothing, because many crawlers call themselves
+a browser and follow every download link. A direct download is a press on the site's button instead:
+`PressCounter.tsx` tells `/api/count`, and the browser must run on the system the file is for. Browsers that send
+Do Not Track or Global Privacy Control and links from elsewhere are not counted. `/api/downloads` is the public total.
 `/stats` and its data `/api/stats` are the owner's: the Cloudflare Access application "zerohead
 download stats" asks for an email code, and the Worker checks Access's token again with
 `ACCESS_TEAM` and `ACCESS_AUD` (`wrangler.jsonc`). A new Access application has a new `ACCESS_AUD`.

@@ -168,7 +168,7 @@ export function DownloadStats() {
     <section className="stats-section stats-foot">
       <h3>What is counted</h3>
       <p className="stats-note">
-        An install is a download by the install command, an update is one by zerohead itself, and a direct download is one with a browser on the system the file is for. They are downloads, not people: installing twice counts twice, and your own computers are in here too. Release checks, scripts and link crawlers are left out. Counts before 14 December 2026 were not checked for them.
+        An install is a download by the install command, an update is one by zerohead itself, and a direct download is a press on a download button of this site, in a browser on the system the file is for. A browser that asks not to be tracked and links from elsewhere, such as GitHub, are left out. They are downloads, not people: installing twice counts twice, and your own computers are in here too. Release checks, scripts and link crawlers are left out. Counts before 14 December 2026 were not checked for them.
       </p>
     </section>
   </>

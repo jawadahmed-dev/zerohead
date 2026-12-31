@@ -26,7 +26,7 @@ It sends nothing when statistics are off, before the notice, from a build withou
 
 ## 4. The website
 
-`POST /api/count` counts four presses by day and country: copying either install command, **Get started** and GitHub. There is no ID and no cookie, and nothing is counted for a browser that sends Do Not Track or Global Privacy Control.
+`POST /api/count` counts four presses by day and country: copying either install command, **Get started** and GitHub. There is no ID and no cookie, and nothing is counted for a browser that sends Do Not Track or Global Privacy Control. A press on a download button goes the same way and is counted as a direct download.
 
 ## 5. What the owner sees
 

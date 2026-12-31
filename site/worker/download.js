@@ -14,7 +14,8 @@
 //   - https://zerohead.app/api/stats: the daily counts by version, platform and country, for the
 //     owner. Cloudflare Access asks for a sign-in on /stats and /api/stats, and this Worker checks
 //     Access's signed token again, so nothing is answered without it.
-//   - https://zerohead.app/api/telemetry and /api/count: usage statistics (telemetry.js).
+//   - https://zerohead.app/api/telemetry and /api/count: usage statistics (telemetry.js). A press on
+//     a download button comes to /api/count too, and is counted here as a direct download.
 // All of them use the D1 database zerohead-site-stats (STATS_DB), which has no IP addresses or
 // cookies. Its only ID is the random one of an install that sends usage statistics.
 //
@@ -45,7 +46,7 @@ export default {
     if (url.pathname === '/api/downloads') return handleTotal(request, env)
     if (url.pathname === '/api/stats') return handleStats(request, env)
     if (url.pathname === '/api/telemetry') return handleTelemetry(request, env, normalizeCountry(request.cf?.country))
-    if (url.pathname === '/api/count') return handleCount(request, env, normalizeCountry(request.cf?.country))
+    if (url.pathname === '/api/count') return handleCount(request, env, normalizeCountry(request.cf?.country), file => countDirect(file, request, env))
     if (!url.pathname.startsWith('/download/')) return env.ASSETS.fetch(request)
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return text(405, 'Only GET and HEAD.\n', { allow: 'GET, HEAD' })
@@ -58,10 +59,10 @@ export default {
     }
     if (!key || key.split('/').some(part => part === '' || part === '.' || part === '..')) return notFound()
 
-    if (key === 'android') return newest('zerohead-android', ANDROID, request, env, ctx)
+    if (key === 'android') return newest(key, env)
     if (key.startsWith('desktop/')) {
       const name = key.slice('desktop/'.length)
-      return Object.hasOwn(DESKTOP, name) ? newest('zerohead-desktop', DESKTOP[name], request, env, ctx) : notFound()
+      return Object.hasOwn(DESKTOP, name) ? newest(name, env) : notFound()
     }
 
     const ranged = request.method === 'GET' && request.headers.has('range')
@@ -99,11 +100,10 @@ export default {
     headers.set('content-length', String(length))
 
     // Count full downloads (or a ranged request starting at byte 0), ignoring checksums, signatures
-    // and mid-file resume chunks. A press on the site's own button was counted by newest().
+    // and mid-file resume chunks. A browser is counted by its press on the site's button instead.
     if (status === 200 || (status === 206 && start === 0)) {
       const parsed = parseArchiveKey(key)
-      const agent = classifyKind(request.headers.get('user-agent'))
-      const kind = agent ?? (parsed && !fromSite(request) && isPerson(request, parsed.platform) ? 'direct' : null)
+      const kind = classifyKind(request.headers.get('user-agent'))
       if (parsed && kind) count(request, env, ctx, kind, parsed)
     }
 
@@ -123,22 +123,36 @@ export function parseArchiveKey(key) {
   return { version: d[1], platform: `desktop-${d[2]}${d[3] ? `-${d[3].toLowerCase()}` : ''}` }
 }
 
-async function newest(app, [latest, end], request, env, ctx) {
-  let names
-  try {
-    const object = await env.DOWNLOADS.get(latest)
-    if (!object) return notFound()
-    names = await new Response(object.body).text()
-  } catch {
-    return text(502, 'The downloads cannot be read right now. Try again later.\n')
-  }
+// The key of the newest file a button stands for, or null before there is one. Throws when the
+// bucket cannot be read or names no such file.
+async function newestKey(name, env) {
+  const [app, [latest, end]] = name === 'android' ? ['zerohead-android', ANDROID] : ['zerohead-desktop', DESKTOP[name]]
+  const object = await env.DOWNLOADS.get(latest)
+  if (!object) return null
+  const names = await new Response(object.body).text()
   const version = /^version=(\d+\.\d+\.\d+)$/m.exec(names)?.[1]
   const file = [...names.matchAll(/^file=(.+)$/gm)].map(m => m[1])
     .find(file => file.startsWith(`${app}-${version}`) && file.endsWith(end))
-  if (!version || !file) return text(502, 'The downloads cannot be read right now. Try again later.\n')
-  const parsed = parseArchiveKey(`releases/${version}/${file}`)
-  if (parsed && fromSite(request) && isPerson(request, parsed.platform)) count(request, env, ctx, 'direct', parsed)
-  return text(302, '', { location: `/download/releases/${version}/${file}`, 'cache-control': SHORT })
+  if (!version || !file) throw new Error(`${latest} names no ${end}`)
+  return `releases/${version}/${file}`
+}
+
+async function newest(name, env) {
+  try {
+    const key = await newestKey(name, env)
+    return key ? text(302, '', { location: `/download/${key}`, 'cache-control': SHORT }) : notFound()
+  } catch {
+    return text(502, 'The downloads cannot be read right now. Try again later.\n')
+  }
+}
+
+// A person pressed the site's button for this file. False when there is no such button.
+async function countDirect(name, request, env) {
+  if (name !== 'android' && !(typeof name === 'string' && Object.hasOwn(DESKTOP, name))) return false
+  const key = await newestKey(name, env)
+  const parsed = key && parseArchiveKey(key)
+  if (parsed && isPerson(request, parsed.platform)) await count(request, env, null, 'direct', parsed)
+  return true
 }
 
 // install.sh and install.ps1 send "zerohead-install", the updater "zerohead", and the desktop app's
@@ -151,12 +165,12 @@ export function classifyKind(userAgent) {
   return null
 }
 
-// Whether a person's browser asks for this. Crawlers follow every download button and call
-// themselves browsers, so it must also say that it opens a page (Sec-Fetch-Mode, which browsers
-// send since 2023) and run on the system the file is for.
+// Whether a press comes from a person's browser that runs on the system the file is for. Crawlers
+// that call themselves browsers follow every download link, so a request for a file proves nothing:
+// only a press that the page saw (components/PressCounter.tsx) gets this far.
 export function isPerson(request, platform) {
   const agent = (request.headers.get('user-agent') || '').toLowerCase()
-  if (!agent.startsWith('mozilla/') || request.headers.get('sec-fetch-mode') !== 'navigate') return false
+  if (!agent.startsWith('mozilla/')) return false
   if (/compatible|bot|crawl|spider|chatgpt|externalhit|preview|headless|powershell/.test(agent)) return false
   if (platform === 'android') return agent.includes('android')
   if (platform.includes('windows')) return agent.includes('windows nt')
@@ -164,18 +178,13 @@ export function isPerson(request, platform) {
   return agent.includes('linux') && !agent.includes('android')
 }
 
-// A browser may ask for one file twice, so a press on the site is counted at the button's address
-// and never again at the file. A link from elsewhere (GitHub's release page) is counted at the file.
-function fromSite(request) {
-  return request.headers.get('sec-fetch-site') === 'same-origin'
-}
-
 function count(request, env, ctx, kind, { version, platform }) {
-  if (!env.STATS_DB || request.method !== 'GET' || request.headers.has('x-zerohead-check')) return
+  if (!env.STATS_DB || request.method === 'HEAD' || request.headers.has('x-zerohead-check')) return
   const day = new Date().toISOString().slice(0, 10)
   const country = normalizeCountry(request.cf?.country)
   const write = recordDownload(env.STATS_DB, { day, kind, version, platform, country }).catch(() => {})
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(write)
+  return write
 }
 
 function normalizeCountry(raw) {
