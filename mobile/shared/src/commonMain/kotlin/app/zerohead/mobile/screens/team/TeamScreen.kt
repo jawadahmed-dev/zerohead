@@ -79,6 +79,7 @@ fun TeamScreen(here: Here) {
             ) {
                 Actions(Modifier.padding(top = 16.dp)) {
                     PlainButton("New team") { sheet = "" }
+                    PlainButton(MOVE_BOT) { here.go(MoveBotRoute) }
                     MainButton("New agent") { here.go(NewAgentRoute) }
                 }
             }

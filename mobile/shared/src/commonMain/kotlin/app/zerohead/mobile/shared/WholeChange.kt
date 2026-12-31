@@ -18,9 +18,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.lib.DiffKind
+import app.zerohead.mobile.lib.DiffLine
 import app.zerohead.mobile.lib.diffLines
 import app.zerohead.mobile.lib.diffParts
 import app.zerohead.mobile.parts.Actions
+import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.Note
@@ -33,8 +36,13 @@ import app.zerohead.mobile.theme.Zh
 
 /** A change to say yes to, and how far it was read. A long one comes in parts, so that all of it can be. */
 @Stable
-internal class Reading(diff: String) {
-    val parts = diffParts(diffLines(diff))
+internal class Reading private constructor(val parts: List<List<DiffLine>>) {
+    constructor(diff: String) : this(diffParts(diffLines(diff)))
+
+    companion object {
+        fun plain(text: String) = Reading(diffParts(text.lineSequence().map { DiffLine(DiffKind.SAME, it) }.toList()))
+    }
+
     var part by mutableIntStateOf(0)
 
     /** The end was on the screen. Until then nobody may say yes. */
@@ -42,10 +50,14 @@ internal class Reading(diff: String) {
 }
 
 @Composable
-internal fun WholeChange(reading: Reading, modifier: Modifier = Modifier) {
+internal fun WholeChange(reading: Reading, modifier: Modifier = Modifier, plain: Boolean = false) {
     val parts = reading.parts
     val part = reading.part
-    if (parts.size <= 1) return DiffText(parts.firstOrNull().orEmpty(), modifier)
+    if (parts.size <= 1) {
+        if (plain) Exact(parts.firstOrNull().orEmpty().joinToString("\n") { it.text }, modifier)
+        else DiffText(parts.firstOrNull().orEmpty(), modifier)
+        return
+    }
     val top = remember { BringIntoViewRequester() }
     // The next part begins where the last one ended, so its end can be seen before its start is there.
     var begun by remember(reading) { mutableIntStateOf(part) }
@@ -61,7 +73,7 @@ internal fun WholeChange(reading: Reading, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         Note("This is long, so it comes in parts. You can use it once you have read to the end.", Modifier.bringIntoViewRequester(top))
         Text("Part ${part + 1} of ${parts.size}", Modifier.padding(vertical = 8.dp), Zh.type.strong)
-        DiffText(parts[part])
+        if (plain) Exact(parts[part].joinToString("\n") { it.text }) else DiffText(parts[part])
         if (part == parts.lastIndex) Note("This is the end.", Modifier.padding(top = 8.dp).onGloballyPositioned { end = !it.boundsInWindow().isEmpty })
         Actions {
             if (part > 0) PlainButton("The part before") { reading.part-- }

@@ -10,6 +10,7 @@ import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.privateFolder
 import app.zerohead.mobile.desktop.readFiles
 import app.zerohead.mobile.lib.MAX_RECORDING_BYTES
+import app.zerohead.mobile.lib.MOVE_REPLY_BYTES
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.lib.documentTypes
 import app.zerohead.mobile.lib.fileName
@@ -50,9 +51,10 @@ private val media = listOf("png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "
 private val sounds = listOf("mp3", "wav", "ogg", "opus", "m4a", "flac")
 
 @Composable
-internal actual fun rememberPhonePicker(onFile: (Result<PhoneFile>) -> Unit): PhonePicker? {
+internal actual fun rememberPhonePicker(onTexts: ((Result<List<PhoneFile>>) -> Unit)?, onFile: (Result<PhoneFile>) -> Unit): PhonePicker? {
     val scope = rememberCoroutineScope()
     val give = rememberUpdatedState(onFile)
+    val giveTexts = rememberUpdatedState(onTexts)
     return remember(scope) {
         fun pick(title: String, kinds: List<String>) {
             DesktopMedia.picked?.let { return give.value(Result.success(it)) }
@@ -63,6 +65,26 @@ internal actual fun rememberPhonePicker(onFile: (Result<PhoneFile>) -> Unit): Ph
         PhonePicker(
             photos = { pick("Photos and videos", media) },
             documents = { all -> pick("Choose files", media + sounds + if (all) documentTypes.values + "markdown" else emptyList()) },
+            texts = texts@{
+                DesktopMedia.picked?.let { giveTexts.value?.invoke(Result.success(listOf(it))); return@texts }
+                if (GraphicsEnvironment.isHeadless()) return@texts
+                val files = chooseFiles("Choose replies", replyFileEndings)
+                if (files.isNotEmpty()) scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            var left = MOVE_REPLY_BYTES
+                            files.map { file ->
+                                require(file.length() <= left)
+                                val bytes = file.inputStream().use { it.readNBytes(left + 1) }
+                                require(bytes.size <= left)
+                                left -= bytes.size + 1
+                                PhoneFile(file.name, "", bytes)
+                            }
+                        }
+                    }
+                    giveTexts.value?.invoke(result)
+                }
+            },
         )
     }
 }

@@ -112,7 +112,7 @@ class MobileTeamScreensTest {
         assertEquals("""["a1","a3","a2"]""", sent("agents.arrange").getValue("agent_ids").toString())
     }
 
-    @Test fun teamSheet() = everyLook("team-sheet", answers) { team(); scrollTo("App"); press("App"); see("Sits under") }
+    @Test fun teamSheet() = everyLook("team-sheet", answers) { team(); scrollTo("App", exact = true); press("App"); see("Sits under") }
     @Test fun newTeam() = everyLook("team-new", answers) { team(); press("New team"); see("Its people report to the agent it sits under.") }
     @Test fun agentDetail() = everyLook("agent-detail", answers) { agent() }
     @Test fun newAgentRole() = everyLook("agent-new-role", answers) { role() }

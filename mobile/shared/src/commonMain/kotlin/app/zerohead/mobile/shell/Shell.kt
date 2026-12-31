@@ -152,10 +152,10 @@ fun Shell(phone: Phone) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 TelemetryNotice(computer, levels, telemetry, sections)
                 Box(Modifier.weight(1f)) {
-                    FirstCompanyScreen(phone, { sections.open(Section.SETTINGS, AgentToolsRoute) }, { startingFirst = true }) { made, chat ->
+                    FirstCompanyScreen(phone, { sections.open(Section.SETTINGS, AgentToolsRoute) }, { startingFirst = true }) { made, destination ->
                         companies.value = all.filterNot { it.id == made.id } + made
                         chosen = made.id
-                        if (chat != null) sections.open(Section.TEAM, chat)
+                        if (destination != null) sections.open(Section.TEAM, destination)
                         startingFirst = false
                         companies.refresh()
                     }

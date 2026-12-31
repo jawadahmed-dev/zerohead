@@ -150,7 +150,7 @@ internal fun DesktopCompany(
                                 if (sections.fresh) nav.popBackStack(section.first, inclusive = false)
                                 sections.fresh = false
                                 sections.waiting = null
-                                nav.navigate(it)
+                                if (over.takes(it)) over.route = it else nav.navigate(it)
                             }
                         }
                     }

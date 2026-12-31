@@ -12,6 +12,7 @@ import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.lib.MAX_MEDIA_BYTES
 import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
 import app.zerohead.mobile.lib.MAX_RECORDING_BYTES
+import app.zerohead.mobile.lib.MOVE_REPLY_BYTES
 import app.zerohead.mobile.lib.PhoneFile
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
@@ -71,17 +72,19 @@ private fun presenter(): UIViewController {
 }
 
 @Composable
-internal actual fun rememberPhonePicker(onFile: (Result<PhoneFile>) -> Unit): PhonePicker? {
+internal actual fun rememberPhonePicker(onTexts: ((Result<List<PhoneFile>>) -> Unit)?, onFile: (Result<PhoneFile>) -> Unit): PhonePicker? {
     val current = rememberUpdatedState(onFile)
+    val giveTexts = rememberUpdatedState(onTexts)
     val scope = rememberCoroutineScope()
     val delegate = remember {
-        IosPicker { file -> scope.launch { current.value(file) } }
+        IosPicker({ file -> scope.launch { current.value(file) } }, { files -> scope.launch { giveTexts.value?.invoke(files) } })
     }
-    return PhonePicker(delegate::photos, delegate::documents)
+    return PhonePicker(delegate::photos, { delegate.documents(it) }, { delegate.documents(true, texts = true) })
 }
 
-private class IosPicker(private val deliver: (Result<PhoneFile>) -> Unit) :
+private class IosPicker(private val deliver: (Result<PhoneFile>) -> Unit, private val deliverTexts: (Result<List<PhoneFile>>) -> Unit) :
     NSObject(), PHPickerViewControllerDelegateProtocol, UIDocumentPickerDelegateProtocol {
+    private var textOnly = false
 
     fun photos() {
         val config = PHPickerConfiguration().apply {
@@ -93,8 +96,9 @@ private class IosPicker(private val deliver: (Result<PhoneFile>) -> Unit) :
         presenter().presentViewController(picker, animated = true, completion = null)
     }
 
-    fun documents(includeDocuments: Boolean) {
-        val types = listOf(UTTypeImage, UTTypeMovie, UTTypeAudio) + if (includeDocuments)
+    fun documents(includeDocuments: Boolean, texts: Boolean = false) {
+        textOnly = texts
+        val types = if (texts) listOf(UTTypePlainText) else listOf(UTTypeImage, UTTypeMovie, UTTypeAudio) + if (includeDocuments)
             listOf(UTTypePDF, UTTypeSpreadsheet, UTTypePlainText, UTTypeCommaSeparatedText) else emptyList()
         val picker = UIDocumentPickerViewController(forOpeningContentTypes = types, asCopy = true)
         picker.allowsMultipleSelection = true
@@ -123,13 +127,21 @@ private class IosPicker(private val deliver: (Result<PhoneFile>) -> Unit) :
     }
 
     override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
-        for (url in didPickDocumentsAtURLs.filterIsInstance<NSURL>()) {
-            val accessed = url.startAccessingSecurityScopedResource()
-            try {
-                deliver(runCatching { readLocal(url, MAX_MEDIA_BYTES) })
-            } finally {
-                if (accessed) url.stopAccessingSecurityScopedResource()
-            }
+        val urls = didPickDocumentsAtURLs.filterIsInstance<NSURL>()
+        if (textOnly && urls.isNotEmpty()) {
+            deliverTexts(runCatching {
+                var left = MOVE_REPLY_BYTES
+                urls.map { readPicked(it, left).also { file -> left -= file.bytes.size + 1 } }
+            })
+        } else for (url in urls) deliver(runCatching { readPicked(url, MAX_MEDIA_BYTES) })
+    }
+
+    private fun readPicked(url: NSURL, limit: Int): PhoneFile {
+        val accessed = url.startAccessingSecurityScopedResource()
+        try {
+            return readLocal(url, limit)
+        } finally {
+            if (accessed) url.stopAccessingSecurityScopedResource()
         }
     }
 }
