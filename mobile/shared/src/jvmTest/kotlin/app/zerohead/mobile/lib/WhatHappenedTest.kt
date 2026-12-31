@@ -13,7 +13,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WhatHappenedTest {
-    private fun fixture(name: String) = entries(repo.resolve("web/src/lib/fixtures/events/$name.json").readText())
+    private fun fixture(name: String) = entries(repo.resolve("contract/fixtures/events/$name.json").readText())
     private fun entries(json: String) = Json.parseToJsonElement(json).jsonArray.mapIndexed { index, event ->
         RunLogEntry(index + 1L, index * 100L, event as JsonObject)
     }
@@ -60,8 +60,17 @@ class WhatHappenedTest {
     }
 
     @Test
+    fun taskStepsSayWhyInTheChatAndOnTheTask() {
+        for ((name, words) in listOf("go_on_in_chat" to "Goes on in the chat", "task_try_again" to "Tries again")) {
+            val log = entries("""[{"type":"tool_call","name":"mcp__zerohead__$name","summary":"Compare them"}]""")
+            assertEquals("$words: Compare them.", latestStep(log))
+            assertEquals(listOf("$words: Compare them"), chatSteps(log.map { app.zerohead.mobile.model.ChatRunLog(it.event) }))
+        }
+    }
+
+    @Test
     fun liveStepAndRedactionUseCommandKinds() {
-        val live = entries("""[{"type":"tool_call","name":"Bash","summary":"cd web && pnpm --dir web test"}]""")
+        val live = entries("""[{"type":"tool_call","name":"Bash","summary":"cd site && pnpm --dir site test"}]""")
         assertEquals("Running the tests.", latestStep(live))
         val value = listOf("made", "up", "123").joinToString("")
         val command = entries("""[{"type":"tool_call","name":"Bash","summary":"echo Bearer $value ok"}]""")
@@ -69,7 +78,6 @@ class WhatHappenedTest {
         assertNull(describeRun(live).pending)
     }
 
-    /** The same cases are in web/src/lib/whatHappened.test.ts and crates/tui/src/what_happened.rs. */
     @Test
     fun commandsHideQuotedValuesHeadersAndAddresses() {
         val value = listOf("made", "up", "123").joinToString("")
@@ -106,7 +114,6 @@ class WhatHappenedTest {
         }
     }
 
-    /** The same cases are in web/src/lib/whatHappenedEdges.test.ts. */
     @Test
     fun rawLogHidesSecretsAndLeavesEverythingElse() {
         val value = listOf("made", "up", "123").joinToString("")

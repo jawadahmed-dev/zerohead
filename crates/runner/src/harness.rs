@@ -12,20 +12,29 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
-use zerohead_core::{AdapterKind, HarnessCheck, SignIn, now_ms};
+use zerohead_core::{AcpTool, AdapterKind, HarnessCheck, SignIn, now_ms};
 
+use crate::acp;
 use crate::antigravity_config;
 use crate::cursor_config;
 use crate::platform;
 
 /// The harnesses, in the order the app lists them.
-pub const HARNESSES: [AdapterKind; 6] = [
+pub const HARNESSES: [AdapterKind; 14] = [
     AdapterKind::ClaudeCode,
     AdapterKind::Codex,
     AdapterKind::Cursor,
     AdapterKind::Opencode,
     AdapterKind::Pi,
     AdapterKind::Antigravity,
+    AdapterKind::Acp(AcpTool::Gemini),
+    AdapterKind::Acp(AcpTool::Grok),
+    AdapterKind::Acp(AcpTool::Copilot),
+    AdapterKind::Acp(AcpTool::Goose),
+    AdapterKind::Acp(AcpTool::Qwen),
+    AdapterKind::Acp(AcpTool::Kimi),
+    AdapterKind::Acp(AcpTool::Vibe),
+    AdapterKind::Acp(AcpTool::Other),
 ];
 
 /// How long `--version` and a sign-in status command may take.
@@ -47,9 +56,11 @@ pub struct Spec {
     pub program: &'static str,
     /// Where the vendor documents the install.
     pub vendor_url: &'static str,
-    /// The vendor's own installer, as one `bash` command line. `None`: no installer zerohead
-    /// can run for this harness on this kind of computer.
+    /// The vendor's own installer, as one `bash` command line. Empty: there is none.
     pub install: &'static str,
+    /// The vendor's own installer for Windows, as one PowerShell line. `None`: zerohead runs none
+    /// there.
+    pub install_windows: Option<&'static str>,
     /// The arguments of the sign-in status command, or none where there is no such command.
     pub sign_in: &'static [&'static str],
     /// Variables the installer is started with: the switch its script reads to skip questions,
@@ -71,6 +82,7 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         program: "claude",
         vendor_url: "https://code.claude.com/docs/en/setup",
         install: "curl -fsSL https://claude.ai/install.sh | bash",
+        install_windows: None,
         sign_in: &["auth", "status"],
         install_env: &[],
         homes: &[".local/bin", ".claude/local"],
@@ -80,6 +92,7 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         program: "codex",
         vendor_url: "https://github.com/openai/codex",
         install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        install_windows: None,
         sign_in: &["login", "status"],
         install_env: &[("CODEX_NON_INTERACTIVE", "1")],
         homes: &[".local/bin", ".codex/bin"],
@@ -89,6 +102,7 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         program: "cursor-agent",
         vendor_url: "https://cursor.com/docs/cli/overview",
         install: "curl -fsS https://cursor.com/install | bash",
+        install_windows: None,
         sign_in: &["status"],
         install_env: &[],
         homes: &[".local/bin", ".cursor/bin"],
@@ -98,6 +112,7 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         program: "opencode",
         vendor_url: "https://opencode.ai/docs/",
         install: "curl -fsSL https://opencode.ai/v2/install | bash",
+        install_windows: None,
         sign_in: &[],
         install_env: &[],
         homes: &[".local/bin", ".opencode/bin"],
@@ -107,6 +122,7 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         program: "pi",
         vendor_url: "https://github.com/earendil-works/pi",
         install: "curl -fsSL https://pi.dev/install.sh | bash",
+        install_windows: None,
         sign_in: &[],
         install_env: &[],
         homes: &[".local/bin", ".pi/bin"],
@@ -116,9 +132,92 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         program: "agy",
         vendor_url: "https://antigravity.google/docs/cli/reference.md",
         install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        install_windows: None,
         sign_in: &["login", "--status"],
         install_env: &[],
         homes: &[".local/bin", ".antigravity/bin", ".gemini/bin"],
+    };
+    const GEMINI: Spec = Spec {
+        label: "Gemini CLI",
+        program: "gemini",
+        vendor_url: "https://github.com/google-gemini/gemini-cli",
+        install: "npm install -g @google/gemini-cli",
+        install_windows: Some("npm install -g @google/gemini-cli"),
+        sign_in: &[],
+        install_env: &[],
+        homes: &[".local/bin", ".npm-global/bin"],
+    };
+    const GROK: Spec = Spec {
+        label: "Grok Build",
+        program: "grok",
+        vendor_url: "https://x.ai/cli",
+        install: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+        install_windows: Some("irm https://x.ai/cli/unified/install.ps1 | iex"),
+        sign_in: &[],
+        install_env: &[],
+        homes: &[".local/bin", ".grok/bin"],
+    };
+    const COPILOT: Spec = Spec {
+        label: "GitHub Copilot",
+        program: "copilot",
+        vendor_url: "https://github.com/github/copilot-cli",
+        install: "curl -fsSL https://gh.io/copilot-install | bash",
+        install_windows: Some("npm install -g @github/copilot"),
+        sign_in: &[],
+        install_env: &[],
+        homes: &[".local/bin", ".npm-global/bin"],
+    };
+    const GOOSE: Spec = Spec {
+        label: "goose",
+        program: "goose",
+        vendor_url: "https://block.github.io/goose/",
+        install: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash",
+        install_windows: None,
+        sign_in: &[],
+        install_env: &[("CONFIGURE", "false")],
+        homes: &[".local/bin"],
+    };
+    const QWEN: Spec = Spec {
+        label: "Qwen Code",
+        program: "qwen",
+        vendor_url: "https://github.com/QwenLM/qwen-code",
+        install: "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
+        install_windows: Some(
+            "irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex",
+        ),
+        sign_in: &[],
+        install_env: &[],
+        homes: &[".local/bin", ".npm-global/bin"],
+    };
+    const KIMI: Spec = Spec {
+        label: "Kimi Code",
+        program: "kimi",
+        vendor_url: "https://moonshotai.github.io/kimi-code/",
+        install: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+        install_windows: Some("irm https://code.kimi.com/kimi-code/install.ps1 | iex"),
+        sign_in: &[],
+        install_env: &[],
+        homes: &[".kimi-code/bin", ".local/bin"],
+    };
+    const VIBE: Spec = Spec {
+        label: "Mistral Vibe",
+        program: "vibe-acp",
+        vendor_url: "https://github.com/mistralai/mistral-vibe",
+        install: "curl -LsSf https://mistral.ai/vibe/install.sh | bash",
+        install_windows: None,
+        sign_in: &[],
+        install_env: &[],
+        homes: &[".local/bin"],
+    };
+    const OTHER: Spec = Spec {
+        label: "Another program",
+        program: "",
+        vendor_url: "https://agentclientprotocol.com/get-started/registry",
+        install: "",
+        install_windows: None,
+        sign_in: &[],
+        install_env: &[],
+        homes: &[],
     };
     match kind {
         AdapterKind::ClaudeCode => Some(&CLAUDE),
@@ -127,7 +226,25 @@ pub fn spec(kind: AdapterKind) -> Option<&'static Spec> {
         AdapterKind::Opencode => Some(&OPENCODE),
         AdapterKind::Pi => Some(&PI),
         AdapterKind::Antigravity => Some(&ANTIGRAVITY),
+        AdapterKind::Acp(tool) => Some(match tool {
+            AcpTool::Gemini => &GEMINI,
+            AcpTool::Grok => &GROK,
+            AcpTool::Copilot => &COPILOT,
+            AcpTool::Goose => &GOOSE,
+            AcpTool::Qwen => &QWEN,
+            AcpTool::Kimi => &KIMI,
+            AcpTool::Vibe => &VIBE,
+            AcpTool::Other => &OTHER,
+        }),
         AdapterKind::Http | AdapterKind::Process => None,
+    }
+}
+
+/// What the owner should know before he chooses this tool.
+pub fn notes(kind: AdapterKind) -> &'static [&'static str] {
+    match kind {
+        AdapterKind::Acp(tool) => acp::tool(tool).notes,
+        _ => &[],
     }
 }
 
@@ -142,19 +259,37 @@ pub struct InstallPlan {
     pub env: Vec<(String, String)>,
 }
 
-/// The vendor's installer for `kind`, or `None` where zerohead does not run one (the vendors'
-/// installers are `bash` scripts, so Windows has none).
+/// The vendor's installer for `kind`, or `None` where zerohead does not run one. The installers
+/// are `bash` scripts, and on Windows PowerShell scripts for the tools that have one.
 pub fn install_plan(kind: AdapterKind) -> Option<InstallPlan> {
-    if !cfg!(unix) {
+    let spec = spec(kind)?;
+    let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+    let (shown, argv) = if cfg!(unix) {
+        // `pipefail`: a failed download is a failed install, not the empty script's success.
+        (
+            spec.install,
+            words(&["bash", "-o", "pipefail", "-c", spec.install]),
+        )
+    } else {
+        let line = spec.install_windows?;
+        // PowerShell goes on after a failed download, and would say that all went well. `exit`
+        // hands on how `npm` ended.
+        let strict = format!("$ErrorActionPreference = 'Stop'; {line}; exit $LASTEXITCODE");
+        let flags = [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+        ];
+        (line, words(&[&flags[..], &[strict.as_str()]].concat()))
+    };
+    if shown.is_empty() {
         return None;
     }
-    let spec = spec(kind)?;
     Some(InstallPlan {
-        shown: spec.install.to_owned(),
-        // `pipefail`: a failed download is a failed install, not the empty script's success.
-        argv: ["bash", "-o", "pipefail", "-c", spec.install]
-            .map(str::to_owned)
-            .to_vec(),
+        shown: shown.to_owned(),
+        argv,
         env: spec
             .install_env
             .iter()
@@ -190,6 +325,10 @@ pub fn locate(
         }
         return Ok(Some(path));
     }
+    // A program zerohead does not know has no name to look for.
+    if spec.program.is_empty() {
+        return Ok(None);
+    }
     match folders {
         None => {
             if let Ok(found) = which::which(spec.program) {
@@ -214,8 +353,92 @@ pub fn locate(
     Ok(None)
 }
 
-/// Runs the program's `--version` and its sign-in status command. Never a prompt.
-pub async fn check(kind: AdapterKind, program: &Path) -> HarnessCheck {
+/// What a check found: what the owner is shown, and the name a program gives itself.
+#[derive(Debug, Clone)]
+pub struct Checked {
+    pub check: HarnessCheck,
+    pub name: Option<String>,
+}
+
+/// Runs the program's `--version` and its sign-in status command, or asks a tool that can say so
+/// itself what it is and what it can do. Never a prompt. `args` is what stands behind a program
+/// zerohead does not know.
+pub async fn check(
+    kind: AdapterKind,
+    program: &Path,
+    args: &[String],
+    home: Option<&Path>,
+) -> Checked {
+    let AdapterKind::Acp(tool) = kind else {
+        return Checked {
+            check: check_by_commands(kind, program).await,
+            name: None,
+        };
+    };
+    let checked_at = now_ms();
+    let found = match acp::probe(tool, program, args, home).await {
+        Ok(found) => found,
+        Err(why) => {
+            return Checked {
+                check: failed(&why, checked_at),
+                name: None,
+            };
+        }
+    };
+    if let Some(problem) = &found.problem {
+        return Checked {
+            check: HarnessCheck {
+                abilities: Some(found.abilities),
+                ..failed(problem, checked_at)
+            },
+            name: found.name,
+        };
+    }
+    // A program nobody knows may take `--version` for something else.
+    let printed = if found.version.is_none() && tool != AcpTool::Other {
+        capture(program, &["--version"], &[], CHECK_TIME)
+            .await
+            .ok()
+            .filter(|ran| ran.status.success())
+            .and_then(|ran| first_line(&ran.stdout))
+    } else {
+        None
+    };
+    let label = tool.label();
+    let (sign_in, note) = match found.signed_in {
+        Some(true) => (SignIn::SignedIn, None),
+        Some(false) => (SignIn::NotSignedIn, None),
+        None => (
+            SignIn::Unknown,
+            Some(match &found.name {
+                Some(name) if tool == AcpTool::Other => {
+                    format!("{name} does not say whether it is signed in. Its first run will say.")
+                }
+                _ => {
+                    format!("{label} does not say whether it is signed in. Its first run will say.")
+                }
+            }),
+        ),
+    };
+    Checked {
+        check: HarnessCheck {
+            version: Some(
+                found
+                    .version
+                    .or(printed)
+                    .unwrap_or_else(|| "unknown".to_owned()),
+            ),
+            sign_in,
+            note,
+            problem: None,
+            checked_at,
+            abilities: Some(found.abilities),
+        },
+        name: found.name,
+    }
+}
+
+async fn check_by_commands(kind: AdapterKind, program: &Path) -> HarnessCheck {
     let checked_at = now_ms();
     let Some(spec) = spec(kind) else {
         return failed("this is not an agent harness", checked_at);
@@ -247,6 +470,7 @@ pub async fn check(kind: AdapterKind, program: &Path) -> HarnessCheck {
         note,
         problem: None,
         checked_at,
+        abilities: None,
     }
 }
 
@@ -257,6 +481,7 @@ fn failed(problem: &str, checked_at: i64) -> HarnessCheck {
         note: None,
         problem: Some(problem.to_owned()),
         checked_at,
+        abilities: None,
     }
 }
 
@@ -553,7 +778,16 @@ mod tests {
         for kind in HARNESSES {
             let spec = spec(kind).unwrap();
             assert!(is_harness(kind));
-            assert!(spec.install.starts_with("curl "), "{}", spec.install);
+            if kind == AdapterKind::Acp(AcpTool::Other) {
+                assert!(spec.install.is_empty() && spec.program.is_empty());
+                continue;
+            }
+            let install = spec.install;
+            assert!(
+                install.starts_with("curl -") && install.contains(" https://")
+                    || install.starts_with("npm install -g @"),
+                "{install}"
+            );
             assert!(!spec.program.is_empty());
         }
         assert!(spec(AdapterKind::Http).is_none());
@@ -565,12 +799,18 @@ mod tests {
     fn the_install_that_runs_is_the_install_that_is_shown() {
         for kind in HARNESSES {
             let plan = install_plan(kind);
-            if cfg!(unix) {
-                let plan = plan.unwrap();
-                assert_eq!(plan.argv.last().unwrap(), &plan.shown);
-                assert!(!plan.shown.contains("sudo"));
+            let spec = spec(kind).unwrap();
+            let there = if cfg!(unix) {
+                !spec.install.is_empty()
             } else {
-                assert!(plan.is_none());
+                spec.install_windows.is_some()
+            };
+            assert_eq!(plan.is_some(), there, "{kind:?}");
+            let Some(plan) = plan else { continue };
+            assert!(plan.argv.last().unwrap().contains(&plan.shown));
+            assert!(!plan.shown.contains("sudo"));
+            if cfg!(unix) {
+                assert_eq!(plan.argv.last().unwrap(), &plan.shown);
             }
         }
     }
@@ -601,13 +841,12 @@ mod tests {
     }
 
     #[test]
-    fn only_codex_has_an_install_switch_and_no_installer_may_use_sudo() {
+    fn two_installers_have_a_switch_and_none_may_use_sudo() {
+        let asks = [AdapterKind::Codex, AdapterKind::Acp(AcpTool::Goose)];
         for kind in HARNESSES {
             let spec = spec(kind).unwrap();
-            let plan = install_plan(kind);
-            if cfg!(unix) {
-                let plan = plan.unwrap();
-                assert_eq!(plan.env.is_empty(), kind != AdapterKind::Codex, "{kind:?}");
+            if let Some(plan) = install_plan(kind).filter(|_| cfg!(unix)) {
+                assert_eq!(plan.env.is_empty(), !asks.contains(&kind), "{kind:?}");
                 assert!(!spec.install.contains("sudo"));
             }
         }

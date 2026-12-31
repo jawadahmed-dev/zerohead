@@ -8,6 +8,7 @@ import app.zerohead.mobile.data.*
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Agent
+import app.zerohead.mobile.model.AgentBotFile
 import app.zerohead.mobile.model.AgentBotFiles
 import app.zerohead.mobile.model.Budget
 import app.zerohead.mobile.model.WorkSettings
@@ -69,6 +70,7 @@ private fun onOffLine(key: String, label: String, value: Boolean, hint: String, 
 internal fun AgentLines(
     here: Here, agent: Agent, defaults: WorkSettings?, files: AgentBotFiles?,
     readOnly: Boolean, budget: Budget?, editBudget: () -> Unit, refreshFiles: () -> Unit, saved: (Agent) -> Unit,
+    /** What stands there while it has no instructions. */ none: String = "No instructions yet.",
 ) {
     var editing by remember(agent.id) { mutableStateOf<String?>(null) }
     val work = rememberWork { agentRefusal(it.words()) }
@@ -131,7 +133,7 @@ internal fun AgentLines(
         add(onOffLine("browser_enabled", "Managed browser", agent.browserEnabled,
             "Allow this agent to use the governed browser tools in this company's isolated browser profile."))
     }
-    val instructions = AgentLineField("instructions", "Instructions", agent.instructions, agent.instructions.ifEmpty { "No instructions yet." },
+    val instructions = AgentLineField("instructions", "Instructions", agent.instructions, agent.instructions.ifEmpty { none },
         "What this agent reads before it works.", rows = 6)
     val notes = notesFile?.let {
         AgentLineField("notes", "Notes", it.approved, it.approved.ifEmpty { "No notes yet. ${agent.name} writes here what it should not forget, and so can you." }, rows = 6)
@@ -139,12 +141,12 @@ internal fun AgentLines(
     fun select(key: String) { editing = key }
     Label("Instructions")
     EditableAgentRow(instructions.label, instructions.shown, !readOnly) { select(instructions.key) }
-    soul?.let { Note("soul.md · ${botFileState(it.state)}") }
+    soul?.let { FileNotes(it, agent) }
     if (notes != null) {
         Label("Notes")
         Note("What ${agent.name} must always remember, such as how you like things. It reads the first 4,000 characters in every run, and the rest when it needs them.")
         EditableAgentRow(notes.label, notes.shown, !readOnly && notesFile.state != "unavailable") { select(notes.key) }
-        Note("memory.md · ${botFileState(notesFile.state)}")
+        FileNotes(notesFile, agent)
     }
     Label("Settings")
     if (!readOnly) Note("Press a line to change it.")
@@ -154,7 +156,7 @@ internal fun AgentLines(
     EditableAgentRow("Budget", spend, !readOnly) { editBudget() }
     Label("How it runs")
     Hairline()
-    EditableAgentRow("Runs on", adapterLabel(agent.adapter), !readOnly) { select("adapter") }
+    EditableAgentRow("Runs on", toolName(agent.adapter, here.all.tools.value), !readOnly) { select("adapter") }
     val openRouter = openRouterModel(agent)
     if (agent.adapter in listOf("pi", "opencode")) EditableAgentRow("Use OpenRouter", openRouter ?: "Off", !readOnly) { select("openrouter") }
     val toolLines = shownToolSettings(agent.adapter, config)
@@ -163,7 +165,7 @@ internal fun AgentLines(
         val shown = when (field.input) {
             "checkbox" -> switchWord((config[field.key] as? JsonPrimitive)?.booleanOrNull ?: field.defaultValue)
             "ticks" -> splitTicks(value).joinToString(", ").ifEmpty { "None" }
-            else -> value.ifEmpty { field.defaultLabel }
+            else -> if (value.isEmpty()) field.defaultLabel else if (field.key == "permission") field.options[value] ?: value else value
         }
         val label = when (field.key) {
             "effort" -> effortLabels[shown] ?: shown
@@ -177,6 +179,7 @@ internal fun AgentLines(
         EditableAgentRow(spec.label, names.joinToString("\n") { "$it set" }.ifEmpty { "None" }, !readOnly) { select("secrets") }
     }
     if (!readOnly) Trouble(work.error)
+    if (canAskFirst(agent.adapter)) here.all.tools.value?.find { it.harness == agent.adapter }?.notes?.forEach { Note(it) }
     if (tool == null) {
         Note("${adapterLabel(agent.adapter)} is not available yet, so this agent cannot run. Choose something else for it to run on to give it settings.")
         listOf("command", "model").forEach { key -> if (config.setting(key).isNotEmpty()) Facts(listOf(Fact(capitalize(key), config.setting(key)))) }
@@ -189,7 +192,7 @@ internal fun AgentLines(
     val close = { editing = null }
     val save: suspend (JsonObject) -> Unit = { patch -> saved(here.api.agents.update(agent.id, patch)) }
     when (val field = editing) {
-        "adapter" -> AgentAdapterSheet(agent, close, save)
+        "adapter" -> AgentAdapterSheet(here, agent, close, save)
         "openrouter" -> AgentOpenRouterSheet(here, agent, config, close, save)
         "project_ids" -> AgentProjectsSheet(here, agent, close, save)
         "secrets" -> tool?.secrets?.let { SecretListEditor(here, agent, it, config, close, save) }
@@ -280,7 +283,7 @@ private fun ToolSettingSheet(agent: Agent, config: JsonObject, field: ToolSettin
     }
     Sheet(field.label, close, busy = work.busy, error = problem ?: work.error,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = close) },
-        main = { MainButton("Save", enabled = !work.busy, onClick = ::update) },
+        main = { MainButton("Save", enabled = !work.busy, onClick = { update() }) },
     ) {
         Note(field.hint)
         when (field.input) {
@@ -339,7 +342,7 @@ private fun ModelEditSheet(here: Here, agent: Agent, config: JsonObject, close: 
 }
 
 @Composable
-private fun AgentAdapterSheet(agent: Agent, close: () -> Unit, save: suspend (JsonObject) -> Unit) {
+private fun AgentAdapterSheet(here: Here, agent: Agent, close: () -> Unit, save: suspend (JsonObject) -> Unit) {
     var kind by remember { mutableStateOf(agent.adapter) }
     var required by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -365,12 +368,13 @@ private fun AgentAdapterSheet(agent: Agent, close: () -> Unit, save: suspend (Js
             }
         },
     ) {
-        PickRow("Runs on", (toolSpecs.keys + agent.adapter).distinct().map { Option(it, adapterLabel(it)) }, kind, { kind = it; required = ""; problem = null })
+        PickRow("Runs on", (toolsToOffer(here.all.tools.value, agent.adapter) + agent.adapter).distinct().map { Option(it, toolName(it, here.all.tools.value)) }, kind, { kind = it; required = ""; problem = null })
         requiredField?.let { field ->
             Field(field.label, hint = field.hint) { Input(required, { required = it }, field.label, placeholder = field.placeholder, mono = true) }
         }
         if (kind != agent.adapter) Note("Settings do not carry over to another tool. Its own are set here once it is changed.")
         candidate?.summary?.let { Note(it) }
+        here.all.tools.value?.find { it.harness == kind }?.notes?.forEach { Note(it) }
     }
 }
 
@@ -431,4 +435,12 @@ private fun AgentProjectsSheet(here: Here, agent: Agent, close: () -> Unit, save
         if (here.all.projects.value.orEmpty().isEmpty()) Note("No projects yet.")
         ProjectChoices(here, selected, preferred, !work.busy, { selected = it }, { preferred = it })
     }
+}
+
+/** Where the text is kept, and what to know about it. */
+@Composable
+private fun FileNotes(file: AgentBotFile, agent: Agent) {
+    Note("${file.path} · ${fileStateWords(file, agent.name, agent.archivedAt != null)}")
+    lookalikeWords(file)?.let { Note(it) }
+    longWords(file.path, file.approved)?.let { Note(it) }
 }

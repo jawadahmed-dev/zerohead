@@ -9,7 +9,6 @@ import app.zerohead.mobile.model.BotSearchPage
 import app.zerohead.mobile.model.BotThread
 import app.zerohead.mobile.model.ChatSlash
 import app.zerohead.mobile.model.HandoffView
-import app.zerohead.mobile.model.ChatFilesView
 import app.zerohead.mobile.model.ChatModelCatalog
 import app.zerohead.mobile.model.ChatModelOption
 import app.zerohead.mobile.model.ChatRunLog
@@ -25,6 +24,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.add
@@ -48,11 +49,12 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
         if (seq == null) company.computer.kept.remove(key) else company.computer.kept[key] = seq
     }
 
-    suspend fun entries(task: String, before: Long? = null, around: Long? = null, after: Long? = null): BotPage = company.read("bot_chats.entries") {
+    suspend fun entries(task: String, before: Long? = null, around: Long? = null, after: Long? = null, limit: Int? = null): BotPage = company.read("bot_chats.entries") {
         put("task_id", task)
         before?.let { put("before_seq", it) }
         around?.let { put("around_seq", it) }
         after?.let { put("after_seq", it) }
+        limit?.let { put("limit", it) }
     }.whole()
 
     /** All the words of an entry that is longer than a page carries. */
@@ -71,9 +73,9 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
         return text.toString()
     }
 
-    /** [key] is made once for each message: the same one again sends nothing. */
-    suspend fun send(task: String, generation: Long, key: String, body: String, replyTo: Long? = null, uploads: List<String> = emptyList()) {
-        company.change("bot_chats.send") {
+    /** [key] is made once for each message: the same one again sends nothing. Gives the place of the message in the chat. */
+    suspend fun send(task: String, generation: Long, key: String, body: String, replyTo: Long? = null, uploads: List<String> = emptyList()): Long? {
+        val sent = company.change("bot_chats.send") {
             put("task_id", task)
             put("generation", generation)
             put("key", key)
@@ -81,6 +83,7 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
             replyTo?.let { put("reply_to_seq", it) }
             if (uploads.isNotEmpty()) putJsonArray("staged_upload_ids") { uploads.forEach { add(it) } }
         }
+        return (((sent as? JsonObject)?.get("entry") as? JsonObject)?.get("seq") as? JsonPrimitive)?.longOrNull
     }
 
     suspend fun read(task: String, through: Long) {
@@ -270,8 +273,6 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
     suspend fun routines(agent: String): List<ChatRoutine> =
         company.read("routines.list").field<List<ChatRoutine>>("routines").filter { it.agentId == agent }
 
-    suspend fun files(agent: String): ChatFilesView = company.read("bot_files.get") { put("agent_id", agent) }.whole()
-
     suspend fun fileAccess(agent: String, revision: Long, read: Boolean) {
         company.change("bot_files.set_access") {
             put("agent_id", agent)
@@ -279,17 +280,6 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
             put("company_read", read)
         }
     }
-
-    suspend fun resolveFile(agent: String, revision: Long, review: String, decision: String, hash: String?) {
-        company.change("bot_files.resolve") {
-            put("agent_id", agent)
-            put("expected_revision", revision)
-            put("review_id", review)
-            put("decision", decision)
-            hash?.let { put("observed_hash", it) }
-        }
-    }
-
 }
 
 object BotChatChanges {
@@ -330,7 +320,7 @@ class OldChatsApi internal constructor(private val computer: Computer) {
 }
 
 object OldChatChanges {
-    fun list(event: ServerEvent) = event.name == "standalone_chat.updated" || event.name == "standalone_chat.deleted"
+    fun list(event: ServerEvent) = event.name == "standalone_chat.deleted"
     fun one(event: ServerEvent, chat: String) = event.name.startsWith("standalone_chat.") &&
-        event.name != "standalone_chat.delta" && (event.id("chat_id") ?: event.idOf("chat")) == chat
+        (event.id("chat_id") ?: event.idOf("chat")) == chat
 }

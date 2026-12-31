@@ -951,25 +951,16 @@ async fn search_results_stars_and_settings() {
 }
 
 #[tokio::test]
-async fn an_older_app_writes_into_the_same_chats() {
+async fn a_task_comment_and_a_chat_message_reach_the_same_chat() {
     let mut w = World::new().await;
     let (ada, main) = (w.ada.clone(), w.main.clone());
-    let made = w
-        .ok(
-            "assistants.create_thread",
-            json!({"agent_id": ada, "message": "An old question"}),
-        )
-        .await;
-    let thread = made["thread"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(made["comment"]["body"], "An old question");
+    let thread = w.thread(json!({"at":"nothing"})).await;
+    let made = w.say(&thread, "An old question").await;
+    assert_eq!(made["entry"]["text"], "An old question");
     let held = w.run(&thread).await;
     assert!(!held.prompt.contains("Where this thread starts"));
     w.answer(held, Ok("An answer")).await;
-    let listed = w
-        .ok("assistants.list_threads", json!({"agent_id": ada}))
-        .await["threads"]
-        .clone();
-    assert_eq!(listed.as_array().unwrap().len(), 2);
+    assert_eq!(w.bot(&ada).await["threads"][0]["task_id"], thread);
 
     let sent = w
         .ok("tasks.comment", json!({"task_id": main, "body": "Hello"}))
@@ -980,29 +971,20 @@ async fn an_older_app_writes_into_the_same_chats() {
     assert!(w.db.run_root(&root).unwrap().bounded);
     w.answer(held, Ok("Hi")).await;
     let sent = w
-        .ok(
-            "assistants.send_message",
-            json!({"thread_id": thread, "body": "/new"}),
-        )
+        .ok("tasks.comment", json!({"task_id":thread,"body":"/new"}))
         .await;
     assert_eq!(sent["comment"]["body"], "This chat started fresh.");
     assert_eq!(w.page(&thread).await["chat"]["generation"], 2);
-    for (id, answer) in [(&main, "conflict"), (&main, "invalid")] {
-        let (method, params) = if answer == "conflict" {
-            ("tasks.update", json!({"task_id": id, "status": "done"}))
-        } else {
-            (
-                "assistants.update_thread",
-                json!({"thread_id": id, "archived": true}),
-            )
-        };
-        assert_eq!(w.fails(method, params).await, answer);
-    }
-    w.ok(
-        "assistants.update_thread",
-        json!({"thread_id": thread, "archived": true}),
-    )
-    .await;
+    assert_eq!(
+        w.fails("tasks.update", json!({"task_id":main,"status":"done"}))
+            .await,
+        "conflict"
+    );
+    assert_eq!(
+        w.fails("bot_chats.archive", json!({"task_id":main})).await,
+        "invalid"
+    );
+    w.ok("bot_chats.archive", json!({"task_id":thread})).await;
     w.settle().await;
     assert_eq!(w.runs(), 2);
     w.server.stop().await;

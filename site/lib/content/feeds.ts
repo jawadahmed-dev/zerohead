@@ -1,6 +1,8 @@
 import type { Manifest, Page } from './load.ts'
 import { formatFeedMarkdown } from './markdown.ts'
 
+const localAccount = 'Each company lives in its own SQLite file and git repository on your computer. Sign up, or choose Skip sign-up. You need a free account only to open zerohead from your phone or another computer. zerohead Connect (`https://connect.zerohead.app`) keeps your email address and device list. Your devices communicate through it with end-to-end encryption. WhatsApp and Composio events also use Connect. The optional Chat bridge sends messages through Telegram, Slack or WhatsApp without end-to-end encryption with zerohead. Choose **Titles only** to omit snippets.'
+
 function xml(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
@@ -36,7 +38,7 @@ export function conciseFeed({ siteUrl: site, repoUrl: repo, version: appVersion,
   const optional = [
     `- [Complete LLM documentation bundle](${site}/llms-full.txt): Single-file plain-text export of zerohead docs, use cases, architectural comparisons, changelog, and privacy policy.`,
     `- [Changelog](${site}/changelog): Release history and shipped changes through v${appVersion}.`,
-    `- [Build from source](${site}/docs/contributing/build-from-source): Build the Rust server and web app from source and run tests.`,
+    `- [Build from source](${site}/docs/contributing/build-from-source): Build the Rust server and the apps from source and run tests.`,
     `- [Privacy policy](${site}/privacy): What zerohead, zerohead.app, and zerohead Connect store and why.`
   ]
   if (repo) {
@@ -57,20 +59,20 @@ export function conciseFeed({ siteUrl: site, repoUrl: repo, version: appVersion,
 
 ${summary}
 
-zerohead is a single Rust server with an embedded web app and terminal UI (\`zerohead tui\`) that runs on your own computer. Agents work as employees in an org tree with roles, managers, teams, and instructions. They pick up tasks in finite runs that never retry by themselves, share git-backed Markdown company memory and Company Skills, surface only decisions and reviews in a calm Inbox, and stay inside the budgets, usage windows, fallback chains, and approval gates you set.
+zerohead runs agents on your computer, with apps for Windows, macOS, Linux and Android. Give an agent a task in its chat and follow the parts it hands to teammates. Results come back to the chat. Agents share company memory and skills. The Inbox collects questions, approvals and reports.
 
 - **Current release:** \`v${appVersion}\` (MIT license).
 - **Supported systems:** Linux (\`x86_64\`), macOS on Apple Silicon (Intel Macs are not supported), and 64-bit Windows 10/11 (\`x64\`).
 ${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one supported agent CLI installed and signed in.
-- **Agent adapters:** Built-in adapters for Claude Code, Antigravity (\`agy\`), Codex, OpenCode, Cursor (\`cursor-agent\`), Pi, local Process scripts, and HTTP services.
+- **Agent adapters:** Built-in adapters for Claude Code, Antigravity (\`agy\`), Codex, OpenCode, Cursor (\`cursor-agent\`), Pi, seven more tools through the Agent Client Protocol (Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe), local Process scripts, and HTTP services.
 - **Sandboxing:** zerohead adds no OS sandbox around agent processes by default (Claude Code has no built-in sandbox on Windows). Optional per-project Docker container and SSH sandboxes are supported, plus adapter-level sandbox flags where available (Codex, Antigravity).
-- **Local storage & remote access:** Each company is stored locally in SQLite and a git repository in your data folder. Optional end-to-end encrypted remote access is available via zerohead Connect (\`https://connect.zerohead.app\`). Optional Chat bridge (Telegram, Slack, WhatsApp) uses those third-party chat servers without end-to-end encryption (with a **Titles only** mode to omit body snippets).
+- **Local storage & account:** ${localAccount}
 
 ## Get started
 
 - [Home](${site}/): Product overview, ${app ? 'downloads' : 'install commands'}, spend-safety rules, and use cases.
 - [Install](${site}/docs/get-started/install): ${app ? 'Download the desktop app for Windows 10/11 (\`x64\`), Apple Silicon macOS or Linux (\`x86_64\`), what to press the first time, where things are, updates, removal, and the install commands.' : 'Install zerohead on Linux (\`x86_64\`), Apple Silicon macOS, or Windows 10/11 (\`x64\`), prerequisites, service setup, updates, and uninstall.'}
-- [Pair a browser](${site}/docs/get-started/pair-a-browser): Pair a local or phone browser with a one-time code, connect over LAN, and revoke devices.
+- [Sign in](${site}/docs/get-started/sign-in): Make the account, save the recovery code, and let the next phone or computer in by comparing two numbers.
 - [Your first task](${site}/docs/get-started/your-first-task): Connect an agent CLI, create a company and agent, assign a task, and set a monthly spending budget.
 
 ## Use cases
@@ -78,7 +80,7 @@ ${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one
 - [Use cases overview](${site}/use-cases): Practical ways founders and engineers run AI agents locally with zerohead.
 - [Solo founders](${site}/use-cases/solo-founders): Run a small team of agents for engineering, research, and operations from one computer.
 - [Coding teams with Git worktrees](${site}/use-cases/coding-teams-with-git-worktrees): Isolate parallel coding tasks on per-task Git branches with diff review, merge actions, and optional Docker or SSH sandboxes.
-- [Phone and Telegram approvals](${site}/use-cases/phone-and-telegram-approvals): Decide approvals, answer questions, and create quick tasks from your phone via zerohead Connect or a single-owner Chat bridge.
+- [Phone and Telegram approvals](${site}/use-cases/phone-and-telegram-approvals): Decide approvals, answer questions, and create quick tasks from your phone with the zerohead app or a single-owner Chat bridge.
 - [Budget-safe agent runs](${site}/use-cases/budget-safe-agent-runs): Bound subscription usage and API spend with finite runs, fail-closed monthly budgets, per-call approvals, and fallback models.
 
 ## Architectural comparisons
@@ -96,15 +98,16 @@ ${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one
 - [Cursor](${site}/docs/agents/cursor): Built-in adapter for \`cursor-agent\` and how zerohead configures its MCP entry.
 - [Pi](${site}/docs/agents/pi): Built-in adapter for Pi CLI signed in via provider API keys or OpenRouter.
 - [Scripts and HTTP](${site}/docs/agents/scripts-and-http): Use any local script, program, or HTTP service as a zerohead agent.
+- [More AI tools](${site}/docs/agents/more-tools): Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe, or another program that speaks the Agent Client Protocol.
 - [The zerohead CLI inside a run](${site}/docs/agents/the-cli-inside-a-run): Call zerohead task, memory, and approval tools from a shell inside a run.
 
 ## Using zerohead
 
 - [Companies and agents](${site}/docs/using-zerohead/companies-and-agents): Companies, org trees, projects, and per-agent settings.
 - [Company graph](${site}/docs/using-zerohead/company-graph): A read-only map of teams, agents, projects and tasks with their real links.
-- [Interactive cards and saved views](${site}/docs/using-zerohead/agentic-gui) covers decisions, reviewed changes and live views.
+- [Interactive cards and saved views](${site}/docs/using-zerohead/agentic-gui) covers charts, interactive pages, decisions, reviewed changes and live views.
 - [Command bar and Operator](${site}/docs/using-zerohead/operator) explains local search, optional inspection and costs.
-- [Tasks and runs](${site}/docs/using-zerohead/tasks-and-runs): How tasks wake agents, finite run limits, instant dock dispatch, and why nothing retries automatically.
+- [Tasks and runs](${site}/docs/using-zerohead/tasks-and-runs): Start a task in chat, follow its conversation and understand automatic retries and limits.
 - [Company memory](${site}/docs/using-zerohead/company-memory): Shared Markdown pages in a git repository with reversible commits and trust-based approval.
 - [Budgets and approvals](${site}/docs/using-zerohead/budgets-and-approvals): Monthly dollar limits, subscription usage windows, fail-closed budget checks, and human approvals.
 - [Worktrees and sandboxes](${site}/docs/using-zerohead/worktrees): Per-task Git worktrees, diff review, merge/PR actions, and optional Docker or SSH sandboxes.
@@ -121,22 +124,25 @@ ${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one
 - [Inbox and reporting up](${site}/docs/using-zerohead/inbox): Single read/unread, decision-only Inbox for questions, decisions, approvals, reviews, and manager escalations.
 - [Agents on their own](${site}/docs/using-zerohead/agents-on-their-own): Run independent agents outside the team with isolated private memory.
 - [Chats](${site}/docs/using-zerohead/chats): One lasting chat with each agent, threads for separate subjects, and what a bot remembers.
-- [Personal Assistants](${site}/docs/using-zerohead/assistants): Where Assistants went in the app, and how to use them in the terminal UI.
+- [Personal Assistants](${site}/docs/using-zerohead/assistants): Where Assistants went in the app.
 - [Old chats](${site}/docs/using-zerohead/chat): Read or delete earlier conversations and continue one with a bot.
 - [Library](${site}/docs/using-zerohead/library): Find pages, files and skills. Search documents by name and open the original task or chat.
 - [Media attachments](${site}/docs/using-zerohead/media-attachments): Pictures, video, audio, links and documents (PDF, XLSX, CSV, TXT or Markdown up to 25 MiB) on tasks, comments and chats.
-- [Voice dictation](${site}/docs/using-zerohead/voice-dictation): App-wide voice dictation across web composers (company and zero-company modes, locally or over Connect), local \`whisper-cli\` checks and managed installs, and OpenAI-compatible HTTPS API mode.
-- [Managed browser](${site}/docs/using-zerohead/managed-browser): Isolated per-company local Chromium browsing with SSRF and domain guardrails, write approvals, governed browser tools, and remote Human Takeover over Connect.
+- [Voice dictation](${site}/docs/using-zerohead/voice-dictation): App-wide voice dictation, local \`whisper-cli\` checks and managed installs, and OpenAI-compatible HTTPS API mode.
+- [Managed browser](${site}/docs/using-zerohead/managed-browser): Isolated per-company local Chromium browsing with SSRF and domain guardrails, write approvals, governed browser tools, and remote Human Takeover.
 - [Templates and Export](${site}/docs/using-zerohead/templates): Start from built-in company templates and export/import portable secret-stripped bundles paused-first.
-- [Remote access](${site}/docs/using-zerohead/remote-access): Reach your local server from a phone through the end-to-end encrypted zerohead Connect relay.
+- [Account and devices](${site}/docs/using-zerohead/account-and-devices): Who is in your account and who may let others in, the recovery code, starting again, signing out, and deleting the account.
+- [Several computers](${site}/docs/using-zerohead/several-computers): Use one computer's agents from another, or give each its own.
+- [Save everything to a file](${site}/docs/using-zerohead/save-and-restore): One locked file with everything, and setting up another computer from it.
 - [Chat bridge](${site}/docs/using-zerohead/chat-bridge): Act on approvals, questions, and quick tasks from Telegram, Slack, or WhatsApp without opening inbound ports.
-- [Notifications](${site}/docs/using-zerohead/notifications): Push notifications and live running-agent status to paired devices.
+- [Notifications](${site}/docs/using-zerohead/notifications): What your computer and your phone tell you, and the live status of running agents.
 - [Updates](${site}/docs/using-zerohead/updates): Signed automatic updates between runs, signed release notes, and how to switch to notify-only or off.
 
 ## Reference
 
 - [Settings](${site}/docs/reference/settings): Server environment variables, CLI flags, data folder layout, and defaults.
 - [Command line](${site}/docs/reference/command-line): Complete \`zerohead\` CLI commands and flags.
+- [Working from the command line](${site}/docs/reference/owner-commands): Read replies, answer the Inbox, approve requests and stop runs from a terminal.
 - [Usage statistics](${site}/docs/reference/usage-statistics): What zerohead sends about its use once a day, and how to turn it off.
 
 ## Optional
@@ -166,15 +172,15 @@ export function fullFeed({ siteUrl: site, repoUrl: repo, version: appVersion, in
   const summarySection = [
     '## 1. Product Summary & Verified Constraints',
     '',
-    'zerohead is a single Rust server with an embedded web app and keyboard-driven terminal UI (`zerohead tui`) that runs locally on your own computer. Agents work as employees in an org tree with roles, managers, nested teams, and instructions. They pick up tasks in finite runs that never retry by themselves, share git-backed Markdown company memory and Company Skills, surface only decisions and reviews in a calm Inbox, and stay inside the budgets, usage windows, fallback chains, and approval gates you set.',
+    'zerohead runs on your computer, with apps for Windows, macOS, Linux and Android. Give tasks to agents in chat. They can hand parts to teammates, share company memory and skills, and bring the results back to the chat.',
     '',
     `- **Current release:** \`v${appVersion}\` (MIT license).`,
     '- **Supported systems:** Linux (`x86_64`), macOS on Apple Silicon (Intel Macs are not supported), and 64-bit Windows 10/11 (`x64`).',
     '- **Prerequisites:** `git` (Git for Windows on Windows) and at least one supported agent CLI installed and signed in.',
-    '- **Agent adapters:** Claude Code and Antigravity (`agy`) are the most actively tested. Codex, OpenCode, Cursor (`cursor-agent`), and Pi are also built in (less tested), alongside Process scripts and HTTP services.',
+    '- **Agent adapters:** Claude Code, Antigravity, Codex, OpenCode, Cursor and Pi. Seven more work through the Agent Client Protocol (Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe). Scripts and HTTP services can also take tasks.',
     '- **Sandboxing:** zerohead adds no OS sandbox around agent processes by default (Claude Code has no built-in sandbox on Windows). Optional per-project Docker container and SSH sandboxes are supported, plus adapter-level sandbox flags where available (Codex, Antigravity).',
-    '- **Spend-safety invariants:** Nothing retries automatically; failed runs stay failed until you decide. Monthly dollar budgets and subscription windows are checked fail-closed before every run. Usage with an unknown price is never counted as $0, and spend that cannot be recorded stops the company until acknowledged. Outside MCP and Composio connectors support per-tool enable/disable switches and per-call human approvals.',
-    '- **Local storage & remote access:** Each company lives in its own SQLite file and git repository in your data folder. Optional end-to-end encrypted remote access is available via zerohead Connect (`https://connect.zerohead.app`). Optional Chat bridge (Telegram, Slack, WhatsApp) transmits messages through those third-party chat servers without end-to-end encryption (with a **Titles only** mode to omit body snippets).'
+    '- **Run limits:** A task can continue once after a timeout. After three consecutive failures an agent needs the owner before another try. Budget and usage checks apply to new runs. Unpriced usage does not count towards a dollar budget.',
+    `- **Local storage & account:** ${localAccount}`
   ].join('\n')
 
   const installLines = ['## 2. Installation Overview', '']

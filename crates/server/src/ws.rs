@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -29,11 +29,13 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) async fn upgrade(
     State(state): State<AppState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let session = Session {
         here: loopback_host(&headers),
+        loopback: peer.ip().to_canonical().is_loopback(),
         ..Session::default()
     };
     // Reserve a slot unless the cap is reached. A plain compare-and-swap loop: it reads the
@@ -58,15 +60,7 @@ pub(crate) async fn upgrade(
         .max_frame_size(2 * 1024 * 1024)
         .on_upgrade(move |socket| async move {
             let mut transport = WsTransport(socket);
-            match serve(&mut transport, &state, session, Some(guard)).await {
-                Stop::Ended(_) => {}
-                Stop::Close { code, reason } => transport.close(code, &reason).await,
-                Stop::Proxy(handoff) => {
-                    let socket = transport.into_inner();
-                    let shutdown = state.shutdown.clone();
-                    crate::connect::proxy::run(socket, handoff, shutdown).await;
-                }
-            }
+            serve(&mut transport, &state, session, Some(guard)).await;
         })
 }
 
@@ -102,18 +96,6 @@ pub(crate) enum Incoming {
     Ignored,
 }
 
-/// Why [`serve`] stopped, or a hand-off to the remote proxy.
-pub(crate) enum Stop {
-    Ended(Ended),
-    /// Close the local socket. No login success was sent.
-    Close {
-        code: u16,
-        reason: String,
-    },
-    /// Login success was sent. Carry this socket to the remembered computer.
-    Proxy(crate::connect::proxy::Handoff),
-}
-
 /// Why [`serve`] stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ended {
@@ -129,27 +111,6 @@ pub(crate) enum Ended {
 }
 
 struct WsTransport(WebSocket);
-
-impl WsTransport {
-    fn into_inner(self) -> WebSocket {
-        self.0
-    }
-
-    async fn close(&mut self, code: u16, reason: &str) {
-        let _ = tokio::time::timeout(
-            crate::connect::proxy::CLOSE_WAIT,
-            self.0.send(Message::Close(Some(CloseFrame {
-                code,
-                reason: crate::connect::proxy::close_reason(reason).into(),
-            }))),
-        )
-        .await;
-        let _ = tokio::time::timeout(crate::connect::proxy::GOODBYE_WAIT, async {
-            while let Some(Ok(_)) = self.0.recv().await {}
-        })
-        .await;
-    }
-}
 
 impl Transport for WsTransport {
     async fn recv(&mut self) -> Option<Incoming> {
@@ -193,6 +154,10 @@ pub(crate) struct Session {
     operator: crate::operator::Drawer,
     /// Set by a successful `auth.login`.
     device: Option<DeviceId>,
+    /// A pre-account updater may only read the server version and update mode.
+    /// Never set `device` for it: that would enable events and background calls.
+    updater: Option<DeviceId>,
+    loopback: bool,
     subscriptions: HashSet<CompanyId>,
     live_chat: Option<(CompanyId, zerohead_core::TaskId, std::time::Instant)>,
     /// The `seq` of the last event sent.
@@ -200,6 +165,11 @@ pub(crate) struct Session {
     /// A session that came through the relay, from another device. It may not mint access
     /// (a code, an account link): that is done on the computer itself.
     remote: bool,
+    /// Signed in with the access file of this computer, so it may change the account, and save
+    /// or bring back all of its data. A paired browser on this computer may not.
+    local: bool,
+    /// Kept for as long as such a session is open: its program is on this computer (`app_gone`).
+    open_app: Option<crate::app_gone::OpenApp>,
     /// The address this server has on this computer, when the browser is on it too: the page was
     /// opened under a loopback address, which leads nowhere from another device.
     here: Option<&'static str>,
@@ -270,7 +240,7 @@ pub(crate) async fn serve<T: Transport>(
     state: &AppState,
     mut session: Session,
     unauthenticated: Option<UnauthenticatedSocket>,
-) -> Stop {
+) -> Ended {
     let (browser_frames_tx, browser_frames_rx) = tokio::sync::mpsc::channel(16);
     session.browser_frames_tx = Some(browser_frames_tx);
     let stop = serve_inner(
@@ -297,7 +267,7 @@ async fn serve_inner<T: Transport>(
     session: &mut Session,
     mut unauthenticated: Option<UnauthenticatedSocket>,
     mut browser_frames_rx: tokio::sync::mpsc::Receiver<crate::browser::BrowserFrameEvent>,
-) -> Stop {
+) -> Ended {
     // `connectors.test` waits on an outside server for as long as 30 seconds, so it runs on a
     // task of its own and answers when it finishes; the connection serves everything else
     // meanwhile. The tests end with the connection, `/ws` and relay sessions alike.
@@ -318,7 +288,6 @@ async fn serve_inner<T: Transport>(
     let mut voice_events = state.voice.subscribe();
     let mut browser_session_events = state.browser.subscribe_sessions();
     let mut install_events = state.install_events.subscribe();
-    let mut remote_lists = state.connect.subscribe_remotes();
     let mut revoked = state.revoked.subscribe();
     let login_deadline = tokio::time::Instant::now() + LOGIN_TIMEOUT;
     let login_timeout = tokio::time::sleep_until(login_deadline);
@@ -326,47 +295,14 @@ async fn serve_inner<T: Transport>(
     loop {
         let waiting_for_login = unauthenticated.as_ref().is_some_and(|slot| slot.active);
         tokio::select! {
-            () = &mut login_timeout, if waiting_for_login => return Stop::Ended(Ended::LoginTimeout),
+            () = &mut login_timeout, if waiting_for_login => return Ended::LoginTimeout,
             message = transport.recv() => {
-                let Some(message) = message else { return Stop::Ended(Ended::Gone); };
+                let Some(message) = message else { return Ended::Gone; };
                 let Incoming::Text(text) = message else { continue };
-                if session.device.is_none() && !session.remote {
-                    match bind_remote(state, text.as_str()).await {
-                        Bind::Passthrough => {}
-                        Bind::Answer(response) => {
-                            if send(transport, &response).await.is_err() {
-                                return Stop::Ended(Ended::Gone);
-                            }
-                            continue;
-                        }
-                        Bind::Close { code, reason } => return Stop::Close { code, reason },
-                        Bind::Ready { response, handoff } => {
-                            if let Some(slot) = unauthenticated.as_mut() {
-                                slot.release();
-                            }
-                            let sent = tokio::select! {
-                                biased;
-                                () = state.shutdown.cancelled() => {
-                                    handoff.channel.close().await;
-                                    return Stop::Close {
-                                        code: 1000,
-                                        reason: "server_stopping".into(),
-                                    };
-                                }
-                                sent = send(transport, &response) => sent,
-                            };
-                            if sent.is_err() {
-                                handoff.channel.close().await;
-                                return Stop::Ended(Ended::Gone);
-                            }
-                            return Stop::Proxy(handoff);
-                        }
-                    }
-                }
                 if let Some(device) = &session.device
                     && !device_exists(state, device).await
                 {
-                    return Stop::Ended(Ended::Revoked);
+                    return Ended::Revoked;
                 }
                 if let Some(device) = session.device.clone()
                     && let Ok(request) = serde_json::from_str::<Request>(text.as_str())
@@ -423,7 +359,7 @@ async fn serve_inner<T: Transport>(
                             RpcError::conflict("this device already has checks or tests running; wait for one to finish"),
                         );
                         if send(transport, &busy).await.is_err() {
-                            return Stop::Ended(Ended::Gone);
+                            return Ended::Gone;
                         }
                         continue;
                     };
@@ -440,6 +376,12 @@ async fn serve_inner<T: Transport>(
                     continue;
                 }
                 let response = respond(state, session, text.as_str()).await;
+                if let Some(device) = &session.updater {
+                    if !device_exists(state,device).await { return Ended::Revoked; }
+                    if send(transport,&response).await.is_err() {return Ended::Gone;}
+                    drop(unauthenticated);
+                    return follow_update(transport,state,device,revoked).await;
+                }
                 if session.device.is_some()
                     && let Some(slot) = unauthenticated.as_mut()
                 {
@@ -448,15 +390,15 @@ async fn serve_inner<T: Transport>(
                 if let Some(device) = &session.device
                     && !device_exists(state, device).await
                 {
-                    return Stop::Ended(Ended::Revoked);
+                    return Ended::Revoked;
                 }
                 if send(transport, &response).await.is_err() {
-                    return Stop::Ended(Ended::Gone);
+                    return Ended::Gone;
                 }
             }
             Some(response) = answered.recv() => {
                 if send(transport, &response).await.is_err() {
-                    return Stop::Ended(Ended::Gone);
+                    return Ended::Gone;
                 }
             }
             event = events.recv() => match event {
@@ -467,7 +409,7 @@ async fn serve_inner<T: Transport>(
                     if let Some(device) = &session.device
                         && !still_there(state, device, &mut checked_at).await
                     {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = EventFrame {
@@ -476,18 +418,18 @@ async fn serve_inner<T: Transport>(
                         event: published.event,
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 // This connection fell too far behind and lost events. Closing makes the client
                 // reconnect and load fresh state.
-                Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => return Stop::Ended(Ended::Lagged),
+                Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => return Ended::Lagged,
             },
             event = connect_events.recv() => match event {
                 Ok(status) => {
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -497,19 +439,19 @@ async fn serve_inner<T: Transport>(
                         },
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 // The status is a snapshot: a connection that fell behind gets the latest one
                 // next, and is not closed for it.
                 Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             event = instance_settings_events.recv() => match event {
                 Ok(settings) => {
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -517,20 +459,20 @@ async fn serve_inner<T: Transport>(
                         event: InstallEvent::InstanceSettingsChanged { settings },
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 // The settings object is a snapshot: a connection that fell behind gets the
                 // latest one next, and is not closed for it.
                 Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             event = update_events.recv() => match event {
                 Ok(status) => {
                     // Every signed-in connection sees the state, a remote one too.
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -540,19 +482,19 @@ async fn serve_inner<T: Transport>(
                         },
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 // The status is a snapshot: a connection that fell behind gets the latest one
                 // next, and is not closed for it.
                 Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             event = openrouter_events.recv() => match event {
                 Ok(status) => {
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -562,17 +504,17 @@ async fn serve_inner<T: Transport>(
                         },
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             event = chat_events.recv() => match event {
                 Ok(status) => {
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -582,17 +524,17 @@ async fn serve_inner<T: Transport>(
                         },
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             event = voice_events.recv() => match event {
                 Ok(status) => {
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -602,17 +544,17 @@ async fn serve_inner<T: Transport>(
                         },
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             event = browser_session_events.recv() => match event {
                 Ok(summary) => {
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -622,16 +564,16 @@ async fn serve_inner<T: Transport>(
                         },
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             Some(bframe) = browser_frames_rx.recv() => {
                 let Some(device) = &session.device else { continue };
                 if !still_there(state, device, &mut checked_at).await {
-                    return Stop::Ended(Ended::Revoked);
+                    return Ended::Revoked;
                 }
                 session.seq += 1;
                 let frame = InstallEventFrame {
@@ -648,7 +590,7 @@ async fn serve_inner<T: Transport>(
                     },
                 };
                 if send(transport, &frame).await.is_err() {
-                    return Stop::Ended(Ended::Gone);
+                    return Ended::Gone;
                 }
             }
             notice = crate::notices::next(&mut session.notices) => match notice {
@@ -661,7 +603,7 @@ async fn serve_inner<T: Transport>(
                         continue;
                     }
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -669,24 +611,25 @@ async fn serve_inner<T: Transport>(
                         event: InstallEvent::NoticePosted(notice),
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 // An alert was lost. The client connects again and learns what is true now.
-                Err(RecvError::Lagged(_)) => return Stop::Ended(Ended::Lagged),
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Lagged(_)) => return Ended::Lagged,
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             Some(event)=session.operator.event()=>{
                 let Some(device)=&session.device else{continue};
-                if !device_exists(state,device).await{return Stop::Ended(Ended::Revoked)}
+                if !device_exists(state,device).await{return Ended::Revoked}
                 session.seq+=1;
-                if send(transport,&InstallEventFrame{seq:session.seq,event}).await.is_err(){return Stop::Ended(Ended::Gone)}
+                if send(transport,&InstallEventFrame{seq:session.seq,event}).await.is_err(){return Ended::Gone}
             }
             event = install_events.recv() => match event {
                 Ok(ev) => {
+                    if matches!(ev, InstallEvent::BackupChanged { .. }) && (!session.local || session.remote) { continue; }
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -694,17 +637,17 @@ async fn serve_inner<T: Transport>(
                         event: ev,
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
-                Err(RecvError::Lagged(_)) => return Stop::Ended(Ended::Lagged),
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Lagged(_)) => return Ended::Lagged,
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             event = composio_events.recv() => match event {
                 Ok(status) => {
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
+                        return Ended::Revoked;
                     }
                     session.seq += 1;
                     let frame = InstallEventFrame {
@@ -714,43 +657,55 @@ async fn serve_inner<T: Transport>(
                         },
                     };
                     if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
+                        return Ended::Gone;
                     }
                 }
                 Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
-            },
-            event = remote_lists.recv() => match event {
-                Ok(remotes) => {
-                    // A relay session manages nothing on this computer, and neither does a
-                    // socket that has not logged in.
-                    if session.remote {
-                        continue;
-                    }
-                    let Some(device) = &session.device else { continue };
-                    if !still_there(state, device, &mut checked_at).await {
-                        return Stop::Ended(Ended::Revoked);
-                    }
-                    session.seq += 1;
-                    let frame = InstallEventFrame {
-                        seq: session.seq,
-                        event: InstallEvent::RemotesChanged { remotes },
-                    };
-                    if send(transport, &frame).await.is_err() {
-                        return Stop::Ended(Ended::Gone);
-                    }
-                }
-                // The next snapshot is the whole list, so falling behind does not close.
-                Err(RecvError::Lagged(_)) => continue,
-                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+                Err(RecvError::Closed) => return Ended::ServerStopping,
             },
             device = revoked.recv() => match device {
-                Ok(device) if session.device.as_ref() == Some(&device) => return Stop::Ended(Ended::Revoked),
+                Ok(device) if session.device.as_ref() == Some(&device) => return Ended::Revoked,
                 Ok(_) => {},
-                error if revoke_error_requires_close(&error) => return Stop::Ended(Ended::Revoked),
+                error if revoke_error_requires_close(&error) => return Ended::Revoked,
                 Err(_) => {},
             },
-            () = state.shutdown.cancelled() => return Stop::Ended(Ended::ServerStopping),
+            () = state.shutdown.cancelled() => return Ended::ServerStopping,
+        }
+    }
+}
+
+/// The old desktop updater waits on its socket. Keep it completely outside
+/// event delivery and normal dispatch, including calls which run in the background.
+async fn follow_update(
+    transport: &mut impl Transport,
+    state: &AppState,
+    device: &DeviceId,
+    mut revoked: tokio::sync::broadcast::Receiver<DeviceId>,
+) -> Ended {
+    use zerohead_core::Response;
+    loop {
+        tokio::select! {
+            () = state.shutdown.cancelled() => return Ended::ServerStopping,
+            notice = revoked.recv() => match notice {
+                Ok(id) if id != *device => continue,
+                _ => return Ended::Revoked,
+            },
+            incoming = transport.recv() => {
+                let Some(incoming) = incoming else {return Ended::Gone};
+                let Incoming::Text(text)=incoming else {continue};
+                if !device_exists(state,device).await { return Ended::Revoked; }
+                let response = match serde_json::from_str::<Request>(&text) {
+                    Ok(request) if request.method=="update.status" => {
+                        match crate::update::dispatch(state,"update.status",Value::Null).await {
+                            Ok(status)=>Response::success(request.id,status),
+                            Err(Failure(error))=>Response::failure(request.id,error),
+                        }
+                    }
+                    Ok(request)=>Response::failure(request.id,RpcError::forbidden("zerohead has a new app. Download it at https://zerohead.app/docs/get-started/install")),
+                    Err(_)=>Response::failure(String::new(),RpcError::invalid("not a request")),
+                };
+                if send(transport,&response).await.is_err(){return Ended::Gone;}
+            }
         }
     }
 }
@@ -853,6 +808,12 @@ async fn run_slow(
     here: Option<&'static str>,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> zerohead_core::Response {
+    let Ok(_access) = state.backup.access.try_read() else {
+        return zerohead_core::Response::failure(
+            request.id,
+            RpcError::conflict("Wait for zerohead to finish saving your data."),
+        );
+    };
     match request.method.as_str() {
         "app_sign_in.start" => {
             let raw = request.params.unwrap_or_default();
@@ -998,9 +959,9 @@ async fn run_harness(
         .await?;
         let work = async {
             if method == "harness.connect" {
-                state.harnesses.connect(p.harness, p.path.as_deref()).await
+                state.harnesses.connect_with(p.harness, p.path.as_deref(), p.args).await
             } else {
-                state.harnesses.check(p.harness, p.path.as_deref()).await
+                state.harnesses.check_with(p.harness, p.path.as_deref(), p.args).await
             }
         };
         let harness = tokio::select! {
@@ -1145,140 +1106,6 @@ async fn run_test(
     }
 }
 
-/// What [`bind_remote`] decided for one text frame on a socket that is not signed in.
-enum Bind {
-    /// Not a remote login. [`respond`] answers it.
-    Passthrough,
-    /// An RPC answer. The socket stays open and logged out.
-    Answer(zerohead_core::Response),
-    /// Close the socket. No login success was sent.
-    Close { code: u16, reason: String },
-    /// Login success, then the proxy.
-    Ready {
-        response: zerohead_core::Response,
-        handoff: crate::connect::proxy::Handoff,
-    },
-}
-
-/// `auth.login` with `remote_id`: check the local token, dial, and hand the socket over.
-///
-/// The dial runs inside the receive arm, so the login deadline is not counted while it waits.
-/// A bad token or an unknown computer is an RPC error. A dial failure is only a close frame.
-async fn bind_remote(state: &AppState, text: &str) -> Bind {
-    let Ok(request) = serde_json::from_str::<Request>(text) else {
-        return Bind::Passthrough;
-    };
-    if request.method != "auth.login" {
-        return Bind::Passthrough;
-    }
-    let id = request.id;
-    let raw = request
-        .params
-        .unwrap_or_else(|| Value::Object(Default::default()));
-    let Ok(AuthLoginParams { token, remote_id }) = params(raw) else {
-        return Bind::Passthrough;
-    };
-    let Some(remote_id) = remote_id else {
-        return Bind::Passthrough;
-    };
-    let device = match blocking({
-        let state = state.clone();
-        move || Ok(state.store.device_for_token(&token)?)
-    })
-    .await
-    {
-        Ok(Some(device)) => device,
-        Ok(None) => {
-            return Bind::Answer(zerohead_core::Response::failure(
-                id,
-                RpcError::unauthenticated("unknown or revoked device token"),
-            ));
-        }
-        Err(Failure(error)) => return Bind::Answer(zerohead_core::Response::failure(id, error)),
-    };
-    let device_id = device.id.clone();
-    // Subscribed before the dial, so a revocation during it is still in this receiver.
-    let mut revoked = state.revoked.subscribe();
-    if proxy_refused(state, &mut revoked, &device_id).await {
-        return refused();
-    }
-    let opened = tokio::select! {
-        biased;
-        () = state.shutdown.cancelled() => {
-            return Bind::Close {
-                code: 1000,
-                reason: "server_stopping".into(),
-            };
-        }
-        opened = crate::connect::remotes::open_channel(state, &remote_id) => opened,
-    };
-    match opened {
-        crate::connect::remotes::Opened::Missing => Bind::Answer(zerohead_core::Response::failure(
-            id,
-            RpcError::not_found(crate::connect::remotes::NOT_IN_LIST),
-        )),
-        crate::connect::remotes::Opened::Unreadable => Bind::Answer(
-            zerohead_core::Response::failure(id, RpcError::internal("internal error")),
-        ),
-        crate::connect::remotes::Opened::Removed => Bind::Close {
-            code: 4004,
-            reason: "device_removed".into(),
-        },
-        crate::connect::remotes::Opened::Failed(error) => {
-            let (code, reason) = crate::connect::proxy::map_dial_error(&error);
-            Bind::Close { code, reason }
-        }
-        crate::connect::remotes::Opened::Ready {
-            channel,
-            binding,
-            removed,
-        } => {
-            if proxy_refused(state, &mut revoked, &device_id).await {
-                channel.close().await;
-                return refused();
-            }
-            let Ok(result) = rpc::result(AuthLoginResult {
-                device,
-                server: Some(crate::server_info()),
-                remote: Some(binding),
-            }) else {
-                channel.close().await;
-                return Bind::Answer(zerohead_core::Response::failure(
-                    id,
-                    RpcError::internal("internal error"),
-                ));
-            };
-            Bind::Ready {
-                response: zerohead_core::Response::success(id, result),
-                handoff: crate::connect::proxy::Handoff {
-                    channel,
-                    device_id,
-                    remote_id,
-                    removed,
-                    revoked,
-                },
-            }
-        }
-    }
-}
-
-fn refused() -> Bind {
-    Bind::Close {
-        code: 4401,
-        reason: zerohead_link::DEVICE_REFUSED.into(),
-    }
-}
-
-/// The device was revoked, or this socket fell behind the revocation broadcast.
-async fn proxy_refused(
-    state: &AppState,
-    revoked: &mut tokio::sync::broadcast::Receiver<DeviceId>,
-    device_id: &DeviceId,
-) -> bool {
-    !device_exists(state, device_id).await
-        || crate::connect::proxy::revoke_pending(revoked, device_id)
-}
-
 /// Answers one request frame.
 async fn respond(state: &AppState, session: &mut Session, text: &str) -> zerohead_core::Response {
     let request: Request = match serde_json::from_str(text) {
@@ -1313,31 +1140,73 @@ async fn handle(
     let raw = raw.unwrap_or_else(|| Value::Object(Default::default()));
     let state = state.clone();
 
+    // A program on this computer asks this before it sends anything of its own. It tells nobody
+    // more than that the one who wrote the access file is here.
+    if method == "auth.challenge" && !session.remote {
+        let zerohead_core::rpc::AuthChallengeParams { nonce } = params(raw)?;
+        let proof =
+            state.account.access.prove(&nonce).ok_or_else(|| {
+                RpcError::invalid("nonce must be 16 to 128 visible ASCII characters")
+            })?;
+        return rpc::result(zerohead_core::rpc::AuthChallengeResult { proof });
+    }
     // The first request must be auth.login.
     let Some(device) = session.device.clone() else {
         if method != "auth.login" {
             return Err(RpcError::unauthenticated("log in first with auth.login").into());
         }
-        let AuthLoginParams { token, remote_id } = params(raw)?;
-        let device = blocking(move || Ok(state.store.device_for_token(&token)?)).await?;
-        let Some(device) = device else {
+        let AuthLoginParams { token } = params(raw)?;
+        let open_apps = state.open_apps.clone();
+        let updater_allowed = session.loopback && !session.remote;
+        let (signed_in, legacy) = blocking(move || {
+            let signed_in = state.account.access.sign_in(&state.store, &token)?;
+            let legacy = if updater_allowed && signed_in.is_none() {
+                state.store.old_update_device(&token)?
+            } else {
+                None
+            };
+            Ok((signed_in, legacy))
+        })
+        .await?;
+        if let Some(device) = legacy {
+            session.updater = Some(device.id.clone());
+            return rpc::result(AuthLoginResult {
+                device,
+                server: Some(crate::server_info()),
+            });
+        }
+        let Some((device, local)) = signed_in else {
             return Err(RpcError::unauthenticated("unknown or revoked device token").into());
         };
-        // `bind_remote` dials when `remote_id` is set. This is the backstop: never sign in locally
-        // for a computer this install does not remember.
-        if remote_id.is_some() {
-            return Err(RpcError::not_found(crate::connect::remotes::NOT_IN_LIST).into());
-        }
         session.device = Some(device.id.clone());
+        session.local = local;
+        session.open_app = local.then(|| open_apps.enter());
         return rpc::result(AuthLoginResult {
             device,
             server: Some(crate::server_info()),
-            remote: None,
         });
     };
 
+    if method.starts_with("backup.") || method.starts_with("restore.") {
+        if session.remote || !session.local {
+            return Err(
+                RpcError::conflict("Do this in the zerohead app on the computer itself.").into(),
+            );
+        }
+        still_known(&state, &device).await?;
+        return crate::backup::dispatch(&state, &method, raw).await;
+    }
+    let backup = state.backup.clone();
+    let _access = backup
+        .access
+        .try_read()
+        .map_err(|_| RpcError::conflict("Wait for zerohead to finish saving your data."))?;
     match method.as_str() {
         "auth.login" => Err(RpcError::invalid("already logged in").into()),
+        // A paired device can also reach this socket directly over the local network.
+        "instance.update_settings" if !session.local && raw.get("desktop_time_zone").is_some() => {
+            Err(RpcError::conflict("Do this on the computer itself.").into())
+        }
         "events.subscribe" => {
             let EventsSubscribeParams { company_id } = params(raw)?;
             let found = company_id.clone();
@@ -1388,20 +1257,13 @@ async fn handle(
                 }
             }
         }
-        // The owner's Connect calls that wait on the service.
-        "connect.account"
-        | "connect.pair_start"
-        | "connect.pair_cancel"
-        | "connect.remove_device" => {
-            let checked = state.clone();
-            blocking(move || {
-                if !checked.store.device_exists(&device)? {
-                    return Err(RpcError::unauthenticated("this device was revoked").into());
-                }
-                Ok(())
-            })
-            .await?;
-            crate::connect::pairing::dispatch(&state, &method, raw, session.remote).await
+        method if crate::account::handles(method) => {
+            still_known(&state, &device).await?;
+            crate::account::dispatch(&state, method, raw, session.local, session.remote).await
+        }
+        "connect.remove_device" => {
+            still_known(&state, &device).await?;
+            rpc::result(crate::connect::remove::remove_device(&state, params(raw)?).await?)
         }
         "update.status"
         | "update.check"
@@ -1417,17 +1279,6 @@ async fn handle(
             })
             .await?;
             crate::update::dispatch(&state, &method, raw).await
-        }
-        "remotes.list" | "remotes.add_by_code" | "remotes.rename" | "remotes.remove" => {
-            let checked = state.clone();
-            blocking(move || {
-                if !checked.store.device_exists(&device)? {
-                    return Err(RpcError::unauthenticated("this device was revoked").into());
-                }
-                Ok(())
-            })
-            .await?;
-            crate::connect::remotes::dispatch(&state, &method, raw, session.remote).await
         }
         "harness.models" => {
             let checked = state.clone();
@@ -1482,13 +1333,8 @@ async fn handle(
                 .await
         }
         "standalone_chat.ui_blocks"
-        | "standalone_chat.resolve_ui_block"
         | "standalone_chat.list"
         | "standalone_chat.get"
-        | "standalone_chat.create"
-        | "standalone_chat.send"
-        | "standalone_chat.cancel"
-        | "standalone_chat.update"
         | "standalone_chat.delete" => {
             let checked = state.clone();
             blocking(move || {

@@ -1,8 +1,11 @@
-//! The zerohead server: the client protocol over a WebSocket at `/ws`, pairing and health over
-//! plain HTTP, the agent tool endpoint at `/mcp`, and the web app at everything else.
+//! The zerohead server: the client protocol over a WebSocket at `/ws`, health over
+//! plain HTTP, the agent tool endpoint at `/mcp`, and downloads at old bookmarks.
 
+mod account;
+mod app_gone;
 mod app_sign_in;
 mod attachments;
+mod backup;
 mod bot_chats;
 mod bot_files;
 mod browser;
@@ -41,13 +44,14 @@ pub mod voice;
 mod voice_install;
 mod ws;
 
+pub use account::access::FILE as ACCESS_FILE;
+pub use account::commands as command_device;
 pub use connect::STATUS_SETTING as CONNECT_STATUS_SETTING;
 pub use connect::stored as connect_link;
 pub use instance_settings::{
     CONTINUE_AFTER_TIME_LIMIT_SETTING, MAX_RUNS_SETTING, MaxRunsOverride, RUN_MINUTES_SETTING,
     RUNS_PER_HOUR_SETTING, RunTimeoutOverride, RunsPerHourOverride, StartupOverride,
 };
-pub use push::{PushMessage, PushTransport};
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -73,23 +77,13 @@ use zerohead_core::RpcError;
 use zerohead_engine::{Engine, EngineConfig, EngineError};
 use zerohead_store::{Store, StoreError};
 
-/// Whether this program carries the built web app inside it (the `embedded-web` feature, which
-/// only release builds turn on).
-pub const EMBEDDED_WEB_APP: bool = cfg!(feature = "embedded-web");
-
-/// How long a pairing code works.
-pub const PAIRING_CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
-
+#[derive(Clone)]
 pub struct Config {
     /// The data directory.
     pub home: PathBuf,
     pub bind: IpAddr,
     /// 0 picks a free port.
     pub port: u16,
-    /// A folder that holds the built web app. `None` serves the app built into the program (the
-    /// `embedded-web` feature, [`EMBEDDED_WEB_APP`]). A placeholder page is served when the folder
-    /// has no `index.html`, or for `None` when no app is built in.
-    pub web_dir: Option<PathBuf>,
     /// Additional host names accepted by the HTTP and WebSocket endpoints.
     pub allowed_hosts: Vec<String>,
     /// Scheduler settings. `mcp_url` is filled in by the server.
@@ -103,11 +97,7 @@ pub struct Config {
     /// Explicit `--run-timeout-s` / `ZEROHEAD_RUN_TIMEOUT_S` override from the CLI, in seconds. Wins
     /// over any saved `run_minutes` setting for this process.
     pub run_timeout_override: Option<RunTimeoutOverride>,
-    /// Where push messages go. `None` uses the built-in HTTPS sender, which runs only when a
-    /// subscription exists.
-    pub push: Option<Arc<dyn PushTransport>>,
-    /// The Connect service the app offers to link this computer to when the owner pairs a device
-    /// from the app (`ZEROHEAD_CONNECT_URL`). `None`: [`DEFAULT_CONNECT_URL`].
+    /// The Connect service offered for sign-in (`ZEROHEAD_CONNECT_URL`). `None`: [`DEFAULT_CONNECT_URL`].
     pub connect_url: Option<String>,
     /// Where agent harnesses are looked for; tests replace the installers.
     pub harness: harness::HarnessOptions,
@@ -121,11 +111,13 @@ pub struct Config {
 
 pub use composio_cli::ComposioCliOptions;
 
-/// Where a computer that is not linked yet signs in when the owner pairs a device from the app.
+/// Where a new computer signs in.
 pub const DEFAULT_CONNECT_URL: &str = "https://connect.zerohead.app";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
+    #[error(transparent)]
+    Restore(#[from] zerohead_backup::Error),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
@@ -142,6 +134,7 @@ pub enum ServerError {
 /// What every request handler can reach.
 #[derive(Clone)]
 pub(crate) struct AppState {
+    pub backup: Arc<backup::Jobs>,
     pub store: Arc<Store>,
     pub engine: Engine,
     /// Devices that were just revoked, so their open connections close.
@@ -151,8 +144,6 @@ pub(crate) struct AppState {
     pub port: u16,
     pub unauthenticated_sockets: Arc<AtomicUsize>,
     pub tracker_deliveries: Arc<Mutex<Vec<std::time::Instant>>>,
-    pub pairing_failures: Arc<Mutex<PairingFailures>>,
-    pub push: Arc<dyn PushTransport>,
     /// Outside servers (connectors) and the key that seals their credentials.
     pub connectors: Arc<connectors::ConnectorRuntime>,
     /// Sign-ins to an app on their way, and the locks that keep them signed in (`plan/52`).
@@ -163,8 +154,6 @@ pub(crate) struct AppState {
     pub openrouter: Arc<openrouter::OpenRouterRuntime>,
     /// Chat-app bridge (`plan/35`, API level 40): Telegram, Slack, WhatsApp.
     pub chat: Arc<chat::ChatRuntime>,
-    /// Standalone continuous chat (`plan/42`, API level 42).
-    pub standalone_chat: Arc<standalone_chat::StandaloneChatRuntime>,
     pub install_events: broadcast::Sender<zerohead_core::InstallEvent>,
     pub personal_skills: Arc<StdMutex<Option<zerohead_memory::MemoryRepo>>>,
     /// Last usage-limit push per adapter, so one transition notifies once.
@@ -177,6 +166,10 @@ pub(crate) struct AppState {
     pub looking: Arc<StdMutex<bot_chats::Looking>>,
     /// zerohead Connect: the link, its sessions and its devices.
     pub connect: Arc<connect::Connect>,
+    /// The programs of this computer that are connected now (`app_gone`).
+    pub open_apps: app_gone::OpenApps,
+    /// The account this server belongs to, its list, and the token of the access file.
+    pub account: Arc<account::Account>,
     /// The agent harnesses on this computer.
     pub harnesses: Arc<harness::Harnesses>,
     /// Updating this program: the daily check, the hold, the `update.*` methods.
@@ -184,8 +177,6 @@ pub(crate) struct AppState {
     pub telemetry: Arc<telemetry::Telemetry>,
     /// Install-wide settings (`max_runs`, `runs_per_hour`, `run_minutes`) and live `instance.settings_changed` broadcasts.
     pub instance_settings: Arc<instance_settings::InstanceSettingsRuntime>,
-    /// Ephemeral HMAC key for local `/api/attachments/*` session cookies (`plan/44`).
-    pub media_cookie_key: [u8; 32],
     /// In-progress owner photo and video uploads.
     pub uploads: Arc<attachments::AttachmentUploadManager>,
     /// Shared install-level voice transcription runtime (`voice.changed`).
@@ -196,48 +187,17 @@ pub(crate) struct AppState {
     pub browser: Arc<browser::BrowserRuntime>,
 }
 
-pub(crate) struct PairingFailures {
-    attempts: std::collections::VecDeque<std::time::Instant>,
-    blocked_until: Option<std::time::Instant>,
-}
-
-impl PairingFailures {
-    fn new() -> Self {
-        Self {
-            attempts: std::collections::VecDeque::new(),
-            blocked_until: None,
-        }
-    }
-
-    /// Records a failed redemption; `true` means the caller must return 429.
-    pub(crate) fn failed(&mut self, now: std::time::Instant) -> bool {
-        self.attempts
-            .retain(|attempt| now.duration_since(*attempt) < Duration::from_secs(60));
-        if self.blocked_until.is_some_and(|until| now < until) {
-            return true;
-        }
-        self.blocked_until = None;
-        if self.attempts.len() >= 10 {
-            self.blocked_until = Some(now + Duration::from_secs(60));
-            return true;
-        }
-        self.attempts.push_back(now);
-        false
-    }
-
-    pub(crate) fn succeeded(&mut self) {
-        self.attempts.clear();
-        self.blocked_until = None;
-    }
-}
-
 /// A running server.
 pub struct Server {
+    // The engine's bridge starter keeps only a weak reference. A cycle through AppState
+    // would keep SQLite files open after shutdown, preventing a Windows restore.
+    bridge_state: Arc<std::sync::OnceLock<AppState>>,
     server_lock: Arc<std::fs::File>,
     address: SocketAddr,
     state: AppState,
     serving: JoinHandle<()>,
     connect: JoinHandle<()>,
+    account: JoinHandle<()>,
     updating: JoinHandle<()>,
     sweeping: JoinHandle<()>,
     syncing_composio: JoinHandle<()>,
@@ -348,7 +308,7 @@ impl Server {
         if let Some(path) = config.composio_cli.program.clone() {
             connectors.gateway.set_composio_cli_program(path);
         }
-        let store = Arc::new(Store::open(&config.home)?);
+        // The port first: when something else has it, nothing in the data directory is touched.
         let requested = SocketAddr::new(config.bind, config.port);
         let bind_error = |source| ServerError::Bind {
             address: requested,
@@ -356,9 +316,11 @@ impl Server {
         };
         let listener = TcpListener::bind(requested).await.map_err(bind_error)?;
         let address = listener.local_addr().map_err(bind_error)?;
+        let mut listener = Some(listener);
 
         // Binding a different port must not let a second server recover live
         // work. Ordinary Store opens (including CLI readers) need no lock.
+        std::fs::create_dir_all(&config.home).map_err(StoreError::Io)?;
         let server_lock = Arc::new(
             std::fs::File::options()
                 .create(true)
@@ -375,19 +337,74 @@ impl Server {
             std::fs::TryLockError::Error(e) => StoreError::Io(e),
         })?;
 
+        // The data directory is this server's from here on, and nothing in it is open yet.
+        if let Err(error) = zerohead_backup::sweep(&config.home) {
+            tracing::warn!(%error,"could not clear abandoned copies");
+        }
+        if zerohead_backup::installed(&config.home)
+            && config.home.join(".restore-installed/removing").exists()
+        {
+            zerohead_backup::failed_start(&config.home)?;
+        }
+        if let Err(error) = zerohead_backup::apply_pending(&config.home) {
+            tracing::warn!(%error,"restore could not be installed");
+            if zerohead_backup::pending(&config.home) {
+                return Err(error.into());
+            }
+        }
+        if zerohead_backup::installed(&config.home) {
+            match Self::open_data(
+                config.clone(),
+                connectors.clone(),
+                composio.clone(),
+                server_lock.clone(),
+                &mut listener,
+                address,
+            )
+            .await
+            {
+                Ok(server) => return Ok(server),
+                Err(error) => {
+                    tracing::warn!(%error,"could not start with the saved data; putting the previous data back");
+                    zerohead_backup::failed_start(&config.home)?;
+                }
+            }
+        }
+        Self::open_data(
+            config,
+            connectors,
+            composio,
+            server_lock,
+            &mut listener,
+            address,
+        )
+        .await
+    }
+
+    async fn open_data(
+        config: Config,
+        connectors: Arc<connectors::ConnectorRuntime>,
+        composio: Arc<composio::ComposioRuntime>,
+        server_lock: Arc<std::fs::File>,
+        listener: &mut Option<TcpListener>,
+        address: SocketAddr,
+    ) -> Result<Self, ServerError> {
+        let store = Arc::new(Store::open(&config.home)?);
+        // Owning server.lock proves that the export from the previous process is over.
+        store.release_hold(zerohead_core::HoldReason::Export)?;
         let app_state_slot: Arc<std::sync::OnceLock<AppState>> =
             Arc::new(std::sync::OnceLock::new());
         let mcp_bridges: Arc<tokio::sync::Mutex<HashMap<IpAddr, mcp_bridge::McpBridge>>> =
             Arc::new(tokio::sync::Mutex::new(HashMap::new()));
-        let bridge_state = app_state_slot.clone();
+        let bridge_state = Arc::downgrade(&app_state_slot);
         let bridge_map = mcp_bridges.clone();
         let mcp_bridge_starter: zerohead_engine::McpBridgeStarter = Arc::new(move |mode| {
             let bridge_state = bridge_state.clone();
             let bridge_map = bridge_map.clone();
             Box::pin(async move {
                 let state = bridge_state
-                    .get()
-                    .cloned()
+                    .upgrade()
+                    .and_then(|slot| slot.get().cloned())
                     .ok_or_else(|| "server state not initialized yet".to_owned())?;
                 let (bind_ip, host_override): (IpAddr, Option<&str>) = match mode {
                     zerohead_core::SandboxMode::Docker => {
@@ -485,13 +502,16 @@ impl Server {
             runs_per_hour_source,
             run_minutes_source,
         ));
-        let chat_mcp_url = engine_config.mcp_url.clone();
         let engine = Engine::new(store.clone(), engine_config);
+        engine.set_time_zones(zerohead_engine::time_zone::TimeZones::load(&store)?);
         store.recover_orphaned_operators()?;
         engine.recover()?;
         // Orphaned runs are failed by now, and nothing runs yet.
         engine.prepare_bot_chats()?;
         for company in store.list_companies()? {
+            if ui_blocks::page::sweep(&store, &company.id).is_err() {
+                tracing::warn!(company = %company.id,"could not check unfinished pages");
+            }
             if !matches!(bot_chats::remove_chat_files(&store, &company.id), Ok(true)) {
                 tracing::warn!(company = %company.id, "could not finish removing cleared chat files");
             }
@@ -512,39 +532,29 @@ impl Server {
         // A server that just updated starts no run until the update says it is done. Decided
         // before the scheduler starts, so not even the first pass can claim a wakeup.
         let on_trial = updates.on_start()?;
-        engine.start();
-        let push = config
-            .push
-            .clone()
-            .unwrap_or_else(|| Arc::new(push::UreqPush) as Arc<dyn PushTransport>);
 
         let openrouter =
             Arc::new(openrouter::OpenRouterRuntime::new().map_err(ServerError::Connectors)?);
         let chat = Arc::new(chat::ChatRuntime::new());
 
-        let standalone_chat = Arc::new(standalone_chat::StandaloneChatRuntime::new(
-            chat_mcp_url,
-            run_timeout,
-            install_events.clone(),
-        ));
         let browser_config = store.get_browser_config()?;
         let browser = Arc::new(browser::BrowserRuntime::new(
             config.home.clone(),
             browser_config,
         ));
         let connect_store = store.clone();
+        let account = Arc::new(account::Account::open(&store)?);
         let state = AppState {
+            backup: Arc::default(),
             store,
             engine,
             revoked: broadcast::channel(16).0,
             shutdown,
-            push,
             connectors,
             app_sign_ins: Arc::new(app_sign_in::AppSignIns::new()),
             composio,
             openrouter,
             chat,
-            standalone_chat,
             install_events,
             personal_skills: Arc::new(StdMutex::new(None)),
             usage_notices: Arc::new(StdMutex::new(HashMap::new())),
@@ -562,7 +572,6 @@ impl Server {
             port: address.port(),
             unauthenticated_sockets: Arc::new(AtomicUsize::new(0)),
             tracker_deliveries: Default::default(),
-            pairing_failures: Arc::new(Mutex::new(PairingFailures::new())),
             connect: Arc::new(connect::Connect::new(
                 config.home.clone(),
                 connect_store,
@@ -571,16 +580,30 @@ impl Server {
                     .clone()
                     .unwrap_or_else(|| DEFAULT_CONNECT_URL.to_owned()),
             )),
+            open_apps: Default::default(),
+            account,
             harnesses,
             updates: updates.clone(),
             telemetry: Arc::new(telemetry::Telemetry::new(config.telemetry)),
             instance_settings,
-            media_cookie_key: attachments::new_media_cookie_key(),
             uploads: Arc::new(attachments::AttachmentUploadManager::new()),
             voice: Arc::new(voice::VoiceRuntime::new()),
             captures: Arc::new(capture::CaptureUploadManager::new()),
             browser,
         };
+        // Finish every fallible step before spawning a scheduler or exposing the socket.
+        state
+            .account
+            .access
+            .write(
+                &config.home,
+                &format!("http://{}", local_address(address)),
+                &state.store.server_identity()?.server_id,
+            )
+            .map_err(StoreError::Io)?;
+        zerohead_backup::accept_start(&config.home)?;
+        let listener = listener.take().expect("socket moves only on success");
+        let _ = app_state_slot.set(state.clone());
         let upload_store = state.store.clone();
         match tokio::task::spawn_blocking(move || {
             voice::sweep_orphaned_tmp_files(upload_store.root());
@@ -622,9 +645,9 @@ impl Server {
                 }
             })
         };
-        let _ = app_state_slot.set(state.clone());
         let updating = tokio::spawn(update::supervise(updates, on_trial));
         tokio::spawn(telemetry::send_daily(state.clone()));
+        tokio::spawn(app_gone::watch(state.clone()));
         let sweeping = tokio::spawn(sweep_archive(state.engine.clone(), state.shutdown.clone()));
         let syncing_composio = tokio::spawn(composio::sync_accounts(state.clone()));
         let refreshing_models = tokio::spawn(refresh_models_daily(state.clone()));
@@ -634,22 +657,47 @@ impl Server {
         let live_state = state.clone();
         tokio::spawn(async move { live::listen(live_state, live_events).await });
         let connect = tokio::spawn(connect::supervise(state.clone()));
-        let app = router(state.clone(), config.web_dir.as_deref());
+        let account = tokio::spawn(account::keep_in_step(state.clone()));
+        if state.account.has_list() {
+            // This computer may have been off when somebody took it out of the account, or moved
+            // its agents. An outage never holds them longer than this.
+            let state = state.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    // Nothing may start once the server stops.
+                    biased;
+                    () = state.shutdown.cancelled() => {}
+                    () = state.account.first_look(account::FIRST_LOOK_LIMIT) => state.engine.start(),
+                }
+            });
+        } else {
+            state.engine.start();
+        }
+        let app = router(state.clone());
         let stop = state.shutdown.clone();
         let serving_lock = server_lock.clone();
         let serving = tokio::spawn(async move {
             let _lock = serving_lock;
-            let serve = axum::serve(listener, app).with_graceful_shutdown(stop.cancelled_owned());
+            let serve = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(stop.cancelled_owned());
             if let Err(error) = serve.await {
                 tracing::error!(%error, "the server stopped");
             }
         });
+        if let Err(error) = zerohead_backup::completed_start(&config.home) {
+            tracing::warn!(%error, "could not remove the previous data after restore");
+        }
         Ok(Self {
+            bridge_state: app_state_slot,
             server_lock,
             address,
             state,
             serving,
             connect,
+            account,
             updating,
             sweeping,
             syncing_composio,
@@ -730,6 +778,7 @@ impl Server {
             signature_header,
         )
         .await
+            != chat::WhatsappHook::NotOurs
     }
 
     #[cfg(feature = "test-chat")]
@@ -741,6 +790,7 @@ impl Server {
     ) -> bool {
         chat::maybe_handle_whatsapp_hook(&self.state, received_at_ms, raw_body, signature_header)
             .await
+            != chat::WhatsappHook::NotOurs
     }
 
     /// Drops wake-ups that waited more than a week for the OpenRouter key, as saving a key does
@@ -760,6 +810,12 @@ impl Server {
 
     pub fn store(&self) -> &Arc<Store> {
         &self.state.store
+    }
+
+    /// A separate, revocable, non-owner session for integration tests of this server only.
+    #[cfg(feature = "test-devices")]
+    pub fn test_device(&self, name: &str) -> zerohead_store::Result<String> {
+        self.state.account.access.fixture(self.store(), name)
     }
 
     /// The agent harnesses of this server, as `harness.*` and `zerohead harness` use them.
@@ -813,13 +869,15 @@ impl Server {
 
     /// Stops listening, closes client connections, cancels every run and waits for all of it.
     pub async fn shutdown(self) {
+        account::access::remove(&self.state.connect.home);
         self.state.shutdown.cancel();
+        self.state.backup.shutdown().await;
         self.state.voice.cancel_active_install();
         self.state.captures.shutdown();
-        self.state.standalone_chat.cancel_all();
         let _ = self.serving.await;
         // Closes the relay connection and every Connect session.
         let _ = self.connect.await;
+        let _ = self.account.await;
         let _ = self.updating.await;
         let _ = self.sweeping.await;
         let _ = self.syncing_composio.await;
@@ -851,10 +909,8 @@ impl Server {
             bridge.stop().await;
         }
         self.state.engine.shutdown().await;
-        self.state
-            .standalone_chat
-            .shutdown(Duration::from_secs(10))
-            .await;
+        drop(self.bridge_state);
+        drop(self.state);
         // Given back here and not only by closing the file: a program that is just starting has a
         // copy of it for a moment, and the next server would be refused.
         if let Err(error) = self.server_lock.unlock() {
@@ -1004,35 +1060,28 @@ fn local_address(address: SocketAddr) -> SocketAddr {
     SocketAddr::new(ip, address.port())
 }
 
-fn router(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
+fn router(state: AppState) -> Router {
     let api = Router::new()
         .route(
             "/api/webhooks/trackers/{webhook_token}",
             post(http::tracker_webhook).layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
         )
         .route("/api/health", get(http::health))
-        .route("/api/pair", post(http::pair))
         .route(
             zerohead_connectors::LOOPBACK_RETURN_PATH,
             get(app_sign_in::return_route),
-        )
-        .route("/api/attachments/session", post(attachments::post_session))
-        .route(
-            "/api/attachments/company/{company_id}/{attachment_id}",
-            get(attachments::get_company_attachment),
-        )
-        .route(
-            "/api/attachments/chat/{chat_id}/{attachment_id}",
-            get(attachments::get_chat_attachment),
         );
     #[cfg(feature = "test-composio")]
     let api = api.route("/api/test/composio_hook", post(triggers::test_hook_route));
     let api = api
+        .route("/api", any(http::not_found))
+        .route("/api/", any(http::not_found))
         .route("/api/{*rest}", any(http::not_found))
         .route("/ws", get(ws::upgrade))
         .route("/mcp", post(mcp::handle))
         .with_state(state.clone());
-    http::with_web_app(api, web_dir).layer(middleware::from_fn_with_state(state, check_host_origin))
+    api.fallback(http::download)
+        .layer(middleware::from_fn_with_state(state, check_host_origin))
 }
 
 async fn check_host_origin(
@@ -1108,21 +1157,6 @@ fn host_port_matches(authority: &Authority, server_port: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pairing_failures_lock_out_then_clear_after_a_minute_or_success() {
-        let start = std::time::Instant::now();
-        let mut failures = PairingFailures::new();
-        for n in 0..10 {
-            assert!(!failures.failed(start + Duration::from_secs(n)));
-        }
-        assert!(failures.failed(start + Duration::from_secs(10)));
-        assert!(failures.failed(start + Duration::from_secs(20)));
-        assert!(!failures.failed(start + Duration::from_secs(70)));
-
-        failures.succeeded();
-        assert!(!failures.failed(start + Duration::from_secs(71)));
-    }
 
     #[test]
     fn an_omitted_host_port_is_allowed_only_on_80_and_443() {

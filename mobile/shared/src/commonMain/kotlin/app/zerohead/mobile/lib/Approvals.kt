@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-/* What a request is about in one line, as `web/src/lib/{connectors,hiring,updates}.ts`. */
+/* What a request is about in one line. */
 
 /** "Task 14, Fix the login redirect". */
 fun taskLabel(task: Task): String = "Task ${task.number}, ${task.title}"
@@ -20,14 +20,45 @@ fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.con
 /** Not an app: the words of a thread, on their way to another conversation. */
 const val THREAD_WORDS = "__thread__"
 
+/** Not an app either: something the agent's own tool wants to do. */
+const val TOOL_ACTION = "__tool__"
+
 /** What an outside call does, in one sentence. */
 fun externalLine(approval: Approval): String? = approval.external?.let {
     when {
+        it.connectorId == TOOL_ACTION -> "${it.connectorName} asks before it does this."
         it.connectorId != THREAD_WORDS -> "Calls ${it.tool} on ${it.connectorName}."
         it.tool == "report_up" -> "Sends a report from a thread to ${it.connectorName}."
         else -> "Writes a comment from a thread on ${it.connectorName}."
     }
 }
+
+/** Where an outside call stands (`externalState`). Only an approved one that is neither used nor too old still counts. */
+fun externalStanding(approval: Approval, now: Long): String? {
+    val external = approval.external?.takeIf { it.connectorId != TOOL_ACTION } ?: return null
+    val words = external.connectorId == THREAD_WORDS
+    val expires = external.expiresAt
+    return when {
+        approval.status == "rejected" -> if (words) "Rejected. Nothing was sent." else "Rejected. Nothing was called."
+        external.usedAt != null -> if (words) "No longer usable: it was sent, or the thread was ended." else "No longer usable: it was used, or the connector changed or was removed."
+        approval.status == "pending" -> if (words) "Waiting for your decision. Nothing has been sent." else "Waiting for your decision. Nothing has been called."
+        expires != null && expires <= now -> if (words) "Expired. It was not sent in time, so it can no longer be sent." else "Expired. It was not used in time, so it authorises nothing."
+        else -> (if (words) "Approved. The agent is told to send exactly this text, once." else "Approved. The agent is told to run exactly this call, once.") +
+            expires?.let { " Good until ${clockTime(it, now)}." }.orEmpty()
+    }
+}
+
+/** The note a call was made from, when its path can only be a note of company memory. */
+fun sourceNote(path: String?): String? = path?.takeIf { note ->
+    note.startsWith("notes/") && note.endsWith(".md") && note.none { it.isISOControl() || it in "\\<>:\"|?*" } &&
+        note.split('/').all { it.isNotEmpty() && !it.startsWith('.') && !it.endsWith(' ') && !it.endsWith('.') }
+}
+
+/**
+ * Whether everything in a request that an agent worded itself is in its title and details. An agent may
+ * give it any name, so the name alone says nothing. What a newer computer adds does.
+ */
+fun plainRequest(approval: Approval): Boolean = approval.unknown.isEmpty() && !approval.runId.isNullOrBlank()
 
 /** "Bo, for Ada, who works for Cora". */
 fun askedBy(approval: Approval, bot: String): String {
@@ -43,6 +74,8 @@ private fun askedLine(approval: Approval, bot: String): String? = approval.hando
 
 /** The line under a request on a list. Empty when there is nothing to say. */
 fun requestLine(approval: Approval, bot: String, task: Task?): String = when {
+    approval.kind == "automation_change" && approval.routineTimes != null ->
+        approval.details.lineSequence().firstOrNull { it.startsWith("${approval.routineTimes} (") } ?: UPDATE_TO_ANSWER
     approval.kind == "automation_change" -> approval.details.lines().drop(1).take(2).joinToString(" · ") + "."
     approval.handoff != null -> askedLine(approval, bot).orEmpty()
     approval.external != null -> externalLine(approval).orEmpty()
@@ -65,6 +98,8 @@ fun decidedWords(approved: Boolean, saved: Approval, bot: String, withReason: Bo
             else "${why.ifEmpty { "Not hired." }} Nothing was made. $again"
         saved.delete != null && approved ->
             if (done) "Approved. ${saved.delete.name} is deleted for good. $again" else "${why.ifEmpty { "Not deleted." }} Nothing was deleted. $again"
+        saved.external?.connectorId == TOOL_ACTION && approved && !done -> "${why.ifEmpty { "Not allowed." }} Nothing was done."
+        saved.external?.connectorId == TOOL_ACTION -> if (approved) "Approved, for this one time. $bot goes on." else "Rejected. $bot goes on without it."
         else -> "${if (approved) "Approved" else "Rejected"}. $again"
     }
 }
@@ -94,7 +129,7 @@ fun approvalKind(kind: String): String = when (kind) {
     "delete_agent" -> "Delete an agent"
     "automation_change" -> "Automatic work"
     "tracker_write" -> "Tracker update"
-    "ask_bot" -> "Ask a bot"
+    "ask_bot" -> "Asks another agent"
     "plan" -> "Plan"
     "approval" -> "Approval"
     else -> kind
@@ -147,3 +182,14 @@ fun actorWords(actor: String?, nameOf: (String) -> String): String = when (actor
 fun approvalActor(approval: Approval, nameOf: (String) -> String): String =
     approval.agentId.takeIf(String::isNotBlank)?.let(nameOf)
         ?: trackerWrite(approval)?.let { actorWords(it.actor, nameOf) } ?: "You"
+
+/**
+ * The page of company memory in which a decision was written down, the newest when there are several
+ * (`findApprovalDecisionPath`). Null when there is none.
+ */
+fun decisionPage(approval: String, paths: List<String>): String? {
+    val page = "decisions/approval-$approval"
+    return paths.filter { it.startsWith("$page-") && it.endsWith(".md") }
+        .maxByOrNull { it.removePrefix("$page-").removeSuffix(".md").toIntOrNull() ?: -1 }?.takeIf { it.removePrefix("$page-").removeSuffix(".md").toIntOrNull() != null }
+        ?: "$page.md".takeIf { it in paths }
+}

@@ -1,9 +1,8 @@
 //! What the desktop app asks of this program (`plan/55` §3 and §13): `service status --json`,
-//! `service install --from-app --json`, `service uninstall --from-app --json` and `pair --json`.
+//! `service install --from-app --json` and `service uninstall --from-app --json`.
 //! The app runs the copy it carries. With `--from-app` that copy puts itself where
 //! `site/public/install.sh` and `install.ps1` put the program, so the app and the commands are two
-//! doors to one install. Nothing here opens a database but `pair`, and that one is asked of the
-//! installed program.
+//! doors to one install.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -15,11 +14,12 @@ use semver::Version;
 use serde_json::{Value, json};
 use zerohead_core::update::UpdatePhase;
 use zerohead_runner::platform::service::{InstalledCommand, Service, ServiceCommand, ServiceState};
-use zerohead_runner::platform::{program, search_path, user_path};
+use zerohead_runner::platform::{app_place, program, search_path, user_path};
 use zerohead_store::Store;
 use zerohead_update::{DOWNLOAD_FILE, NEW_FILE, PREVIOUS_FILE, PROGRAM_FILE};
 
-use crate::service::{self, Wanted};
+use crate::delete_data;
+use crate::service::{self, How, Wanted};
 
 /// How long a program may take to say its version. Windows and macOS check a new one first.
 const VERSION_LIMIT: Duration = Duration::from_secs(30);
@@ -40,7 +40,7 @@ pub fn said(json: bool, work: impl FnOnce(&mut dyn Write) -> Result<Value>) -> R
 pub fn answer(result: Result<Value>) -> Result<()> {
     let failed = result.is_err();
     let value = result.unwrap_or_else(|error| {
-        eprintln!("Error: {error:?}");
+        eprintln!("Error: {}", crate::owner::safe_lines(&format!("{error:?}")));
         json!({ "ok": false, "error": sentence(&format!("{error:#}")) })
     });
     let mut out = std::io::stdout();
@@ -66,19 +66,6 @@ fn sentence(error: &str) -> String {
         text.push('.');
     }
     text
-}
-
-/// `pair --json`.
-pub fn pair(home: &Path, port: u16) -> Result<Value> {
-    let lifetime = zerohead_server::PAIRING_CODE_LIFETIME;
-    let code = Store::open(home)?.create_pairing_code(lifetime)?;
-    Ok(json!({
-        "ok": true,
-        "url": super::pairing_url(port, &code),
-        "code": code,
-        "port": port,
-        "expires_in_s": lifetime.as_secs(),
-    }))
 }
 
 /// Where `install.sh` and `install.ps1` put the program.
@@ -135,6 +122,16 @@ pub fn status(service: &Service, wanted: &Wanted) -> Result<Value> {
         .and_then(|body| serde_json::from_str::<Value>(&body).ok())
         .and_then(|health| Some(health.get("version")?.as_str()?.to_owned()));
     let program = program_at(usual_folder()?.join(PROGRAM_FILE));
+    let runs = installed.as_ref().and_then(|installed| match &program {
+        Some(usual) if same_file(&usual.path, &installed.program) => Some(usual.clone()),
+        _ => program_at(installed.program.clone()),
+    });
+    let named = |program: Program| {
+        json!({
+            "path": program.path.display().to_string(),
+            "version": program.version.to_string(),
+        })
+    };
     let git = search_path::find_git(&service_path(installed.as_ref()));
     Ok(json!({
         "ok": true,
@@ -143,14 +140,14 @@ pub fn status(service: &Service, wanted: &Wanted) -> Result<Value> {
         "reason": reason.as_deref().map(sentence),
         "running": running,
         "ours": running && service::ours(service, port)?,
+        "from_app": installed.as_ref().is_some_and(|installed| installed.from_app),
         "answers": answers,
         "address": format!("http://localhost:{port}"),
         "port": port,
         "home": std::path::absolute(home)?.display().to_string(),
-        "program": program.map(|program| json!({
-            "path": program.path.display().to_string(),
-            "version": program.version.to_string(),
-        })),
+        "program": program.map(named),
+        // What the service runs, which can be in another folder.
+        "runs": runs.map(named),
         "git": {
             "found": git.is_some(),
             "path": git.map(|git| git.display().to_string()),
@@ -210,6 +207,9 @@ pub fn install(service: &Service, wanted: &Wanted, out: &mut dyn Write) -> Resul
     let unit = service::unit_settings(service)?.unwrap_or_default();
     let (home, bind, port, _) = service::resolve(wanted, &unit);
     let home = std::path::absolute(home)?;
+    // The app is here, so nobody goes on removing the service because it was gone. What was removed
+    // already is put back below.
+    let _ = service.stop_remover();
     wait_for_update(service, &home, out)?;
 
     let installed = service.installed()?;
@@ -258,7 +258,9 @@ pub fn install(service: &Service, wanted: &Wanted, out: &mut dyn Write) -> Resul
     if !moved
         && running
         && service::ours(service, port)?
-        && installed.is_some_and(|installed| runs(&installed, &command))
+        && installed
+            .as_ref()
+            .is_some_and(|installed| runs(installed, &command))
     {
         writeln!(out, "zerohead {} runs already.", program.version)?;
         return Ok(());
@@ -266,7 +268,14 @@ pub fn install(service: &Service, wanted: &Wanted, out: &mut dyn Write) -> Resul
     if !service::ours(service, port)? && super::health(super::local_address(bind, port)).is_some() {
         bail!(taken(port));
     }
-    service::install_program(service, wanted, program.path, Some(paths.all), true, out)
+    // Only a service that the app sets up itself is the app's: one that a command made, or an
+    // older version of the app, stays as it is.
+    let from_app = !cfg!(windows)
+        && installed
+            .as_ref()
+            .is_none_or(|installed| installed.from_app);
+    let how = How { from_app };
+    service::install_program(service, wanted, program.path, Some(paths.all), how, out)
 }
 
 fn taken(port: u16) -> String {
@@ -420,7 +429,7 @@ fn wait_for_update(service: &Service, home: &Path, out: &mut dyn Write) -> Resul
 }
 
 /// Only looks: a database that is missing, or of another version, says nothing.
-fn update_in_progress(home: &Path) -> bool {
+pub fn update_in_progress(home: &Path) -> bool {
     home.join("instance.sqlite").is_file()
         && Store::open_read_only(home)
             .and_then(|store| store.update_state())
@@ -434,19 +443,62 @@ fn update_in_progress(home: &Path) -> bool {
 
 /// `service uninstall --from-app`: the service, the installed program, what updates left beside it
 /// and the `PATH` entry on Windows. Works when the program is already gone. Answers the data
-/// folder, which it never touches.
+/// folder, where only the two notes about where the app was go.
 pub fn uninstall(service: &Service, home: &Path, out: &mut dyn Write) -> Result<PathBuf> {
-    let folder = usual_folder()?;
+    let home = uninstall_from(service, &usual_folder()?, home, out)?;
+    service::say_kept(&home, out)?;
+    Ok(home)
+}
+
+/// `service uninstall --from-app --delete-data`: the same, and then the data. Answers the folder
+/// and what is left in it. A folder that may not be deleted from is refused before anything goes.
+pub fn uninstall_with_data(
+    service: &Service,
+    wanted: &Wanted,
+    out: &mut dyn Write,
+) -> Result<(PathBuf, Vec<String>)> {
+    crate::owner::require_owner()?;
+    let home = std::path::absolute(&wanted.home)?;
+    let used = service::unit_settings(service)?.and_then(|unit| unit.home);
+    if let Some(used) = &used
+        && wanted.home_given
+        && !same_file(used, &home)
+    {
+        bail!(
+            "the service {} keeps its data in {}, not in {}. Nothing was changed",
+            service.name,
+            used.display(),
+            home.display()
+        );
+    }
+    delete_data::check(used.as_deref().unwrap_or(&home))?;
+    let home = uninstall_from(service, &usual_folder()?, &home, out)?;
+    let left = delete_data::delete(&home)?;
+    writeln!(out, "Deleted the data in {}.", home.display())?;
+    for name in &left {
+        writeln!(out, "Left there: {name}")?;
+    }
+    Ok((home, left))
+}
+
+/// The same for a program in `folder`.
+pub fn uninstall_from(
+    service: &Service,
+    folder: &Path,
+    home: &Path,
+    out: &mut dyn Write,
+) -> Result<PathBuf> {
     // An update on its way would install the service again.
     let _ = service.stop_helper();
     let home = service::uninstall(service, home, out)?;
-    remove_program(&folder, out)?;
-    if user_path::remove(&folder)? {
+    app_place::forget(&home);
+    remove_program(folder, out)?;
+    if user_path::remove(folder)? {
         writeln!(out, "Removed {} from your PATH.", folder.display())?;
     }
     if cfg!(windows) {
         // Only when nothing else is in it.
-        let _ = std::fs::remove_dir(&folder);
+        let _ = std::fs::remove_dir(folder);
     }
     Ok(std::path::absolute(home)?)
 }
@@ -575,6 +627,7 @@ mod tests {
                 .map(|arg| arg.to_str().unwrap().to_owned())
                 .collect(),
             path: one.path.clone(),
+            from_app: false,
         };
         assert!(runs(&installed, &one));
         assert!(!runs(&installed, &command(5001, "/usr/bin")));

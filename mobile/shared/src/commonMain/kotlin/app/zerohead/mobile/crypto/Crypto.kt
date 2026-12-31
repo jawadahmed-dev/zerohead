@@ -5,6 +5,7 @@ import dev.whyoleg.cryptography.DelicateCryptographyApi
 import dev.whyoleg.cryptography.algorithms.AES
 import dev.whyoleg.cryptography.algorithms.EC
 import dev.whyoleg.cryptography.algorithms.ECDH
+import dev.whyoleg.cryptography.algorithms.ECDSA
 import dev.whyoleg.cryptography.algorithms.HMAC
 import dev.whyoleg.cryptography.algorithms.SHA256
 
@@ -21,6 +22,22 @@ interface AgreementKey {
 
     /** The X coordinate of the shared point, 32 bytes. Fails for a [peer] that is not on the curve. */
     suspend fun agree(peer: ByteArray): ByteArray
+}
+
+/**
+ * One P-256 key that signs entries of the trust list and nothing else. It stays in the system's key
+ * hardware where there is any, which asks the person first. So signing can take minutes, and it throws
+ * `SigningRefused` when the person said no.
+ */
+interface SigningKey {
+    /** 65 bytes, uncompressed. */
+    val publicKey: ByteArray
+
+    /** ES256 over [message], as `r || s`. */
+    suspend fun sign(message: ByteArray): ByteArray
+
+    /** All of [messages] with one question to the person, or none. */
+    suspend fun signAll(messages: List<ByteArray>): List<ByteArray> = messages.map { sign(it) }
 }
 
 /** The few primitives the channel is built from, each done by the platform's own library. */
@@ -40,6 +57,26 @@ internal object Crypto {
                 val key = ecdh.publicKeyDecoder(EC.Curve.P256).decodeFromByteArray(EC.PublicKey.Format.RAW, peer)
                 return pair.privateKey.sharedSecretGenerator().generateSharedSecretToByteArray(key)
             }
+        }
+    }
+
+    suspend fun sha256(vararg parts: ByteArray): ByteArray = provider.get(SHA256).hasher().hash(concat(*parts))
+
+    suspend fun verifyEs256(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean =
+        provider.get(ECDSA).publicKeyDecoder(EC.Curve.P256)
+            .decodeFromByteArray(EC.PublicKey.Format.RAW, publicKey)
+            .signatureVerifier(SHA256, ECDSA.SignatureFormat.RAW)
+            .tryVerifySignature(message, signature)
+
+    /** A key for signing whose private half is known, as a recovery code makes it. */
+    suspend fun signingKey(secret: ByteArray): SigningKey {
+        val public = P256.publicKey(secret)
+        val key = provider.get(ECDSA).privateKeyDecoder(EC.Curve.P256).decodeFromByteArray(EC.PrivateKey.Format.RAW, secret)
+        return object : SigningKey {
+            override val publicKey = public
+
+            override suspend fun sign(message: ByteArray) =
+                key.signatureGenerator(SHA256, ECDSA.SignatureFormat.RAW).generateSignature(message)
         }
     }
 

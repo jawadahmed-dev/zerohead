@@ -15,6 +15,48 @@ pub(crate) fn shorten(text: &str) -> String {
     }
 }
 
+/// The ACP parser already maps this run's exact randomized name to `zerohead` and
+/// distinguishes a server of the same name supplied by a project. Never match a suffix.
+pub(crate) fn presents_card(name: &str) -> bool {
+    matches!(
+        name,
+        "mcp__zerohead__present_ui" | "zerohead_present_ui" | "zerohead__present_ui"
+    )
+}
+
+/// Only for a response that came with neither a name nor a call ID. Check the full
+/// response before collapsing whitespace or cutting it for the log.
+pub(crate) fn unlabelled_report(raw: &str) -> bool {
+    let Some((id, body)) = raw
+        .strip_prefix("Presented card ")
+        .and_then(|s| s.split_once('.'))
+    else {
+        return false;
+    };
+    if id.len() != 36
+        || !id.bytes().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            14 => c == b'7',
+            19 => matches!(c, b'8' | b'9' | b'a' | b'b'),
+            _ => c.is_ascii_digit() || (b'a'..=b'f').contains(&c),
+        })
+    {
+        return false;
+    }
+    matches!(
+        body,
+        "" | " Task blocked until the owner replies." | zerohead_core::PAGE_OFFLINE_HINT
+    )
+}
+
+pub(crate) fn result_line(raw: &str, unidentified: bool) -> String {
+    if unidentified && unlabelled_report(raw) {
+        String::new()
+    } else {
+        one_line(raw)
+    }
+}
+
 /// The argument of a tool call that says what the call does: the file, the command, the pattern,
 /// the address. This is what "What happened" in the app turns into a sentence (`plan/07` §3), so
 /// it must hold what the sentence needs and nothing else. A tool this does not know keeps the
@@ -23,6 +65,9 @@ pub(crate) fn shorten(text: &str) -> String {
 /// `name` may carry an `mcp__<server>__` prefix (Claude Code, Codex, Cursor); only the tool's own
 /// name decides. Upper and lower case are the same: Claude Code says `Read`, Pi `read`.
 pub(crate) fn tool_input(name: &str, input: &serde_json::Value) -> String {
+    if presents_card(name) {
+        return one_line(input["block"]["title"].as_str().unwrap_or("Card"));
+    }
     let tool = name
         .rsplit("__")
         .next()
@@ -83,6 +128,8 @@ pub(crate) fn tool_input(name: &str, input: &serde_json::Value) -> String {
         }
         "thread_send" => &["message"],
         "message_react" => &["emoji"],
+        "go_on_in_chat" => &["why"],
+        "task_try_again" => &["note"],
         "ask_bot" => &["brief"],
         "bot_directory" => &["query"],
         "task_update" => &[
@@ -142,14 +189,14 @@ pub(crate) fn tool_input(name: &str, input: &serde_json::Value) -> String {
     one_line(&input.to_string())
 }
 
-/// What the parsers say about each captured fixture, as JSON the web app's "What happened" tests
-/// read (`web/src/lib/fixtures/events/<name>.json`). The file is checked against the parser here,
+/// What the parsers say about each captured fixture, as JSON the apps' "What happened" tests
+/// read (`contract/fixtures/events/<name>.json`). The file is checked against the parser here,
 /// so the app's tests always run on what the parsers really emit. Run the tests with
 /// `ZEROHEAD_UPDATE_FIXTURES=1` to rewrite the files after a parser or fixture changes.
 #[cfg(test)]
 pub(crate) fn check_events_json(name: &str, events: &[crate::RunEvent]) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../web/src/lib/fixtures/events")
+        .join("../../contract/fixtures/events")
         .join(format!("{name}.json"));
     let mut text = serde_json::to_string_pretty(events).unwrap();
     text.push('\n');
@@ -178,6 +225,11 @@ mod tests {
     #[test]
     fn a_known_tool_says_its_key_argument() {
         let cases = [
+            (
+                "mcp__zerohead__present_ui",
+                json!({"block":{"kind":"chart","title":"Weekly sales","labels":["Mon"]}}),
+                "Weekly sales",
+            ),
             (
                 "Read",
                 json!({"file_path": "src/a.rs", "limit": 10}),

@@ -1,223 +1,60 @@
-//! `zerohead connect` and `zerohead disconnect`: linking the install to a Connect service.
-//!
-//! These commands change only the data directory: the link file (`connect-link.json`) and the
-//! Connect devices in `instance.sqlite`. A running server notices within half a second, so it
-//! needs no message from here, and unlinking works whether or not the service can be reached.
+//! Device sign-in and management of older devices.
 
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
-use zerohead_core::{ConnectStatus, RelayState, enum_str, now_ms};
+use anyhow::{Result, bail};
+use zerohead_core::{ConnectStatus, RelayState, enum_str};
 use zerohead_link::{
-    ConnectConfig, LinkError, LoginPoll, account_info, generate_computer_keys, poll_device_login,
-    register_computer, start_device_login, unlink_this_computer,
+    AccountSession, ConnectConfig, LinkError, LoginPoll, poll_device_login, start_device_login,
 };
-use zerohead_server::connect_link::{self, StoredLink};
+use zerohead_server::connect_link;
 use zerohead_store::Store;
 
-/// How long `disconnect` waits for the service before unlinking locally anyway.
+use crate::owner::safe;
+
+/// How long to wait for the service to end the sign-in session.
 const UNLINK_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn runtime() -> Result<tokio::runtime::Runtime> {
+pub(crate) fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?)
 }
 
-fn default_name() -> String {
-    zerohead_runner::platform::computer_name()
-}
-
-/// `zerohead connect [--url <address>] [--relink] [--name <name>]`
-pub fn link(home: &Path, url: &str, relink: bool, name: Option<&str>) -> Result<()> {
-    let existing = connect_link::load(home);
-    if let Ok(Some(current)) = &existing
-        && !relink
-    {
-        println!(
-            "Already linked to {} at {}. Nothing changed; run `zerohead connect --relink` to link again.",
-            current.account.email, current.service_url
-        );
-        return Ok(());
-    }
-    if let Err(error) = &existing
-        && !relink
-    {
-        bail!("{error}. Run `zerohead disconnect`, or link again with --relink.");
-    }
-    let url = connect_link::service_url(url).map_err(anyhow::Error::msg)?;
-    let name = name.map(str::to_owned).unwrap_or_else(default_name);
-    let previous = existing.ok().flatten();
-    if let Some(warning) = key_file_warning(
-        cfg!(windows),
-        &absolute(home),
-        profile_folder().as_deref(),
-        roaming_folder().as_deref(),
-    ) {
-        eprintln!("WARNING: {warning}");
-    }
-
-    runtime()?.block_on(async {
-        let cfg = ConnectConfig::new(url.clone()).context("the service address is not usable")?;
-        let login = start_device_login(&cfg)
-            .await
-            .map_err(|error| anyhow::anyhow!("could not reach the Connect service at {url}: {error}"))?;
-        println!("To link this computer, open {}", login.verification_uri);
-        println!("and enter the code {}", login.user_code);
-        println!("Approve it only if you started this sign-in yourself.");
-        let _ = std::io::stdout().flush();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(login.expires_in);
-        let session = loop {
-            if tokio::time::Instant::now() >= deadline {
-                bail!("the code expired; run the command again");
-            }
-            match poll_device_login(&cfg, &login).await {
-                Ok(LoginPoll::Approved(session)) => break session,
-                Ok(LoginPoll::Pending | LoginPoll::SlowDown) => {}
-                Ok(LoginPoll::Denied) => bail!("the sign-in was denied"),
-                Ok(LoginPoll::Expired) => bail!("the code expired; run the command again"),
-                // The service did not answer this time: keep asking until the code expires.
-                Err(LinkError::Request) => {}
-                Err(error) => bail!("the sign-in failed: {error}"),
-            }
-        };
-        let account = account_info(&cfg, &session)
-            .await
-            .map_err(|error| anyhow::anyhow!("could not read the account: {error}"))?;
-
-        // The new sign-in is approved: only now let go of the old link, which frees its place
-        // in the plan.
-        let unlinked_previous = match &previous {
-            Some(previous) => unlink_previous(previous).await,
-            None => false,
-        };
-
-        let keys = generate_computer_keys();
-        let registered = register_computer(&cfg, &session, &name, &keys).await;
-        let computer = match registered {
-            Ok(computer) => computer,
-            Err(error) => {
-                sign_out(&cfg, &session).await;
-                if unlinked_previous {
-                    // The old link is dead at the service now; don't leave it looking usable.
-                    let _ = connect_link::remove(home);
-                    bail!(
-                        "{}. This computer is now unlinked: the previous link was removed at the service. Link it again with `zerohead connect --url {}`.",
-                        register_error(&error),
-                        url.as_str().trim_end_matches('/')
-                    );
-                }
-                bail!("{}", register_error(&error));
-            }
-        };
-        sign_out(&cfg, &session).await;
-        drop(session);
-        let stored = StoredLink {
-            service_url: url.as_str().trim_end_matches('/').to_owned(),
-            computer,
-            keys,
-            account,
-            linked_at: now_ms(),
-        };
-        // A running server removes the previous link's devices from the list when it sees the
-        // file change.
-        connect_link::save(home, &stored).context("could not store the link")?;
-        println!(
-            "Linked to {} ({}) as \"{name}\".",
-            stored.account.email, stored.service_url
-        );
-        println!("A running `zerohead serve` connects within a second; otherwise it connects when it starts.");
-        Ok(())
-    })
-}
-
-fn register_error(error: &LinkError) -> String {
-    match error {
-        LinkError::PlanLimit => "the account's plan allows no more computers. Unlink one in your Connect account, or run this again with --relink on the computer that is linked now".to_owned(),
-        error => format!("could not link this computer: {error}"),
+/// The owner signs in on any device with a screen, with a short code from here.
+pub(crate) async fn sign_in_elsewhere(cfg: &ConnectConfig, to: &str) -> Result<AccountSession> {
+    let url = &cfg.base_url;
+    let login = start_device_login(cfg).await.map_err(|error| {
+        anyhow::anyhow!("could not reach the Connect service at {url}: {error}")
+    })?;
+    println!("{to}, open {}", login.verification_uri);
+    println!("and enter the code {}", safe(&login.user_code));
+    println!("Approve it only if you started this sign-in yourself.");
+    let _ = std::io::stdout().flush();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(login.expires_in);
+    loop {
+        if tokio::time::Instant::now() >= deadline {
+            bail!("the code expired; run the command again");
+        }
+        match poll_device_login(cfg, &login).await {
+            Ok(LoginPoll::Approved(session)) => return Ok(session),
+            Ok(LoginPoll::Pending | LoginPoll::SlowDown) => {}
+            Ok(LoginPoll::Denied) => bail!("the sign-in was denied"),
+            Ok(LoginPoll::Expired) => bail!("the code expired; run the command again"),
+            // The service did not answer this time: keep asking until the code expires.
+            Err(LinkError::Request) => {}
+            Err(error) => bail!("the sign-in failed: {error}"),
+        }
     }
 }
 
 /// Signs the account session out at the service. The computer never needs it again; a failure
 /// only leaves it to expire.
-async fn sign_out(cfg: &ConnectConfig, session: &zerohead_link::AccountSession) {
+pub(crate) async fn sign_out(cfg: &ConnectConfig, session: &AccountSession) {
     let _ = tokio::time::timeout(UNLINK_TIMEOUT, zerohead_link::sign_out(cfg, session)).await;
-}
-
-/// `true` when the service removed the previous registration.
-async fn unlink_previous(previous: &StoredLink) -> bool {
-    let Ok(url) = connect_link::service_url(&previous.service_url) else {
-        return false;
-    };
-    let Ok(cfg) = ConnectConfig::new(url) else {
-        return false;
-    };
-    match tokio::time::timeout(
-        UNLINK_TIMEOUT,
-        unlink_this_computer(&cfg, &previous.computer),
-    )
-    .await
-    {
-        Ok(Ok(())) => {
-            println!("The previous link was removed at the service.");
-            true
-        }
-        _ => {
-            println!(
-                "The previous link could not be removed at the service; remove it in your Connect account."
-            );
-            false
-        }
-    }
-}
-
-/// `zerohead disconnect`
-pub fn disconnect(home: &Path) -> Result<()> {
-    let stored = match connect_link::load(home) {
-        Ok(Some(stored)) => Some(stored),
-        Ok(None) => {
-            println!("This computer is not linked to Connect.");
-            return Ok(());
-        }
-        Err(error) => {
-            println!("The link file could not be read ({error}); removing it.");
-            None
-        }
-    };
-    if let Some(stored) = &stored {
-        let told = match connect_link::service_url(&stored.service_url)
-            .ok()
-            .and_then(|url| ConnectConfig::new(url).ok())
-        {
-            Some(cfg) => runtime()?.block_on(async {
-                tokio::time::timeout(UNLINK_TIMEOUT, unlink_this_computer(&cfg, &stored.computer))
-                    .await
-            }),
-            None => Ok(Err(LinkError::InvalidConfiguration)),
-        };
-        match told {
-            Ok(Ok(())) => println!(
-                "The service removed this computer from {}.",
-                stored.account.email
-            ),
-            Ok(Err(error)) => println!(
-                "The service could not be told ({error}). This computer is unlinked here anyway; remove it in your Connect account too."
-            ),
-            Err(_) => println!(
-                "The service did not answer. This computer is unlinked here anyway; remove it in your Connect account too."
-            ),
-        }
-    }
-    // A running server removes the Connect devices from the list when it sees the file go;
-    // a stopped one does when it next starts.
-    connect_link::remove(home).context("could not remove the link file")?;
-    println!(
-        "Unlinked. A running server drops the relay connection and every remote session within a second."
-    );
-    Ok(())
 }
 
 /// `zerohead connect status`
@@ -235,9 +72,10 @@ pub fn status(home: &Path, server: SocketAddr) -> Result<()> {
         Ok(Some(stored)) => {
             println!(
                 "Connect: linked to {} at {}",
-                stored.account.email, stored.service_url
+                safe(&stored.account.email),
+                safe(&stored.service_url)
             );
-            println!("Computer: {}", stored.computer.computer_id);
+            println!("Computer: {}", safe(&stored.computer.computer_id));
         }
         Ok(None) => println!("Connect: not linked"),
         Err(error) => println!("Connect: the link cannot be used: {error}"),
@@ -259,7 +97,7 @@ pub fn status(home: &Path, server: SocketAddr) -> Result<()> {
             if let Some(detail) = &status.detail {
                 relay = format!("{relay} ({detail})");
             }
-            println!("Relay: {relay}");
+            println!("Relay: {}", safe(&relay));
             let connected: Vec<_> = status.devices.iter().filter(|d| d.sessions > 0).collect();
             println!("Devices connected now: {}", connected.len());
             if let Some(hint) = link_hint(matches!(linked, Ok(Some(_))), &status) {
@@ -279,8 +117,8 @@ pub fn status(home: &Path, server: SocketAddr) -> Result<()> {
         for device in devices {
             println!(
                 "  {}  {}{}",
-                device.connect_device_id,
-                device.name,
+                safe(&device.connect_device_id),
+                safe(&device.name),
                 if device.refused { "  (refused)" } else { "" }
             );
         }
@@ -290,11 +128,13 @@ pub fn status(home: &Path, server: SocketAddr) -> Result<()> {
 
 /// `zerohead connect refuse <id>`
 pub fn refuse(home: &Path, connect_device_id: &str) -> Result<()> {
-    let id = connect_device_id.trim();
+    // As it is: one that is known here with a space in front has to be found with it.
+    let id = connect_device_id;
     if id.is_empty() || id.len() > 64 {
         bail!("give the device's Connect ID, as `zerohead connect status` lists it");
     }
     Store::open(home)?.refuse_connect_device(id)?;
+    let id = safe(id);
     println!(
         "Refused {id}. This computer turns its sessions away until `zerohead connect allow {id}`; a running server closes its open sessions within a second."
     );
@@ -303,10 +143,11 @@ pub fn refuse(home: &Path, connect_device_id: &str) -> Result<()> {
 
 /// `zerohead connect allow <id>`
 pub fn allow(home: &Path, connect_device_id: &str) -> Result<()> {
-    let id = connect_device_id.trim();
+    let id = connect_device_id;
     if !Store::open(home)?.allow_connect_device(id)? {
         bail!("this computer has no record of a Connect device {id}");
     }
+    let id = safe(id);
     println!("Allowed {id} again. A running server lets it in within a second.");
     Ok(())
 }
@@ -440,7 +281,6 @@ mod tests {
             detail: None,
             retry_at: None,
             devices: vec![],
-            pairing: None,
         }
     }
 

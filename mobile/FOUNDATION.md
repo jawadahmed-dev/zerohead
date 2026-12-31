@@ -1,6 +1,6 @@
 # Building a screen in `mobile/`
 
-What every screen stands on. The apps have the web app's two looks, Ashfall and Photocopy (`plan/60`), in light and dark. A corner is `corner(8.dp)` or one of the shapes in `parts/Press.kt`, never `RoundedCornerShape`, because Photocopy has none. The spec of a screen is the web app at phone width: `web/src` for its words and rules, `design/tokens.css` for its colours. Take the web's words unchanged.
+The phone and desktop apps share screens, words and rules. Both have Ashfall and Photocopy (`plan/60`) in light and dark, with colours from `design/tokens.css`. A corner is `corner(8.dp)` or one of the shapes in `parts/Press.kt`, never `RoundedCornerShape`, because Photocopy has none.
 
 Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 
@@ -8,9 +8,11 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 |---|---|
 | `theme/` | Colours, type, and the owner's choice of light or dark |
 | `parts/` | Components, one file for each topic |
-| `icons/` | Every Lucide icon that `web/src` uses |
+| `icons/` | The apps' Lucide icons |
 | `character/` | The bots' characters and `AgentFace` |
-| `lib/` | Rules without a screen, ported from `web/src/lib` |
+| `trust/` | The rules of the account's list of devices, the same as in `crates/trust`. Never change them here alone |
+| `account/` | Signing in, being let in, approving, and signing changes, without a screen. See "The account" |
+| `lib/` | Rules without a screen, shared by all the apps |
 | `model/`, `data/` | What is read, and how, one file for each group |
 | `shell/` | The bars, navigation, and what all screens share (`Here`, `Overview`) |
 | `shared/` | Large pieces that several groups use: `ModelRow`, `FolderSheet`, `Files` with `Gallery`, `DictateButton`. Their names and parameters are fixed |
@@ -48,19 +50,46 @@ fun RunScreen(here: Here, id: String) {
 }
 ```
 
+## In a window
+
+The desktop remembers **Skip sign-up**. Local screens can have no `Owner` and no account. Use `LocalPlaces.current?.manage` to open the sign-in or manage an account. Keep local data, drafts, notices and updates independent of Connect.
+
+The desktop app shows the same screens. A new one needs nothing for it, and these are the places where it can have more:
+
+- `Zh.desk` says how something is drawn: a mouse, a keyboard, a wide window, and things to press from 28 dp. `LocalDesk.current` is what only a computer has, and null on a phone. Never copy a screen for it.
+- `Screen(…, wide = Wide.LIST)` gives a list with columns more width than words get.
+- A section whose list stays beside what it opens is one line in `listOf` (`desktop/DesktopCompany.kt`). `LocalPane` says whether a screen stands beside its list.
+- A route that is only a `Sheet` stands over the open screen: both functions of `desktop/Over.kt`.
+- Every key is in `Shortcut` (`desktop/Keys.kt`), which is also the list the owner sees with Ctrl+/. Take one with `OnKey(Shortcut.X) { … }`, which gives false to pass it on, or name it on an `IconButton(key = …)`. In a box to write in, `sendOnEnter`, `pasteFiles`, `dropFiles` and `offerKeys` (`desktop/Focus.kt`, `Offers.kt`).
+- What is written and not sent is there again after a restart, an update or Quit: `rememberDraft(here, "answer/$id")` for one box and `rememberUnsentForm` for a form (`desktop/Unsent.kt`). What cannot be kept calls `HoldRestart { changed }`: then the update waits and Quit asks once, as it does while a dialog is open. A sign-out forgets all of it, and so does another account. Signing in again as the same person does not (`Desk.wordsBelongTo`).
+- In a window `LocalLifecycleOwner` is `desk.seen`: resumed while the window is on the screen, with or without the keyboard, and stopped in the tray. A dialog keeps it through `StillSeen`. Use it for what only goes on while somebody looks.
+- What the sidebar holds lives longer than a section, and each section has its own `Here`. Never `remember(here)` there what has to last.
+- A link from outside goes through `placeOf` (`shell/Links.kt`). A new place in `findLink` goes into `PLACES` too. A link only shows something.
+- Test with `openDesk { … }` (`jvmTest/…/desktop/DeskHarness.kt`). `key(…)` presses a key and `escape()` is Esc.
+
 ## `Here`
 
 | Use | For |
 |---|---|
 | `here.go(RunRoute(id))`, `here.replace(…)`, `here.back()` | Moving. Any route opens over any screen |
 | `here.onBack` | For `Screen(here.onBack)`. Null on the first screen of a section |
-| `here.openChat(task, bot)` | A conversation, always in Team |
+| `here.openChat(task, bot)`, `here.openLead()` | A conversation, always in Team, and the lead's |
 | `here.sections.open(Section.TEAM, AgentRoute(id))` | Another section, with something over it |
 | `here.api`, `here.computer` | The company, and the whole computer |
 | `here.all` | The shared lists. Do not read them again: agents, teams, tasks, the newest 100 runs, Inbox, pending approvals, bots, budgets, costs, projects, memory pages, proposals, connectors, triggers, tools |
 | `here.all.nameOf(id)`, `.lines[id]`, `.now` | A name (also of an archived agent), an agent's line, the time |
 | `here.levels` | What this computer can do |
 | `here.key("run/$id")` | The key of a `rememberLive`. It holds the company, so one never shows the other's data |
+
+## Conversations
+
+`PagePreview.kt` draws one visible page at a time. `PageConversation` keeps failed attempts and heights while a chat is open. Only the source comes from `ui_blocks.read_page`. Use `contract/page.html` for both the picture and **Open**. The desktop helper takes the width, density in pixels, text size, look and page bytes on stdin. Keep the pipe open until the picture arrives. Closing it cancels the work.
+
+A chat and a task (`screens/tasks/TaskTalk.kt`) are drawn from the same parts, in `screens/chats/Talk.kt`: `TalkFrame` with the panel, `TalkList` with its scroll rules, the lines for a day and for new things, `WorkingLine` and `TalkBox`. Change them there and never copy one. What a task's conversation is made of, and why nobody starts on it, is in `lib/TaskTalk.kt`, without a screen.
+
+An agent's task is started only by `CreateTaskSheet` in its chat: the plus, `/task`, Ctrl+N in a window, or `here.openLead(create = true)`. `WhereTasksStartTest` names the few other places that may make a task. Send it again only through its `TaskAttempt`, with the same key.
+
+A message goes through the `Outbox`, in a window for chats and tasks, on a phone for tasks (`rememberTaskOutbox`, kept while the app runs). A chat knows the key of a message, and a task does not: after a lost answer the outbox looks whether the message is in the task, and only the owner's press sends it again. Never send a comment another way.
 
 State that has to come back after the screen was left goes into `rememberSaveable`, as text or a number and never as an enum or an object.
 
@@ -69,9 +98,9 @@ State that has to come back after the screen was left goes into `rememberSaveabl
 - **Read** with `rememberLive`. It asks again after a reconnect and after an event its `…Changes` object names, and keeps the last answer while it does. Draw it with `live(…)` in a list or `Loaded(…)` elsewhere: both say loading, error and "out of date". For one thing asked for by its ID say what it is, `live(task, "Loading task…", "task")`, and one that was deleted says that it is gone.
 - **Change** through `work.run { … }` of `rememberWork()`. A second press does nothing while the first is on its way, and `work.error` holds the words. A change is never sent twice, so never repeat one by yourself.
 - **Methods** are only in `data/`: `read("runs.get")` for what changes nothing, `change("runs.cancel")` for the rest. The test compares both with `methodKinds.ts`.
-- **Events:** each `data/` file ends with an object such as `TaskChanges`. Take the rules from `web/src/api/events.ts`.
+- **Events:** each `data/` file ends with an object such as `TaskChanges`. Match the events in `crates/core/src/event.rs` and include changes that affect Inbox in `InboxChanges`.
 - **Models** hold only the fields used. What can be missing has a default. A kind or a status is a `String`, and one that is unknown is shown and never breaks.
-- **Levels:** the app needs level 78. For more, add a question to `Levels` with the constant's name from `web/src/api/serverInfo.ts`. A setting that the computer keeps to itself (`!here.levels.hasRemoteSettings`) can be read, and says `ON_THE_COMPUTER`.
+- **Levels:** the app needs level 78. For more, add a question to `Levels` with the constant's name from `contract/apiLevels.ts`. A setting that the computer keeps to itself (`!here.levels.hasRemoteSettings`) can be read, and says `ON_THE_COMPUTER`.
 
 ## Components
 
@@ -146,13 +175,13 @@ Switch("Agents hire without asking you", on, { … }, note = "Off: each hire wai
 SettingsCard("Voice", Lucide.Mic, actions = { … }) { … }                                                      // what needs more room
 ```
 
-Each card is a file of its own in `screens/settings/`, listed in its section in `SettingsScreen.kt`, and in `lib/SettingsIndex.kt` for the search. A test holds that list to the web's.
+Each card is a file of its own in `screens/settings/`, listed in its section in `SettingsScreen.kt`, and in `lib/SettingsIndex.kt` for the search. A test holds that list to `contract/settingsIndex.ts`.
 
 **Colours and type:** `Zh.colors.textMuted`, `Zh.type.small`, `Zh.ink`, `Zh.look.dark`, `Zh.still` (less motion). Never write a colour in a screen. `light` and the sun (`NeedsDisc`) are only for what needs the owner, always with words or a number. `water` is only for what runs.
 
 **Characters:** `AgentFace(id, name, ring)` knows the bot's look and mood. `Character(look, mood = Mood.READ)` is the large one.
 
-**Icons:** after the web uses a new one, run `node mobile/scripts/icons.mjs` (needs `web/node_modules`).
+**Icons:** use `Lucide.Name` in Kotlin, then run `node mobile/scripts/icons.mjs` after `pnpm --dir site install --frozen-lockfile`. The generator keeps the original palette and finds new names in the apps' sources.
 
 ## Tests
 
@@ -176,9 +205,31 @@ class RunsTest {
 
 ## Rules
 
-- **Approve** stands only where everything it allows is on the screen. A kind this app does not show completely says "Look first" and where to answer (`canApprove` and `ON_THE_WEB` in `screens/approvals/ApprovalBody.kt`).
+- **Approve** stands only where everything it allows is on the screen. Check `canApprove` in `screens/approvals/ApprovalBody.kt`. Unknown fields and incomplete requests must never get a yes.
 - What does nothing yet is not drawn, or says so.
 - A state is always in words. A dot, a colour or a character only repeats it.
 - No Material component and no Compose dialog. `Sheet` and `Menu` are the only things over a page.
 - No password, code or key in `rememberSaveable`, a log or a test's text.
 - Warnings are errors.
+
+## The account
+
+Only phones and access through Connect require an account. `SignedIn.kt` remembers the desktop choice. A signed removal locks the app across restarts. A sign-out or a signed close offers **Skip sign-in** and asks before releasing a `signed_out` or `closed` hold. Only a new first entry made here can add an existing unclaimed computer automatically. See `SignedInTest` and `JourneysEndToEndTest`.
+
+`data/Account.kt` says where the app is (`Stage`), and `account/` does the work (`connect/PROTOCOL.md` §17 and §18). The desktop app uses the same.
+
+- **Connect is never believed.** `Joiner` and `Approver` keep the first answer and make the number once. When a value changes later, when the app was closed while comparing, or after a no, the request is over and its keys are never offered again.
+- **A name that only Connect gives is not shown as true.** A request is "A new device" until the device itself has shown its offer with the number.
+- **A recovery code fits one list,** the one that its first device began. Compare it with `Entering.checkCode` before anything of a list is shown.
+- **`Member.change` is the only way to sign.** It compares the service's list with the own one, asks the service without a signature, signs with one question, saves, and sends the same bytes until the outcome is known. Never sign beside it.
+- **Nothing Connect says wipes anything.** Keys and the list go only with a signed end or the person's own sign-out. Signing in again makes its keys in the other place (`Platform.keys(spare)`, saved with the membership and with the sign-in), and the old ones go once the device is in.
+- **`ServiceError.definite`** says whether an answer is about what was sent. A plain `401`, `403` or `404` is not: what was signed is kept and asked for again. Every refused entry stays in `refused` (`SavedMembership`, and `SavedEntering` for the way back in), goes out with the same bytes the next time, and is told to the person when it turns up in the list. When the old bytes take more away than the person wants now, `TakesMore` says so before they go.
+- **What the person saw is what is signed.** Removing devices and getting back in go by the list that was on the screen. When it changed, `ListChanged` shows the new one, with what is new marked. What a device brought in later is asked of the list (`broughtBy`), which knows who signed each entry, also of devices that are gone.
+- **`Member.attach` is the only place that trusts a list for the zerohead beside the app.** By then the list has that computer. `SavedMembership.attach` keeps the person's yes for one server ID, and what was cut short before its entry was signed is dropped, so that the page asks again (`dropUnsigned`).
+- **A computer in another account** moves with `anew` in `account.host_offer`, only after the person at it said yes. It stays in the other account until `account.attach`. That is so for a link from before there were lists too: after a yes its credential and key are never used here.
+- **A no counts at once.** `Approver.refuse` ends the request here first, and goes on telling Connect behind it.
+- **The way from before there were lists** goes back only to the computer that this phone had open, with the key it kept. A phone that signed in with a password has only its session, and Connect ends that when another device is removed. Then it signs in again and forgets nothing (`Account.signInAgain`). A phone already paired by code instead keeps its own credential for one computer (§10). New devices use account approval.
+- **A zerohead that the desktop app cannot open** is an `Already` (`desktop/ServerSetUp.kt`): older, stopped, started by hand, or in a Linux on Windows. Then nothing offers to set one up or to take a file, except in Windows itself beside one in Linux that does not answer. An older one updates itself with its own `zerohead update`, which waits for its agents.
+- **The recovery code** is only in `Account.newCode`, which gives it only while the list has its key: a code goes with its key everywhere (`FreshCode`), and one that did not come to count is never shown. A screen that shows or takes it calls `KeepScreenPrivate()`.
+- Classes with a credential have their own `toString()` without it.
+- `platform/SigningKeys.kt` is what each system implements. `StandInConnect` in the tests answers as the service does, and can lie or lose an answer: a new step gets a test for each value that it could change.

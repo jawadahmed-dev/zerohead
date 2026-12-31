@@ -117,7 +117,7 @@ export interface FcmMessage {
 /** `gone`: Google knows no such app any more. */
 export async function sendFcm(
   env: Env,
-  message: FcmMessage,
+  message: FcmMessage | (Omit<FcmMessage, "ciphertext"> & { account: true }),
   send: PushFetch,
 ): Promise<{ status: number; gone: boolean }> {
   const account = fcmAccount(env);
@@ -128,7 +128,8 @@ export async function sendFcm(
     message: {
       fid: message.fid,
       // Too long to carry: the app then says that something needs attention.
-      data: message.ciphertext.length <= MAX_DATA_CHARS ? { m: message.ciphertext } : { long: "1" },
+      data: "account" in message ? { account: "1" }
+        : message.ciphertext.length <= MAX_DATA_CHARS ? { m: message.ciphertext } : { long: "1" },
       android: {
         // A sleeping phone gets a normal message only when it wakes, soon enough for a status.
         priority: message.replaces || message.urgency === "low" || message.urgency === "very-low" ? "NORMAL" : "HIGH",

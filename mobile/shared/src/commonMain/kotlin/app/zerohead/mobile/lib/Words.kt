@@ -5,7 +5,7 @@ import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
-/* Counts, names and times in words, as `web/src/lib/{agentsState,harness,format,whatHappened}.ts` say them. */
+/* Counts, names and times in words. */
 
 private val NUMBER_WORDS = listOf(
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
@@ -39,6 +39,24 @@ fun clockTime(ms: Long, now: Long, zone: TimeZone = here): String {
     return if (then.date == at(now, zone).date) time else "${then.day} ${MONTHS[then.month.ordinal].take(3)} $time"
 }
 
+private val DAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+/** "9:41", "tomorrow, 9:41", "Monday, 10:02" within a week, then "12 December, 10:02". For a moment that is meant to be waited for. */
+fun pointWords(ms: Long, now: Long, zone: TimeZone = here): String {
+    val then = at(ms, zone)
+    val today = at(now, zone).date
+    val time = "${then.hour}:${two(then.minute)}"
+    val away = then.date.toEpochDays() - today.toEpochDays()
+    val day = when {
+        away == 0L -> return time
+        away == 1L -> "tomorrow"
+        away == -1L -> "yesterday"
+        away in -6L..6L -> DAYS[then.dayOfWeek.ordinal]
+        else -> "${then.day} ${MONTHS[then.month.ordinal]}" + if (then.year == today.year) "" else " ${then.year}"
+    }
+    return "$day, $time"
+}
+
 /** The month of a budget, which begins and ends at 00:00 UTC. */
 fun monthName(ms: Long): String = MONTHS[at(ms, TimeZone.UTC).month.ordinal]
 
@@ -49,8 +67,11 @@ fun utcMonthStart(ms: Long, offset: Int = 0): Long {
     return kotlinx.datetime.LocalDate(month.floorDiv(12), month.mod(12) + 1, 1).toEpochDays() * 86_400_000L
 }
 
+/** "12 December", as the day is in this zone. */
+fun dayAndMonth(ms: Long, zone: TimeZone): String = at(ms, zone).let { "${it.day} ${MONTHS[it.month.ordinal]}" }
+
 /** "1 January", of a UTC day. */
-fun utcDay(ms: Long): String = at(ms, TimeZone.UTC).let { "${it.day} ${MONTHS[it.month.ordinal]}" }
+fun utcDay(ms: Long): String = dayAndMonth(ms, TimeZone.UTC)
 
 private fun minutesFrom(from: Long, to: Long) = maxOf(0, (to - from) / 60_000)
 
@@ -94,6 +115,8 @@ fun relativeTime(ms: Long?, now: Long): String {
 val ADAPTER_LABELS = mapOf(
     "claude_code" to "Claude Code", "codex" to "Codex", "opencode" to "OpenCode", "cursor" to "Cursor", "pi" to "Pi",
     "antigravity" to "Antigravity", "http" to "HTTP", "process" to "Process",
+    "acp_gemini" to "Gemini CLI", "acp_grok" to "Grok Build", "acp_copilot" to "GitHub Copilot", "acp_goose" to "goose",
+    "acp_qwen" to "Qwen Code", "acp_kimi" to "Kimi Code", "acp_vibe" to "Mistral Vibe", OTHER_PROGRAM to "Another program",
 )
 
 fun adapterLabel(adapter: String): String = ADAPTER_LABELS[adapter] ?: adapter

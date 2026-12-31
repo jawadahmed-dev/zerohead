@@ -89,10 +89,10 @@ fun NewAgentScreen(here: Here) {
         "An agent tool you connected on this computer.", "It can see tasks assigned to itself and anyone below it in the tree.")
     val routerProblem = if (tool == "openrouter") slugProblem(model.model.orEmpty()) else null
     Sheet(
-        heading[activeStep], ::close, lead = leads[activeStep], tone = SheetTone.ONBOARDING, busy = work.busy, error = problem ?: work.error,
-        out = { if (activeStep > 0) OutlineButton("Back", enabled = !work.busy) { step--; problem = null } else PlainButton("Cancel", onClick = ::close) },
+        heading[activeStep], { close() }, lead = leads[activeStep], tone = SheetTone.ONBOARDING, busy = work.busy, error = problem ?: work.error,
+        out = { if (activeStep > 0) OutlineButton("Back", enabled = !work.busy) { step--; problem = null } else PlainButton("Cancel", onClick = { close() }) },
         main = {
-            if (activeStep > 0) PlainButton("Cancel", enabled = !work.busy, onClick = ::close)
+            if (activeStep > 0) PlainButton("Cancel", enabled = !work.busy, onClick = { close() })
             MainButton(if (last) if (work.busy) "Creating…" else "Create" else "Next", enabled = !work.busy && (activeStep == 0 || routeTool != null && routerProblem == null)) {
                 problem = when {
                     name.isBlank() -> "Give the agent a name."
@@ -137,12 +137,17 @@ fun NewAgentScreen(here: Here) {
                 }
                 connected.forEach { harness ->
                     Choice(harness.label, toolSpecs[harness.harness]?.summary, tool == harness.harness, !work.busy) { selected = harness.harness }
+                    if (tool == harness.harness) {
+                        harness.notes.forEach { Note(it) }
+                        limitNote(harness.harness)?.let { Note(it) }
+                    }
                 }
                 if (routers.isNotEmpty()) Choice("OpenRouter", "Choose a model from OpenRouter.", tool == "openrouter", !work.busy) { selected = "openrouter" }
                 if (tool == "openrouter" && throughTool != null) {
                     ModelRow(here, "Model", "openrouter", model, !work.busy) { model = it }
                     if (routers.size > 1) PickRow("Through", routers.map { Option(it.harness, it.label) }, throughTool.harness, { through = it }, enabled = !work.busy)
                     else Note("Through ${throughTool.label}")
+                    limitNote(throughTool.harness, openRouter = true)?.let { Note(it) }
                     if (model.model != null && routerProblem != null) Trouble(routerProblem)
                     if (routerKey.value?.key?.set == false) {
                         Note("No OpenRouter key is set, so this agent will wait.")

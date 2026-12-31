@@ -6,6 +6,17 @@ use ts_rs::TS;
 
 pub const MAX_UI_BLOCKS: usize = 4;
 pub const UI_BLOCK_BYTES: usize = 32768;
+pub const PAGE_BYTES: usize = 512 * 1024;
+pub const PAGE_OFFLINE_HINT: &str = " This page works offline. Put scripts and styles inside it, embed pictures as base64 and use the supplied fonts.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct UiBlocksReadPageParams {
+    pub company_id: CompanyId,
+    pub block_id: UiBlockId,
+    pub offset: u64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -21,10 +32,12 @@ pub enum UiBlockStatus {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum UiBlockKind {
+    Page,
     DecisionCard,
     ActionProposal,
     EntitySnapshot,
     MetricTable,
+    Chart,
     ChecklistCard,
 }
 
@@ -32,6 +45,10 @@ pub enum UiBlockKind {
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 #[ts(export)]
 pub enum UiBlockPayload {
+    Page {
+        title: String,
+        about: String,
+    },
     DecisionCard {
         title: String,
         summary: Option<String>,
@@ -55,6 +72,7 @@ pub enum UiBlockPayload {
         rows: Vec<Vec<String>>,
         footnote: Option<String>,
     },
+    Chart(Chart),
     ChecklistCard {
         title: String,
         items: Vec<ChecklistItem>,
@@ -66,12 +84,80 @@ pub enum UiBlockPayload {
 impl UiBlockPayload {
     pub fn kind(&self) -> UiBlockKind {
         match self {
+            Self::Page { .. } => UiBlockKind::Page,
             Self::DecisionCard { .. } => UiBlockKind::DecisionCard,
             Self::ActionProposal { .. } => UiBlockKind::ActionProposal,
             Self::EntitySnapshot { .. } => UiBlockKind::EntitySnapshot,
             Self::MetricTable { .. } => UiBlockKind::MetricTable,
+            Self::Chart(_) => UiBlockKind::Chart,
             Self::ChecklistCard { .. } => UiBlockKind::ChecklistCard,
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct Chart {
+    pub title: String,
+    pub shape: ChartShape,
+    pub labels: Vec<String>,
+    pub series: Vec<ChartSeries>,
+    pub unit: ChartUnit,
+    pub currency: Option<String>,
+    pub x_axis: Option<String>,
+    pub y_axis: Option<String>,
+    pub footnote: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ChartShape {
+    Line,
+    Area,
+    Bar,
+    StackedBar,
+    Ring,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ChartUnit {
+    Number,
+    Percent,
+    Money,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ChartSeries {
+    pub name: String,
+    // JSON numbers exclude infinities and NaN, and preserve integer values in storage.
+    #[ts(type = "Array<number | null>")]
+    pub values: Vec<Option<serde_json::Number>>,
+}
+
+impl Chart {
+    /// A row for clients without a chart renderer.
+    pub fn row(&self, index: usize) -> String {
+        let mut cells = vec![self.labels[index].clone()];
+        for series in &self.series {
+            let value = match series.values.get(index).and_then(Option::as_ref) {
+                None => "—".to_owned(),
+                Some(n) => match self.unit {
+                    ChartUnit::Number => n.to_string(),
+                    ChartUnit::Percent => format!("{n}%"),
+                    ChartUnit::Money => {
+                        format!("{} {n}", self.currency.as_deref().unwrap_or_default())
+                    }
+                },
+            };
+            cells.push(format!("{}: {value}", series.name));
+        }
+        cells.join(" | ")
     }
 }
 
@@ -218,6 +304,10 @@ pub enum ProposedAction {
     CreateRoutine {
         name: String,
         schedule: RoutineSchedule,
+        /// Filled before the owner sees it. Older proposals were always in UTC.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        time_zone: Option<String>,
         prompt: String,
         assignee_agent_id: AgentId,
         notify: Option<RoutineNotify>,
@@ -357,15 +447,6 @@ pub enum UiBlockAction {
     Dismiss,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum StandaloneChatUiBlockAction {
-    Submit,
-    Dismiss,
-    ToggleCheck,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export, optional_fields)]
@@ -418,19 +499,4 @@ pub struct UiBlocksToggleCheckParams {
 #[ts(export)]
 pub struct StandaloneChatUiBlocksParams {
     pub chat_id: StandaloneChatId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-#[ts(export, optional_fields)]
-pub struct StandaloneChatResolveUiBlockParams {
-    pub chat_id: StandaloneChatId,
-    pub block_id: UiBlockId,
-    pub action: StandaloneChatUiBlockAction,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answers: Option<DecisionAnswers>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub item_index: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checked: Option<bool>,
 }

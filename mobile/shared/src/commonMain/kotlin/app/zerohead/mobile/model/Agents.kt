@@ -12,6 +12,10 @@ data class AgentHold(
     /** Of a budget: `company`, `team` or `agent`. */
     val scope: String? = null,
     @SerialName("budget_id") val budgetId: String? = null,
+    val adapter: String? = null,
+    /** Which of the tool's usage windows is full. */
+    val label: String? = null,
+    val reasons: List<String> = emptyList(),
     @SerialName("resets_at") val resetsAt: Long? = null,
     @SerialName("earliest_retry_at") val earliestRetryAt: Long? = null,
 )
@@ -35,6 +39,7 @@ data class Agent(
     @SerialName("project_ids") val projectIds: List<String> = emptyList(),
     @SerialName("default_project_id") val defaultProjectId: String? = null,
     val instructions: String = "",
+    @SerialName("instructions_author") val instructionsAuthor: String? = null,
     @SerialName("heartbeat_interval_s") val heartbeatInterval: Int? = null,
     @SerialName("can_edit_own_instructions") val canEditOwnInstructions: Boolean? = null,
     @SerialName("use_all_connectors") val useAllConnectors: Boolean? = null,
@@ -68,6 +73,7 @@ data class AgentBotFiles(
     val files: List<AgentBotFile> = emptyList(),
 )
 
+/** [shortened] when [observed] or [diff] was left out. Either of them is enough to see the whole change. */
 @Serializable
 data class AgentBotFile(
     val path: String,
@@ -97,6 +103,10 @@ data class AgentModel(
     @SerialName("default_effort") val defaultEffort: String? = null,
     @SerialName("is_default") val isDefault: Boolean = false,
     val secondary: Boolean = false,
+    @SerialName("context_window") val contextWindow: Long? = null,
+    /** Where a level is a model of its own to the tool. */
+    @SerialName("effort_model_ids") val effortModelIds: Map<String, String> = emptyMap(),
+    @SerialName("subscription_note") val subscriptionNote: String? = null,
 )
 
 @Serializable
@@ -105,6 +115,9 @@ data class AgentModelCatalog(
     val models: List<AgentModel> = emptyList(),
     @SerialName("account_note") val accountNote: String? = null,
     val problem: String? = null,
+    /** `discovered`: the tool was asked. */
+    val source: String? = null,
+    @SerialName("fetched_at") val fetchedAt: Long? = null,
 )
 
 @Serializable

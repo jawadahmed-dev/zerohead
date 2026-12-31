@@ -1,14 +1,17 @@
-//! The `zerohead` binary: `serve`, `pair`, `tui`, `status`, `update`, `service`, `harness`, `connect`,
-//! `disconnect`, and `agent` inside an agent's run.
+//! The zerohead server, service, account, owner and agent commands.
 
+mod account;
 mod agent;
 mod app;
+mod app_gone;
+mod backup;
 mod browser;
-mod chat;
 mod company;
 mod connect;
+mod delete_data;
 mod finish;
 mod harness;
+mod owner;
 mod service;
 mod telemetry;
 #[cfg(feature = "test-update")]
@@ -29,7 +32,7 @@ use clap::parser::ValueSource;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use etcetera::base_strategy::{BaseStrategy, choose_native_strategy};
 use zerohead_engine::EngineConfig;
-use zerohead_server::{Config, PAIRING_CODE_LIFETIME, Server, StartupOverride};
+use zerohead_server::{Config, Server, StartupOverride};
 use zerohead_store::Store;
 
 #[derive(Parser)]
@@ -58,6 +61,28 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Save everything to a password-protected file.
+    Export {
+        file: PathBuf,
+        /// Stop running work instead of waiting for it to finish.
+        #[arg(long)]
+        stop_runs: bool,
+        #[arg(long)]
+        password_file: Option<PathBuf>,
+    },
+    /// Set up from a saved file on a computer without companies. Agents stay on hold.
+    Restore {
+        #[arg(required_unless_present = "start_here", conflicts_with = "start_here")]
+        file: Option<PathBuf>,
+        /// Review waiting work and start the restored agents on this computer.
+        #[arg(long, conflicts_with_all=["yes","password_file"])]
+        start_here: bool,
+        /// Confirm replacement after printing the contents. Never starts agents.
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        password_file: Option<PathBuf>,
+    },
     /// Run the server until it is stopped with Ctrl-C.
     Serve {
         /// How often the scheduler looks for work, in milliseconds.
@@ -75,19 +100,16 @@ enum Command {
         /// Overrides the saved setting in `instance.sqlite` for this process.
         #[arg(long, env = "ZEROHEAD_RUN_TIMEOUT_S")]
         run_timeout_s: Option<u64>,
-        /// A folder holding the built web app. Without it: the app inside the program in a
-        /// release build, `web/dist` otherwise. A placeholder page is served when there is none.
-        #[arg(long, env = "ZEROHEAD_WEB_DIR")]
+        // Kept for installed units. No files are served from this path.
+        #[arg(long, env = "ZEROHEAD_WEB_DIR", hide = true)]
         web_dir: Option<PathBuf>,
         /// Additional Host and Origin names accepted by the server, comma-separated.
         #[arg(long, env = "ZEROHEAD_ALLOWED_HOSTS", value_delimiter = ',')]
         allowed_hosts: Vec<String>,
-        /// Do not print a pairing code at start (the service uses it, so no code reaches the
-        /// journal; `zerohead service install` and `zerohead pair` print one).
+        // Accepted by service units installed before the desktop app.
         #[arg(long, hide = true)]
         no_pairing_code: bool,
-        /// The Connect service the app offers to link this computer to when you pair a device
-        /// from the app. Default: https://connect.zerohead.app
+        /// The Connect service address.
         #[arg(long, env = "ZEROHEAD_CONNECT_URL")]
         connect_url: Option<String>,
         /// The service that runs this server, so it can update itself through it: Windows'
@@ -100,38 +122,39 @@ enum Command {
         #[arg(long = "service-runtime", hide = true)]
         service_runtime: bool,
     },
-    /// Print a one-time pairing code and the pairing URL.
-    Pair {
-        /// Print the code as one JSON object, for a program.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Open the terminal user interface connected to the local server.
-    Tui {
-        /// Disable moving indicators in the terminal.
-        #[arg(long, env = "ZEROHEAD_NO_MOTION")]
-        no_motion: bool,
-    },
     /// Show whether the server is running and what the data directory holds.
     Status,
-    /// Link this computer to a zerohead Connect service, so registered devices can reach it.
-    #[command(args_conflicts_with_subcommands = true)]
+    /// Inspect or refuse devices registered before account approval.
     Connect {
-        /// The Connect service address: https, or http to a loopback address for development.
-        /// A service you run yourself works the same way.
-        #[arg(long, env = "ZEROHEAD_CONNECT_URL", default_value = zerohead_server::DEFAULT_CONNECT_URL)]
-        url: String,
-        /// Link again even though the install is linked; the old link is removed.
-        #[arg(long)]
-        relink: bool,
-        /// What to call this computer at the service. Defaults to the computer's name.
-        #[arg(long)]
-        name: Option<String>,
         #[command(subcommand)]
-        action: Option<ConnectAction>,
+        action: ConnectAction,
     },
-    /// Unlink this computer from Connect, whether or not the service can be reached.
-    Disconnect,
+    /// Sign this computer in to your zerohead account, and let another device approve it.
+    SignIn {
+        /// The Connect service of the account. Left out: the one this computer used last.
+        #[arg(long, env = "ZEROHEAD_CONNECT_URL")]
+        url: Option<String>,
+    },
+    /// Sign this computer out of its account. Its data stays here.
+    SignOut {
+        /// The agents here stop, and wait until you sign in or start them again.
+        #[arg(long, conflicts_with = "let_them_work")]
+        stop_agents: bool,
+        /// The agents here go on working.
+        #[arg(long)]
+        let_them_work: bool,
+    },
+    /// Show the devices and computers of the account.
+    Devices {
+        #[command(subcommand)]
+        action: Option<DevicesAction>,
+    },
+    /// Print how a program of yours on this computer reaches the running zerohead.
+    #[command(hide = true)]
+    Access {
+        #[arg(long, required = true)]
+        json: bool,
+    },
     /// Inside an agent's run: zerohead's tools from the command line, as that agent, with the
     /// same powers as its tools and nothing more. Works only while the run lasts.
     Agent {
@@ -144,11 +167,8 @@ enum Command {
         #[command(subcommand)]
         action: HarnessAction,
     },
-    /// Configure and inspect the chat-app bridge (Telegram, Slack, WhatsApp).
-    Chat {
-        #[command(subcommand)]
-        action: chat::ChatAction,
-    },
+    #[command(flatten)]
+    Owner(owner::Action),
     /// Inspect or sync company project trackers through the local server.
     Tracker {
         #[command(subcommand)]
@@ -253,10 +273,22 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum DevicesAction {
+    /// Choose which of two versions of the list of your devices is right.
+    Choose,
+    /// Let a device in, from the computer that the account began on. Your phone does it from then on.
+    Approve {
+        /// The new device may approve others too.
+        #[arg(long)]
+        may_approve: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum HarnessAction {
     /// Which agent tools are installed and connected, with where they are and their versions.
     Status {
-        /// One tool: claude_code, codex, cursor, opencode or pi.
+        /// One tool, such as claude_code, codex or gemini.
         #[arg(value_parser = harness::parse_name)]
         name: Option<zerohead_core::AdapterKind>,
     },
@@ -274,6 +306,10 @@ enum HarnessAction {
         /// The full path of the program, when it is not on PATH.
         #[arg(long)]
         path: Option<String>,
+        /// What stands behind the path, for a program zerohead does not know (`other`): one word
+        /// each, after `--`.
+        #[arg(last = true)]
+        args: Vec<String>,
     },
     /// Remove exactly what Connect added, and stop agents that use the tool from starting runs.
     Disconnect {
@@ -332,8 +368,7 @@ enum CompanyAction {
 enum ServiceAction {
     /// Install the service and start it; run again to restart it after an update.
     Install {
-        /// Print no pairing link and make no pairing code, so none reaches a journal (the update
-        /// helper uses it).
+        // The installed updater passes this when rewriting an existing unit.
         #[arg(long, hide = true)]
         no_pairing_link: bool,
         /// For the desktop app: put this program in the usual folder first, unless the same or a
@@ -349,10 +384,18 @@ enum ServiceAction {
         /// For the desktop app: remove the installed program too, and what updates left beside it.
         #[arg(long, hide = true)]
         from_app: bool,
+        /// For the desktop app, when the person asked for it twice: delete the companies on this
+        /// computer as well.
+        #[arg(long, hide = true, requires = "from_app")]
+        delete_data: bool,
         /// Print the result as one JSON object on the last line; everything else goes to stderr.
         #[arg(long)]
         json: bool,
     },
+    /// The helper that removes the service once its app is gone (`plan/61` §13). Started by the
+    /// server, never by hand.
+    #[command(hide = true)]
+    AppGone,
     /// Whether the service is installed and running.
     Status {
         /// Print one JSON object with everything a program needs to know, and open no database.
@@ -374,7 +417,18 @@ enum ConnectAction {
     Allow { connect_device_id: String },
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    match on_a_stack() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        // An error can quote a service, a tool or a file that somebody else wrote.
+        Err(error) => {
+            eprintln!("Error: {}", owner::safe_lines(&format!("{error:?}")));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn on_a_stack() -> Result<()> {
     // Windows gives the first thread 1 MiB, and the commands' definitions alone filled that in an
     // unoptimised build. Linux and macOS give it 8 MiB, so Windows gets the same.
     #[cfg(windows)]
@@ -410,6 +464,9 @@ fn run() -> Result<()> {
     if let Command::Agent { action } = cli.command {
         std::process::exit(agent::run(*action));
     }
+    if matches!(cli.command, Command::Owner(_)) {
+        owner::require_owner()?;
+    }
     let home_given = cli.home.is_some();
     let home = match cli.home {
         Some(home) => home,
@@ -425,14 +482,28 @@ fn run() -> Result<()> {
         .join("zerohead"),
     };
     match cli.command {
+        Command::Export {
+            file,
+            stop_runs,
+            password_file,
+        } => backup::run(&home, file, Some(stop_runs), password_file, false),
+        Command::Restore {
+            file,
+            password_file,
+            yes,
+            start_here: _,
+        } => match file {
+            Some(file) => backup::run(&home, file, None, password_file, yes),
+            None => backup::start_here(&home),
+        },
         Command::Serve {
             tick_ms,
             max_runs,
             runs_per_hour,
             run_timeout_s,
-            web_dir,
+            web_dir: _,
             allowed_hosts,
-            no_pairing_code,
+            no_pairing_code: _,
             connect_url,
             service_name,
             service_runtime,
@@ -460,9 +531,6 @@ fn run() -> Result<()> {
                 home,
                 bind: cli.bind,
                 port: cli.port,
-                web_dir: web_dir.or_else(|| {
-                    (!zerohead_server::EMBEDDED_WEB_APP).then(|| PathBuf::from("web/dist"))
-                }),
                 allowed_hosts,
                 engine: EngineConfig {
                     tick: Duration::from_millis(tick_ms.max(1)),
@@ -471,7 +539,6 @@ fn run() -> Result<()> {
                 max_runs_override,
                 runs_per_hour_override,
                 run_timeout_override,
-                push: None,
                 connect_url,
                 update: update::server_options(cfg!(feature = "updater"), service),
                 harness: Default::default(),
@@ -480,53 +547,45 @@ fn run() -> Result<()> {
                 ),
                 composio_cli: Default::default(),
             };
-            tokio::runtime::Runtime::new()?.block_on(serve(config, !no_pairing_code))
-        }
-        Command::Pair { json: false } => {
-            pair(&mut std::io::stdout(), &Store::open(&home)?, cli.port)
-        }
-        Command::Pair { json: true } => app::answer(app::pair(&home, cli.port)),
-        Command::Tui { no_motion } => {
-            let options = zerohead_tui::TuiOptions {
-                target: zerohead_tui::Target::Local {
-                    home,
-                    addr: local_address(cli.bind, cli.port),
-                },
-                reduce_motion: no_motion,
-            };
-            tokio::runtime::Runtime::new()?
-                .block_on(zerohead_tui::run(options))
-                .map_err(anyhow::Error::from)
+            tokio::runtime::Runtime::new()?.block_on(serve(config))
         }
         Command::Status => status(&home, local_address(cli.bind, cli.port)),
-        Command::Connect {
-            url,
-            relink,
-            name,
-            action,
-        } => match action {
-            None => connect::link(&home, &url, relink, name.as_deref()),
-            Some(ConnectAction::Status) => {
-                connect::status(&home, local_address(cli.bind, cli.port))
-            }
-            Some(ConnectAction::Refuse { connect_device_id }) => {
+        Command::Connect { action } => match action {
+            ConnectAction::Status => connect::status(&home, local_address(cli.bind, cli.port)),
+            ConnectAction::Refuse { connect_device_id } => {
                 connect::refuse(&home, &connect_device_id)
             }
-            Some(ConnectAction::Allow { connect_device_id }) => {
-                connect::allow(&home, &connect_device_id)
-            }
+            ConnectAction::Allow { connect_device_id } => connect::allow(&home, &connect_device_id),
         },
-        Command::Disconnect => connect::disconnect(&home),
+        Command::SignIn { url } => account::sign_in(&home, url.as_deref()),
+        Command::SignOut {
+            stop_agents,
+            let_them_work,
+        } => {
+            let stop = (stop_agents || let_them_work).then_some(stop_agents);
+            account::sign_out(&home, stop)
+        }
+        Command::Devices { action: None } => account::devices(&home),
+        Command::Devices {
+            action: Some(DevicesAction::Choose),
+        } => account::choose(&home),
+        Command::Devices {
+            action: Some(DevicesAction::Approve { may_approve }),
+        } => account::approve(&home, may_approve),
+        Command::Access { json: _ } => account::access(&home),
         Command::Agent { .. } => unreachable!("handled before the data directory"),
         Command::Harness { action } => match action {
             HarnessAction::Status { name } => harness::status(&home, name),
             HarnessAction::Install { name } => {
                 harness::install(&home, local_address(cli.bind, cli.port), name)
             }
-            HarnessAction::Connect { name, path } => harness::connect(&home, name, path.as_deref()),
+            HarnessAction::Connect { name, path, args } => {
+                let args = (!args.is_empty()).then_some(args);
+                harness::connect(&home, name, path.as_deref(), args)
+            }
             HarnessAction::Disconnect { name } => harness::disconnect(&home, name),
         },
-        Command::Chat { action } => chat::run(&home, action),
+        Command::Owner(action) => owner::run(&home, local_address(cli.bind, cli.port), action),
         Command::Tracker { action } => {
             tracker::run(&home, local_address(cli.bind, cli.port), action)
         }
@@ -648,14 +707,32 @@ fn run() -> Result<()> {
                         Ok(serde_json::Value::Null)
                     }
                 }),
-                ServiceAction::Uninstall { from_app, json } => app::said(json, |out| {
+                ServiceAction::Uninstall {
+                    delete_data: true,
+                    json,
+                    ..
+                } => app::said(json, |out| {
+                    let (home, left) = app::uninstall_with_data(&service, &wanted, out)?;
+                    let home = home.display().to_string();
+                    Ok(serde_json::json!({ "ok": true, "home": home, "left": left }))
+                }),
+                ServiceAction::Uninstall { from_app, json, .. } => app::said(json, |out| {
                     let home = if from_app {
                         app::uninstall(&service, &wanted.home, out)?
                     } else {
-                        service::uninstall(&service, &wanted.home, out)?
+                        let home = service::uninstall(&service, &wanted.home, out)?;
+                        service::say_kept(&home, out)?;
+                        home
                     };
                     Ok(serde_json::json!({ "ok": true, "home": home.display().to_string() }))
                 }),
+                ServiceAction::AppGone => app_gone::remove(
+                    &app_gone::SystemMachine {
+                        service: &service,
+                        home: &wanted.home,
+                    },
+                    &mut std::io::stdout(),
+                ),
                 ServiceAction::Status { json: false } => service::status(&service),
                 ServiceAction::Status { json: true } => app::answer(app::status(&service, &wanted)),
             }
@@ -734,7 +811,7 @@ fn served_by(
     ))
 }
 
-async fn serve(config: Config, print_pairing_code: bool) -> Result<()> {
+async fn serve(config: Config) -> Result<()> {
     use std::io::IsTerminal as _;
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -751,33 +828,10 @@ async fn serve(config: Config, print_pairing_code: bool) -> Result<()> {
         );
     }
     println!("Data directory: {}", home.display());
-    if server.store().list_devices()?.is_empty() {
-        println!("No device is paired yet.");
-        if print_pairing_code {
-            pair(&mut std::io::stdout(), server.store(), address.port())?;
-        } else {
-            println!("`zerohead pair` prints a pairing link.");
-        }
-    }
     zerohead_runner::platform::stop_signal().await;
     println!("Stopping: cancelling active runs.");
     server.shutdown().await;
     Ok(())
-}
-
-fn pair(out: &mut dyn std::io::Write, store: &Store, port: u16) -> Result<()> {
-    let code = store.create_pairing_code(PAIRING_CODE_LIFETIME)?;
-    let minutes = PAIRING_CODE_LIFETIME.as_secs() / 60;
-    writeln!(
-        out,
-        "Pairing code: {code} (works once, for {minutes} minutes)"
-    )?;
-    writeln!(out, "Open {}", pairing_url(port, &code))?;
-    Ok(())
-}
-
-fn pairing_url(port: u16, code: &str) -> String {
-    format!("http://localhost:{port}/pair#code={code}")
 }
 
 /// Where the default data folder goes. On Windows that is the local profile folder
@@ -812,11 +866,15 @@ fn health(address: SocketAddr) -> Option<String> {
 fn status(home: &std::path::Path, address: SocketAddr) -> Result<()> {
     let url = format!("http://{address}");
     match health(address) {
-        Some(body) => println!("Server: running at {url} ({})", body.trim()),
+        Some(body) => println!("Server: running at {url} ({})", owner::safe(body.trim())),
         None => println!("Server: not running at {url}"),
     }
     println!("Data directory: {}", home.display());
     // Looking must not create anything.
+    if zerohead_backup::pending(home) {
+        println!("Restart zerohead to finish restoring your data.");
+        return Ok(());
+    }
     if !home.join("instance.sqlite").is_file() {
         println!("No data yet: the server has never run with this data directory.");
         println!("{}", update_line(None)?);
@@ -832,7 +890,6 @@ fn status(home: &std::path::Path, address: SocketAddr) -> Result<()> {
         Err(error) => return Err(error.into()),
     };
     println!("Companies: {}", store.list_companies()?.len());
-    println!("Paired devices: {}", store.list_devices()?.len());
     println!("{}", update_line(Some(&store))?);
     Ok(())
 }
@@ -943,6 +1000,26 @@ mod tests {
         assert!(finish && service_runtime);
         assert_eq!(service.as_deref(), Some("zerohead-test"));
         assert_eq!(to.as_deref(), Some("0.7.0"));
+    }
+
+    #[test]
+    fn the_helper_that_removes_the_service_is_started_with_words_this_program_reads() {
+        for runtime in [true, false] {
+            let service =
+                zerohead_runner::platform::service::Service::new("zerohead-test", runtime).unwrap();
+            let args = zerohead_server::update::remover_args(&service, "a data".as_ref());
+            let cli = Cli::try_parse_from(std::iter::once("zerohead".into()).chain(args)).unwrap();
+            assert_eq!(cli.home.as_deref(), Some(std::path::Path::new("a data")));
+            let Command::Service {
+                name,
+                runtime: said,
+                action: ServiceAction::AppGone,
+            } = cli.command
+            else {
+                panic!("not the helper")
+            };
+            assert_eq!((name.as_str(), said), ("zerohead-test", runtime));
+        }
     }
 
     /// Only a service that names itself on the command line (Windows' task) makes `serve` write

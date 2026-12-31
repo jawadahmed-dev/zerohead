@@ -84,12 +84,24 @@ pub fn branch_name_for_task(task: &Task) -> String {
 /// prompts and output stays parseable. Never overrides `core.autocrlf`.
 fn git_cmd(cwd: &Path, args: &[&str]) -> std::io::Result<Output> {
     let plain = plain_path(cwd.to_path_buf());
-    Command::new("git")
-        .current_dir(plain)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C")
-        .args(args)
-        .output()
+    zerohead_runner::git::check(&plain, Path::new("git"), false)?;
+    let mut cmd = Command::new("git");
+    zerohead_runner::git::isolate(&mut cmd);
+    cmd.current_dir(plain);
+    if args.first() == Some(&"push") {
+        // Only the owner's explicit push may use network transports. Never take a
+        // transport command from the project's config or the inherited environment.
+        cmd.args([
+            "-c",
+            "protocol.file.allow=never",
+            "-c",
+            "protocol.https.allow=always",
+            "-c",
+            "protocol.ssh.allow=always",
+        ]);
+    }
+    zerohead_runner::git::args(&mut cmd, args);
+    cmd.output()
 }
 
 fn git_stdout(cwd: &Path, args: &[&str]) -> std::result::Result<String, String> {
@@ -307,13 +319,15 @@ pub fn compare_url_from_remote(remote_url: &str, base: &str, branch: &str) -> Op
 
 /// Git with a name and an email of zerohead's own where the computer has none. A commit needs
 /// them, and so does a merge that is no fast-forward, also one that commits nothing.
-fn git_with_author(repo: &Path) -> Command {
+fn git_with_author(repo: &Path) -> std::io::Result<Command> {
     let plain = plain_path(repo.to_path_buf());
+    zerohead_runner::git::check(&plain, Path::new("git"), false)?;
     let has_name = git_stdout(&plain, &["config", "user.name"]).is_ok_and(|s| !s.trim().is_empty());
     let has_email =
         git_stdout(&plain, &["config", "user.email"]).is_ok_and(|s| !s.trim().is_empty());
 
     let mut cmd = Command::new("git");
+    zerohead_runner::git::isolate(&mut cmd);
     cmd.current_dir(&plain)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
@@ -325,7 +339,7 @@ fn git_with_author(repo: &Path) -> Command {
         cmd.env("GIT_AUTHOR_EMAIL", "zerohead@localhost")
             .env("GIT_COMMITTER_EMAIL", "zerohead@localhost");
     }
-    cmd
+    Ok(cmd)
 }
 
 fn git_commit_with_fallback_author(
@@ -333,7 +347,7 @@ fn git_commit_with_fallback_author(
     message: &str,
 ) -> std::result::Result<String, String> {
     let plain = plain_path(repo.to_path_buf());
-    let mut cmd = git_with_author(repo);
+    let mut cmd = git_with_author(repo).map_err(|e| e.to_string())?;
     let out = cmd
         .args(["commit", "-m", message])
         .output()
@@ -900,7 +914,7 @@ impl Engine {
 
         let merge_result = match strategy {
             WorktreeMergeStrategy::Squash => {
-                let out = git_with_author(&repo_path)
+                let out = git_with_author(&repo_path)?
                     .args(["merge", "--squash", &wt.branch])
                     .output()
                     .map_err(|e| EngineError::Internal(format!("git merge failed: {e}")))?;
@@ -922,7 +936,7 @@ impl Engine {
                 }
             }
             WorktreeMergeStrategy::MergeCommit => {
-                let out = git_with_author(&repo_path)
+                let out = git_with_author(&repo_path)?
                     .args(["merge", "--no-ff", "--no-commit", &wt.branch])
                     .output()
                     .map_err(|e| EngineError::Internal(format!("git merge failed: {e}")))?;

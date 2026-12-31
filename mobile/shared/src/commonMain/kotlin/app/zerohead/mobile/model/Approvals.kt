@@ -2,6 +2,7 @@ package app.zerohead.mobile.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 
 @Serializable
@@ -59,13 +60,24 @@ data class Approval(
     val delete: DeleteRequest? = null,
     val handoff: ApprovalHandoff? = null,
     val ask: AskRequest? = null,
+    @SerialName("routine_times") val routineTimes: String? = null,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("decided_by") val decidedBy: String? = null,
     @SerialName("decided_at") val decidedAt: Long? = null,
+    /** What a newer computer says about it and this app has no words for. */
+    @Transient val unknown: Set<String> = emptySet(),
 )
 
 @Serializable
 data class ApprovalPayloadPart(val label: String? = null, val text: String)
 
 @Serializable
-data class ApprovalPayload(val parts: List<ApprovalPayloadPart>, val more: Boolean = false, val hidden: Boolean = false)
+data class ApprovalPayload(
+    val parts: List<ApprovalPayloadPart>,
+    val more: Boolean = false,
+    val hidden: Boolean = false,
+    /** What the agent's own tool did not say, in one sentence. Then this is not everything. */
+    val missing: String? = null,
+    /** It can only be rejected, because of what is missing. */
+    @SerialName("only_no") val onlyNo: Boolean = false,
+)

@@ -20,6 +20,7 @@ pub mod fallback;
 mod handoffs;
 mod harness;
 pub mod hiring;
+mod holds;
 pub mod managers;
 pub mod memory;
 pub mod openrouter;
@@ -33,6 +34,8 @@ mod scheduler;
 pub mod skills;
 mod tasks;
 pub mod templates;
+pub mod time_zone;
+mod tool_desk;
 pub mod trackers;
 pub mod tree;
 mod triggers;
@@ -138,6 +141,8 @@ pub struct EngineConfig {
     /// The zerohead program a run is given as `ZEROHEAD_BIN`, for the zerohead CLI. `None` (the
     /// default) is the running program; a test names the built `zerohead`.
     pub zerohead_bin: Option<std::path::PathBuf>,
+    /// How long a run waits for the owner's answer to a question of its tool (`tool_desk.rs`).
+    pub tool_question_wait: Duration,
 }
 
 impl Default for EngineConfig {
@@ -156,6 +161,7 @@ impl Default for EngineConfig {
             harness_command_prompt: None,
             openrouter_key: Arc::new(|| Ok(None)),
             zerohead_bin: None,
+            tool_question_wait: tool_desk::WAIT,
         }
     }
 }
@@ -247,10 +253,13 @@ struct Inner {
     /// The time limit the next run gets, in milliseconds, updated live via
     /// [`Engine::set_run_timeout`]. Each run keeps the one it was admitted with.
     run_timeout_ms: AtomicU64,
+    time_zones: Mutex<time_zone::TimeZones>,
     /// Updated live via [`Engine::set_continue_after_time_limit`].
     continue_after_time_limit: AtomicBool,
     /// Wakes the scheduler loop early when a run limit is raised so waiting work starts right away.
     wake_scheduler: Notify,
+    /// A question of a tool was answered.
+    tool_answers: Notify,
     events: broadcast::Sender<Published>,
     /// Memory repositories, opened lazily on first use: each company's (`None`), and each
     /// agent's own.
@@ -328,8 +337,10 @@ impl Engine {
                 max_runs,
                 runs_per_hour,
                 run_timeout_ms,
+                time_zones: Mutex::default(),
                 continue_after_time_limit,
                 wake_scheduler: Notify::new(),
+                tool_answers: Notify::new(),
                 events,
                 memory: Mutex::default(),
                 bot_locks: Mutex::default(),

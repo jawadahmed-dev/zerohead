@@ -3,7 +3,7 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.model.Budget
 import app.zerohead.mobile.model.CostRow
 
-/* Exact money, as `web/src/lib/{money,governance}.ts`: whole units of $0.0000001, never a float. */
+/* Exact money: whole units of $0.0000001, never a float. */
 
 const val E7_PER_DOLLAR = 10_000_000L
 private const val E7_PER_CENT = E7_PER_DOLLAR / 100
@@ -80,19 +80,28 @@ class BudgetStatus(
     val remainingE7: Long,
 )
 
+private fun wholePercent(spent: Long, limit: Long): Int {
+    if (limit == 0L) return if (spent > 0) 100 else 0
+    if (spent <= Long.MAX_VALUE / 100) return (spent * 100 / limit).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    // Even when the total is too large to multiply, compare the remainder to
+    // each whole percentage of the limit, rounded up to the next unit.
+    val times = spent / limit
+    if (times > Int.MAX_VALUE / 100) return Int.MAX_VALUE
+    val rest = spent % limit
+    val part = (99 downTo 0).first { p -> rest >= limit / 100 * p + (limit % 100 * p + 99) / 100 }
+    return (times * 100 + part).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+}
+
 fun budgetStatus(budget: Budget, spentE7: Long): BudgetStatus {
     val spent = maxOf(0, spentE7)
     val limit = maxOf(0, budget.limitE7)
-    val percent = if (limit == 0L) (if (spent > 0) 100 else 0) else (spent.toDouble() / limit * 100).toInt().let { near ->
-        // The division is only a first guess. The whole numbers decide at the edge.
-        if (near < 100 && spent >= limit) 100 else if (near >= 100 && spent < limit) 99 else near
-    }
+    val percent = wholePercent(spent, limit)
     val over = spent >= limit
-    val warned = spent.toDouble() * 100 >= limit.toDouble() * budget.warnPercent
+    val warned = percent >= budget.warnPercent
     return BudgetStatus(
         percent,
         if (over) BudgetLevel.OVER else if (warned) BudgetLevel.WARNING else BudgetLevel.OK,
-        budget.hardStop && !over && spent + maxOf(0, budget.reservationE7) > limit,
+        budget.hardStop && !over && budget.reservationE7 > limit - spent,
         if (over) 0 else limit - spent,
     )
 }

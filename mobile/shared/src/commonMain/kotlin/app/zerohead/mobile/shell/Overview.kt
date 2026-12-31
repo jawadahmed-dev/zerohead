@@ -123,6 +123,9 @@ class Overview internal constructor(
     val archivedAgents: List<Agent> get() = gone.value.orEmpty().filter { it.archivedAt != null && it.deletedAt == null }
 
 
+    /** Also one that is archived or deleted. */
+    fun known(agent: String?): Agent? = agentList.firstOrNull { it.id == agent } ?: gone.value.orEmpty().firstOrNull { it.id == agent }
+
     private val names by derivedStateOf { (gone.value.orEmpty() + agentList).associate { it.id to it.name } }
 
     /** Also of an agent that is archived or deleted. */
@@ -143,6 +146,9 @@ class Overview internal constructor(
     /** The agent whose own memory a proposal waits in, or null for the company's. */
     fun proposalAgent(proposal: String): String? =
         ownProposals.value.value.orEmpty().entries.firstOrNull { (_, all) -> all.any { it.id == proposal } }?.key
+
+    /** How many pages wait for him in the memory of this agent alone. */
+    fun ownProposalsOf(agent: String): Int = ownProposals.value.value.orEmpty()[agent].orEmpty().size
 
     /** Null until everything it is made of has answered. */
     val result: AgentsStateResult? by derivedStateOf {

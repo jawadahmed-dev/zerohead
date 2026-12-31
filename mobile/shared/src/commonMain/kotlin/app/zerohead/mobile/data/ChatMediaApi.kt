@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonElement
 import kotlin.coroutines.coroutineContext
 import kotlin.io.encoding.Base64
 
@@ -58,20 +59,35 @@ internal class ChatMediaApi(private val company: CompanyApi) {
         computer.change("attachments.upload_abort") { put("upload_id", id) }
     }
 
-    suspend fun attachment(file: Attachment): PhoneFile {
+    suspend fun attachment(file: Attachment): PhoneFile = download(file.title, MAX_MEDIA_BYTES) { offset ->
+        computer.read("attachments.read") {
+            val chat = file.chatId
+            if (chat == null) put("company_id", company.id) else put("chat_id", chat)
+            put("attachment_id", file.id)
+            put("offset", offset)
+            put("limit", MEDIA_CHUNK)
+        }
+    }
+
+    suspend fun page(id: String): ByteArray {
+        val file = download("Page", 512 * 1024) { offset ->
+            company.read("ui_blocks.read_page") {
+                put("block_id", id)
+                put("offset", offset)
+            }
+        }
+        require(file.mime == "application/octet-stream") { "Unexpected page file." }
+        return file.bytes
+    }
+
+    private suspend fun download(title: String, limit: Int, read: suspend (Int) -> JsonElement): PhoneFile {
         var offset = 0
         var bytes: ByteArray? = null
         var mime = ""
         do {
-            val part = computer.read("attachments.read") {
-                val chat = file.chatId
-                if (chat == null) put("company_id", company.id) else put("chat_id", chat)
-                put("attachment_id", file.id)
-                put("offset", offset)
-                put("limit", MEDIA_CHUNK)
-            }
+            val part = read(offset)
             val total = part.field<Int>("total_bytes")
-            require(total in 1..MAX_MEDIA_BYTES) { "This file is too large to open." }
+            require(total in 1..limit) { "This file is too large to open." }
             val all = bytes ?: ByteArray(total).also {
                 bytes = it
                 mime = part.field("mime_type")
@@ -87,7 +103,7 @@ internal class ChatMediaApi(private val company: CompanyApi) {
             chunk.copyInto(all, offset)
             offset += count
         } while (!done)
-        return PhoneFile(fileName(file.title, mime), mime, checkNotNull(bytes))
+        return PhoneFile(fileName(title, mime), mime, checkNotNull(bytes))
     }
 
     suspend fun voiceReady(): Boolean = computer.read("voice.status").field("ready")

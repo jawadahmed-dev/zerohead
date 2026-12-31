@@ -17,6 +17,7 @@
     "generate:dev-vars": "tsx scripts/generate-dev-vars.ts",
     "interop": "tsx scripts/interop.ts",
     "interop:mobile": "tsx scripts/interop-mobile.ts",
+    "interop:accounts": "tsx scripts/interop-accounts.ts",
     "generate:hook-vector": "tsx scripts/generate-hook-vector.ts"
   },
   "dependencies": {
@@ -31,7 +32,6 @@
     "@stryker-mutator/vitest-runner": "^10.2.0",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
-    "fake-indexeddb": "^6.2.8",
     "http_ece": "^1.2.1",
     "tsx": "^4.23.0",
     "typescript": "^5.9.3",

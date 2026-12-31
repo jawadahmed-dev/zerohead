@@ -1,16 +1,7 @@
-//! Web Push: VAPID, RFC 8291 encryption, and a sender tests can replace.
-//!
-//! A failed send never fails the operation that caused it. A subscription the push service
-//! reports as gone (404 or 410) is deleted. Nothing here contacts a push service unless a
-//! subscription is stored.
+//! Desktop notices and encrypted phone notifications through Connect.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
-use sad_web_push::{
-    ContentEncoding, SubscriptionInfo, VapidSignatureBuilder, WebPushMessageBuilder,
-};
 use serde_json::json;
 use tokio::sync::broadcast;
 use zerohead_core::{
@@ -18,16 +9,12 @@ use zerohead_core::{
     now_ms,
 };
 use zerohead_engine::Published;
-use zerohead_store::{StoredSubscription, VAPID_PRIVATE_SETTING};
 
 use crate::AppState;
-use crate::rpc::{self, Failure};
+use crate::rpc;
 
-const TTL: u32 = 86_400;
 /// A push payload is limited to about 4 KB, so the text in it is kept short.
 const MAX_NOTICE_CHARS: usize = 200;
-const MAX_FIELD_CHARS: usize = 2048;
-const VAPID_SUBJECT: &str = "mailto:zerohead@localhost";
 /// At most one push for failed or timed-out runs per agent in this long.
 const FAILURE_PUSH_WINDOW_MS: i64 = 60 * 60 * 1000;
 
@@ -53,43 +40,6 @@ impl FailureLimiter {
         } else {
             *held += 1;
             None
-        }
-    }
-}
-
-/// One encrypted notification, ready for an HTTP POST.
-#[derive(Clone, Debug)]
-pub struct PushMessage {
-    pub endpoint: String,
-    pub ttl: u32,
-    pub body: Vec<u8>,
-    pub headers: Vec<(String, String)>,
-}
-
-/// Sends one message. `Ok` is the HTTP status, including 404 and 410. `Err` is a transport failure.
-pub trait PushTransport: Send + Sync {
-    fn send(&self, message: &PushMessage) -> Result<u16, String>;
-}
-
-/// HTTPS sender. It is not called unless a subscription exists.
-pub struct UreqPush;
-
-impl PushTransport for UreqPush {
-    fn send(&self, message: &PushMessage) -> Result<u16, String> {
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(10)))
-            .https_only(true)
-            .max_redirects(0)
-            .build()
-            .new_agent();
-        let mut request = agent.post(&message.endpoint);
-        for (name, value) in &message.headers {
-            request = request.header(name, value);
-        }
-        match request.send(message.body.as_slice()) {
-            Ok(response) => Ok(response.status().as_u16()),
-            Err(ureq::Error::StatusCode(code)) => Ok(code),
-            Err(error) => Err(error.to_string()),
         }
     }
 }
@@ -131,9 +81,10 @@ fn told_in_chat(state: &AppState, company: &CompanyId, run: &Run) -> bool {
     };
     let told = state.store.company(company).and_then(|db| {
         Ok(db.is_handed_off(task)?
+            || db.part_with_agent(&run.id)?
             || (run.purpose == Some(Purpose::Chat)
                 && db.bot_chats_on()?
-                && db.bot(&run.agent_id)?.muted))
+                && (db.bot(&run.agent_id)?.muted || db.answers_task_result(&run.id)?)))
     });
     told.unwrap_or_else(|error| {
         tracing::warn!(%error, "could not tell whether a run belongs to a chat");
@@ -172,11 +123,16 @@ fn notice_for(state: &AppState, company: &CompanyId, event: &Event) -> Option<No
         // Its work goes on, or the owner is asked whether it should (`live.rs`).
         Event::RunFinished { run } if !told_as_failed(state, company, run) => None,
         Event::RunFinished { run } => {
-            let (title, navigate) = match run.status {
-                RunStatus::Failed => ("Run failed", format!("/runs/{}", run.id)),
-                RunStatus::TimedOut => ("Ran out of time", format!("/runs/{}", run.id)),
+            let title = match run.status {
+                RunStatus::Failed => "Run failed",
+                RunStatus::TimedOut => "Ran out of time",
                 _ => return None,
             };
+            let card = run.task_id.as_ref().and_then(|task| {
+                let db = state.store.company(company).ok()?;
+                crate::live::card_link(&db, task)
+            });
+            let navigate = card.unwrap_or_else(|| format!("/runs/{}", run.id));
             let held = state
                 .run_failures
                 .lock()
@@ -313,7 +269,7 @@ fn deliver(state: &AppState, notice: &Notice, only_device: Option<&DeviceId>) {
     deliver_payload(state, &payload, Audience::Everyone, only_device);
 }
 
-/// The live notification (`plan/27`): a plain payload the service worker shows, replaces or
+/// The live notification (`plan/27`): a plain payload the phone shows, replaces or
 /// closes. `silent` and `renotify: false` keep the replacement quiet. It never wakes a run.
 pub(crate) fn deliver_live(
     state: &AppState,
@@ -380,15 +336,7 @@ fn deliver_payload(
     if subscriptions.is_empty() {
         return;
     }
-    let private_key = match vapid_private(state) {
-        Ok(key) => key,
-        Err(error) => {
-            tracing::error!(%error, "could not load the VAPID key");
-            return;
-        }
-    };
-    // Fail closed: without knowing which devices are Connect devices, a Connect device's
-    // subscription (whose endpoint the computer never checked) could go to the direct sender.
+    // Old local subscriptions are inert. Never deliver to an endpoint from the database.
     let connect_devices = match crate::connect::connect_device_ids(state) {
         Ok(devices) => devices,
         Err(error) => {
@@ -406,43 +354,8 @@ fn deliver_payload(
                 payload.as_bytes(),
                 audience,
             );
-            continue;
-        }
-        let message = match build_message(&private_key, &subscription, payload.as_bytes()) {
-            Ok(message) => message,
-            Err(error) => {
-                tracing::warn!(endpoint = %subscription.endpoint, %error, "could not build a push message");
-                continue;
-            }
-        };
-        match state.push.send(&message) {
-            Ok(404 | 410) => {
-                if let Err(error) = state.store.delete_push_endpoint(&subscription.endpoint) {
-                    tracing::error!(%error, "could not delete a gone push subscription");
-                }
-            }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(endpoint = %subscription.endpoint, %error, "push send failed");
-            }
         }
     }
-}
-
-pub(crate) fn public_key(state: &AppState) -> rpc::Outcome<zerohead_core::PushPublicKeyResult> {
-    let private_key = vapid_private(state).map_err(|error| {
-        tracing::error!(%error, "could not load the VAPID key");
-        zerohead_core::RpcError::internal("internal error")
-    })?;
-    let public_key = VapidSignatureBuilder::from_base64_no_sub(&private_key)
-        .map_err(|error| {
-            tracing::error!(%error, "stored VAPID key is not usable");
-            zerohead_core::RpcError::internal("internal error")
-        })?
-        .get_public_key();
-    Ok(zerohead_core::PushPublicKeyResult {
-        public_key: base64url(&public_key),
-    })
 }
 
 pub(crate) fn subscribe(
@@ -451,50 +364,7 @@ pub(crate) fn subscribe(
     params: zerohead_core::PushSubscribeParams,
 ) -> rpc::Outcome<zerohead_core::PushLiveResult> {
     let subscription = params.subscription;
-    if let Some(checked) = crate::connect::check_push_subscription(state, device, &subscription) {
-        checked?;
-        state
-            .store
-            .upsert_push_subscription(device, &subscription, params.live)?;
-        return Ok(live_result(state, &subscription.endpoint));
-    }
-    if !subscription.endpoint.starts_with("https://") {
-        return Err(zerohead_core::RpcError::invalid("a push endpoint must use https").into());
-    }
-    let fields = [
-        &subscription.endpoint,
-        &subscription.keys.p256dh,
-        &subscription.keys.auth,
-    ];
-    if fields.iter().any(|field| field.is_empty()) {
-        return Err(zerohead_core::RpcError::invalid(
-            "a push subscription needs an endpoint and p256dh and auth keys",
-        )
-        .into());
-    }
-    if fields
-        .iter()
-        .any(|field| field.chars().count() > MAX_FIELD_CHARS)
-    {
-        return Err(zerohead_core::RpcError::invalid("a push subscription is too long").into());
-    }
-    let private_key = vapid_private(state).map_err(|error| {
-        tracing::error!(%error, "could not load the VAPID key");
-        zerohead_core::RpcError::internal("internal error")
-    })?;
-    let stored = StoredSubscription {
-        id: zerohead_core::PushSubscriptionId::from("check"),
-        device_id: device.clone(),
-        endpoint: subscription.endpoint.clone(),
-        p256dh: subscription.keys.p256dh.clone(),
-        auth: subscription.keys.auth.clone(),
-        live: false,
-    };
-    build_message(&private_key, &stored, b"{}").map_err(|_| {
-        Failure(zerohead_core::RpcError::invalid(
-            "the subscription is not a valid https push subscription",
-        ))
-    })?;
+    crate::connect::check_push_subscription(state, device, &subscription)?;
     state
         .store
         .upsert_push_subscription(device, &subscription, params.live)?;
@@ -562,76 +432,6 @@ pub(crate) fn test(state: &AppState, device: &DeviceId) -> rpc::Outcome<zerohead
         );
     }));
     Ok(zerohead_core::rpc::Empty {})
-}
-
-fn vapid_private(state: &AppState) -> Result<String, String> {
-    if let Some(stored) = state
-        .store
-        .get_setting(VAPID_PRIVATE_SETTING)
-        .map_err(|error| error.to_string())?
-    {
-        return Ok(stored);
-    }
-    let generated = generate_private_key()?;
-    state
-        .store
-        .ensure_setting(VAPID_PRIVATE_SETTING, &generated)
-        .map_err(|error| error.to_string())
-}
-
-fn generate_private_key() -> Result<String, String> {
-    for _ in 0..32 {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
-        if p256::SecretKey::from_slice(&bytes).is_ok() {
-            return Ok(base64url(&bytes));
-        }
-    }
-    Err("could not generate a VAPID key".into())
-}
-
-fn build_message(
-    private_key: &str,
-    subscription: &StoredSubscription,
-    payload: &[u8],
-) -> Result<PushMessage, String> {
-    let info = SubscriptionInfo::new(
-        subscription.endpoint.clone(),
-        subscription.p256dh.clone(),
-        subscription.auth.clone(),
-    );
-    let mut signature = VapidSignatureBuilder::from_base64(private_key, &info)
-        .map_err(|error| error.to_string())?;
-    signature.add_claim("sub", VAPID_SUBJECT);
-    let signature = signature.build().map_err(|error| error.to_string())?;
-    let mut builder = WebPushMessageBuilder::new(&info);
-    builder.set_payload(ContentEncoding::Aes128Gcm, payload);
-    builder.set_vapid_signature(signature);
-    builder.set_ttl(TTL);
-    let message = builder.build().map_err(|error| error.to_string())?;
-    let Some(payload) = message.payload else {
-        return Err("push message has no payload".into());
-    };
-    let mut headers: Vec<(String, String)> = payload
-        .crypto_headers
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), value))
-        .collect();
-    headers.push(("TTL".into(), message.ttl.to_string()));
-    headers.push((
-        "Content-Encoding".into(),
-        payload.content_encoding.to_str().to_owned(),
-    ));
-    Ok(PushMessage {
-        endpoint: message.endpoint.to_string(),
-        ttl: message.ttl,
-        body: payload.content,
-        headers,
-    })
-}
-
-fn base64url(bytes: &[u8]) -> String {
-    Base64UrlSafeNoPadding::encode_to_string(bytes).unwrap_or_default()
 }
 
 #[cfg(test)]

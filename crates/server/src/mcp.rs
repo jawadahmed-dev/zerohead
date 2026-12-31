@@ -5,7 +5,7 @@
 //! which is a few lines here.
 //!
 //! A request carries the bearer token minted for one run. It only works while that run is
-//! active. A standalone chat grant has a separate read-only dispatch path and no agent identity.
+//! active.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use zerohead_core::{
     Actor, Agent, AgentFlagKind, AgentId, AgentStatus, AgentTrust, ApprovalId, AttachmentId,
-    AttachmentKind, Budget, BudgetId, BudgetScope, BudgetsSetParams, CommentId, CompanyId,
+    AttachmentKind, Budget, BudgetId, BudgetScope, BudgetsSetParams, CommentId,
     ComposioAccountStatus, Connector, ConnectorGrantScope, ConnectorId, ConnectorKind, Event,
     FallbackMode, FallbackTarget, MAX_ATTACHMENTS_PER_RUN, MAX_MEDIA_BYTES_PER_RUN, MemoryPlace,
     NextStep, Occasion, ProjectId, Routine, RoutineId, RoutineNotify, RoutineSchedule,
@@ -35,7 +35,6 @@ use zerohead_engine::memory::{
 };
 use zerohead_engine::{EngineError, RunContext, tree};
 use zerohead_memory::{BotFile, MemoryError, MemoryRepo};
-use zerohead_runner::CHAT_MEMORY_TOOLS;
 use zerohead_store::{
     AgentNoticeParams, CompanyDb, NewCompanyAttachment, NewTask, ReportUpOutcome, TaskFilter,
     TaskPatch,
@@ -55,11 +54,6 @@ const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
-enum McpAuth {
-    Agent(RunContext),
-    ChatMemory(CompanyId),
-}
-
 pub(crate) async fn handle(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -69,16 +63,7 @@ pub(crate) async fn handle(
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .and_then(|token| {
-            if token.starts_with("chat_") {
-                state
-                    .standalone_chat
-                    .memory_company(token)
-                    .map(McpAuth::ChatMemory)
-            } else {
-                state.engine.run_for_token(token).map(McpAuth::Agent)
-            }
-        });
+        .and_then(|token| state.engine.run_for_token(token));
     let Some(context) = context else {
         let message = "this endpoint needs the bearer token of a run that is still active";
         let mut response = crate::http::error(RpcError::unauthenticated(message));
@@ -114,12 +99,6 @@ pub(crate) async fn handle(
         "ping" => return success(id, json!({})).into_response(),
         _ => {}
     }
-    let context = match context {
-        McpAuth::ChatMemory(company) => {
-            return chat_memory_request(state, company, id, &method, params).await;
-        }
-        McpAuth::Agent(context) => context,
-    };
     let offer = Offer::of(&state, &context).await;
     match (method.as_str(), offer.nothing) {
         ("tools/list", Some(_)) => return success(id, json!({"tools":[]})).into_response(),
@@ -228,6 +207,14 @@ pub(crate) async fn handle(
                     .await
                     .unwrap_or_default()
                 };
+                if target.as_deref() == Some(zerohead_store::TOOL_ACTION) {
+                    let outcome = Err(
+                        "That was for something your own tool does. Do it again, in \
+                         the same words: it is allowed once."
+                            .to_owned(),
+                    );
+                    return success(id, tool_result(outcome)).into_response();
+                }
                 // Words that leave a thread reach no server. They go on like any other tool.
                 if target.as_deref() != Some(THREAD_WORDS) {
                     let browser = crate::browser::BROWSER_APPROVAL_CONNECTOR_ID;
@@ -247,7 +234,7 @@ pub(crate) async fn handle(
                 let result = call_async_trigger_tool(state, context, name, arguments).await;
                 return success(id, result).into_response();
             }
-            if !TOOL_NAMES.contains(&name.as_str()) {
+            if !zerohead_core::AGENT_TOOL_NAMES.contains(&name.as_str()) {
                 let message = format!("unknown tool `{name}`");
                 return failure(id, INVALID_PARAMS, &message).into_response();
             }
@@ -263,112 +250,6 @@ pub(crate) async fn handle(
             }
         }
         _ => failure(id, METHOD_NOT_FOUND, &format!("unknown method `{method}`")).into_response(),
-    }
-}
-
-fn chat_memory_schema(tool: &Tool) -> Value {
-    let mut properties: Value = serde_json::from_str(tool.properties).unwrap_or_default();
-    // A chat reads one memory only.
-    if let Some(properties) = properties.as_object_mut() {
-        properties.remove("scope");
-    }
-    if let Some(folder) = properties.get_mut("folder") {
-        folder["enum"] = json!(
-            zerohead_memory::TOP_FOLDERS
-                .into_iter()
-                .filter(|&f| f != "handoffs")
-                .collect::<Vec<_>>()
-        );
-    }
-    let description = match tool.name {
-        "memory_search" => "Search the connected company's memory by keyword.",
-        "memory_list" => "List memory pages, optionally restricted to one folder.",
-        "memory_read" => "Read a memory page by its path.",
-        _ => tool.description,
-    };
-    json!({
-        "name": tool.name, "description": description,
-        "annotations": {"readOnlyHint": true},
-        "inputSchema": {
-            "type": "object", "properties": properties,
-            "required": tool.required, "additionalProperties": false,
-        },
-    })
-}
-
-async fn chat_memory_request(
-    state: AppState,
-    company: CompanyId,
-    id: Value,
-    method: &str,
-    params: Value,
-) -> Response {
-    match method {
-        "tools/list" => {
-            let tools: Vec<_> = TOOLS
-                .iter()
-                .filter(|tool| CHAT_MEMORY_TOOLS.contains(&tool.name))
-                .map(chat_memory_schema)
-                .collect();
-            success(id, json!({"tools":tools})).into_response()
-        }
-        "tools/call" => {
-            let Some(name) = params["name"]
-                .as_str()
-                .filter(|name| CHAT_MEMORY_TOOLS.contains(name))
-            else {
-                return failure(id, INVALID_PARAMS, "unknown read-only memory tool")
-                    .into_response();
-            };
-            let name = name.to_owned();
-            let outcome = tokio::task::spawn_blocking(move || {
-                let repo = state
-                    .engine
-                    .memory(&company)
-                    .map_err(|_| "Company memory is unavailable.")?;
-                chat_memory_call(&repo, &name, params["arguments"].clone())
-            })
-            .await
-            .unwrap_or_else(|_| Err("Company memory is unavailable.".into()));
-            success(id, tool_result(outcome)).into_response()
-        }
-        _ => failure(id, METHOD_NOT_FOUND, "unknown method").into_response(),
-    }
-}
-
-/// The only authority passed to a chat tool is the repository bound to its grant.
-/// Reading a skill here must not record agent usage or open linked folders.
-fn chat_memory_call(repo: &MemoryRepo, name: &str, args: Value) -> ToolOutcome {
-    if args.get("company_id").is_some()
-        || args.get("agent_id").is_some()
-        || args.get("scope").is_some()
-    {
-        return Err("The chat determines the memory scope.".into());
-    }
-    let visible = |path: &str| !path.starts_with("handoffs/");
-    match name {
-        "memory_list" => {
-            let args: MemoryList = parse(args)?;
-            let pages = list_pages(repo, &args, &visible)?;
-            Ok(json!({"pages": pages}).to_string())
-        }
-        "memory_search" => {
-            let args: MemorySearch = parse(args)?;
-            let hits = search_pages(repo, &args, &visible)?;
-            Ok(json!({"hits": hits}).to_string())
-        }
-        "memory_read" => {
-            let args: MemoryRead = parse(args)?;
-            if !visible(&args.path) {
-                return Err("This folder is unavailable in chat.".into());
-            }
-            let page = repo.read(&args.path).map_err(|error| {
-                crate::rpc::map_memory_error(error, Some(repo.repo_path())).message
-            })?;
-            Ok(json!({"page": to_core_page(page)}).to_string())
-        }
-        "people_resolve" => resolve_people(repo, parse(args)?),
-        _ => Err("unknown read-only memory tool".into()),
     }
 }
 
@@ -501,12 +382,17 @@ const TOOLS: [Tool; 50] = [
     Tool {
         name: "task_create",
         description: "Create a task for yourself (the default), a direct report, or a team below \
-                      you. Optionally set project_id (null for no project; left out uses the \
+                      you. Work you give another agent or team during a task is part of that task \
+                      unless you pass parent_task_id: null for separate work or name another parent. \
+                      In a chat, give a report or team up to four pieces of work and end your reply: \
+                      their results come back here together, even with parent_task_id: null. \
+                      A part for yourself starts nothing: do it in this run and close it. \
+                      Optionally set project_id (null for no project; left out uses the \
                       assignee's default project), parent_task_id, blocked_by, priority, \
                       workspace_mode, model_override (a model for the task instead of the agent's \
                       default) or effort_override (an effort level for the task). A subordinate \
                       may only use the projects attached to it.",
-        properties: r#"{"title": {"type": "string"}, "description": {"type": "string"}, "assignee_agent_id": {"type": "string"}, "assignee_team_id": {"type": "string"}, "project_id": {"type": ["string", "null"]}, "parent_task_id": {"type": "string"}, "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]}, "blocked_by": {"type": "array", "items": {"type": "string"}}, "workspace_mode": {"type": "string", "enum": ["in_place", "worktree"]}, "model_override": {"type": "string", "description": "Model for this task instead of the agent's default, e.g. anthropic/claude-sonnet-4-5 for OpenRouter."}, "effort_override": {"type": "string", "description": "Effort level for this task: off, minimal, low, medium, high, xhigh, max or ultra."}}"#,
+        properties: r#"{"title": {"type": "string"}, "description": {"type": "string"}, "assignee_agent_id": {"type": "string"}, "assignee_team_id": {"type": "string"}, "project_id": {"type": ["string", "null"]}, "parent_task_id": {"type": ["string", "null"], "description": "Omit to give another agent or team a part of your current task. Pass null for separate work or an ID for a specific parent."}, "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]}, "blocked_by": {"type": "array", "items": {"type": "string"}}, "workspace_mode": {"type": "string", "enum": ["in_place", "worktree"]}, "model_override": {"type": "string", "description": "Model for this task instead of the agent's default, e.g. anthropic/claude-sonnet-4-5 for OpenRouter."}, "effort_override": {"type": "string", "description": "Effort level for this task: off, minimal, low, medium, high, xhigh, max or ultra."}}"#,
         required: &["title"],
     },
     Tool {
@@ -629,7 +515,7 @@ const TOOLS: [Tool; 50] = [
                       model selection, heartbeat_interval_s, trust (never higher than yours), \
                       can_edit_own_instructions, use_all_connectors, or team_id. You do not need \
                       to stop: you are run again when the owner decides.",
-        properties: r#"{"name": {"type": "string"}, "title": {"type": "string"}, "adapter": {"type": "string", "enum": ["claude_code", "codex", "opencode", "cursor", "pi", "antigravity"]}, "model": {"type": "string"}, "adapter_config": {"type": "object"}, "heartbeat_interval_s": {"type": "integer"}, "trust": {"type": "string", "enum": ["trusted", "low"]}, "can_edit_own_instructions": {"type": "boolean"}, "use_all_connectors": {"type": "boolean"}, "team_id": {"type": "string"}, "project_ids": {"type": "array", "items": {"type": "string"}}, "default_project_id": {"type": "string"}, "instructions": {"type": "string"}, "reason": {"type": "string"}}"#,
+        properties: r#"{"name": {"type": "string"}, "title": {"type": "string"}, "adapter": {"type": "string", "enum": ["claude_code", "codex", "opencode", "cursor", "pi", "antigravity", "acp_gemini", "acp_grok", "acp_copilot", "acp_goose", "acp_qwen", "acp_kimi", "acp_vibe"]}, "model": {"type": "string"}, "adapter_config": {"type": "object"}, "heartbeat_interval_s": {"type": "integer"}, "trust": {"type": "string", "enum": ["trusted", "low"]}, "can_edit_own_instructions": {"type": "boolean"}, "use_all_connectors": {"type": "boolean"}, "team_id": {"type": "string"}, "project_ids": {"type": "array", "items": {"type": "string"}}, "default_project_id": {"type": "string"}, "instructions": {"type": "string"}, "reason": {"type": "string"}}"#,
         required: &["name", "title", "adapter", "instructions", "reason"],
     },
     Tool {
@@ -638,7 +524,7 @@ const TOOLS: [Tool; 50] = [
                       (at any depth, never yourself, never status, and never to higher memory trust \
                       than yours). Use adapter_config for model and effort settings. You can only \
                       attach projects that are attached to you. Wakes nobody.",
-        properties: r#"{"agent_id": {"type": "string"}, "name": {"type": "string"}, "title": {"type": "string"}, "instructions": {"type": "string"}, "adapter": {"type": "string", "enum": ["claude_code", "codex", "opencode", "cursor", "pi", "antigravity"]}, "adapter_config": {"type": "object"}, "heartbeat_interval_s": {"type": ["integer", "null"]}, "trust": {"type": "string", "enum": ["trusted", "low"]}, "can_edit_own_instructions": {"type": ["boolean", "null"]}, "use_all_connectors": {"type": ["boolean", "null"]}, "project_ids": {"type": "array", "items": {"type": "string"}}, "default_project_id": {"type": ["string", "null"]}}"#,
+        properties: r#"{"agent_id": {"type": "string"}, "name": {"type": "string"}, "title": {"type": "string"}, "instructions": {"type": "string"}, "adapter": {"type": "string", "enum": ["claude_code", "codex", "opencode", "cursor", "pi", "antigravity", "acp_gemini", "acp_grok", "acp_copilot", "acp_goose", "acp_qwen", "acp_kimi", "acp_vibe"]}, "adapter_config": {"type": "object"}, "heartbeat_interval_s": {"type": ["integer", "null"]}, "trust": {"type": "string", "enum": ["trusted", "low"]}, "can_edit_own_instructions": {"type": ["boolean", "null"]}, "use_all_connectors": {"type": ["boolean", "null"]}, "project_ids": {"type": "array", "items": {"type": "string"}}, "default_project_id": {"type": ["string", "null"]}}"#,
         required: &["agent_id"],
     },
     Tool {
@@ -761,10 +647,13 @@ const TOOLS: [Tool; 50] = [
     },
     Tool {
         name: "present_ui",
-        description: "Present a structured card on this task or assistant turn. At most four per run. Use plain text only. Only a task decision_card can wait_for_owner. Action proposals require owner confirmation.",
+        description: "Present a card on this task or assistant turn. At most four per run. Only a task decision_card can wait_for_owner. Action proposals require owner confirmation. Use chart for numerical trends and comparisons: give title, shape, labels, series and unit. For example: {\"kind\":\"chart\",\"title\":\"Weekly orders\",\"shape\":\"bar\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Orders\",\"values\":[3,5]}],\"unit\":\"number\"}. Use page for a diagram, mockup or calculator. Give title, about (one line describing it), and either html or path in the run folder. Keep HTML responsive and offline, up to 512 KiB. Put scripts and styles inside it. Embed pictures as base64. Use --foreground, --background, --muted, --border, --accent, --radius, --font-sans, --font-mono. The reply confirms the card was posted. It cannot check the result on the owner's device.",
         properties: r#"{
             "block":{"type":"object","required":["kind"],"properties":{
-                "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","checklist_card"]},
+                "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","chart","checklist_card","page"]},
+                "html":{"type":"string","maxLength":524288,"description":"Inline CSS and SVG; images only base64 data: PNG/JPEG/WebP/GIF. Scripts run in an isolated worker without window. Do not rely on crypto.subtle, which may be unavailable there. Use getElementById or querySelector/All('#id'), value, checked, textContent, rebuilt innerHTML (no scripts), className/classList, hidden, style properties, allowed attributes via get/setAttribute, click/input/change handlers. Example: <button id='go'>Show</button><div id='out'></div><script>document.getElementById('go').onclick=()=>document.getElementById('out').innerHTML='<b>Ready</b>'</script>"},
+                "path":{"type":"string","description":"HTML file in this run's folder"},
+                "about":{"type":"string","maxLength":600},
                 "title":{"type":"string","maxLength":140},
                 "summary":{"type":"string","maxLength":600},
                 "fields":{"type":"array","maxItems":6,"items":{"type":"object"},
@@ -772,10 +661,16 @@ const TOOLS: [Tool; 50] = [
                 "submit_label":{"type":"string","maxLength":80},
                 "rationale":{"type":"string","maxLength":600},
                 "operations":{"type":"array","maxItems":10,"items":{"type":"object"},
-                    "description":"Use op plus these fields. create_team(name,parent_team_id?,manager_agent_id?), create_agent(name,role,adapter,instructions,model?,effort?,team_id?,paused?) uses normal hire approval, update_agent(agent_id,patch), create_task(title,description?,assignee_agent_id?,assignee_team_id?,project_id?,priority?), update_task(task_id,status?,assignee_agent_id?,assignee_team_id?), create_routine(name,schedule,prompt,assignee_agent_id,notify?) in UTC, toggle_routine(routine_id,paused), set_budget(scope,target_id?,monthly_limit_cents), toggle_connector_tool(connector_id,tool_name,disabled), update_company_policy(field,enabled) only for agents_edit_own_instructions or granular_connector_access."},
+                    "description":"Use op plus these fields. create_team(name,parent_team_id?,manager_agent_id?), create_agent(name,role,adapter,instructions,model?,effort?,team_id?,paused?) uses normal hire approval, update_agent(agent_id,patch), create_task(title,description?,assignee_agent_id?,assignee_team_id?,project_id?,priority?), update_task(task_id,status?,assignee_agent_id?,assignee_team_id?), create_routine(name,schedule,prompt,assignee_agent_id,notify?,time_zone?) in the owner's time zone by default (daily or weekdays: at plus optional also array of later HH:MM times at least an hour apart; or every_hours), toggle_routine(routine_id,paused), set_budget(scope,target_id?,monthly_limit_cents), toggle_connector_tool(connector_id,tool_name,disabled), update_company_policy(field,enabled) only for agents_edit_own_instructions or granular_connector_access."},
                 "refs":{"type":"array","maxItems":8,"items":{"type":"object"},
                     "description":"Use {kind,id} for a task, agent, team, routine, connector or budget."},
                 "columns":{"type":"array","maxItems":5,"items":{"type":"string"}},
+                "shape":{"type":"string","enum":["line","area","bar","stacked_bar","ring"],"description":"A ring has one series, up to 8 labels and no negative values."},
+                "labels":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"string","maxLength":80}},
+                "series":{"type":"array","minItems":1,"maxItems":6,"description":"One value per label; null for a gap. Keep the card within 32 KiB.","items":{"type":"object","required":["name","values"],"properties":{"name":{"type":"string","maxLength":80},"values":{"type":"array","maxItems":200,"items":{"type":["number","null"]}}}}},
+                "unit":{"type":"string","enum":["number","money","percent"],"description":"12 means 12%. Money is in whole currency units, e.g. 1.25 for $1.25."},
+                "currency":{"type":"string","pattern":"^[A-Z]{3}$","description":"Required only for money, e.g. USD."},
+                "x_axis":{"type":"string","maxLength":80},"y_axis":{"type":"string","maxLength":80},
                 "rows":{"type":"array","maxItems":20,"items":{"type":"array","items":{"type":"string"}}},
                 "footnote":{"type":"string","maxLength":600},
                 "items":{"type":"array","maxItems":12,"items":{"type":"object"},"description":"Use {label,checked,note?}."},
@@ -807,14 +702,14 @@ const TOOLS: [Tool; 50] = [
                       below you. Schedule is one of daily ({kind: 'daily', at: 'HH:MM'}), weekdays \
                       ({kind: 'weekdays', days: ['mon',...], at: 'HH:MM'}), or every_hours \
                       ({kind: 'every_hours', hours: 1..24}) in an IANA time_zone (e.g. 'UTC' or \
-                      'America/New_York').",
+                      'America/New_York'). Omit time_zone to use the owner's time zone. For daily or weekdays add also: ['11:00','13:00'] after at: '09:00' for more times on the same days. Up to 24 in order, at least an hour apart even across midnight.",
         properties: r#"{"title": {"type": "string", "description": "Short title (max 200 chars)."}, "instructions": {"type": "string", "description": "Task instructions run on each due time (max 10000 chars)."}, "agent_id": {"type": "string", "description": "Optional target agent (defaults to yourself; must be yourself or a live subordinate below you)."}, "schedule": {"type": "object", "description": "One of {\"kind\":\"daily\",\"at\":\"HH:MM\"}, {\"kind\":\"weekdays\",\"days\":[\"mon\",...],\"at\":\"HH:MM\"}, or {\"kind\":\"every_hours\",\"hours\":1..24}."}, "time_zone": {"type": "string", "description": "IANA time zone name such as UTC or America/New_York."}, "paused": {"type": "boolean", "description": "Optional; create paused so it does not run until resumed."}, "notify": {"type": "string", "enum": ["each_time", "only_when_needed", "never"], "description": "Owner notification mode (default: each_time)."}, "steps": {"type": "array", "maxItems": 5, "description": "What follows its task, in order: when one is done, the next agent gets a task with the answer before it. Each agent must be you or a live subordinate below you. Give all of them; [] takes them away.", "items": {"type": "object", "properties": {"agent_id": {"type": "string"}, "instructions": {"type": "string", "description": "What this step does (max 4000 chars)."}}, "required": ["agent_id", "instructions"]}}}"#,
-        required: &["title", "schedule", "time_zone"],
+        required: &["title", "schedule"],
     },
     Tool {
         name: "routine_update",
         description: "Ask the owner to update a routine owned by you or a live subordinate below you. If changing agent_id, \
-                      the new agent must also be you or a live subordinate below you.",
+                      the new agent must also be you or a live subordinate below you. A schedule replaces all times. For daily or weekdays supply at and optional also (later HH:MM times in order, at least an hour apart even across midnight, 24 total at most).",
         properties: r#"{"routine_id": {"type": "string"}, "title": {"type": "string"}, "instructions": {"type": "string"}, "agent_id": {"type": "string"}, "schedule": {"type": "object"}, "time_zone": {"type": "string"}, "notify": {"type": "string", "enum": ["each_time", "only_when_needed", "never"]}, "steps": {"type": "array", "maxItems": 5, "description": "What follows its task, in order: when one is done, the next agent gets a task with the answer before it. Each agent must be you or a live subordinate below you. Give all of them; [] takes them away.", "items": {"type": "object", "properties": {"agent_id": {"type": "string"}, "instructions": {"type": "string", "description": "What this step does (max 4000 chars)."}}, "required": ["agent_id", "instructions"]}}}"#,
         required: &["routine_id"],
     },
@@ -992,83 +887,6 @@ const FULL_SUBAGENT_TOOLS: [Tool; 11] = [
         properties: r#"{}"#,
         required: &[],
     },
-];
-
-/// The names of every zerohead tool, the gated ones after the fixed ones.
-const TOOL_NAMES: [&str; 73] = [
-    "task_get",
-    "task_list_mine",
-    "task_list_below",
-    "task_comment",
-    "task_set_status",
-    "task_create",
-    "task_update",
-    "agent_list",
-    "team_list",
-    "project_list",
-    "run_list_recent",
-    "memory_search",
-    "memory_list",
-    "memory_read",
-    "memory_write",
-    "people_resolve",
-    "action_check_policy",
-    "approval_request",
-    "approval_run",
-    "set_my_instructions",
-    "hire_agent",
-    "agent_update",
-    "move_to_team",
-    "task_assign",
-    "team_create",
-    "team_update",
-    "team_delete",
-    "agent_pause",
-    "agent_resume",
-    "agent_archive",
-    "agent_restore",
-    "delete_agent",
-    "flag_for_owner",
-    "report_up",
-    "present_ui",
-    "attach_media",
-    "routine_list",
-    "routine_create",
-    "routine_update",
-    "routine_pause",
-    "routine_resume",
-    "routine_delete",
-    "routine_run_now",
-    "connector_list",
-    "trigger_types",
-    "trigger_list",
-    "trigger_create",
-    "trigger_update",
-    "trigger_delete",
-    "trigger_events",
-    "agent_get",
-    "agent_connector_grants",
-    "agent_connector_grant",
-    "agent_connector_revoke",
-    "budget_list",
-    "budget_set",
-    "budget_delete",
-    "agent_run_now",
-    "run_get",
-    "run_cancel",
-    "skill_list",
-    "chat_search",
-    "message_react",
-    "start_thread",
-    "start_work",
-    "ask_bot",
-    "bot_directory",
-    "thread_list",
-    "thread_send",
-    "thread_stop",
-    "thread_archive",
-    "thread_restore",
-    "thread_rename",
 ];
 
 /// Governed native managed browser tools (`plan/49`, API level 62). Exposed only when
@@ -1265,7 +1083,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         .as_str()
         .map(str::to_owned)
         .or_else(|| {
-            if matches!(name, "attach_media" | "present_ui") {
+            if matches!(name, "attach_media" | "present_ui" | "go_on_in_chat") {
                 context.task_id.as_ref().map(|id| id.as_str().to_owned())
             } else {
                 None
@@ -1318,7 +1136,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         "delete_agent" => parse(arguments).and_then(|args| caller.delete_agent(args)),
         "flag_for_owner" => parse(arguments).and_then(|args| caller.flag_for_owner(args)),
         "report_up" => parse(arguments).and_then(|args| caller.report_up(args)),
-        "present_ui" => parse(arguments).and_then(|args| caller.present_ui(args)),
+        "present_ui" => caller.present_ui(arguments),
         "attach_media" => parse(arguments).and_then(|args| caller.attach_media(args)),
         "routine_list" => parse(arguments).and_then(|args| caller.routine_list(args)),
         "routine_create" => parse(arguments).and_then(|args| caller.routine_create(args)),
@@ -1349,6 +1167,8 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         "skill_list" => parse(arguments).and_then(|args| caller.skill_list(args)),
         "chat_search" => parse(arguments).and_then(|args| caller.chat_search(args)),
         "message_react" => parse(arguments).and_then(|args| caller.message_react(args)),
+        "go_on_in_chat" => parse(arguments).and_then(|args| caller.go_on_in_chat(args)),
+        "task_try_again" => parse(arguments).and_then(|args| caller.try_again(args)),
         "start_thread" => parse(arguments).and_then(|args| caller.start_thread(args)),
         "start_work" => parse(arguments).and_then(|args| caller.start_work(args)),
         "ask_bot" => parse(arguments).and_then(|args| caller.ask_bot(args)),
@@ -1393,6 +1213,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         && matches!(
             name,
             "task_comment"
+                | "task_try_again"
                 | "task_set_status"
                 | "task_create"
                 | "task_update"
@@ -1479,7 +1300,8 @@ struct TaskCreate {
     /// default project (API level 50).
     #[serde(default, deserialize_with = "patch")]
     project_id: Option<Option<ProjectId>>,
-    parent_task_id: Option<TaskId>,
+    #[serde(default, deserialize_with = "patch")]
+    parent_task_id: Option<Option<TaskId>>,
     priority: Option<String>,
     blocked_by: Option<Vec<TaskId>>,
     workspace_mode: Option<String>,
@@ -1611,6 +1433,20 @@ where
     D: Deserializer<'de>,
 {
     Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// A tool an agent may choose for another one. A program only the owner knows is his to choose.
+fn agent_tool(name: &str) -> Result<zerohead_core::AdapterKind, String> {
+    parse_enum(name)
+        .filter(|kind| *kind != zerohead_core::AdapterKind::Acp(zerohead_core::AcpTool::Other))
+        .ok_or_else(|| {
+            let known: Vec<&str> = zerohead_runner::harness::HARNESSES
+                .iter()
+                .map(|kind| kind.as_str())
+                .filter(|name| *name != "acp_other")
+                .collect();
+            format!("unknown tool `{name}`: use one of {}", known.join(", "))
+        })
 }
 
 #[derive(Deserialize)]
@@ -1802,7 +1638,7 @@ struct RoutineCreateArgs {
     instructions: String,
     agent_id: Option<AgentId>,
     schedule: RoutineSchedule,
-    time_zone: String,
+    time_zone: Option<String>,
     paused: Option<bool>,
     notify: Option<RoutineNotify>,
     steps: Option<Vec<NextStep>>,
@@ -1979,11 +1815,21 @@ impl Caller<'_> {
         Actor::Agent(self.context.agent_id.clone())
     }
 
-    fn present_ui(&self, args: crate::ui_blocks::Present) -> ToolOutcome {
+    fn present_ui(&self, arguments: Value) -> ToolOutcome {
         let task_id = self
             .default_task()?
             .ok_or("present_ui needs a task or assistant turn")?;
         let task = self.task_in_scope(&task_id)?;
+        if arguments["block"]["kind"] == "page" {
+            return crate::ui_blocks::page::present(
+                self.state,
+                self.db,
+                self.context,
+                &task,
+                arguments,
+            );
+        }
+        let args: crate::ui_blocks::Present = parse(arguments)?;
         for named in args.block_tasks() {
             match self.db.get_task(&named) {
                 Ok(named) => self.check_sight(&named)?,
@@ -1993,8 +1839,15 @@ impl Caller<'_> {
             }
         }
         let waiting = args.wait_for_owner;
-        let id = crate::ui_blocks::present(self.state, self.db, self.context, &task, args)
-            .map_err(|e| e.0.message)?;
+        let id = crate::ui_blocks::present(
+            self.state,
+            self.db,
+            self.context,
+            &task,
+            args,
+            zerohead_core::UiBlockId::new(),
+        )
+        .map_err(|e| e.0.message)?;
         Ok(if waiting {
             format!("Presented card {id}. Task blocked until the owner replies.")
         } else {
@@ -2212,12 +2065,7 @@ impl Caller<'_> {
     /// it). Records an approval (or hires at once when the company setting is on); never leaks
     /// secrets in its answer.
     fn hire_agent(&self, args: HireAgentArgs) -> ToolOutcome {
-        let adapter = parse_enum(&args.adapter).ok_or_else(|| {
-            format!(
-                "unknown tool `{}`: use claude_code, codex, opencode, cursor, pi or antigravity",
-                args.adapter
-            )
-        })?;
+        let adapter = agent_tool(&args.adapter)?;
         let fallback_mode = args
             .fallback_mode
             .as_deref()
@@ -2314,17 +2162,7 @@ impl Caller<'_> {
                     .ok_or_else(|| format!("unknown trust `{value}`: use trusted or low"))
             })
             .transpose()?;
-        let adapter = args
-            .adapter
-            .as_deref()
-            .map(|value| {
-                parse_enum(value).ok_or_else(|| {
-                    format!(
-                        "unknown tool `{value}`: use claude_code, codex, opencode, cursor, pi or antigravity"
-                    )
-                })
-            })
-            .transpose()?;
+        let adapter = args.adapter.as_deref().map(agent_tool).transpose()?;
         for text in [&args.name, &args.title, &args.instructions]
             .into_iter()
             .flatten()
@@ -3208,7 +3046,9 @@ impl Caller<'_> {
                 instructions: args.instructions,
                 agent_id,
                 schedule: args.schedule,
-                time_zone: args.time_zone,
+                time_zone: args.time_zone.unwrap_or_else(|| {
+                    zerohead_engine::time_zone::name(&self.state.engine.time_zone()).to_owned()
+                }),
                 paused: args.paused,
                 notify: args.notify,
                 steps: args.steps,
@@ -4005,9 +3845,17 @@ impl Caller<'_> {
                 .get_project(project_id)
                 .map_err(|error| error.to_string())?;
         }
-        if let Some(parent) = &args.parent_task_id {
-            self.task_in_scope(parent)?;
-        }
+        let own = assignee_agent_id.as_ref() == Some(me);
+        let talking = self.context.cause.purpose == "chat"
+            && self.db.bot_chats_on().map_err(|error| error.to_string())?;
+        let parent = match (args.parent_task_id, &self.context.task_id) {
+            (Some(Some(id)), _) => Some(self.task_in_scope(&id)?),
+            (None, Some(id)) if !own && !talking && self.context.cause.purpose != "summary" => {
+                let task = self.task_in_scope(id)?;
+                matches!(task.kind, TaskKind::Work | TaskKind::RoutineRun).then_some(task)
+            }
+            _ => None,
+        };
         let blocked_by = dedup_task_ids(args.blocked_by.unwrap_or_default());
         for blocker in &blocked_by {
             self.task_in_scope(blocker)?;
@@ -4031,7 +3879,7 @@ impl Caller<'_> {
             inherit_default_project: args.project_id.is_none(),
             assignee_agent_id,
             assignee_team_id,
-            parent_task_id: args.parent_task_id,
+            parent_task_id: parent.as_ref().map(|task| task.id.clone()),
             created_by: self.actor(),
             blocked_by,
             workspace_mode,
@@ -4045,7 +3893,32 @@ impl Caller<'_> {
         let task = engine
             .create_task_for_tool(&self.context.company_id, new, &self.context.run_id)
             .map_err(|error| error.to_string())?;
-        Ok(summary(&task).to_string())
+        let mut answer = summary(&task);
+        let note = match parent {
+            Some(p) if own => format!(
+                "It is a part of #{}, but nothing starts for you: do it in this run and close it, \
+                 or give it to somebody else.",
+                p.number
+            ),
+            Some(p)
+                if p.assignee_agent_id.as_ref() == Some(me)
+                    && !p.status.is_closed()
+                    && p.kind != TaskKind::Chat =>
+            {
+                format!(
+                    "It is a part of #{}, and you go on when all its parts are closed.",
+                    p.number
+                )
+            }
+            Some(p) => format!("It is a part of #{}.", p.number),
+            None if talking && own => "This is a note for yourself and starts nothing. Use start_work in a thread, or start_thread in your main chat.".into(),
+            None if talking && task.asked_agent_id.as_ref() == Some(me) => "Pick a member with task_assign now, then end your reply. The result comes back here.".into(),
+            None if talking => "The result comes back here with the rest of this work. End your reply now.".into(),
+            None if own => return Ok(answer.to_string()),
+            None => "It is separate: its result does not come back to you.".into(),
+        };
+        answer["note"] = json!(note);
+        Ok(answer.to_string())
     }
 
     fn task_update(&self, args: TaskUpdateArgs) -> ToolOutcome {
@@ -5821,6 +5694,12 @@ mod tests {
         }
         let with_browser = tool_list(true, true);
         assert_eq!(with_browser.len(), gated.len() + BROWSER_TOOLS.len());
+        assert!(
+            BROWSER_TOOLS
+                .iter()
+                .map(|tool| tool.name)
+                .eq(zerohead_core::BROWSER_TOOL_NAMES)
+        );
         for tool in &with_browser[gated.len()..] {
             let name = tool["name"].as_str().unwrap();
             assert!(crate::browser::is_browser_tool(name), "{tool}");

@@ -1,5 +1,7 @@
 # 55 — Desktop apps for Windows, macOS and Linux
 
+> [Plan 61](61-three-apps-and-sign-in.md) replaces the Tauri window with the Kotlin desktop app. See [the update from 0.41.0](61-removal.md).
+
 > **Status (2026-12-28):** approved by the owner, with his answers in §11. Milestones 0 to 4 are built, and so are the release jobs and the website's words. No release has the app yet: that starts when the updater's key is set (§9), and the website's switch `desktop` goes on after the first release that has it. §13 has the interfaces between the parts. It replaces "Desktop app: deferred" in `plan/03`.
 
 A person downloads one file, opens it, and has zerohead in a window of its own, signed in, with the background service running. No terminal, no pairing code, no address to type.
@@ -202,7 +204,7 @@ Also not here: Intel Macs, Windows and Linux on ARM, the Mac App Store, the Micr
 
 | Command | Answer |
 |---|---|
-| `service status --json` | `ok`, `version` (of the program asked), `service` (`installed`, `not_installed`, `no_manager`), `reason` (why there is no manager, or null), `running`, `ours` (this service's own process holds the port), `answers` (the version that answers at the address, or null), `address` (`http://localhost:4747`), `port`, `home`, `program` (`{path, version}` in the usual folder, or null), `git` (`{found, path}`, as the service would find it; the stub in `/usr/bin/git` of a Mac without the developer tools is not found) |
+| `service status --json` | `ok`, `version` (of the program asked), `service` (`installed`, `not_installed`, `no_manager`), `reason` (why there is no manager, or null), `running`, `ours` (this service's own process holds the port), `answers` (the version that answers at the address, or null), `address` (`http://localhost:4747`), `port`, `home`, `program` (`{path, version}` in the usual folder, or null), `runs` (`{path, version}`, the program that the service runs, or null), `git` (`{found, path}`, as the service would find it; the stub in `/usr/bin/git` of a Mac without the developer tools is not found) |
 | `service install --from-app --json` | Puts itself in the usual folder unless the same or a newer version is there, adds the login shell's `PATH` to the one the service has, installs and starts the service, and answers as `status` does |
 | `service uninstall --from-app --json` | Removes the service, the installed program, what updates left beside it, and on Windows its `PATH` entry. Answers `ok` and `home`, the data that stays |
 | `pair --json --home <home> --port <port>` | `ok`, `code`, `url`, `port`, `expires_in_s` |

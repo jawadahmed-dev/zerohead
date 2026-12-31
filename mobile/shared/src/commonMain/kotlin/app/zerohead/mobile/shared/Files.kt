@@ -24,13 +24,19 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.data.media
-import app.zerohead.mobile.data.rememberLevels
-import app.zerohead.mobile.lib.documentLabel
+import app.zerohead.mobile.data.Levels
+import app.zerohead.mobile.desktop.Drafts
+import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.WaitingFile
+import app.zerohead.mobile.desktop.WaitingFiles
+import app.zerohead.mobile.lib.mediaKind
 import app.zerohead.mobile.data.newKey
+import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
 import app.zerohead.mobile.lib.PhoneFile
+import app.zerohead.mobile.lib.documentLabel
 import app.zerohead.mobile.model.Attachment
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.ConfirmSheet
@@ -41,7 +47,9 @@ import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.Raised
+import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
@@ -59,9 +67,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+/** Where files wait until Send in a window. They go to the computer with the message, so they may wait for days. */
+internal class Hold(val files: WaitingFiles, private val drafts: Drafts, private val key: String) {
+    fun read() = drafts.files(key)
+    fun note(all: List<WaitingFile>) = drafts.setFiles(key, all)
+}
+
 /** Files picked for something that is not sent yet. */
 @Stable
-class Files internal constructor(private val api: ChatMediaApi) {
+class Files internal constructor(private val api: ChatMediaApi, private val hold: Hold? = null) {
     internal val computer get() = api.computer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val picked = mutableStateListOf<PickedFile>()
@@ -70,9 +84,13 @@ class Files internal constructor(private val api: ChatMediaApi) {
         private set
     private var disposed = false
 
+    init {
+        hold?.read()?.forEach { picked.add(PickedFile(it)) }
+    }
+
     /** What `staged_upload_ids` takes: only files that are on the computer completely. */
     val ids: List<String> get() = picked.mapNotNull { it.upload }
-    val busy: Boolean get() = picked.any { it.upload == null && it.error == null }
+    val busy: Boolean get() = picked.any { it.upload == null && it.held == null && it.error == null }
     val empty: Boolean get() = picked.isEmpty()
     val failed: Boolean get() = picked.any { it.error != null }
 
@@ -81,6 +99,44 @@ class Files internal constructor(private val api: ChatMediaApi) {
         picked.clear()
         error = null
     }
+
+    /** For the outbox, which has them from now on. */
+    internal fun give(): List<WaitingFile> = picked.mapNotNull { it.held }.also {
+        clear()
+        hold?.note(emptyList())
+    }
+
+    /** All of them on the computer now, for what is not sent through the outbox. A second call brings none twice. */
+    internal suspend fun bring(): List<String> {
+        for (item in picked.toList()) {
+            val held = item.held
+            if (item.upload != null || held == null) continue
+            val source = hold?.files?.get(held) ?: error("${item.name} is not on this computer any more. Add it again.")
+            item.upload = api.stage(source) { item.progress = it }
+        }
+        return ids
+    }
+
+    /** What [bring] gave the computer was not used, and is gone there after a while. */
+    internal fun unbring() {
+        for (item in picked) if (item.held != null) item.upload = null
+    }
+
+    /** What was brought is used now. */
+    internal fun sent() {
+        val held = picked.mapNotNull { it.held }
+        clear()
+        note()
+        if (held.isNotEmpty()) scope.launch { held.forEach { hold?.files?.drop(it) } }
+    }
+
+    /** Files of a message that came back into the box. */
+    internal fun takeBack(files: List<WaitingFile>) {
+        files.forEach { picked.add(PickedFile(it)) }
+        note()
+    }
+
+    private fun note() = hold?.note(picked.mapNotNull { it.held }) ?: Unit
 
     internal fun select(result: Result<PhoneFile>) {
         if (disposed) return
@@ -100,13 +156,19 @@ class Files internal constructor(private val api: ChatMediaApi) {
     }
 
     internal fun retry(item: PickedFile) {
-        if (locked || item.job?.isActive == true || item.upload != null) return
+        if (locked || item.job?.isActive == true || item.upload != null || item.held != null) return
         val source = item.source ?: return
         item.error = null
         item.progress = 0
         item.job = scope.launch {
             try {
-                item.upload = api.stage(source) { item.progress = it }
+                if (hold == null) item.upload = api.stage(source) { item.progress = it }
+                else {
+                    // What the computer would refuse is said now and not after Send.
+                    val _ = mediaKind(source.name, source.mime, source.bytes.size, Levels(computer.server?.apiLevel ?: 0).hasDocumentAttachments)
+                    item.held = hold.files.put(source)
+                    note()
+                }
                 item.source = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -120,9 +182,13 @@ class Files internal constructor(private val api: ChatMediaApi) {
         if (locked || !picked.remove(item)) return
         item.job?.cancel()
         item.upload?.let { id -> scope.launch { api.abortAttachment(id) } }
+        item.held?.let { file -> scope.launch { hold?.files?.drop(file) } }
+        note()
     }
 
     internal fun dispose() {
+        // They wait in the draft. One that is being written there now is finished.
+        if (hold != null) return
         disposed = true
         val items = picked.toList()
         picked.clear()
@@ -134,9 +200,12 @@ class Files internal constructor(private val api: ChatMediaApi) {
 }
 
 @Stable
-internal class PickedFile(file: PhoneFile) {
-    val name = file.name
-    var source: PhoneFile? = file
+internal class PickedFile private constructor(val name: String, var source: PhoneFile?, held: WaitingFile?) {
+    constructor(file: PhoneFile) : this(file.name, file, null)
+    constructor(file: WaitingFile) : this(file.name, null, file)
+
+    /** It waits in the draft. */
+    var held by mutableStateOf(held)
     val key = newKey()
     var job: Job? = null
     var upload by mutableStateOf<String?>(null)
@@ -146,17 +215,36 @@ internal class PickedFile(file: PhoneFile) {
 
 /** [key] names what is being written, so that a switch never shows another conversation's files. */
 @Composable
-fun rememberFiles(here: Here, key: String): Files {
-    val files = remember(here.computer, here.company.id, key) { Files(ChatMediaApi(here.api)) }
+fun rememberFiles(here: Here, key: String, /** They stay in the draft of this name until they are sent. Only in a window. */ draft: String? = null): Files {
+    val desk = LocalDesk.current
+    val files = remember(here.computer, here.company.id, key) {
+        Files(ChatMediaApi(here.api), if (desk == null || draft == null) null else Hold(desk.waiting, desk.drafts, draft))
+    }
     DisposableEffect(files) { onDispose(files::dispose) }
+    app.zerohead.mobile.desktop.HoldRestart { !files.empty || files.busy || files.locked }
     return files
 }
 
+/** With [task] it is a plus that also offers to create a task. */
 @Composable
-fun AddFilesButton(files: Files, enabled: Boolean = true) {
-    val picker = rememberPhonePicker(files::select) ?: return
+fun AddFilesButton(files: Files, enabled: Boolean = true, task: (() -> Unit)? = null) {
+    val found = rememberPhonePicker(files::select)
     val documents = rememberLevels(files.computer).hasDocumentAttachments
     var open by remember(files) { mutableStateOf(false) }
+    if (task != null) return Box {
+        IconButton(Lucide.Plus, "Add files or a task", enabled = enabled) { open = true }
+        if (open) Menu("Add", { open = false }, end = false) {
+            if (found != null && Zh.desk) MenuItem("Add files", { open = false; found.documents(documents) }, Lucide.Paperclip)
+            else if (found != null) {
+                MenuItem("Photos and videos", { open = false; found.photos() }, Lucide.Images)
+                MenuItem("Add files", { open = false; found.documents(documents) }, Lucide.Paperclip)
+            }
+            MenuItem("Create task", { open = false; task() }, Lucide.ListChecks)
+        }
+    }
+    val picker = found ?: return
+    // A computer has one dialog for all of them.
+    if (Zh.desk) return IconButton(Lucide.Paperclip, "Attach files", enabled = enabled) { picker.documents(documents) }
     Box {
         IconButton(Lucide.Paperclip, "Attach files", enabled = enabled) { open = true }
         if (open) Menu("Attach files", { open = false }) {
@@ -171,6 +259,7 @@ fun AddFilesButton(files: Files, enabled: Boolean = true) {
 fun AttachMedia(here: Here, task: String, onAdded: () -> Unit) {
     val documents = here.levels.hasDocumentAttachments
     val label = if (documents) "Attach files" else "Attach media"
+    val desk = Zh.desk
     val work = rememberWork { it.words("The file could not be added.") }
     val api = remember(here.computer, here.company.id) { ChatMediaApi(here.api) }
     var progress by remember { mutableStateOf(0) }
@@ -194,7 +283,7 @@ fun AttachMedia(here: Here, task: String, onAdded: () -> Unit) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
-            OutlineButton(label, icon = Lucide.Paperclip, enabled = next == null) { open = true }
+            OutlineButton(label, icon = Lucide.Paperclip, enabled = next == null) { if (desk) picker.documents(documents) else open = true }
             if (open) Menu(label, { open = false }) {
                 MenuItem("Photos and videos", { open = false; picker.photos() }, Lucide.Images)
                 MenuItem("Choose files", { open = false; picker.documents(documents) }, Lucide.Folder)
@@ -213,7 +302,9 @@ fun PickedFiles(files: Files) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(item.name)
-                        if (item.upload == null && item.error == null) Note("Uploading… ${item.progress}%")
+                        val held = item.held
+                        if (held != null) Note(attachmentBytes(held.bytes))
+                        else if (item.upload == null && item.error == null) Note("Uploading… ${item.progress}%")
                         Trouble(item.error)
                         if (item.error != null) PlainButton("Retry upload", enabled = !files.locked) { files.retry(item) }
                     }
@@ -267,14 +358,20 @@ private fun GalleryFile(here: Here, file: Attachment, onDeleted: (() -> Unit)?) 
         else -> null
     }
     Ink(Zh.colors.text) {
-        Raised {
+        AnswerFrame {
             image?.let {
                 Image(it, null, Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(bottom = 4.dp))
             }
-            ListRow(file.title, file.caption, open?.takeUnless { work.busy }, line = false)
+            if (LocalInTaskCard.current) {
+                val button = if (open == null) Modifier else Modifier.fillMaxWidth().press(enabled = !work.busy, onClick = open).heightIn(min = Finger)
+                Column(button, verticalArrangement = Arrangement.Center) {
+                    Text(file.title, style = Zh.type.strong)
+                    file.caption?.takeIf { it.isNotBlank() }?.let { Note(it) }
+                }
+            } else ListRow(file.title, file.caption, open?.takeUnless { work.busy }, line = false)
             if (file.kind == "document") Note(listOfNotNull(documentLabel(file.mimeType), file.bytes?.let(::attachmentBytes)).joinToString(" · "))
-            Actions {
-                if (viewer != null && url == null) PlainButton("Share file", enabled = !work.busy) {
+            if (viewer != null && url == null || onDeleted != null) Actions {
+                if (viewer != null && url == null) PlainButton(if (Zh.desk) "Save a copy" else "Share file", enabled = !work.busy) {
                     work.run { viewer.share(downloaded ?: api.attachment(file).also { downloaded = it }) }
                 }
                 if (onDeleted != null) PlainButton("Delete", enabled = !work.busy) { deleting = true }

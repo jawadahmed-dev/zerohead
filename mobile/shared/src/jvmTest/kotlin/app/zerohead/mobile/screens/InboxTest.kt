@@ -7,6 +7,10 @@ import kotlin.test.assertTrue
 
 /** The Inbox and one approval. */
 class InboxTest {
+    @kotlin.test.Test fun missingProjectFolderNamesTheProject() {
+        kotlin.test.assertEquals("Choose the folder of House in Projects.", app.zerohead.mobile.lib.holdOf(app.zerohead.mobile.model.BotWait("project_folder", "House"), "Ada", 0).words)
+    }
+
     private fun TestPhone.inbox() {
         see("need you")
         press("More")
@@ -96,7 +100,7 @@ class InboxTest {
         inbox()
         scrollTo("Send the order to the supplier")
         press("Send the order to the supplier")
-        see("Answer this one in zerohead on your computer")
+        see("Update zerohead to answer this")
         assertFalse(has("Approve"))
     }
 

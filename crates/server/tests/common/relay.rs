@@ -18,7 +18,25 @@ const LAST: u8 = 0x00;
 
 pub struct Relayed {
     pub service: FakeService,
-    channel: FakeChannel,
+    remote: Remote,
+}
+
+impl std::ops::Deref for Relayed {
+    type Target = Remote;
+    fn deref(&self) -> &Remote {
+        &self.remote
+    }
+}
+
+impl std::ops::DerefMut for Relayed {
+    fn deref_mut(&mut self) -> &mut Remote {
+        &mut self.remote
+    }
+}
+
+/// One device's session with the server.
+pub struct Remote {
+    pub channel: FakeChannel,
     next_id: u64,
     events: VecDeque<Value>,
 }
@@ -43,6 +61,7 @@ impl Relayed {
             keys,
             account,
             linked_at: 1,
+            list_id: None,
         };
         connect_link::save(&server.dir.path().join("data"), &link).unwrap();
         let mut local = server.client().await;
@@ -55,14 +74,22 @@ impl Relayed {
         .expect("the relay never came online");
         let phone = service.add_device("phone");
         let channel = service.connect(&phone);
-        let mut relayed = Self {
-            service,
+        let mut remote = Remote::new(channel);
+        remote.ok("companies.list", json!({})).await;
+        Self { service, remote }
+    }
+}
+
+impl Remote {
+    pub async fn fails(&mut self, method: &str, params: Value) -> String {
+        zerohead_core::enum_str(&self.call(method, params).await.unwrap_err().code)
+    }
+    pub fn new(channel: FakeChannel) -> Self {
+        Self {
             channel,
             next_id: 0,
             events: VecDeque::new(),
-        };
-        relayed.ok("companies.list", json!({})).await;
-        relayed
+        }
     }
 
     async fn frames(&mut self) -> Vec<Value> {

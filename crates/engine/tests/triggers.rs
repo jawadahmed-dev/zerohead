@@ -821,6 +821,34 @@ async fn an_event_during_an_update_hold_makes_its_task_and_the_run_waits_for_the
     assert_eq!(rig.pending(), 0);
 }
 
+#[tokio::test]
+async fn an_event_while_the_agents_are_on_hold_is_listed_and_starts_nothing() {
+    let rig = rig();
+    rig.trigger(|_| {});
+    let reason = zerohead_core::HoldReason::Removed;
+    rig.engine.hold_agents(reason, None).await.unwrap();
+    assert_eq!(
+        rig.event("a", mail(1), T0),
+        Some(TriggerOutcome::NotHandled)
+    );
+    rig.engine.release_hold(reason).unwrap();
+    let marker = rig
+        .engine
+        .store()
+        .root()
+        .join(zerohead_store::Store::RESTORE_HOLD);
+    std::fs::write(&marker, []).unwrap();
+    assert_eq!(
+        rig.event("b", mail(2), T0 + 1),
+        Some(TriggerOutcome::NotHandled)
+    );
+    std::fs::remove_file(marker).unwrap();
+    assert_eq!(rig.event("a", mail(1), T0 + 1), None, "it came once");
+    rig.run_once().await;
+    assert!(rig.tasks().is_empty());
+    assert_eq!(rig.runs(), 0);
+}
+
 /// Auto-done (`plan/05` §7): a note a later event added to the open task after its run was made
 /// is something the agent has not read, so the run's success leaves the task open. The note's
 /// time stands in for "during the run": the event is handled at a time after the run is made.
@@ -842,6 +870,64 @@ async fn an_event_noted_on_the_task_after_its_run_was_made_keeps_it_open() {
     assert_eq!(rig.runs(), 1);
     let task = rig.tasks().remove(0);
     assert_eq!(task.status, TaskStatus::Todo, "the note is not read yet");
+}
+
+#[tokio::test]
+async fn a_trigger_with_a_broken_model_gets_one_reply_per_streak() {
+    use zerohead_core::{Actor, RunStatus};
+    let rig = rig();
+    rig.db.reconcile_bot_chats(true).unwrap();
+    rig.trigger(|_| {});
+    let chat = rig.db.open_main_chat(&rig.agent.id).unwrap();
+    let mut replies = 0;
+    for i in 0..5 {
+        assert_eq!(
+            rig.event(&format!("w{i}"), mail(i), T0 + i64::from(i) * HOUR),
+            Some(TriggerOutcome::CreatedTask)
+        );
+        let wake = rig.db.ready_wakeups().unwrap().remove(0);
+        let run = rig.db.claim_wakeup(&wake).unwrap().unwrap();
+        rig.db.mark_run_running(&run.id).unwrap();
+        let status = if i == 3 {
+            RunStatus::Succeeded
+        } else {
+            RunStatus::Failed
+        };
+        rig.db
+            .finish_and_settle(
+                &run.id,
+                zerohead_store::RunFinish {
+                    status,
+                    error: None,
+                    exit_code: None,
+                    result_text: None,
+                },
+                false,
+            )
+            .unwrap();
+        if i == 0 || i == 4 {
+            assert_eq!(
+                rig.db.ready_wakeups().unwrap()[0].task_id.as_ref(),
+                Some(&chat.task_id)
+            );
+            rig.run_once().await;
+            replies += 1;
+        }
+        assert_eq!(rig.pending(), 0);
+        if i != 3 {
+            rig.db
+                .update_task_with_side_effects(
+                    run.task_id.as_ref().unwrap(),
+                    TaskPatch {
+                        status: Some(TaskStatus::Cancelled),
+                        ..TaskPatch::default()
+                    },
+                    &Actor::User,
+                )
+                .unwrap();
+        }
+    }
+    assert_eq!(rig.runs(), 5 + replies);
 }
 
 #[tokio::test]

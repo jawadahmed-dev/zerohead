@@ -1,6 +1,6 @@
 package app.zerohead.mobile.lib
 
-/** The available settings, as listed in web/src/lib/agentSettings.ts. */
+/** Keep these settings in step with the checks in crates/engine/src/agent_config.rs. */
 internal data class ToolSetting(
     val key: String,
     val label: String,
@@ -271,4 +271,31 @@ private val process = ToolSpec(
     listOf("The prompt arrives on the program's standard input. Each line it prints is logged, and exiting with 0 means the run succeeded."),
 )
 
-internal val toolSpecs = mapOf("claude_code" to claudecode, "codex" to codex, "opencode" to opencode, "cursor" to cursor, "pi" to pi, "antigravity" to antigravity, "http" to http, "process" to process)
+/** The settings every tool of the newer adapter has. What it offers to choose comes from the tool itself. */
+private fun newer(label: String) = ToolSpec(
+    "$label works on this computer, in the agent's folder.",
+    listOf(
+        ToolSetting("model", "Model", "The model $label uses. Default leaves the choice to $label.", "choice",
+            other = "Other model…",
+            otherLabel = "Other model",
+            otherEmpty = "Type the model, or choose one from the list.",
+        ),
+        ToolSetting("effort", "Effort", "Optional. How much $label reasons before answering.", "select",
+            options = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra").associateWith { it },
+        ),
+        ToolSetting("permission", "Before it does something",
+            "With Ask me, what $label asks about comes to your Inbox with every word of it, and waits there for you. $label decides what it asks about.", "select",
+            options = mapOf("ask" to "Ask me"),
+            defaultLabel = "Let it work",
+        ),
+    ),
+    SecretSpec("env", "Environment", "Variables the program starts with, such as an API key. A saved value is never shown again in this app.", "Variable name", "OPENAI_API_KEY", "Add variable"),
+    listOf(
+        "Your yes counts for one action. zerohead never tells $label to stop asking. After 9 minutes without an answer, and sooner in a chat, the run ends, and your answer starts it once more.",
+        "A tool that runs commands can get around a question. What goes out through your connected apps keeps its own rules.",
+        "$label cannot be used for Answer only, for summaries or in a sandbox.",
+    ),
+)
+
+internal val toolSpecs = mapOf("claude_code" to claudecode, "codex" to codex, "opencode" to opencode, "cursor" to cursor, "pi" to pi, "antigravity" to antigravity, "http" to http, "process" to process) +
+    ADAPTER_LABELS.filterKeys(::canAskFirst).mapValues { (kind, label) -> newer(if (kind == OTHER_PROGRAM) "This program" else label) }

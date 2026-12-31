@@ -16,6 +16,7 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.lib.approvalActor
 import app.zerohead.mobile.lib.actorWords
 import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.lib.decisionPage
 import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.parts.Actions
@@ -26,6 +27,7 @@ import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
+import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
@@ -37,6 +39,7 @@ import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 
 /** One request of an agent, with everything it would allow. */
 @Composable
@@ -56,10 +59,8 @@ fun ApprovalScreen(here: Here, id: String) {
             item {
                 Raised(Modifier.padding(top = 16.dp)) {
                     val exact = rememberExact(here, request)
-                    ApprovalBody(request, bot, task, here.all.now, exact)
-                    request.external?.sourceNotePath?.let { path ->
-                        TextLink("Source note") { here.go(MemoryPageRoute(path)) }
-                    }
+                    ApprovalBody(here, request, bot, exact)
+                    request.agentId.takeIf(String::isNotBlank)?.let { asker -> TextLink("Open $bot") { here.go(AgentRoute(asker)) } }
                     request.taskId?.let { taskId ->
                         TextLink(task?.let(::taskLabel) ?: "Task ${taskId.take(8)}") { here.go(TaskRoute(taskId)) }
                     }
@@ -74,6 +75,9 @@ fun ApprovalScreen(here: Here, id: String) {
                                 Fact("When", request.decidedAt?.let { agoWords(it, here.all.now) } ?: "—"),
                                 Fact("Reason", request.reason ?: "No reason given.", long = true),
                             ))
+                            if (Zh.desk) decisionPage(id, here.all.pages.value.orEmpty().map { it.path })?.let { page ->
+                                TextLink("Decision page in company memory") { here.go(MemoryPageRoute(page)) }
+                            }
                         }
                         decided != null -> Unit
                         request.ask != null -> AskAnswers(here, request, bot) {

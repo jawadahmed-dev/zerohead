@@ -6,6 +6,7 @@ export const RelayFrameType = {
   HOOK: 0x04,
   /** Computer → relay: the delivery with this `conn_id` was handled; the relay removes it. */
   HOOK_ACK: 0x05,
+  ACCOUNT: 0x06,
 } as const;
 
 export type RelayFrameTypeValue = (typeof RelayFrameType)[keyof typeof RelayFrameType];
@@ -81,7 +82,8 @@ export function decodeRelayFrame(input: ArrayBuffer | Uint8Array): RelayFrame {
     rawType !== RelayFrameType.DATA &&
     rawType !== RelayFrameType.CLOSE &&
     rawType !== RelayFrameType.HOOK &&
-    rawType !== RelayFrameType.HOOK_ACK
+    rawType !== RelayFrameType.HOOK_ACK &&
+    rawType !== RelayFrameType.ACCOUNT
   ) {
     throw new Error(`Unknown relay frame type: 0x${rawType.toString(16)}`);
   }

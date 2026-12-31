@@ -3,13 +3,27 @@ package app.zerohead.mobile.screens.work
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.Room
+import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Project
@@ -21,13 +35,57 @@ import kotlinx.serialization.json.*
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ProjectsScreen(here: Here) {
+fun ProjectsScreen(here: Here, show: String? = null) {
     val projects = here.all.projects
     val settings = rememberLive(here.computer, here.key("work/settings"), ProjectChanges::settings) { here.api.projects.settings() }
     var editing by remember(here.api) { mutableStateOf<Project?>(null) }
     var open by remember(here.api) { mutableStateOf(false) }
     val create = { editing = null; open = true }
-    Screen(here.onBack) {
+    val list = rememberLazyListState()
+    // The one it was opened for comes into view and has the focus. Nothing opens.
+    val shown = remember { FocusRequester() }
+    var looked by rememberSaveable { mutableStateOf(show == null) }
+    val rows = projects.value
+    if (Zh.desk && !looked && rows != null) LaunchedEffect(Unit) {
+        val at = rows.indexOfFirst { it.id == show }
+        if (at >= 0) {
+            list.scrollToItem(at)
+            withFrameNanos {}
+            val _ = runCatching { shown.requestFocus(FocusDirection.Enter) }
+        }
+        // Last, because this ends the effect.
+        looked = true
+    }
+    if (Zh.desk) Screen(here.onBack, state = list, wide = Wide.LIST) {
+        item {
+            Top("Projects", "Folders on this computer that your agents work in.", Modifier.padding(bottom = 14.dp)) {
+                MainButton("New project", icon = Lucide.Plus, onClick = create)
+            }
+        }
+        live(projects, "Loading projects…") { rows ->
+            if (rows.isEmpty()) item {
+                Empty("No projects yet", "Add a folder, and give it to a task. The agent then works on the files in it.", Lucide.FolderGit2) {
+                    OutlineButton("Create project", onClick = create)
+                }
+            }
+            items(rows, key = { it.id }) { project ->
+                val edit = { editing = project; open = true }
+                Room { width ->
+                    DeskRow(
+                        AnnotatedString(project.name), edit, if (project.id == show) Modifier.focusRequester(shown) else Modifier, leading = { Icon(Lucide.FolderGit2, size = 18.dp, color = Zh.colors.textMuted) },
+                        under = {
+                            Text(project.path, style = Zh.type.code, color = Zh.colors.textSecondary)
+                            if (width < 760.dp) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Kinds(project) }
+                        },
+                    ) {
+                        if (width >= 760.dp) Row(Modifier.width(290.dp), Arrangement.spacedBy(6.dp)) { Kinds(project) }
+                        Note("Updated ${relativeTime(project.updatedAt, here.all.now)}", Modifier.width(130.dp))
+                        PlainButton("Edit", Modifier.semantics { contentDescription = "Edit ${project.name}" }, icon = Lucide.Pencil, onClick = edit)
+                    }
+                }
+            }
+        }
+    } else Screen(here.onBack) {
         item {
             Text("Projects", style = Zh.type.field.copy(fontWeight = FontWeight(650)))
             Note("Folders on this computer that your agents work in.", Modifier.padding(top = 4.dp))
@@ -42,12 +100,9 @@ fun ProjectsScreen(here: Here) {
                 Card(pad = 0.dp) {
                     rows.forEachIndexed { index, project ->
                         if (index > 0) Hairline()
-                        val mode = project.workspaceMode ?: "in_place"
-                        val sandbox = project.sandboxMode ?: "local"
                         FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(project.name, style = Zh.type.body.copy(fontWeight = FontWeight(650)))
-                            Badge(sandboxWords[sandbox] ?: sandbox)
-                            Badge((workspaceWords[mode] ?: mode) + if (mode == "worktree" && project.baseBranch != null) " (${project.baseBranch})" else "")
+                            Kinds(project)
                         }
                         Text(project.path, Modifier.padding(horizontal = 16.dp), style = Zh.type.code, color = Zh.colors.textSecondary)
                         Note("Updated ${relativeTime(project.updatedAt, here.all.now)}", Modifier.padding(horizontal = 16.dp))
@@ -63,6 +118,15 @@ fun ProjectsScreen(here: Here) {
     if (open) ProjectSheet(here, editing, settings.value?.defaultWorkspaceMode ?: "worktree", { open = false }) {
         projects.refresh()
     }
+}
+
+/** Where its work runs, and on whose files. */
+@Composable
+private fun Kinds(project: Project) {
+    val mode = project.workspaceMode ?: "in_place"
+    val sandbox = project.sandboxMode ?: "local"
+    Badge(sandboxWords[sandbox] ?: sandbox)
+    Badge((workspaceWords[mode] ?: mode) + if (mode == "worktree" && project.baseBranch != null) " (${project.baseBranch})" else "")
 }
 
 @Composable

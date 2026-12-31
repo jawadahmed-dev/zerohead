@@ -13,6 +13,8 @@ use zerohead_core::{AdapterKind, HarnessInfo, SignIn};
 use zerohead_server::harness::{HarnessOptions, Harnesses, state_words};
 use zerohead_store::Store;
 
+use crate::owner::{safe, safe_lines};
+
 /// `claude_code`, `claude-code` and `claude` all mean Claude Code.
 pub fn parse_name(name: &str) -> Result<AdapterKind, String> {
     match name.to_ascii_lowercase().replace('-', "_").as_str() {
@@ -22,9 +24,20 @@ pub fn parse_name(name: &str) -> Result<AdapterKind, String> {
         "opencode" => Ok(AdapterKind::Opencode),
         "pi" => Ok(AdapterKind::Pi),
         "antigravity" | "agy" => Ok(AdapterKind::Antigravity),
-        other => Err(format!(
-            "`{other}` is not an agent tool. They are claude_code, codex, cursor, opencode, pi and antigravity."
-        )),
+        other => [other.to_owned(), format!("acp_{other}")]
+            .iter()
+            .find_map(|name| zerohead_core::parse_enum(name))
+            .filter(|kind| zerohead_runner::harness::is_harness(*kind))
+            .ok_or_else(|| {
+                let known: Vec<&str> = zerohead_runner::harness::HARNESSES
+                    .iter()
+                    .map(|kind| kind.as_str().trim_start_matches("acp_"))
+                    .collect();
+                format!(
+                    "`{other}` is not an agent tool. They are {}.",
+                    known.join(", ")
+                )
+            }),
     }
 }
 
@@ -74,10 +87,10 @@ pub fn status(home: &Path, only: Option<AdapterKind>) -> Result<()> {
 fn show(info: &HarnessInfo) {
     println!("{:<12} {}", info.label, state_words(info));
     if let Some(path) = &info.path {
-        println!("  where:   {path}");
+        println!("  where:   {}", safe(path));
     }
     if let Some(version) = &info.version {
-        println!("  version: {version}");
+        println!("  version: {}", safe(version));
     }
     if let Some(check) = &info.check {
         let sign_in = match check.sign_in {
@@ -87,18 +100,26 @@ fn show(info: &HarnessInfo) {
         };
         println!("  sign-in: {sign_in}");
         if let Some(problem) = &check.problem {
-            println!("  problem: {problem}");
+            println!("  problem: {}", safe_lines(problem));
         }
     }
+    for note in &info.notes {
+        println!("  note:    {}", safe_lines(note));
+    }
     if let Some(file) = &info.settings_file {
-        println!("  settings: zerohead's entry is in {file}");
+        println!("  settings: zerohead's entry is in {}", safe(file));
     }
 }
 
-pub fn connect(home: &Path, kind: AdapterKind, path: Option<&str>) -> Result<()> {
+pub fn connect(
+    home: &Path,
+    kind: AdapterKind,
+    path: Option<&str>,
+    args: Option<Vec<String>>,
+) -> Result<()> {
     let tools = harnesses(home)?;
     let info = runtime()?
-        .block_on(tools.connect(kind, path))
+        .block_on(tools.connect_with(kind, path, args))
         .or_else(fail)?;
     show(&info);
     println!("\n{} is connected. Agents that use it can run.", info.label);
@@ -109,7 +130,7 @@ pub fn disconnect(home: &Path, kind: AdapterKind) -> Result<()> {
     let tools = harnesses(home)?;
     let (info, notice) = tools.disconnect(kind).or_else(fail)?;
     match notice {
-        Some(notice) => println!("{notice}"),
+        Some(notice) => println!("{}", safe_lines(&notice)),
         None => println!(
             "{} is disconnected. Agents that use it start no new run until you connect it again.",
             info.label
@@ -214,7 +235,7 @@ mod tests {
         for kind in ["codex", "opencode", "pi"] {
             assert!(parse_name(kind).is_ok());
         }
-        for bad in ["http", "process", "gemini", ""] {
+        for bad in ["http", "process", "nobody", ""] {
             assert!(parse_name(bad).is_err(), "{bad}");
         }
     }

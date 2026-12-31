@@ -10,6 +10,10 @@ description = "Finding, checking and downloading a signed zerohead release (plan
 [lints]
 workspace = true
 
+[[bin]]
+name = "zerohead-app-update"
+path = "desktop/main.rs"
+
 [dependencies]
 base64 = "0.22"
 flate2 = "1"
@@ -19,12 +23,16 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tar = { version = "0.4", default-features = false }
+tempfile.workspace = true
 thiserror.workspace = true
 ureq = { workspace = true, features = ["rustls"] }
 url.workspace = true
 # The Windows release is a `.zip` (`plan/19` §4): reading deflate only, through flate2 (no zopfli,
 # no other compression, no encryption).
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [features]
 # Switched on only when tests are built (the dev-dependency below, resolver 3). It adds
@@ -33,5 +41,4 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 test-support = []
 
 [dev-dependencies]
-tempfile.workspace = true
 zerohead-update = { path = ".", features = ["test-support"] }

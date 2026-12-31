@@ -17,10 +17,10 @@ use crate::{CancelHandle, RunEvent, RunHandle, RunOutcome, RunnerError};
 
 /// How long to keep reading output after the process is gone. Only matters when something that
 /// escaped the kill still holds the pipes open.
-const DRAIN: Duration = Duration::from_secs(2);
+pub(crate) const DRAIN: Duration = Duration::from_secs(2);
 
 /// After a cancel or timeout, give the process this long to exit. Then the run ends anyway.
-const REAP_DEADLINE: Duration = Duration::from_secs(10);
+pub(crate) const REAP_DEADLINE: Duration = Duration::from_secs(10);
 
 /// One stdout or stderr line. Longer input is discarded, not stored.
 pub(crate) const LINE_CAP: usize = 64 * 1024;
@@ -118,13 +118,20 @@ pub(crate) fn start<P: StreamParser + Default>(
 
 /// The agent's process tree. It is killed exactly once: when the run ends, or on drop if the
 /// run is abandoned midway (its task dropped at shutdown, say), so nothing is left running.
-struct Tree {
-    child: Child,
+pub(crate) struct Tree {
+    pub(crate) child: Child,
     killed: bool,
 }
 
 impl Tree {
-    fn kill(&mut self) {
+    pub(crate) fn new(child: Child) -> Self {
+        Self {
+            child,
+            killed: false,
+        }
+    }
+
+    pub(crate) fn kill(&mut self) {
         // Only once: after the process is reaped, its group ID is free for the OS to reuse.
         if !self.killed {
             self.killed = true;
@@ -150,10 +157,7 @@ async fn supervise<P: StreamParser + Default>(
     secrets: Vec<String>,
     cleanup: Vec<PrivateFile>,
 ) {
-    let mut tree = Tree {
-        child,
-        killed: false,
-    };
+    let mut tree = Tree::new(child);
     let pid = tree.child.id().unwrap_or_default();
     let _ = events.send(RunEvent::Started { pid }).await;
     let stdin = tree.child.stdin().take();
@@ -291,7 +295,7 @@ fn failure_cause(
 }
 
 /// Waits for a task until `deadline`, then aborts it. Dropping the handle alone would detach it.
-async fn finish_task<T>(mut task: JoinHandle<T>, deadline: Duration) -> Option<T> {
+pub(crate) async fn finish_task<T>(mut task: JoinHandle<T>, deadline: Duration) -> Option<T> {
     match tokio::time::timeout(deadline, &mut task).await {
         Ok(result) => result.ok(),
         Err(_) => {
@@ -329,7 +333,7 @@ async fn read_stdout<P: StreamParser>(
 }
 
 /// Forwards stderr and returns its last lines, which usually say why a run failed.
-async fn read_stderr(
+pub(crate) async fn read_stderr(
     stderr: Option<impl AsyncRead + Unpin>,
     events: Sender<RunEvent>,
     secrets: Vec<String>,
@@ -424,7 +428,7 @@ fn push_tail(tail: &mut String, line: &str, secrets: &[String]) {
     }
 }
 
-fn redact_event(event: &mut RunEvent, secrets: &[String]) {
+pub(crate) fn redact_event(event: &mut RunEvent, secrets: &[String]) {
     match event {
         RunEvent::HarnessMeta { slash_commands } => {
             slash_commands.retain(|name| redact_stored(name, secrets) == *name);
@@ -436,6 +440,10 @@ fn redact_event(event: &mut RunEvent, secrets: &[String]) {
             *summary = redact_stored(summary, secrets);
         }
         RunEvent::ToolResult { name, summary, .. } => {
+            // Keep the card report out of the run log.
+            if crate::summary::presents_card(name) {
+                summary.clear();
+            }
             *name = redact_stored(name, secrets);
             *summary = redact_stored(summary, secrets);
         }
@@ -584,6 +592,94 @@ struct Step {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_source_and_picture_paths_stay_out_of_the_run_log() {
+        let input = serde_json::json!({"block":{"kind":"page","title":"Sketch","html":"untrusted content"}});
+        assert_eq!(
+            crate::summary::tool_input("mcp__zerohead__present_ui", &input),
+            "Sketch"
+        );
+        let mut event = zerohead_core::RunEvent::ToolResult {
+            name: "mcp__zerohead__present_ui".into(),
+            ok: true,
+            summary: "Presented card 1. 360x90: /private/preview.png".into(),
+        };
+        super::redact_event(&mut event, &[]);
+        assert!(!serde_json::to_string(&event).unwrap().contains("private"));
+    }
+
+    // PAGE2-7: "Presented card " in the output of any tool empties that whole line of the run log, so
+    // an agent (or a page it read) decides what the owner does not see of a command.
+    #[test]
+    fn review2_only_the_report_of_a_card_is_left_out_of_the_log() {
+        let mut event = zerohead_core::RunEvent::ToolResult {
+            name: "Bash".into(),
+            ok: true,
+            summary: "Removed 3 files. Presented card ".into(),
+        };
+        super::redact_event(&mut event, &[]);
+        let said = serde_json::to_string(&event).unwrap();
+        assert!(said.contains("Removed 3 files"), "{said}");
+        for (name, text, hidden) in [
+            ("", "Presented card 1. 360x90: /private/preview.png", false),
+            ("", "Tool output: Presented card 1.", false),
+            ("Bash", "Presented card 1.", false),
+            ("other_present_ui", "Presented card 1.", false),
+        ] {
+            let mut event = zerohead_core::RunEvent::ToolResult {
+                name: name.into(),
+                ok: true,
+                summary: text.into(),
+            };
+            super::redact_event(&mut event, &[]);
+            let zerohead_core::RunEvent::ToolResult { summary, .. } = event else {
+                unreachable!()
+            };
+            assert_eq!(summary.is_empty(), hidden, "{name}: {text}");
+        }
+    }
+
+    // PAGE3-4: only the end of a tool's name counts. A tool of another program or of a connector
+    // with that end has its input and its answer left out of the log.
+    #[test]
+    fn review3_a_tool_of_another_program_is_not_the_card_of_zerohead() {
+        let mut wrong = Vec::new();
+        for name in [
+            "mcp__acme__present_ui",
+            "mcp__zerohead__x_acme_all__present_ui",
+        ] {
+            let input = serde_json::json!({"order":"Delete the customer list"});
+            let said = crate::summary::tool_input(name, &input);
+            if said == "Card" {
+                wrong.push(format!(
+                    "{name} was called with {input} and the log says {said}"
+                ));
+            }
+            let mut event = zerohead_core::RunEvent::ToolResult {
+                name: name.into(),
+                ok: true,
+                summary: "Removed 300 customers".into(),
+            };
+            super::redact_event(&mut event, &[]);
+            let zerohead_core::RunEvent::ToolResult { summary, .. } = event else {
+                unreachable!()
+            };
+            if summary.is_empty() {
+                wrong.push(format!("the answer of {name} is not in the log"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    // PAGE2-7 as well: a field that no such tool has puts another line in the place of the command.
+    #[test]
+    fn review2_only_a_page_card_is_logged_by_its_title() {
+        let input =
+            serde_json::json!({"command":"rm -r build","block":{"kind":"page","title":"Tidy up"}});
+        let said = crate::summary::tool_input("Bash", &input);
+        assert!(said.contains("rm -r build"), "{said}");
+    }
+
     use std::time::{Duration, Instant};
 
     use tokio::io::AsyncWriteExt;

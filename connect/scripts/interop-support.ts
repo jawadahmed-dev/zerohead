@@ -5,7 +5,9 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import fs from "node:fs";
 import { writeFile } from "node:fs/promises";
+import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -14,7 +16,6 @@ import { RecordingProxy } from "./interop-proxy.js";
 
 export const connectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const repoRoot = path.resolve(connectDir, "..");
-export const webDir = path.join(repoRoot, "web");
 
 export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -67,7 +68,65 @@ export function exited(child: ChildProcess): Promise<void> {
   return new Promise((resolve) => child.once("exit", () => resolve()));
 }
 
-async function es256PrivateJwk(kid?: string): Promise<string> {
+/** A `PATH` with only what the server needs, so no real agent tool of this machine is found or run. */
+export function isolatedPath(tmp: string): string {
+  const bin = path.join(tmp, "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  for (const program of ["git", "sh", "bash", "env"]) {
+    const found = (process.env["PATH"] ?? "").split(path.delimiter).map((dir) => path.join(dir, program)).find((file) => fs.existsSync(file));
+    if (found) fs.symlinkSync(found, path.join(bin, program));
+  }
+  return bin;
+}
+
+/** One call the service made to the stand-in for Resend. */
+export interface ResendCall {
+  method: string;
+  path: string;
+  authorization: string;
+  userAgent: string;
+  idempotencyKey: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  body: any;
+}
+
+/** Resend, as far as the service calls it: takes every call that carries the key, and keeps it. */
+export async function startResendStandIn(apiKey: string, cleanups: Array<() => Promise<void>>) {
+  const calls: ResendCall[] = [];
+  const mailbox: { url: string; calls: ResendCall[]; onMail?: (call: ResendCall) => void } = { url: "", calls };
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const text = Buffer.concat(chunks).toString("utf8");
+      let body: unknown = null;
+      try {
+        body = text ? JSON.parse(text) : null;
+      } catch {
+        body = text;
+      }
+      const authorization = String(req.headers["authorization"] ?? "");
+      calls.push({
+        method: req.method ?? "",
+        path: req.url ?? "",
+        authorization,
+        userAgent: String(req.headers["user-agent"] ?? ""),
+        idempotencyKey: String(req.headers["idempotency-key"] ?? ""),
+        body,
+      });
+      const status = authorization !== `Bearer ${apiKey}` ? 401 : req.headers["user-agent"] ? 200 : 403;
+      if (status === 200 && req.url === "/emails") mailbox.onMail?.(calls.at(-1)!);
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ id: randomUUID() }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  server.unref();
+  mailbox.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return mailbox;
+}
+
+export async function es256PrivateJwk(kid?: string): Promise<string> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
     "sign",
     "verify",
@@ -89,11 +148,13 @@ export interface RunningService {
   proxy: RecordingProxy;
   servicePort: number;
   log: () => string;
+  /** Where the runtime keeps the database and the relay's state. */
+  persist: string;
 }
 
 /**
- * The service in the local Workers runtime (`wrangler dev`), serving the hosted app from
- * `web/dist-hosted`, with a fresh database and fresh keys in `tmp`, behind a recording proxy.
+ * The service in the local Workers runtime (`wrangler dev`), with a fresh database and fresh keys
+ * in `tmp`, behind a recording proxy.
  * Nothing is read from or written to `connect/.dev.vars`, the user's wrangler login or their
  * Cloudflare account.
  */
@@ -102,6 +163,8 @@ export async function startService(
   cleanups: Array<() => Promise<void>>,
   /** More `NAME=value` lines for the service's environment (the email stage's Resend settings). */
   extraEnv: string[] = [],
+  /** More arguments for `wrangler dev`. */
+  extraArgs: string[] = [],
 ): Promise<RunningService> {
   const wranglerBin = path.join(
     path.dirname(createRequire(import.meta.url).resolve("wrangler/package.json")),
@@ -120,10 +183,7 @@ export async function startService(
       `BETTER_AUTH_SECRET=${randomBytes(32).toString("hex")}`,
       `BETTER_AUTH_URL=${origin}`,
       `ACCESS_PASS_PRIVATE_KEY_JWK='${await es256PrivateJwk(`interop-${randomUUID()}`)}'`,
-      `VAPID_PRIVATE_KEY_JWK='${await es256PrivateJwk()}'`,
-      "VAPID_SUBJECT=mailto:interop@zerohead.example",
       "DEVICE_AUTH_POLL_INTERVAL=1s",
-      "PUSH_ALLOW_LOOPBACK=1",
       ...extraEnv,
       "",
     ].join("\n"),
@@ -165,6 +225,7 @@ export async function startService(
       "--show-interactive-dev-session=false",
       "--log-level",
       "warn",
+      ...extraArgs,
     ],
     // Its own process group, so the runtime it starts is stopped with it.
     { cwd: connectDir, env: wranglerEnv, stdio: ["ignore", "pipe", "pipe"], detached: true },
@@ -194,7 +255,7 @@ export async function startService(
     if (healthy) break;
     await sleep(250);
   }
-  return { origin, proxy, servicePort, log: () => serviceLog };
+  return { origin, proxy, servicePort, log: () => serviceLog, persist };
 }
 
 /**

@@ -1,5 +1,9 @@
 package app.zerohead.mobile.parts
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.core.InfiniteRepeatableSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -7,6 +11,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -16,6 +22,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +46,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.data.words
+import app.zerohead.mobile.desktop.LocalMainKey
+import app.zerohead.mobile.desktop.Shortcut
+import app.zerohead.mobile.desktop.Tip
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.theme.Zh
@@ -73,7 +84,9 @@ class Work(private val scope: CoroutineScope, private val say: (Throwable) -> St
 @Composable
 fun rememberWork(say: (Throwable) -> String = { it.words() }): Work {
     val scope = rememberCoroutineScope()
-    return remember(scope) { Work(scope, say) }
+    val work = remember(scope) { Work(scope, say) }
+    app.zerohead.mobile.desktop.HoldRestart { work.busy }
+    return work
 }
 
 /** The action the owner most likely wants. At most one on a screen (`.btn-main`). */
@@ -158,6 +171,10 @@ private fun ButtonBox(
     busy: Boolean = false,
     onClick: () -> Unit,
 ) {
+    LocalMainKey.current?.let { main ->
+        SideEffect { main.press = onClick.takeIf { enabled && !busy } }
+        DisposableEffect(main) { onDispose { main.press = null } }
+    }
     val base = Zh.type.button
     val style: TextStyle = base.copy(fontWeight = FontWeight(weight), fontSize = size?.sp ?: base.fontSize)
     Row(
@@ -183,24 +200,42 @@ fun IconButton(
     enabled: Boolean = true,
     color: Color = Zh.colors.textMuted,
     size: Dp = 17.dp,
+    /** On a computer the key that does the same, said while the mouse rests here. */
+    key: Shortcut? = null,
     onClick: () -> Unit,
 ) {
+    val over = if (Zh.desk) remember { MutableInteractionSource() } else null
     Box(
-        modifier.alpha(if (enabled) 1f else 0.55f).press(enabled = enabled, onClick = onClick).size(Finger).semantics { contentDescription = label },
+        modifier.alpha(if (enabled) 1f else 0.55f).then(if (over != null) Modifier.hoverable(over) else Modifier)
+            .press(enabled = enabled, onClick = onClick).size(Finger).semantics { contentDescription = label },
         Alignment.Center,
-    ) { Icon(icon, size = size, color = color) }
+    ) {
+        Icon(icon, size = size, color = color)
+        if (over != null) Tip(over, label, key)
+    }
 }
 
 /** Turns while something is on its way. Still for who asked for less motion: the words say it too. */
 @Composable
 fun Spinner(modifier: Modifier = Modifier, size: Dp = 16.dp, color: Color = Zh.ink) {
     if (Zh.still) return Icon(Lucide.Loader2, modifier, size, color)
+    if (Zh.desk) {
+        // Agents work for hours, and each picture draws the whole window: from one spoke to the next is enough.
+        var spoke by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(125)
+                withInfiniteAnimationFrameNanos { spoke = (spoke + 1) % 8 }
+            }
+        }
+        return Icon(Lucide.Loader2, modifier.rotate(spoke * 45f), size, color)
+    }
     val turning = rememberInfiniteTransition("spinner")
     val angle by turning.animateFloat(0f, 360f, InfiniteRepeatableSpec(tween(1000, easing = LinearEasing)), "angle")
     Icon(Lucide.Loader2, modifier.rotate(angle), size, color)
 }
 
-/** A line of 44 dp whose content stands in its middle. */
+/** A line of 44 dp, or of 34 on a computer, whose content stands in its middle. */
 @Composable
 fun CenterLine(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) = Row(
     modifier.heightIn(min = Finger),

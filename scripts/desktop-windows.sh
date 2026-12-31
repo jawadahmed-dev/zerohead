@@ -1,32 +1,10 @@
-#!/usr/bin/env bash
-# Builds the desktop app's setup program for Windows x64, on Windows in Git Bash, into a folder you
-# name. It uploads nothing.
-#
-#   scripts/release-windows.sh <server folder> && scripts/desktop-windows.sh <server folder> <out folder>
-#
-# scripts/desktop-common.sh says how the out folder is laid out, and
-# desktop/bundle/windows/installer.nsi is the setup program. It is not signed (plan/55 §11). Needs
-# Windows with Git Bash, the MSVC build tools and Rust with `x86_64-pc-windows-msvc` and `llvm-tools`.
-set -euo pipefail
-
-server_dir="$(cd "${1:?usage: scripts/desktop-windows.sh <server folder> <out folder>}" && pwd)"
-mkdir -p "${2:?usage: scripts/desktop-windows.sh <server folder> <out folder>}"
-out="$(cd "$2" && pwd)"
-# shellcheck source=scripts/desktop-common.sh
-. "$(dirname "$0")/desktop-common.sh"
-target=x86_64-pc-windows-msvc
-case "$(uname -s)" in
-  MINGW* | MSYS*) ;;
-  *) echo "build the Windows app on Windows, in Git Bash" >&2; exit 1 ;;
-esac
-
-get_tauri_cli "$target"
-carry_server "$server_dir" windows-x86_64 zerohead.exe
-build_app "$target" nsis
-# Tauri puts the Visual C++ runtime inside by itself, so nobody has to install it.
-scripts/check-windows-imports.sh --system-ucrt "desktop/target/$target/release/zerohead-desktop.exe"
-
-releases="$out/releases/$version"
-mkdir -p "$releases"
-cp "$(only "$bundles/nsis/*-setup.exe")" "$releases/$prefix-windows-x86_64-setup.exe"
-finish "$out" windows-x86_64 windows-x86_64-setup.exe
+# Sourced by desktop-common.sh in Git Bash.
+primary=-setup.exe
+# All of NSIS is in this one file, so its checksum covers what makes the setup program and what is put in it.
+nsis=nsis-3.13
+curl -fsSL --retry 5 --retry-all-errors "https://downloads.sourceforge.net/project/nsis/NSIS%203/${nsis#*-}/$nsis.zip" -o "$stage/nsis.zip"
+test "$(sha "$stage/nsis.zip")" = ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8
+"$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$stage/nsis.zip")" -C "$(cygpath -w "$stage")"
+nsis=$stage/$nsis/makensis.exe
+MSYS2_ARG_CONV_EXCL='*' "$nsis" /V2 "/DVERSION=$version" "/DIMAGE=$(cygpath -aw "$images/zerohead-desktop")" \
+  "/DOUTPUT=$(cygpath -aw "$release/$prefix$primary")" "$(cygpath -aw "$bundle/installer.nsi")"

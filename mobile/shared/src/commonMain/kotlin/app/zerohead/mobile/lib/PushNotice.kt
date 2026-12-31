@@ -5,10 +5,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
-/* What a notification from the computer says, as `web/public/push-sw.js` reads it. */
 
 /**
- * One notification. [path] is the place in the web app it leads to. The live status has a [tag]: it
+ * One notification. [path] is the place in the app it leads to. The live status has a [tag]: it
  * takes the place of the one with the same tag without a sound, or with [close] takes it away.
  */
 class PushNotice(val title: String, val body: String, val path: String, val tag: String? = null, val close: Boolean = false) {
@@ -42,5 +41,12 @@ private fun String?.clip(most: Int, otherwise: String): String {
 
 private val place = Regex("/[A-Za-z0-9/_-]*")
 
-/** Only a place inside the app. What follows a `?` is for the web app's own screens. */
-fun safePath(path: String?): String = path?.substringBefore('?')?.takeIf { place.matches(it) && !it.startsWith("//") } ?: "/"
+private val chatPlace = Regex("/chats/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?\\?at=([1-9][0-9]{0,18})")
+
+/** A chat may name an entry. No other words after a question mark reach a screen. */
+internal fun chatPosition(path: String) = chatPlace.matchEntire(path)?.groupValues?.get(1)?.toLongOrNull()
+
+fun safePath(path: String?): String {
+    if (path != null && chatPosition(path) != null) return path
+    return path?.substringBefore('?')?.takeIf { place.matches(it) && !it.startsWith("//") } ?: "/"
+}

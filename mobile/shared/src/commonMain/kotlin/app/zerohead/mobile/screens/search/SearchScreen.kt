@@ -1,9 +1,12 @@
 package app.zerohead.mobile.screens.search
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.arrowsThrough
 import app.zerohead.mobile.lib.asksOperator
 import app.zerohead.mobile.lib.workspaceRank
 import app.zerohead.mobile.model.BotSearchHit
@@ -12,7 +15,6 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.connectors.ConnectorRoute
 import app.zerohead.mobile.screens.memory.*
 import app.zerohead.mobile.screens.settings.SettingsRoute
-import app.zerohead.mobile.screens.tasks.NewTaskRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
@@ -37,6 +39,7 @@ internal fun SearchScreen(here: Here) {
     val connection by here.computer.rpc.state.collectAsStateWithLifecycle()
     val online = connection is ConnectionState.Connected
     val dark = Zh.look.dark
+    val desk = Zh.desk
     var input by rememberSaveable { mutableStateOf("") }
     var query by remember { mutableStateOf(input.trim()) }
     var confirmPause by remember { mutableStateOf(false) }
@@ -69,7 +72,6 @@ internal fun SearchScreen(here: Here) {
     val loadMore = rememberWork()
     val local = buildList {
         add(SearchGroup("Commands", listOf(
-            SearchRow("New task", "Action") { here.replace(NewTaskRoute()) },
             SearchRow("Switch theme", "Action") {
                 here.phone.appearance.chooseTheme(if (dark) ThemeChoice.LIGHT else ThemeChoice.DARK)
                 commandStatus = if (dark) "Switched to light theme." else "Switched to dark theme."
@@ -122,7 +124,7 @@ internal fun SearchScreen(here: Here) {
             SearchRow("Settings / Your team’s rules") { here.replace(SettingsRoute("company")) },
             SearchRow("Settings / Apps and tools") { here.replace(SettingsRoute("tools")) },
             SearchRow("Settings / Notifications") { here.replace(SettingsRoute("notifications")) },
-            SearchRow("Settings / Phone and other devices") { here.replace(SettingsRoute("devices")) },
+            SearchRow("Settings / Account and devices") { here.replace(SettingsRoute("devices")) },
         )))
     }.map { group ->
         if (group.name == "Notes & People") group else group.copy(rows = group.rows.map { row -> row to
@@ -142,23 +144,27 @@ internal fun SearchScreen(here: Here) {
     val sources = listOf(views, routines, here.all.agents, here.all.tasks, here.all.pages, here.all.bots, here.all.connectors, recall, messages)
     fun enter() {
         if (words.isBlank()) return
+        // In a window Enter takes what stands first. The arrow keys go on to the others.
+        val first = if (desk) local.firstNotNullOfOrNull { it.rows.firstOrNull() } else null
         if (exact != null) exact.route()
+        else if (first != null) first.route()
         else if (configured && online && query == words && total == 0 &&
             sources.all { it.value != null && it.error == null } && asksOperator(words)) {
             here.go(OperatorRoute(words, submit = true))
         }
     }
-    Sheet("Search workspace", here::back,
+    Sheet("Search workspace", here::back, tone = if (desk) SheetTone.PICKER else SheetTone.NORMAL,
         out = { PlainButton("Close", onClick = here::back) },
         main = {},
     ) {
-        Input(input, { input = it; commandStatus = null }, "Search workspace", placeholder = "Search workspace", onGo = ::enter)
+        Column(Modifier.arrowsThrough()) {
+        Input(input, { input = it; commandStatus = null }, "Search workspace", placeholder = "Search workspace", onGo = { enter() })
         OutlineButton("Ask / Plan") { here.go(OperatorRoute(words, submit = configured && online && words.isNotBlank())) }
         commandStatus?.let { Note(it) }
         Trouble(commandWork.error)
         if (words.isBlank()) {
             // Nothing is listed until something is typed.
-            if (commandStatus == null) Note("Type to find a screen, task, chat or note, or a command such as New task.")
+            if (commandStatus == null) Note("Type to find a screen, task, chat or note, or a command such as Switch theme.")
         } else {
             if (total == 0) {
                 if (query != words || !messages.settled && online || !recall.settled && online) Note("Searching workspace…")
@@ -201,6 +207,7 @@ internal fun SearchScreen(here: Here) {
         if (words.isNotBlank() && messages.error != null) Failed("Messages could not be searched.", onRetry = messages::refresh)
         Trouble(loadMore.error)
         if (!configured && operator.settled) Note(OPERATOR_UNAVAILABLE)
+        }
     }
     if (confirmPause) {
         val shown = routines.value.orEmpty().filterNot { it.paused }

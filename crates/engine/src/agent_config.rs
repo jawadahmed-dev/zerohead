@@ -14,6 +14,17 @@ pub fn marker() -> Value {
     json!({"set": true})
 }
 
+/// Whether this agent's tool asks the owner before it does something (`plan/61` §16). Only the
+/// owner sets that, and nothing that picks another tool for the agent may lose it.
+pub(crate) fn asks_first(kind: AdapterKind, config: &Value) -> bool {
+    matches!(kind, AdapterKind::Acp(_)) && config["permission"] == "ask"
+}
+
+/// Whether the tool has a mode in which it asks. One without it asks only what it likes.
+pub(crate) fn promises_to_ask(kind: AdapterKind) -> bool {
+    matches!(kind, AdapterKind::Acp(tool) if !zerohead_runner::acp::tool(tool).ask_modes.is_empty())
+}
+
 fn delegated_key(key: &str) -> bool {
     matches!(key, "model" | "effort" | "provider" | "thinking" | "agent")
 }
@@ -246,6 +257,14 @@ const ANTIGRAVITY: &[Setting] = &[
     opt("disable_slash_commands", Ty::Bool),
 ];
 
+/// A tool that speaks the Agent Client Protocol. Its program comes from Agent tools, never from an
+/// agent.
+const ACP: &[Setting] = &[
+    opt("model", Ty::Text),
+    opt("effort", Ty::OneOf(EFFORT_LEVELS)),
+    opt("permission", Ty::OneOf(&["allow", "ask"])),
+];
+
 fn settings(kind: AdapterKind) -> &'static [Setting] {
     match kind {
         AdapterKind::ClaudeCode => CLAUDE_CODE,
@@ -256,6 +275,7 @@ fn settings(kind: AdapterKind) -> &'static [Setting] {
         AdapterKind::Http => HTTP,
         AdapterKind::Process => PROCESS,
         AdapterKind::Cursor => CURSOR,
+        AdapterKind::Acp(_) => ACP,
     }
 }
 

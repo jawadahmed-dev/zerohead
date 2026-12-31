@@ -21,11 +21,12 @@
 //!
 //! The calls are blocking; an async caller runs them on a blocking thread.
 
+pub mod desktop;
 pub mod keys;
 mod statement;
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -90,6 +91,8 @@ pub struct Tuning {
     pub small_total: Duration,
     /// For the archive, connecting to the last byte.
     pub archive_total: Duration,
+    /// For the archive, how long nothing at all may arrive.
+    pub archive_silence: Option<Duration>,
     /// For the unpacked program to say its version.
     pub run_check: Duration,
     /// Bytes: `latest/` and a statement are a few hundred.
@@ -108,6 +111,7 @@ impl Default for Tuning {
             connect: Duration::from_secs(10),
             small_total: Duration::from_secs(30),
             archive_total: Duration::from_secs(15 * 60),
+            archive_silence: None,
             run_check: Duration::from_secs(10),
             max_small: 4 * 1024,
             max_notes: 64 * 1024,
@@ -213,10 +217,17 @@ pub enum Failure {
     /// Connection, timeout, a status other than 200, or a body cut short. Tried again later.
     CouldNotReach { host: String },
     /// The folder could not be written. Tried again later.
-    Disk { why: String },
+    Disk { kind: io::ErrorKind, why: String },
 }
 
 impl Failure {
+    fn disk(error: io::Error) -> Self {
+        Self::Disk {
+            kind: error.kind(),
+            why: error.to_string(),
+        }
+    }
+
     /// The version that must not be tried again until a later one appears.
     pub fn skip_version(&self) -> Option<&Version> {
         match self {
@@ -225,6 +236,8 @@ impl Failure {
         }
     }
 }
+
+impl std::error::Error for Failure {}
 
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -235,7 +248,7 @@ impl std::fmt::Display for Failure {
                 "The download of {version} could not be used ({why}), so nothing was changed."
             ),
             Failure::CouldNotReach { host } => write!(f, "Could not reach {host}."),
-            Failure::Disk { why } => write!(f, "Could not write the download ({why})."),
+            Failure::Disk { why, .. } => write!(f, "Could not write the download ({why})."),
         }
     }
 }
@@ -262,6 +275,8 @@ pub struct Updater {
     current: Version,
     keys: Vec<[u8; 32]>,
     tuning: Tuning,
+    /// Where a desktop app's updater writes down the folders it makes (`desktop::Updater::noting`).
+    notes: Option<PathBuf>,
 }
 
 impl Updater {
@@ -320,6 +335,7 @@ impl Updater {
             current,
             keys,
             tuning: Tuning::default(),
+            notes: None,
         })
     }
 
@@ -419,53 +435,7 @@ impl Updater {
             version: release.version.clone(),
             why: why.to_owned(),
         };
-        let disk = |error: io::Error| Failure::Disk {
-            why: error.to_string(),
-        };
-
-        let url = format!(
-            "{}/releases/{}/{}",
-            self.base, release.version, release.file
-        );
-        let response = self
-            .agent(self.tuning.archive_total)
-            .get(&url)
-            .call()
-            .map_err(|_| self.unreachable())?;
-        if response.status().as_u16() != 200 {
-            return Err(self.unreachable());
-        }
-        let max = self.tuning.max_archive;
-        let mut response = response;
-        let too_large = || skip("the archive is over the size limit");
-        if response.body().content_length().is_some_and(|n| n > max) {
-            return Err(too_large());
-        }
-        let mut reader = response.body_mut().as_reader().take(max + 1);
-        let mut file = File::create(&archive_path).map_err(disk)?;
-        let mut hash = Sha256::new();
-        let mut size = 0u64;
-        let mut chunk = vec![0u8; 64 * 1024];
-        loop {
-            // A body cut short or a timeout is the network's: tried again later.
-            let n = reader.read(&mut chunk).map_err(|_| self.unreachable())?;
-            if n == 0 {
-                break;
-            }
-            size += n as u64;
-            if size > max {
-                return Err(too_large());
-            }
-            hash.update(&chunk[..n]);
-            file.write_all(&chunk[..n]).map_err(disk)?;
-        }
-        file.sync_all().map_err(disk)?;
-        drop(file);
-        if hex(&hash.finalize()) != release.sha256 {
-            return Err(Failure::NotSigned {
-                version: release.version.clone(),
-            });
-        }
+        self.fetch_archive(release, &archive_path)?;
 
         let inside = inside_name(&release.version.to_string(), &self.platform);
         match unpack(
@@ -478,7 +448,7 @@ impl Updater {
             Ok(true) => {}
             Ok(false) => return Err(skip("the archive has no program in it")),
             Err(Unpack::Bad) => return Err(skip("the archive could not be unpacked")),
-            Err(Unpack::Disk(error)) => return Err(disk(error)),
+            Err(Unpack::Disk(error)) => return Err(Failure::disk(error)),
         }
         let _ = fs::remove_file(&archive_path);
         match self.program_says(&program_path) {
@@ -493,16 +463,113 @@ impl Updater {
         })
     }
 
+    fn fetch_archive(&self, release: &Release, archive_path: &Path) -> Result<(), Failure> {
+        let file = File::create_new(archive_path).map_err(Failure::disk)?;
+        self.fetch_into(release, file)
+    }
+
+    /// `file` can have the beginning of the archive from a try that was cut off, and only the rest is
+    /// asked for then. Whatever it came from, all of it is compared with what was signed.
+    fn fetch_into(&self, release: &Release, mut file: File) -> Result<(), Failure> {
+        let disk = Failure::disk;
+        let max = self.tuning.max_archive;
+        let too_large = || Failure::BadRelease {
+            version: release.version.clone(),
+            why: "the archive is over the size limit".to_owned(),
+        };
+        let url = format!(
+            "{}/releases/{}/{}",
+            self.base, release.version, release.file
+        );
+        let mut chunk = vec![0u8; 64 * 1024];
+        // Twice at the most: the second time from the first byte.
+        loop {
+            let mut hash = Sha256::new();
+            let mut size = 0u64;
+            file.rewind().map_err(disk)?;
+            loop {
+                let n = file.read(&mut chunk).map_err(disk)?;
+                if n == 0 {
+                    break;
+                }
+                hash.update(&chunk[..n]);
+                size += n as u64;
+            }
+            // The last byte came, and the end of the try right after it.
+            if size > 0 && hex(&hash.clone().finalize()) == release.sha256 {
+                return file.sync_all().map_err(disk);
+            }
+            let mut request = self
+                .agent(self.tuning.archive_total, self.tuning.archive_silence)
+                .get(&url);
+            if size > 0 {
+                request = request.header("range", format!("bytes={size}-"));
+            }
+            let mut response = request.call().map_err(|_| self.unreachable())?;
+            match response.status().as_u16() {
+                206 if size > 0 && goes_on_at(&response, size) => {}
+                // The range was not answered, and this is all of it.
+                200 => {
+                    start_over(&mut file).map_err(disk)?;
+                    hash = Sha256::new();
+                    size = 0;
+                }
+                206 | 416 if size > 0 => {
+                    start_over(&mut file).map_err(disk)?;
+                    continue;
+                }
+                _ => return Err(self.unreachable()),
+            }
+            let resumed = size > 0;
+            if response
+                .body()
+                .content_length()
+                .is_some_and(|n| n > max.saturating_sub(size))
+            {
+                return Err(too_large());
+            }
+            let mut reader = response
+                .body_mut()
+                .as_reader()
+                .take((max + 1).saturating_sub(size));
+            loop {
+                // A body cut short or a timeout is the network's: tried again later.
+                let n = reader.read(&mut chunk).map_err(|_| self.unreachable())?;
+                if n == 0 {
+                    break;
+                }
+                size += n as u64;
+                if size > max {
+                    return Err(too_large());
+                }
+                hash.update(&chunk[..n]);
+                file.write_all(&chunk[..n]).map_err(disk)?;
+            }
+            file.sync_all().map_err(disk)?;
+            if hex(&hash.finalize()) == release.sha256 {
+                return Ok(());
+            }
+            if !resumed {
+                return Err(Failure::NotSigned {
+                    version: release.version.clone(),
+                });
+            }
+            // What was there from before can be to blame, so it is judged only without that.
+            start_over(&mut file).map_err(disk)?;
+        }
+    }
+
     fn unreachable(&self) -> Failure {
         Failure::CouldNotReach {
             host: self.host.clone(),
         }
     }
 
-    fn agent(&self, total: Duration) -> ureq::Agent {
+    fn agent(&self, total: Duration, silence: Option<Duration>) -> ureq::Agent {
         ureq::Agent::config_builder()
             .timeout_connect(Some(self.tuning.connect))
             .timeout_global(Some(total))
+            .timeout_per_read(silence)
             .user_agent("zerohead")
             .max_redirects(0)
             // No proxy from `HTTPS_PROXY` and the like: nothing in the environment changes where
@@ -526,7 +593,7 @@ impl Updater {
 
     fn get_capped_status(&self, path: &str, limit: u64) -> Fetch {
         let url = format!("{}/{path}", self.base);
-        let Ok(mut response) = self.agent(self.tuning.small_total).get(&url).call() else {
+        let Ok(mut response) = self.agent(self.tuning.small_total, None).get(&url).call() else {
             return Fetch::Failed;
         };
         let status = response.status().as_u16();
@@ -579,6 +646,20 @@ pub fn program_says(program: &Path, limit: Duration) -> Option<String> {
     let left = deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(200);
     let said = said.recv_timeout(left).ok()?;
     Some(String::from_utf8_lossy(&said).trim().to_owned())
+}
+
+fn start_over(file: &mut File) -> io::Result<()> {
+    file.set_len(0)?;
+    file.rewind()
+}
+
+/// Whether a `206` begins at this byte. One that does not say where it begins is judged by the checksum.
+fn goes_on_at(response: &ureq::http::Response<ureq::Body>, at: u64) -> bool {
+    response.headers().get("content-range").is_none_or(|range| {
+        range
+            .to_str()
+            .is_ok_and(|range| range.starts_with(&format!("bytes {at}-")))
+    })
 }
 
 enum Fetch {
@@ -680,6 +761,9 @@ struct Latest {
 impl Latest {
     fn parse(bytes: &[u8], platform: &str) -> Option<Latest> {
         let text = std::str::from_utf8(bytes).ok()?;
+        if let Some(system) = platform.strip_prefix("desktop-") {
+            return desktop::latest(text, system);
+        }
         let (mut version, mut file, mut sha256) = (None, None, None);
         for line in text.lines().filter(|line| !line.is_empty()) {
             let (name, value) = line.split_once('=')?;

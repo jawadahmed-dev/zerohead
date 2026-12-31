@@ -25,6 +25,35 @@ pub struct HarnessConnection {
     pub settings_file: Option<String>,
 }
 
+/// What is kept about a tool besides its connection, also after it is disconnected
+/// (`plan/61` §16).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HarnessDetails {
+    /// What the owner wrote behind the path of a program zerohead does not know (`acp_other`).
+    pub args: Vec<String>,
+    /// The name such a program gives itself.
+    pub name: Option<String>,
+    /// What the tool said it can do at the check it was connected with.
+    pub abilities: Option<ToolAbilities>,
+}
+
+/// What a tool said it can do, when it was checked. Nothing here is guessed from its name
+/// (`plan/61` §16, API level 90).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ToolAbilities {
+    /// It can be given pictures.
+    pub pictures: bool,
+    /// It can go on with a conversation of before.
+    pub goes_on: bool,
+    /// It takes zerohead's own tools at their address. Otherwise it starts zerohead's bridge.
+    pub tools_by_address: bool,
+    /// It takes instructions apart from the prompt.
+    pub instructions_apart: bool,
+    /// The names of its ways to sign in.
+    pub sign_in_ways: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -61,6 +90,10 @@ pub struct HarnessCheck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
     pub checked_at: i64,
+    /// What the tool said it can do, where it says so (API level 90).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub abilities: Option<ToolAbilities>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -114,6 +147,11 @@ pub struct HarnessSignIn {
     pub code: Option<String>,
     /// The page may show a code instead, which goes to `harness.sign_in_code`.
     pub takes_code: bool,
+    /// There is no address: the tool opens its page in the browser of the computer it is on
+    /// (API level 90).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable, type = "boolean")]
+    pub on_computer: bool,
     /// Why it did not work and what to do, in words, when `state` is `failed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -170,6 +208,15 @@ pub struct HarnessInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_in: Option<HarnessSignIn>,
     pub install: HarnessInstall,
+    /// What the owner should know before he chooses it: what it needs, and what it cannot do
+    /// (API level 90).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional = nullable)]
+    pub notes: Vec<String>,
+    /// What the tool said it can do at its last check, or when it was connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub abilities: Option<ToolAbilities>,
 }
 
 /// Reasoning effort level across harnesses (`plan/30`, API level 32).
@@ -247,7 +294,7 @@ pub enum ModelSource {
 pub struct ModelOption {
     /// Stable ID saved in `adapter_config.model` (e.g. "opus", "gpt-6-luna", "anthropic/claude-sonnet-5.5").
     pub id: String,
-    /// Human-readable name shown in Web and TUI (e.g. "Claude Opus 5.5", "GPT-6 Luna").
+    /// Human-readable name shown in the apps (e.g. "Claude Opus 5.5", "GPT-6 Luna").
     pub label: String,
     /// Underlying version when `id` is an alias (e.g. "claude-opus-5-5" for "opus").
     #[serde(default, skip_serializing_if = "Option::is_none")]

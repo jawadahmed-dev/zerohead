@@ -71,6 +71,7 @@ pub struct RoutineFire {
     /// them (the owner changed it meanwhile), nothing is decided on them.
     pub agent_id: AgentId,
     pub routine_title: String,
+    pub schedule: RoutineSchedule,
     pub time_zone: String,
     /// Why the agent cannot run, from the checks only the engine can make.
     pub block: Option<String>,
@@ -146,8 +147,8 @@ impl CompanyDb {
         tx.execute(
             "INSERT INTO routines (id, title, instructions, agent_id, kind, at_minute, days,
                  every_hours, time_zone, anchor_at, paused, notify, next_due_at, created_at, updated_at,
-                 steps)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15)",
+                 steps, also)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15, ?16)",
             params![
                 id.as_str(),
                 new.title,
@@ -164,6 +165,7 @@ impl CompanyDb {
                 next_due_at,
                 now,
                 steps::to_column(&new.steps)?,
+                parts.also,
             ],
         )?;
         tx.execute(
@@ -218,20 +220,28 @@ impl CompanyDb {
     }
 
     /// Moves the due time without recording anything: after a start, or a time that passed
-    /// while the computer was off. Only while it is still `was`, so a change made meanwhile wins.
+    /// while the computer was off. Two schedules can share the same first due time.
     /// Returns the routine when it moved.
     pub fn move_routine_due(
         &self,
-        id: &RoutineId,
-        was: Option<i64>,
+        routine: &Routine,
         next: Option<i64>,
     ) -> Result<Option<Routine>> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = &routine.id;
+        let row = match stored(&tx, id) {
+            Ok(row) => row,
+            Err(StoreError::NotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if row.schedule != routine.schedule || row.time_zone != routine.time_zone {
+            return Ok(None);
+        }
         let changed = tx.execute(
             "UPDATE routines SET next_due_at = ?3
              WHERE id = ?1 AND paused = 0 AND next_due_at IS ?2",
-            params![id.as_str(), was, next],
+            params![id.as_str(), routine.next_due_at, next],
         )?;
         if changed == 0 {
             return Ok(None);
@@ -357,7 +367,7 @@ impl CompanyDb {
             "UPDATE routines SET title = ?2, instructions = ?3, agent_id = ?4, kind = ?5,
                  at_minute = ?6, days = ?7, every_hours = ?8, time_zone = ?9,
                  anchor_at = ?10, paused = ?11, notify = ?12, next_due_at = ?13, updated_at = ?14,
-                 steps = ?15
+                 steps = ?15, also = ?16
              WHERE id = ?1",
             params![
                 id.as_str(),
@@ -375,6 +385,7 @@ impl CompanyDb {
                 next_due_at,
                 now,
                 steps::to_column(&next_steps)?,
+                parts.also,
             ],
         )?;
         if !paused {
@@ -508,6 +519,7 @@ impl CompanyDb {
                 }
             }
         };
+        super::task_entries::look(&tx, fire.now)?;
         tx.commit()?;
         Ok(fired)
     }
@@ -558,6 +570,7 @@ impl CompanyDb {
                 };
                 let task = create_task(&tx, &row, fire, actor, start)?;
                 let routine = view(&tx, id)?;
+                super::task_entries::look(&tx, fire.now)?;
                 tx.commit()?;
                 Ok((routine, task))
             }
@@ -607,6 +620,7 @@ impl CompanyDb {
             json!({"why": why, "withdrawn_task_id": task_id}),
             now,
         )?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(task)
     }
@@ -907,6 +921,7 @@ fn open_task(conn: &Connection, id: &RoutineId) -> Result<Option<zerohead_core::
 /// A schedule as its columns.
 struct Parts {
     kind: &'static str,
+    also: String,
     at_minute: Option<u32>,
     days: Option<u32>,
     every_hours: Option<u32>,
@@ -914,23 +929,27 @@ struct Parts {
 
 impl Parts {
     fn of(schedule: &RoutineSchedule) -> Result<Parts> {
+        schedule.check().map_err(StoreError::Conflict)?;
         let clock = |at: &str| {
             parse_clock(at).ok_or_else(|| StoreError::Conflict(format!("{at} is not a time.")))
         };
         Ok(match schedule {
-            RoutineSchedule::Daily { at } => Parts {
+            RoutineSchedule::Daily { at, also } => Parts {
+                also: json!(also).to_string(),
                 kind: "daily",
                 at_minute: Some(clock(at)?),
                 days: None,
                 every_hours: None,
             },
-            RoutineSchedule::Weekdays { days, at } => Parts {
+            RoutineSchedule::Weekdays { days, at, also } => Parts {
+                also: json!(also).to_string(),
                 kind: "weekdays",
                 at_minute: Some(clock(at)?),
                 days: Some(days.iter().fold(0, |mask, day| mask | 1 << day.index())),
                 every_hours: None,
             },
             RoutineSchedule::EveryHours { hours } => Parts {
+                also: "[]".into(),
                 kind: "every_hours",
                 at_minute: None,
                 days: None,
@@ -947,8 +966,10 @@ pub(super) fn schedule_from_row(row: &Row<'_>) -> rusqlite::Result<RoutineSchedu
             row.get::<_, Option<u32>>("at_minute")?.unwrap_or(0),
         ))
     };
-    Ok(match kind.as_str() {
-        "daily" => RoutineSchedule::Daily { at: at()? },
+    let text: String = row.get("also")?;
+    let also = serde_json::from_str(&text).map_err(|_| crate::db::bad_value("also", &text))?;
+    let schedule = match kind.as_str() {
+        "daily" => RoutineSchedule::Daily { at: at()?, also },
         "weekdays" => {
             let mask: u32 = row.get::<_, Option<u32>>("days")?.unwrap_or(0);
             RoutineSchedule::Weekdays {
@@ -957,18 +978,24 @@ pub(super) fn schedule_from_row(row: &Row<'_>) -> rusqlite::Result<RoutineSchedu
                     .filter(|day| mask & (1 << day.index()) != 0)
                     .collect(),
                 at: at()?,
+                also,
             }
         }
         "every_hours" => RoutineSchedule::EveryHours {
             hours: row.get::<_, Option<u32>>("every_hours")?.unwrap_or(24),
         },
         other => return Err(crate::db::bad_value("kind", other)),
-    })
+    };
+    schedule
+        .check()
+        .map_err(|why| crate::db::bad_value("schedule", &why))?;
+    Ok(schedule)
 }
 
 /// What the limits read of a routine's row.
 struct StoredRow {
     id: RoutineId,
+    schedule: RoutineSchedule,
     agent_id: AgentId,
     title: String,
     instructions: String,
@@ -984,18 +1011,19 @@ impl StoredRow {
     fn fits(&self, fire: &RoutineFire) -> bool {
         self.agent_id == fire.agent_id
             && self.title == fire.routine_title
+            && self.schedule == fire.schedule
             && self.time_zone == fire.time_zone
     }
 }
 
 fn stored(conn: &Connection, id: &RoutineId) -> Result<StoredRow> {
     conn.query_row(
-        "SELECT id, agent_id, title, instructions, time_zone, anchor_at, paused, next_due_at,
-             steps
+        "SELECT *
          FROM routines WHERE id = ?1",
         [id.as_str()],
         |row| {
             Ok(StoredRow {
+                schedule: schedule_from_row(row)?,
                 id: get_id(row, "id")?,
                 agent_id: get_id(row, "agent_id")?,
                 title: row.get("title")?,
@@ -1072,7 +1100,10 @@ mod tests {
                 title: "Check".into(),
                 instructions: String::new(),
                 agent_id: agent_id.clone(),
-                schedule: RoutineSchedule::Daily { at: "09:00".into() },
+                schedule: RoutineSchedule::Daily {
+                    at: "09:00".into(),
+                    also: vec![],
+                },
                 time_zone: "UTC".into(),
                 paused,
                 notify: RoutineNotify::EachTime,
@@ -1093,6 +1124,7 @@ mod tests {
             slot_at: due_at.unwrap_or(now),
             agent_id: routine.agent_id.clone(),
             routine_title: routine.title.clone(),
+            schedule: routine.schedule.clone(),
             time_zone: routine.time_zone.clone(),
             block: None,
             title: "Check — today".into(),
@@ -1130,6 +1162,38 @@ mod tests {
             db.update_task_with_side_effects(&task.id, patch, &Actor::User),
             Err(StoreError::Invalid(_))
         ));
+    }
+
+    /// The routine skips its times until the owner has closed it, and he reads that in his Inbox.
+    #[test]
+    fn a_task_in_review_says_that_its_routine_waits() {
+        let (_dir, db) = company_db();
+        let agent = db.create_agent(new_agent("A", None)).unwrap();
+        let routine = routine_for(&db, &agent.id, false);
+        let fire = fire_for(&routine, routine.next_due_at, 3_600_000);
+        let RoutineFired::Created { task, .. } = db.fire_routine(&routine.id, &fire).unwrap()
+        else {
+            panic!("expected a scheduled task");
+        };
+        let patch = TaskPatch {
+            status: Some(TaskStatus::InReview),
+            ..Default::default()
+        };
+        db.update_task_with_side_effects(&task.id, patch, &Actor::Agent(agent.id.clone()))
+            .unwrap();
+        let inbox = db
+            .list_inbox_items(false, zerohead_core::now_ms())
+            .unwrap()
+            .items;
+        let item = inbox
+            .iter()
+            .find(|item| item.kind == zerohead_core::InboxItemKind::InReview)
+            .expect("it is in his Inbox");
+        assert!(
+            item.body.contains("Its routine makes no new task until"),
+            "{}",
+            item.body
+        );
     }
 
     #[test]
@@ -1252,6 +1316,38 @@ mod tests {
     }
 
     #[test]
+    fn a_new_afternoon_time_wins_over_a_pass_with_the_same_morning_time() {
+        let (_dir, db) = company_db();
+        let ada = db.create_agent(new_agent("Ada", None)).unwrap();
+        let r = routine_for(&db, &ada.id, false);
+        let schedule = RoutineSchedule::Daily {
+            at: "09:00".into(),
+            also: vec!["14:00".into()],
+        };
+        let changed = db
+            .update_routine(
+                &r.id,
+                RoutinePatch {
+                    schedule: Some(schedule.clone()),
+                    ..patch()
+                },
+                "routine.updated",
+                0,
+                &hour_on,
+            )
+            .unwrap();
+        assert_eq!(changed.schedule, schedule);
+        assert_eq!(changed.next_due_at, r.next_due_at);
+        assert!(db.move_routine_due(&r, Some(9)).unwrap().is_none());
+        assert!(matches!(
+            db.fire_routine(&r.id, &fire_for(&r, r.next_due_at, 3_600_000))
+                .unwrap(),
+            RoutineFired::Stale
+        ));
+        assert_eq!(db.get_routine(&r.id).unwrap(), changed);
+    }
+
+    #[test]
     fn a_routine_deleted_after_it_was_listed_is_left_alone() {
         let (_dir, db) = company_db();
         let ada = db.create_agent(new_agent("Ada", None)).unwrap();
@@ -1268,11 +1364,7 @@ mod tests {
             .unwrap(),
             RoutineFired::Stale
         ));
-        assert!(
-            db.move_routine_due(&routine.id, routine.next_due_at, Some(9))
-                .unwrap()
-                .is_none()
-        );
+        assert!(db.move_routine_due(&routine, Some(9)).unwrap().is_none());
     }
 
     #[test]
@@ -1288,7 +1380,10 @@ mod tests {
         // A new schedule while paused: still no due time.
         let changed = set(
             RoutinePatch {
-                schedule: Some(RoutineSchedule::Daily { at: "10:00".into() }),
+                schedule: Some(RoutineSchedule::Daily {
+                    at: "10:00".into(),
+                    also: vec![],
+                }),
                 ..patch()
             },
             120_000,
@@ -1394,7 +1489,10 @@ mod tests {
                 title: "Check".into(),
                 instructions: String::new(),
                 agent_id: bo.id.clone(),
-                schedule: RoutineSchedule::Daily { at: "09:00".into() },
+                schedule: RoutineSchedule::Daily {
+                    at: "09:00".into(),
+                    also: vec![],
+                },
                 time_zone: "UTC".into(),
                 paused: false,
                 notify: RoutineNotify::EachTime,
@@ -1456,7 +1554,10 @@ mod tests {
                     title: "Agent check".into(),
                     instructions: "Check queue.".into(),
                     agent_id: ada.id.clone(),
-                    schedule: RoutineSchedule::Daily { at: "09:00".into() },
+                    schedule: RoutineSchedule::Daily {
+                        at: "09:00".into(),
+                        also: vec![],
+                    },
                     time_zone: "UTC".into(),
                     paused: false,
                     notify: RoutineNotify::EachTime,

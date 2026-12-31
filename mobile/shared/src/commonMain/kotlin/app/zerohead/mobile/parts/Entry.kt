@@ -8,6 +8,9 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.referentialEqualityPolicy
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -16,6 +19,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import app.zerohead.mobile.desktop.tabLeaves
 import app.zerohead.mobile.theme.Zh
 
 /** Text in the phone's own field, given and told as a plain string. */
@@ -68,10 +72,14 @@ internal fun Entry(
         val point by rememberUpdatedState(onCaret)
         LaunchedEffect(typed) { snapshotFlow { typed.state.selection }.collect { point(it.end.takeIf { _ -> it.collapsed }) } }
     }
+    // Two references to one local function are equal even when they were made with other values, so
+    // the newest is told apart by what it is, or Enter would do what the first one knew.
+    val go = remember { mutableStateOf(onGo, referentialEqualityPolicy()) }
+    SideEffect { go.value = onGo }
     val ink = Zh.colors.text
     BasicTextField(
-        typed.state, modifier, enabled, readOnly,
-        textStyle = style.copy(color = ink), keyboardOptions = options, onKeyboardAction = onGo?.let { go -> { go() } },
+        typed.state, modifier.tabLeaves(), enabled, readOnly,
+        textStyle = style.copy(color = ink), keyboardOptions = options, onKeyboardAction = if (onGo == null) null else ({ go.value?.invoke() }),
         lineLimits = lines, interactionSource = interactions, cursorBrush = SolidColor(ink), decorator = { around(it) },
     )
 }

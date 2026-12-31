@@ -15,12 +15,13 @@ test-trackers = ["zerohead-trackers/test-support"]
 [dependencies]
 zerohead-trackers.workspace = true
 zerohead-connectors.workspace = true
+async-trait.workspace = true
 sha2.workspace = true
 http = "1"
 base64.workspace = true
 flate2.workspace = true
 zeroize = "1"
-jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
 zerohead-core.workspace = true
 zerohead-memory.workspace = true
 zerohead-runner.workspace = true

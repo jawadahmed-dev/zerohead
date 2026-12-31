@@ -9,6 +9,9 @@ import kotlin.time.Duration.Companion.seconds
 enum class Retry(val first: Duration, val last: Duration) {
     NORMAL(500.milliseconds, 15.seconds),
 
+    /** It is on the same computer, so asking again costs nothing. */
+    HERE(500.milliseconds, 2.seconds),
+
     /** The computer is not there right now. */
     SLOW(5.seconds, 60.seconds),
 
@@ -17,7 +20,7 @@ enum class Retry(val first: Duration, val last: Duration) {
     NEVER(Duration.INFINITE, Duration.INFINITE),
 }
 
-/** Why the computer cannot be reached, in words. The same cases as `web/src/api/problems.ts`. */
+/** Why the computer cannot be reached, in words. */
 enum class Problem(val title: String, val message: String, val retry: Retry) {
     SIGNED_OUT("You are signed out", "Sign in again to reach your computer.", Retry.NEVER),
     COMPUTER_OFFLINE(
@@ -36,15 +39,15 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
         "It was refused or revoked in zerohead's settings. Allow it again on the computer in Settings, Remote access.",
         Retry.NEVER,
     ),
-    DEVICE_REMOVED("This phone was removed", "Sign in or pair again to reach the computer.", Retry.NEVER),
+    DEVICE_REMOVED("This phone was removed", "Sign in again to reach the computer.", Retry.NEVER),
     LIMIT("Too many connections", "This waits a while and tries again.", Retry.LIMIT),
     KEY_CHANGED(
         "The computer's encryption key changed",
         "This phone remembers another key for this computer, so it did not connect. Someone may be interfering. " +
-            "Forget this phone and pair again only if you expected the change.",
+            "Forget this phone and sign in again only if you expected the change.",
         Retry.NEVER,
     ),
-    SERVER_OUTDATED("zerohead on the computer is too old", "Update zerohead on the computer, then try again.", Retry.NEVER),
+    SERVER_OUTDATED("zerohead on the computer is too old", "Update zerohead on your computer and sign in there first.", Retry.NEVER),
     APP_OUTDATED("This app is too old", "The zerohead on your computer needs a newer version of this app.", Retry.NEVER),
     PASS_REJECTED("Connecting again", "The computer did not take this phone's pass.", Retry.NORMAL),
     PASS_NOT_ACCEPTED(
@@ -52,6 +55,21 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
         "Restart zerohead on the computer and check that its clock is right. Then try again.",
         Retry.NEVER,
     ),
+    /** It does not know this device yet, and is told with the next connection (PROTOCOL.md §17.6). */
+    BEHIND("Connecting again", "The computer is reading the list of your devices.", Retry.NORMAL),
+    NOT_APPROVED(
+        "This device is not approved on that computer",
+        "It does not take the list of your devices. If you started the list again, somebody has to accept the new one on that computer.",
+        Retry.NEVER,
+    ),
+    NOT_RUNNING("zerohead is not running", "Start zerohead on this computer. This connects by itself as soon as it runs.", Retry.HERE),
+    NOT_OURS(
+        "Something else answers in place of zerohead",
+        "Another program is where zerohead should be on this computer, so it was sent nothing. Restart zerohead. This tries again by itself.",
+        Retry.SLOW,
+    ),
+    NO_PROOF("zerohead on this computer is too old", "Update zerohead on this computer, or start it again. This connects by itself after that.", Retry.SLOW),
+    NOT_LET_IN("zerohead did not let this app in", "Restart zerohead on this computer. This tries again by itself.", Retry.SLOW),
     RESTARTING("zerohead on the computer is restarting", "This tries again by itself.", Retry.SLOW),
     NETWORK("Connection lost", "Reconnecting.", Retry.NORMAL),
     SERVICE_ERROR("Connect had a problem", "This tries again by itself.", Retry.SLOW),
@@ -65,11 +83,20 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
             ChannelClosed.COMPUTER_NOT_FOUND, 4003 -> COMPUTER_UNLINKED
             ChannelClosed.SERVICE_ERROR -> SERVICE_ERROR
             ChannelClosed.DROPPED -> NETWORK
+            ChannelClosed.NOT_RUNNING -> NOT_RUNNING
+            ChannelClosed.NOT_LET_IN -> NOT_LET_IN
+            ChannelClosed.NOT_OURS -> NOT_OURS
+            ChannelClosed.NO_PROOF -> NO_PROOF
             4002 -> COMPUTER_OFFLINE
             4001, 4005 -> COMPUTER_REPLACED
             4008, 4009, 4010 -> LIMIT
             // Only this reason is about the phone. Any other is a pass the computer would not take.
-            4401 -> if (closed.reason == "device_refused") REFUSED else PASS_REJECTED
+            4401 -> when (closed.reason) {
+                "device_refused" -> REFUSED
+                "trust_behind" -> BEHIND
+                "device_not_approved" -> NOT_APPROVED
+                else -> PASS_REJECTED
+            }
             ChannelClosed.DECRYPTION_FAILED ->
                 if (closed.reason == "computer_key_mismatch" || closed.reason == "invalid_computer_key") KEY_CHANGED else PROTOCOL
             ChannelClosed.NORMAL -> if (closed.reason == "server_stopping") RESTARTING else NETWORK

@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 class TokensTest {
     private val css = repo.resolve("design/tokens.css").readText().replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
 
-    private fun block(selector: String) = Regex("--([a-z-]+):\\s*(#[0-9a-fA-F]{6}|rgba?\\([^)]*\\));").findAll(css.substringAfter("\n$selector {").substringBefore("\n}")).associate { it.groupValues[1] to it.groupValues[2] }
+    private fun block(selector: String) = Regex("--([a-z0-9-]+):\\s*(#[0-9a-fA-F]{6}|rgba?\\([^)]*\\));").findAll(css.substringAfter("\n$selector {").substringBefore("\n}")).associate { it.groupValues[1] to it.groupValues[2] }
 
     private fun color(value: String): Color = if (value.startsWith("#")) {
         Color(0xFF000000 or value.drop(1).toLong(16))
@@ -47,6 +47,7 @@ class TokensTest {
         put("water", theme.water)
         put("light", theme.light)
         put("done", theme.done)
+        theme.chart.forEachIndexed { i, color -> put("chart-${i + 1}", color) }
         put("action", theme.action)
         put("action-text", theme.actionText)
         put("action-hover", theme.actionHover)

@@ -16,6 +16,8 @@ use zerohead_engine::templates;
 use zerohead_engine::{Engine, EngineConfig};
 use zerohead_store::Store;
 
+use crate::owner::{safe, safe_lines};
+
 /// Lists all built-in starter templates embedded in `zerohead`.
 pub fn list_templates() -> Result<()> {
     let items = templates::list_templates()?;
@@ -23,14 +25,14 @@ pub fn list_templates() -> Result<()> {
         println!(
             "{:<24} {} ({} agents, {} teams, {} routines, {} memory pages)",
             tpl.id,
-            tpl.name,
+            safe(&tpl.name),
             tpl.agent_count,
             tpl.team_count,
             tpl.routine_count,
             tpl.memory_page_count
         );
         if !tpl.description.is_empty() {
-            println!("  {}", tpl.description);
+            println!("  {}", safe_lines(&tpl.description));
         }
     }
     Ok(())
@@ -65,7 +67,7 @@ pub fn export(
 
     println!(
         "Exported \"{}\" to {}",
-        company.name,
+        safe(&company.name),
         result.written_path.as_deref().unwrap_or(&result.filename)
     );
     println!(
@@ -88,7 +90,7 @@ pub fn export(
     if !result.warnings.is_empty() {
         eprintln!("\nSecret-scan warnings:");
         for w in &result.warnings {
-            eprintln!("  {}:{} ({})", w.path, w.line, w.kind);
+            eprintln!("  {}:{} ({})", safe(&w.path), w.line, w.kind);
         }
     }
     Ok(())
@@ -121,9 +123,10 @@ pub fn import(
         .filter(|s| !s.is_empty())
         .unwrap_or(&preview.preview.company_name);
 
+    let display_name = safe(display_name);
     println!("Import preview: {display_name}");
     if !preview.preview.description.is_empty() {
-        println!("  {}", preview.preview.description);
+        println!("  {}", safe_lines(&preview.preview.description));
     }
     println!(
         "  Structure: {} teams, {} agents, {} routines, {} budgets, {} memory pages, {} projects",
@@ -137,7 +140,7 @@ pub fn import(
     if !preview.agents.is_empty() {
         println!("  Agents (all start paused, $0 spend):");
         for a in &preview.agents {
-            let model = a.target_model.as_deref().unwrap_or("default");
+            let model = safe(a.target_model.as_deref().unwrap_or("default"));
             let state = if a.connected {
                 "connected"
             } else {
@@ -145,14 +148,14 @@ pub fn import(
             };
             println!(
                 "    - {} ({}) -> {} [model: {model}, {state}]",
-                a.agent_name,
-                a.agent_slug,
+                safe(&a.agent_name),
+                safe(&a.agent_slug),
                 zerohead_core::enum_str(&a.target_adapter)
             );
         }
     }
     for w in &preview.warnings {
-        eprintln!("  Warning: {w}");
+        eprintln!("  Warning: {}", safe_lines(w));
     }
 
     if dry_run {
@@ -172,6 +175,7 @@ pub fn import(
     }
 
     let engine = Engine::new(store, EngineConfig::default());
+    engine.set_time_zones(zerohead_engine::time_zone::TimeZones::load(engine.store())?);
     let imported = templates::import_company(
         &engine,
         &CompaniesImportParams {
@@ -184,7 +188,7 @@ pub fn import(
 
     println!(
         "Created company \"{}\" ({}) with {} agents and {} routines (all paused).",
-        imported.company.name,
+        safe(&imported.company.name),
         imported.company.id,
         imported.agents_created,
         imported.routines_created

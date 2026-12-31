@@ -59,9 +59,29 @@ internal fun orderedThreads(threads: List<BotThread>) = threads.sortedWith(compa
     }
 }.thenByDescending { it.lastAt })
 
+/** A bot with more threads than this gets **N more**. */
+private const val THREADS_SHOWN = 3
+
+/** The first three and the one being read, or all of them when [open]. The second list is what closing hides. [threads] is in order. */
+internal fun foldThreads(threads: List<BotThread>, open: Boolean, current: String?): Pair<List<BotThread>, List<BotThread>> {
+    val hideable = threads.filterIndexed { at, thread -> at >= THREADS_SHOWN && thread.taskId != current }
+    return (if (open) threads else threads - hideable.toSet()) to hideable
+}
+
+/** Whether a thread is in the list. An empty one is there while it is open or holds a draft, so a press on **New thread** that led to nothing leaves nothing behind. */
+internal fun isListed(thread: BotThread, draft: Boolean, current: String?) =
+    thread.state != "not_sent" || thread.titleSource == "owner" || thread.taskId == current || draft
+
+/** "1 needs you · 2 working", or nothing. */
+internal fun hiddenThreads(hidden: List<BotThread>): String {
+    val needs = hidden.count { it.state == "needs" || it.state == "failed" }
+    val working = hidden.count { it.state == "working" }
+    return listOfNotNull("$needs ${if (needs == 1) "needs" else "need"} you".takeIf { needs > 0 }, "$working working".takeIf { working > 0 }).joinToString(" · ")
+}
+
 internal fun threadWord(thread: BotThread) = if (thread.state == "done" && thread.unread > 0) "Done, new" else threadState(thread.state)
 
-internal fun botLine(bot: BotRow): String {
+internal fun botLine(bot: BotRow, now: Long): String {
     val preview = bot.preview?.let {
         when {
             it.text.isBlank() -> when (it.kind) {
@@ -93,7 +113,7 @@ internal fun botLine(bot: BotRow): String {
                 else -> bot.doing.task?.title?.trim()?.ifBlank { null } ?: "Checking in"
             }
             "ask" -> bot.doing.title?.trim()?.takeIf { it.isNotEmpty() }?.let { "Waiting on you: $it" } ?: "Waiting on you"
-            "waits" -> bot.doing.wait?.let { waitWords(it.why, bot.name) } ?: botState(state).orEmpty()
+            "waits" -> bot.doing.wait?.let { waitLine(it, now) } ?: botState(state).orEmpty()
             else -> botState(state).orEmpty()
         }
         else -> listOfNotNull(botState(state) ?: if (bot.closed != null) "Read only" else null, preview)
@@ -109,6 +129,7 @@ internal fun chatSteps(lines: List<app.zerohead.mobile.model.ChatRunLog>): List<
         val type = (event["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content
         if (type != "tool_call") return@mapNotNull null
         val name = (event["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.lowercase().orEmpty()
+        taskStep(name, event.text("summary").orEmpty())?.let { return@mapNotNull it }
         when {
             name in setOf("read", "read_file", "readfile") -> "Read a file"
             name in setOf("write", "edit", "apply_patch", "write_file", "replace") -> "Changed a file"

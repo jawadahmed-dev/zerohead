@@ -1,0 +1,27 @@
+[package]
+name = "zerohead-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "How a program on the same computer signs in to the zerohead server and calls it"
+
+[lints]
+workspace = true
+
+[dependencies]
+zerohead-core.workspace = true
+zerohead-store.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+
+[dev-dependencies]
+zerohead-store = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+zerohead-engine.workspace = true
+zerohead-server.workspace = true

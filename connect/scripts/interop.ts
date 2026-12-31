@@ -9,8 +9,11 @@
  * machine is contacted. See connect/README.md for what it proves.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { createECDH, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createECDH, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { linkedBefore } from "./interop-before.js";
+import { Local } from "./interop-local.js";
+import { isolatedPath, until } from "./interop-support.js";
 import http from "node:http";
 import { createRequire } from "node:module";
 import net, { type AddressInfo } from "node:net";
@@ -281,30 +284,6 @@ async function main(): Promise<void> {
   }
   console.log(`\ninterop: all ${passed.length} checks passed, everything stopped`);
 
-  // The browser stage starts its own service, computer and browser, after everything above has
-  // stopped (see scripts/interop-browser.ts).
-  console.log("\nbrowser stage: the hosted web app in Chromium");
-  await new Promise<void>((resolve, reject) => {
-    const stage = spawn(process.execPath, [path.join(connectDir, "node_modules", "tsx", "dist", "cli.mjs"), path.join(connectDir, "scripts", "interop-browser.ts")], {
-      cwd: connectDir,
-      stdio: "inherit",
-    });
-    stage.once("error", reject);
-    stage.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`the browser stage failed (exit ${code})`))));
-  });
-
-  // The pairing stage: Pair a device on the computer, a code, a second browser that enters it
-  // with no sign-in (see scripts/interop-pairing.ts).
-  console.log("\npairing stage: Pair a device by code, in two browsers");
-  await new Promise<void>((resolve, reject) => {
-    const stage = spawn(process.execPath, [path.join(connectDir, "node_modules", "tsx", "dist", "cli.mjs"), path.join(connectDir, "scripts", "interop-pairing.ts")], {
-      cwd: connectDir,
-      stdio: "inherit",
-    });
-    stage.once("error", reject);
-    stage.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`the pairing stage failed (exit ${code})`))));
-  });
-
   // The email stage: "Email me news about zerohead" from the sign-up to the confirmed contact,
   // with a stand-in for Resend on loopback (see scripts/interop-email.ts).
   console.log("\nemail stage: news by email, confirmed from the address");
@@ -333,24 +312,21 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     .find((message) => message.target?.name === "interop_computer" && message.executable)?.executable;
   assert(computerBinary, "cargo did not report the interop_computer executable");
 
-  // The service serves the hosted web app (wrangler refuses to start without its folder), so it
-  // is built first: `pnpm --dir web install` once, then this.
-  console.log("building the hosted web app (web/), which the service serves");
-  await run("pnpm", ["--dir", path.join(repoRoot, "web"), "build:hosted"], { cwd: repoRoot });
-
   // --- Start the service behind the recording proxy ------------------------
   const servicePort = await freePort();
   const proxy = new RecordingProxy(servicePort);
   const origin = `http://127.0.0.1:${await proxy.listen()}`;
   cleanups.push(() => proxy.close());
 
-  const pushes: Array<{ path: string; headers: http.IncomingHttpHeaders; body: Buffer }> = [];
+  const pushes: Array<{ fid: string; ttl: string; priority: string; body: Buffer }> = [];
   const pushService = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
-      pushes.push({ path: req.url ?? "", headers: req.headers, body: Buffer.concat(chunks) });
-      res.writeHead(201).end();
+      if (req.url !== "/messages" || req.headers.authorization !== "Bearer fixture") return void res.writeHead(403).end();
+      const { message } = JSON.parse(Buffer.concat(chunks).toString());
+      pushes.push({ fid: message.fid, ttl: message.android.ttl, priority: message.android.priority, body: Buffer.from(message.data.m, "base64url") });
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ name: "sent" }));
     });
   });
   await new Promise<void>((resolve) => pushService.listen(0, "127.0.0.1", resolve));
@@ -364,6 +340,10 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
   // connect/.dev.vars: with --env-file, wrangler does not read that file.
   const signingKid = `interop-${randomUUID()}`;
   const signingJwk = await es256PrivateJwk(signingKid);
+  const firebase = {
+    project_id: "interop", client_email: "sender@interop.test",
+    private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }),
+  };
   const envFile = path.join(tmp, "service.env");
   await writeFile(
     envFile,
@@ -371,10 +351,9 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       `BETTER_AUTH_SECRET=${randomBytes(32).toString("hex")}`,
       `BETTER_AUTH_URL=${origin}`,
       `ACCESS_PASS_PRIVATE_KEY_JWK='${signingJwk}'`,
-      `VAPID_PRIVATE_KEY_JWK='${await es256PrivateJwk()}'`,
-      "VAPID_SUBJECT=mailto:interop@zerohead.example",
+      `FCM_SERVICE_ACCOUNT='${JSON.stringify(firebase)}'`,
+      `STAND_IN=${pushOrigin}`,
       "DEVICE_AUTH_POLL_INTERVAL=1s",
-      "PUSH_ALLOW_LOOPBACK=1",
       "",
     ].join("\n"),
     { mode: 0o600 },
@@ -405,6 +384,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     [
       wranglerBin,
       "dev",
+      "scripts/interop-worker.ts",
       "--local",
       "--ip",
       "127.0.0.1",
@@ -505,7 +485,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     const me = await api(origin, "GET", "/v1/me", { token });
     assert(me.status === 200, `/v1/me answered ${me.status}`);
     assert(
-      JSON.stringify(me.body["plan"]) === JSON.stringify({ id: "free", max_computers: 1, max_devices: 1 }),
+      JSON.stringify(me.body["plan"]) === JSON.stringify({ id: "free", max_computers: 1, max_devices: 3, max_trusted: 3 }),
       `unexpected plan ${JSON.stringify(me.body["plan"])}`,
     );
   });
@@ -743,12 +723,13 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
 
   // --- Push ------------------------------------------------------------------
   await check("a push reaches the push service encrypted for the device's subscription", async () => {
-    // What a browser's PushManager would hold: a key pair and a secret of its own.
+    // The phone keeps the keys, Connect gets the installation ID, the computer gets a stable address.
     const subscription = createECDH("prime256v1");
     const p256dh = base64UrlEncode(subscription.generateKeys());
     const auth = randomBytes(16);
-    const endpoint = `${pushOrigin}/push/${randomUUID()}`;
-    await device.setPushSubscription(deviceId, endpoint);
+    const endpoint = `${origin}/v1/devices/${deviceId}`;
+    const fid = randomUUID();
+    await device.setPushAddress(deviceId, fid);
     // The keys go to the computer through the encrypted channel only.
     await channel.send(
       utf8Encode(JSON.stringify({ kind: "push_keys", endpoint, p256dh, auth: base64UrlEncode(auth) })),
@@ -758,43 +739,18 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     const before = proxy.requests.length;
     computer.command({ cmd: "push", text: pushText });
     const outcome = await computer.next("push");
-    assert(outcome["outcome"] === "sent" && outcome["status"] === 201, `push: ${JSON.stringify(outcome)}`);
+    assert(outcome["outcome"] === "sent" && outcome["status"] === 200, `push: ${JSON.stringify(outcome)}`);
 
     assert(pushes.length === 1, `the push service received ${pushes.length} requests`);
     const delivered = pushes[0]!;
-    assert(delivered.path === new URL(endpoint).pathname, "the push went to another endpoint");
-    assert(delivered.headers["content-encoding"] === "aes128gcm", "the push is not aes128gcm");
-    assert(delivered.headers["ttl"] === "60" && delivered.headers["urgency"] === "high", "TTL or urgency lost");
+    assert(delivered.fid === fid, "the push went to another phone");
+    assert(delivered.ttl === "60s" && delivered.priority === "HIGH", "TTL or urgency lost");
     const decrypted = ece.decrypt(delivered.body, {
       version: "aes128gcm",
       privateKey: subscription,
       authSecret: auth,
     });
     assert(decrypted.toString() === pushText, "the push does not decrypt to the notification");
-
-    // The service signed the request with its published VAPID key, for this push service.
-    const vapid = /^vapid t=([^,]+), k=(.+)$/.exec(String(delivered.headers["authorization"]));
-    assert(vapid, "no VAPID authorization header");
-    const published = await api(origin, "GET", "/v1/push/vapid-public-key");
-    assert(vapid[2] === published.body["vapid_public_key"], "VAPID key differs from the published one");
-    const [head, claims, signature] = vapid[1]!.split(".") as [string, string, string];
-    const vapidKey = await crypto.subtle.importKey(
-      "raw",
-      base64UrlDecode(vapid[2]!),
-      { name: "ECDSA", namedCurve: "P-256" },
-      false,
-      ["verify"],
-    );
-    assert(
-      await crypto.subtle.verify(
-        { name: "ECDSA", hash: "SHA-256" },
-        vapidKey,
-        base64UrlDecode(signature),
-        utf8Encode(`${head}.${claims}`),
-      ),
-      "the VAPID signature does not verify",
-    );
-    assert(JSON.parse(utf8Decode(base64UrlDecode(claims)))["aud"] === pushOrigin, "VAPID audience is wrong");
 
     // The computer asked the service to deliver ciphertext, and that is all the service had.
     const sent = computerRequests(before);
@@ -1036,7 +992,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
   });
 
   // --- The free plan -----------------------------------------------------------
-  await check("the free plan refuses a second computer and a second device", async () => {
+  await check("the free plan refuses a second computer and a fourth device", async () => {
     const direct = await api(origin, "POST", "/v1/computers", {
       token,
       body: { name: "second", public_key: await throwawayPublicKey() },
@@ -1055,6 +1011,12 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     const failed = await second.next("link_failed");
     assert(failed["error"] === "computer limit reached", `the client reported: ${String(failed["error"])}`);
 
+    const extras: string[] = [];
+    for (const name of ["Extra phone", "Extra tablet"]) {
+      const result = await api(origin, "POST", "/v1/devices", { token, body: { name, public_key: await throwawayPublicKey() } });
+      assert(result.status === 201, "could not register extra device");
+      extras.push(String((result.body["device"] as Json)["id"]));
+    }
     const secondDevice = new DeviceClient({
       baseUrl: origin,
       keyStore: new MemoryKeyStore(),
@@ -1064,10 +1026,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     const error = await secondDevice.register("second phone").catch((err: unknown) => err);
     assert(
       error instanceof DeviceRequestError && error.status === 403 && error.code === "plan_limit_exceeded",
-      `a second device was not refused as documented: ${String(error)}`,
+      `a fourth device was not refused as documented: ${String(error)}`,
     );
+    for (const id of extras) await api(origin, "DELETE", `/v1/devices/${id}`, { token });
     const usage = (await api(origin, "GET", "/v1/me", { token })).body["usage"];
-    assert(JSON.stringify(usage) === JSON.stringify({ computers: 1, devices: 1 }), "usage changed");
+    assert(JSON.stringify(usage) === JSON.stringify({ computers: 1, devices: 1, trusted: 0 }), "usage changed");
   });
 
   // --- Expiry -------------------------------------------------------------------
@@ -1175,14 +1138,12 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       `a pass was issued for an unlinked computer: ${String(pass)}`,
     );
     const usage = (await api(origin, "GET", "/v1/me", { token })).body["usage"];
-    assert(JSON.stringify(usage) === JSON.stringify({ computers: 0, devices: 1 }), "the plan slot was not freed");
+    assert(JSON.stringify(usage) === JSON.stringify({ computers: 0, devices: 1, trusted: 0 }), "the plan slot was not freed");
   });
 
   // --- The real zerohead server, linked to this service --------------------------------
-  // `zerohead serve` with a fresh data directory, linked with `zerohead connect`, reached by the
-  // device library through the relay, refused locally, and unlinked with `zerohead disconnect`.
   console.log("building zerohead (crates/cli)");
-  const zhArtifacts = await run("cargo", ["build", "-p", "zerohead", "--message-format=json"], {
+  const zhArtifacts = await run("cargo", ["build", "-p", "zerohead", "-p", "zerohead-fake-agent", "--message-format=json"], {
     cwd: repoRoot,
     env: { CARGO_BUILD_JOBS: "4", ...process.env },
   });
@@ -1193,14 +1154,21 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     .find((message) => message.target?.name === "zerohead" && message.target.kind?.includes("bin") && message.executable)
     ?.executable;
   assert(zhBinary, "cargo did not report the zerohead executable");
+  const fakeAgent = path.join(path.dirname(zhBinary), "zerohead-fake-agent");
   const zhHome = path.join(tmp, "zerohead-home");
   const zhPort = await freePort();
-  const zhEnv: NodeJS.ProcessEnv = { ...process.env, ZEROHEAD_COMPUTER_NAME: "interop zerohead" };
+  const zhEnv: NodeJS.ProcessEnv = { ...process.env, ZEROHEAD_COMPUTER_NAME: "interop zerohead", ZEROHEAD_CONNECT_URL: origin, HOME: tmp, USERPROFILE: tmp, PATH: isolatedPath(tmp) };
   const zhArgs = (...rest: string[]) => ["--home", zhHome, "--port", String(zhPort), ...rest];
-  const zerohead = (...rest: string[]) => run(zhBinary, zhArgs(...rest), { cwd: tmp, env: zhEnv });
+  const email = `older-${randomUUID()}@interop.test`, password = randomUUID();
+  await mkdir(zhHome, { mode: 0o700 });
+  await run(zhBinary, zhArgs("harness", "connect", "claude_code", "--path", fakeAgent), { cwd: tmp, env: zhEnv });
+  await linkedBefore(origin, zhHome, "Studio Mac", email, password);
+  const signedIn = await api(origin, "POST", "/api/auth/sign-in/email", { headers: { origin }, body: { email, password } });
+  assert(signedIn.cookieToken, "no session");
+  const session = signedIn.cookieToken;
 
   let serveLog = "";
-  const serve = spawn(zhBinary, zhArgs("serve", "--web-dir", path.join(tmp, "no-web-app"), "--tick-ms", "200"), {
+  const serve = spawn(zhBinary, zhArgs("serve", "--tick-ms", "200"), {
     cwd: tmp,
     env: zhEnv,
     stdio: ["ignore", "pipe", "pipe"],
@@ -1226,79 +1194,18 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     if (up) break;
     await sleep(250);
   }
-  const relayConnections = () => computerRequests().filter((r) => r.path === "/v1/relay/computer").length;
-
-  // A server that was never linked does not know this service's address, so counting its
-  // requests here would prove nothing; that it contacts no service holds by construction (the
-  // server starts a link only from its link file). This checks that it starts unlinked.
-  await check("zerohead serve starts unlinked", async () => {
-    const status = await zerohead("connect", "status");
-    assert(status.includes("Connect: not linked"), `status said: ${status}`);
-    assert(status.includes("Server: running"), `status said: ${status}`);
-  });
-
-  await check("zerohead connect refuses an address that is not https", async () => {
-    const refusal = await zerohead("connect", "--url", "http://connect.example").then(
-      () => null,
-      (err: Error) => err.message,
-    );
-    assert(refusal && refusal.includes("https"), `a plain http address was accepted: ${refusal}`);
-  });
-
-  await check("zerohead connect links the running server through the device-code flow", async () => {
-    const linking = spawn(zhBinary, zhArgs("connect", "--url", origin), {
-      cwd: tmp,
-      env: zhEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    cleanups.push(async () => {
-      linking.kill("SIGKILL");
-      await exited(linking);
-    });
-    let output = "";
-    let errors = "";
-    linking.stderr.on("data", (chunk: Buffer) => (errors += chunk));
-    const userCode = await within(
-      new Promise<string>((resolve) => {
-        linking.stdout.on("data", (chunk: Buffer) => {
-          output += chunk;
-          const found = /enter the code (\S+)/.exec(output);
-          if (found) resolve(found[1]!);
-        });
-      }),
-      30_000,
-      "zerohead connect to print a code",
-    );
-    assert(output.includes(`${origin}/device`), `zerohead connect printed ${output}`);
-    const approved = await approve(userCode);
-    assert(approved.status === 200, `approve answered ${approved.status}`);
-    await within(exited(linking), 30_000, "zerohead connect to finish");
-    assert(linking.exitCode === 0, `zerohead connect failed: ${output}${errors}`);
-    assert(/Linked to owner-/.test(output), `zerohead connect said: ${output}`);
-    for (let attempt = 0; ; attempt++) {
-      const status = await zerohead("connect", "status");
-      if (status.includes("Relay: online")) break;
-      assert(attempt < 100, `the server did not come online:\n${status}\n${serveLog.slice(-1500)}`);
-      await sleep(200);
-    }
-    const again = await zerohead("connect", "--url", origin);
-    assert(again.includes("Already linked"), `a second link said: ${again}`);
-  });
-
-  // The account's one device slot: free it, then register this stage's phone.
-  const leftovers = (await api(origin, "GET", "/v1/devices", { token })).body["devices"] as Json[];
-  for (const leftover of leftovers) {
-    await api(origin, "DELETE", `/v1/devices/${String(leftover["id"])}`, { token });
-  }
+  const local = await Local.open(`http://127.0.0.1:${zhPort}`, zhHome);
+  cleanups.push(async () => local.close());
   const zhPhone = new DeviceClient({
     baseUrl: origin,
     keyStore: new MemoryKeyStore(),
     pins: new MemoryPinStore(),
-    sessionToken: token,
+    sessionToken: session,
     fetch: harnessFetch,
-    webSocket: nodeWebSocket(token),
+    webSocket: nodeWebSocket(session),
   });
   const zhDevice = await zhPhone.register("zerohead phone");
+  await until("the older link to reach the relay", 60_000, async () => (await zhPhone.listComputers())[0]?.online === true);
   const [zhComputer] = await zhPhone.listComputers();
   assert(zhComputer && zhComputer.online, "the linked zerohead is not listed online");
 
@@ -1389,7 +1296,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     const coreConnect = await readFile(path.join(repoRoot, "crates", "core", "src", "connect.rs"), "utf8");
     const apiLevel = Number(/pub const API_LEVEL: u32 = (\d+);/.exec(coreConnect)?.[1]);
     assert(
-      Number.isInteger(apiLevel) && server["api_level"] === apiLevel && server["min_app_level"] === 1,
+      Number.isInteger(apiLevel) && server["api_level"] === apiLevel && server["min_app_level"] === Number(/pub const MIN_APP_LEVEL: u32 = (\d+);/.exec(coreConnect)?.[1]),
       `server: ${JSON.stringify(server)} (crates/core says ${apiLevel})`,
     );
     const status = (statusAnswer["status"] as Json)["devices"] as Json[];
@@ -1406,24 +1313,44 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     }
   });
 
+  await check("local task events, a split comment and a busy run arrive on the same channel", async () => {
+    const company_id = ((await zh.call("companies.list"))["companies"] as Json[])[0]!["id"];
+    const title = secret("TASK");
+    const task = (await local.call("tasks.create", { company_id, title }))["task"] as Json;
+    assert(JSON.stringify(await zh.event("task.created")).includes(title), "missing local task");
+    const body = secret("LARGE") + "y".repeat(1_300_000);
+    const posted = await zh.call("tasks.comment", { company_id, task_id: task["id"], body });
+    assert((posted["comment"] as Json)["body"] === body, "split answer");
+    const event = await zh.event("comment.created");
+    assert(((event["data"] as Json)["comment"] as Json)["body"] === body, "split event");
+    const agent = (await local.call("agents.create", { company_id, name: "Ada", title: "Chatty", adapter: "claude_code",
+      adapter_config: { command: fakeAgent, env: { ZEROHEAD_FAKE_SCENARIO: "busy_log", ZEROHEAD_FAKE_LINES: "1300", ZEROHEAD_FAKE_LINES_PER_SECOND: "100" } },
+    }))["agent"] as Json;
+    const batches = zh.batches;
+    await local.call("tasks.create", { company_id, title: secret("BUSY"), assignee_agent_id: agent["id"] });
+    const lines: number[] = [];
+    for (;;) {
+      const next = await zh.frame();
+      if (next["event"] === "run.finished") break;
+      if (next["event"] === "run.event") lines.push(Number(((next["data"] as Json)["entry"] as Json)["seq"]));
+    }
+    assert(lines.length >= 1300 && lines.every((seq, i) => !i || lines[i-1]! + 1 === seq), `incomplete run log: ${lines.length} events`);
+    assert(zh.batches > batches, "the computer did not batch events");
+  });
+
   await check("zerohead's notification reaches the push service through Connect, encrypted", async () => {
     const subscription = createECDH("prime256v1");
     const p256dh = base64UrlEncode(subscription.generateKeys());
     const auth = randomBytes(16);
-    const endpoint = `${pushOrigin}/push/${randomUUID()}`;
-    await zhPhone.setPushSubscription(zhDevice.id, endpoint);
+    const endpoint = `${origin}/v1/devices/${zhDevice.id}`;
+    const fid = randomUUID();
+    await zhPhone.setPushAddress(zhDevice.id, fid);
     await zh.call("push.subscribe", { subscription: { endpoint, keys: { p256dh, auth: base64UrlEncode(auth) } } });
     const before = pushes.length;
     await zh.call("push.test");
-    await within(
-      (async () => {
-        while (pushes.length === before) await sleep(50);
-      })(),
-      15_000,
-      "the push to arrive",
-    );
+    await until("the push to arrive", 15_000, () => pushes.length > before);
     const delivered = pushes[pushes.length - 1]!;
-    assert(delivered.path === new URL(endpoint).pathname, "the push went to another endpoint");
+    assert(delivered.fid === fid, "the push went to another phone");
     const notice = JSON.parse(
       ece.decrypt(delivered.body, { version: "aes128gcm", privateKey: subscription, authSecret: auth }).toString(),
     ) as Json;
@@ -1435,37 +1362,20 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
   });
 
   await check("a device refused on the computer is turned away, until it is allowed again", async () => {
-    await zerohead("connect", "refuse", zhDevice.id);
+    await local.call("connect.refuse", { connect_device_id: zhDevice.id });
     const ended = await expectClose(zh.channel, 4401, "the refused device's session");
     assert(ended.reason === "device_refused", `the refused session closed with ${ended.reason}`);
     const turnedAway = await zhPhone.connect({ computerId: zhComputer.id, deviceId: zhDevice.id });
     const away = await expectClose(turnedAway, 4401, "a new session of the refused device");
     assert(away.reason === "device_refused", `a refused device was turned away with ${away.reason}`);
-    await zerohead("connect", "allow", zhDevice.id);
-    // The CLI writes only the data directory; the running server reads it every half second.
-    await sleep(1_500);
+    await local.call("connect.allow", { connect_device_id: zhDevice.id });
     zh = await openZerohead();
     await zh.call("companies.list");
   });
 
-  await check("after zerohead disconnect the device can no longer reach the computer", async () => {
-    const said = await zerohead("disconnect");
-    assert(said.includes("removed this computer"), `disconnect said: ${said}`);
-    await expectClose(zh.channel, 4003, "the session of a disconnected computer");
-    const connectsAfter = relayConnections();
-    await sleep(3_000);
-    assert(relayConnections() === connectsAfter, "the disconnected server connected to the relay again");
-    assert((await zhPhone.listComputers()).length === 0, "the disconnected computer is still listed");
-    const pass = await zhPhone.fetchAccessPass(zhComputer.id, zhDevice.id).catch((err: unknown) => err);
-    assert(
-      pass instanceof DeviceRequestError && pass.status === 404,
-      `a pass was issued for a disconnected computer: ${String(pass)}`,
-    );
-    const status = await zerohead("connect", "status");
-    assert(status.includes("Connect: not linked"), `status said: ${status}`);
-  });
-
   await check("zerohead serve stops cleanly", async () => {
+    zh.channel.close();
+    local.close();
     await stopServe();
     assert(serve.exitCode === 0, `zerohead serve exited with ${serve.exitCode} ${serve.signalCode}\n${serveLog.slice(-1500)}`);
   });

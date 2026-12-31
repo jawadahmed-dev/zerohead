@@ -16,7 +16,7 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.shell.Here
 import kotlinx.serialization.json.put
 
-/** What the team may do alone, each as one line. The words are those of the web app's cards of the same names. */
+/** What the team may do alone, each as one line. */
 @Composable
 internal fun TeamRules(here: Here, settings: Live<CompanySettings>) = SettingLines {
     val work = rememberWork()

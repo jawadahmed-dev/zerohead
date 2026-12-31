@@ -1,5 +1,7 @@
 # 51. Bots: a second, chat-first interface
 
+> The browser and terminal layouts are historical. [Plan 61](61-three-apps-and-sign-in.md) covers the shared apps and [plan 63](63-tasks-in-the-chat.md) covers tasks in chats.
+
 Status: **approved by the owner on 2026-12-24 (§11), with the clickable mockups `plan/51-mockups/bots.html` and `dialogs.html`.** The build starts with packages P0 and D (appendix F). Written against 0.30.0, API level 70, company migration 0042, instance migration 0027. A first draft, and later the threads, were reviewed against the code, for safety and for ease of use, and changed after it.
 
 It replaces two rules of `plan/31` ("only independent agents can chat", "assistants cannot message each other"). It also adds three ways for a run to start: work a bot starts from a chat (§4), a result that returns to a chat (§5), and a summary of old messages (§7). `AGENTS.md` "Spending safety" and `PRODUCT.md` line 24 must change in the same pull request that builds them.

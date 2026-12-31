@@ -179,6 +179,9 @@ impl Engine {
         // What was settled in the same transaction can concern other conversations.
         if let Ok(db) = self.inner.store.company(company_id) {
             self.announce_changed_chats(company_id, &db);
+            if let Some(task) = &place.task {
+                self.announce_cards_of(company_id, &db, task);
+            }
         }
     }
 
@@ -575,7 +578,11 @@ impl Engine {
             },
             RunWait::UnknownStart => BotWait::UnknownStart,
             RunWait::Updating => BotWait::Updating,
+            RunWait::OnHold => BotWait::OnHold,
             RunWait::Paused => BotWait::Paused,
+            RunWait::ProjectFolder { project } => BotWait::ProjectFolder {
+                project: project.to_owned(),
+            },
             RunWait::LaneBusy { run } => BotWait::LaneBusy { run_id: run },
             RunWait::ThreadsBusy { threads } => BotWait::ThreadsBusy { threads },
             RunWait::FolderInUse { run } => BotWait::FolderInUse { run_id: run },

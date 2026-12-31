@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.agentTools
+import app.zerohead.mobile.desktop.HoldRestart
+import app.zerohead.mobile.lib.offersSignIn
 import app.zerohead.mobile.lib.signInAdvice
 import app.zerohead.mobile.model.HarnessInfo
 import app.zerohead.mobile.model.SettingsHarnessResult
@@ -30,6 +32,7 @@ internal fun ToolSignIn(computer: Computer, info: HarnessInfo, refresh: () -> Un
     val going = current.signingIn
     val state = going?.state
     var code by remember(info.harness) { mutableStateOf("") }
+    HoldRestart { code.isNotBlank() }
     val work = rememberWork()
     val uri = LocalUriHandler.current
     val waits = state != null && state != "failed"
@@ -39,7 +42,7 @@ internal fun ToolSignIn(computer: Computer, info: HarnessInfo, refresh: () -> Un
             refresh()
         }
     }
-    if (going == null && current.check?.signIn != "not_signed_in") return
+    if (going == null && !offersSignIn(current)) return
     if (!current.canSignIn) {
         signInAdvice(current)?.let { Note(it) }
         return
@@ -52,8 +55,10 @@ internal fun ToolSignIn(computer: Computer, info: HarnessInfo, refresh: () -> Un
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
             going == null || state == "failed" -> {
-                Note(going?.error ?: "${current.label} is not signed in, so your bots cannot answer with it yet.")
-                Button(if (going == null) "Sign in to ${current.label}" else "Try again", kind = ButtonKind.PRIMARY, enabled = !work.busy) {
+                val missing = current.check?.signIn == "not_signed_in"
+                Note(going?.error ?: if (missing) "${current.label} is not signed in, so your bots cannot answer with it yet."
+                    else "${current.label} cannot say whether it is signed in. Sign in if you never did.")
+                Button(if (going == null) "Sign in to ${current.label}" else "Try again", kind = if (missing || going != null) ButtonKind.PRIMARY else ButtonKind.SECONDARY, enabled = !work.busy) {
                     act { api.startSignIn(current.harness) }
                 }
             }
@@ -80,6 +85,11 @@ internal fun ToolSignIn(computer: Computer, info: HarnessInfo, refresh: () -> Un
                     }
                     Button("Continue", enabled = !work.busy && code.isNotBlank(), onClick = give)
                 }
+                Note("This changes by itself when you are signed in.")
+            }
+            state == "waiting" && going.onComputer -> {
+                Note("${current.label} opened its sign-in page in the browser of the computer zerohead runs on. Sign in there.")
+                cancel()
                 Note("This changes by itself when you are signed in.")
             }
             else -> {

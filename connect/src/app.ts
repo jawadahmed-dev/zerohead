@@ -2,8 +2,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { createAuth } from "./auth.js";
 import { buildJwks, signAccessPass } from "./crypto/access-pass.js";
-import { getVapidPublicKeyBase64Url } from "./crypto/vapid.js";
 import {
+  approvalNeeded,
   authenticateComputer,
   deleteComputer,
   deleteDevice,
@@ -13,6 +13,7 @@ import {
   getAccountUsage,
   getComputerForUser,
   getDeviceForUser,
+  hasList,
   listComputers,
   listDevices,
   listDevicesVisibleToComputer,
@@ -24,20 +25,14 @@ import {
 } from "./db/repository.js";
 import {
   authenticateDeviceCredential,
-  cancelPairingCode,
-  createPairingCode,
   DEVICE_CREDENTIAL_PREFIX,
   deletePairedDevice,
-  formatPairingCode,
-  getComputerById,
-  getPairingStatus,
-  redeemPairingCode,
-} from "./db/pairing.js";
+} from "./db/credentials.js";
 import type { ComputerRecord, DeviceRecord } from "./db/repository.js";
 import type { Env } from "./env.js";
-import { getIssuer } from "./env.js";
+import { getIssuer, googleClient } from "./env.js";
 import { ConnectError, errorResponse } from "./errors.js";
-import { serveApp } from "./hosted-app.js";
+import { publicPage } from "./pages/public.js";
 import { base64UrlDecode, constantTimeEqual, sha256Hex, utf8Encode } from "./crypto/encoding.js";
 import { CLIENT_DOCUMENT_PATH, clientDocument, RETURN_PATH } from "./app-sign-in/client.js";
 import { openAppSignIn, takeAppSignIn } from "./app-sign-in/db.js";
@@ -55,6 +50,17 @@ import {
   sealHook,
   type HookHeaders,
 } from "./hooks/seal.js";
+import { confirmEmail, prepareResetCode, resetPassword, sendConfirmCode } from "./account/codes.js";
+import {
+  ANDROID_PATH,
+  ASSET_LINKS,
+  CALLBACK_PATH,
+  exchangeCode,
+  finishGoogle,
+  START_PATH,
+  startGoogle,
+} from "./account/google.js";
+import { mailSettings, type ResendFetch } from "./email/send.js";
 import { confirmLink, getChoice, isLinkToken, optOut, tick, writeSignUpChoice } from "./marketing/record.js";
 import {
   applyWebhook,
@@ -64,57 +70,49 @@ import {
   verifyWebhook,
   WEBHOOK_MAX_BODY_BYTES,
   type Confirmation,
-  type ResendFetch,
 } from "./marketing/resend.js";
 import { renderReturnPage, returnPageHeaders, type ReturnPage } from "./pages/app-sign-in.js";
 import { devicePageHeaders, renderDeviceApprovalPage } from "./pages/device.js";
-import { allowPushLoopback } from "./push/endpoint.js";
 import { fcmAddress } from "./push/fcm.js";
 import { sendPushNotification } from "./push/relay.js";
 import type { PushFetch } from "./push/relay.js";
+import { account, accountDevice, bearer as extractBearerToken, credentialDevice, trustLimit, session, unauthenticated } from "./trust/access.js";
+import { discardComputer, trustRoutes, signOut } from "./trust/routes.js";
+import { display } from "./trust/store.js";
+import { MAX_TRUSTED } from "./trust/list.js";
 
 /** Longest answer of an app's sign-in page that is passed on. */
 const APP_RETURN_MAX_QUERY = 8192;
 
+// The entire public surface of Better Auth, including the endpoints handled by
+// Connect itself. Match the actual HTTP method, not Hono's GET fallback for HEAD.
+const PUBLIC_AUTH = new Set([
+  "GET /api/auth/get-session",
+  "POST /api/auth/sign-up/email",
+  "POST /api/auth/sign-in/email",
+  "POST /api/auth/sign-out",
+  "POST /api/auth/change-password",
+  "POST /api/auth/device/code",
+  "POST /api/auth/device/token",
+  "POST /api/auth/device/verify",
+  "POST /api/auth/device/approve",
+  "POST /api/auth/device/deny",
+  `GET ${CALLBACK_PATH}`,
+]);
+
 export interface AppOptions {
   pushFetch?: PushFetch;
-  /** Calls to Resend (plan/18). Tests give a stand-in; the service uses `fetch`. */
+  /** Calls to Resend (PROTOCOL.md §13, §15). Tests give a stand-in; the service uses `fetch`. */
   resendFetch?: ResendFetch;
 }
 
-interface AuthenticatedUser {
-  id: string;
-  email: string;
-  name: string;
-}
-
-function extractBearerToken(request: Request): string | null {
-  const header = request.headers.get("authorization");
-  if (!header) return null;
-  if (header.slice(0, 7).toLowerCase() !== "bearer ") return null;
-  const token = header.slice(7).trim();
-  return token.length > 0 ? token : null;
-}
-
-async function requireUserSession(
-  c: Context<{ Bindings: Env }>,
-): Promise<AuthenticatedUser> {
-  const auth = createAuth(c.env);
-  const session = await auth.api.getSession({
-    headers: c.req.raw.headers,
-  });
-  if (!session?.user) {
-    throw new ConnectError(401, "unauthenticated", "Valid account session required");
-  }
-  return {
-    id: session.user.id,
-    email: session.user.email,
-    name: session.user.name,
-  };
+async function requireUserSession(c: Context<{ Bindings: Env }>) {
+  return (await session(c)).user;
 }
 
 async function requireComputerAuth(
   c: Context<{ Bindings: Env }>,
+  allowWaiting = false,
 ): Promise<ComputerRecord> {
   const token = extractBearerToken(c.req.raw);
   if (!token) {
@@ -124,6 +122,7 @@ async function requireComputerAuth(
   if (!computer) {
     throw new ConnectError(401, "unauthenticated", "Invalid computer credential");
   }
+  if (!allowWaiting && computer.state !== "active") throw approvalNeeded(403);
   return computer;
 }
 
@@ -256,7 +255,8 @@ function readDeviceCredential(c: Context<{ Bindings: Env }>): string | null {
 
 async function pairedDeviceOf(c: Context<{ Bindings: Env }>): Promise<PairedDevice | null> {
   const credential = readDeviceCredential(c);
-  return credential ? authenticateDeviceCredential(c.env.DB, credential) : null;
+  const device = credential ? await authenticateDeviceCredential(c.env.DB, credential) : null;
+  return device?.computer_id ? device as PairedDevice : null;
 }
 
 async function requirePairedDevice(c: Context<{ Bindings: Env }>): Promise<PairedDevice> {
@@ -276,7 +276,8 @@ async function requireDeviceActor(
   c: Context<{ Bindings: Env }>,
   deviceId: string,
 ): Promise<{ userId: string; scopedTo: string | null }> {
-  const paired = await pairedDeviceOf(c);
+  const paired = extractBearerToken(c.req.raw)?.startsWith(DEVICE_CREDENTIAL_PREFIX)
+    ? await credentialDevice(c) : await pairedDeviceOf(c);
   if (paired && paired.id === deviceId) {
     return { userId: paired.user_id, scopedTo: paired.computer_id };
   }
@@ -284,32 +285,8 @@ async function requireDeviceActor(
     throw new ConnectError(404, "device_not_found", "Device not found");
   }
   const user = await requireUserSession(c);
+  if ((await getDeviceForUser(c.env.DB, user.id, deviceId))?.key_id) unauthenticated();
   return { userId: user.id, scopedTo: null };
-}
-
-/** What a paired device sees of its computer. */
-async function publicComputer(c: Context<{ Bindings: Env }>, computer: ComputerRecord) {
-  const online = await c.env.COMPUTER_RELAY.getByName(computer.id).isComputerOnline();
-  return {
-    id: computer.id,
-    name: computer.name,
-    public_key: computer.public_key,
-    last_seen_at: computer.last_seen_at,
-    online,
-  };
-}
-
-/** A device without the fields that are the service's own. */
-function publicDevice(device: DeviceRecord) {
-  return {
-    id: device.id,
-    name: device.name,
-    public_key: device.public_key,
-    public_key_hash: device.public_key_hash,
-    computer_id: device.computer_id,
-    created_at: device.created_at,
-    updated_at: device.updated_at,
-  };
 }
 
 function parseStoredTimestampMs(raw: string | number): number {
@@ -419,7 +396,7 @@ async function marketingView(env: Env, userId: string) {
 
 /** Work that goes on after the answer: the request does not wait for the email service. */
 function later(c: Context<{ Bindings: Env }>, work: Promise<unknown>): void {
-  const quiet = work.catch(() => console.error(JSON.stringify({ event: "marketing.later_failed" })));
+  const quiet = work.catch(() => console.error(JSON.stringify({ event: "later_failed" })));
   try {
     c.executionCtx.waitUntil(quiet);
   } catch {
@@ -466,6 +443,8 @@ export function createApp(options: AppOptions = {}) {
     await next();
   });
 
+  app.route("/v1", trustRoutes(options));
+
   // --- Health & discovery ---
 
   app.get("/health", (c) => {
@@ -482,40 +461,29 @@ export function createApp(options: AppOptions = {}) {
     });
   });
 
-  app.get("/v1/push/vapid-public-key", (c) => {
-    const publicKey = getVapidPublicKeyBase64Url(c.env.VAPID_PRIVATE_KEY_JWK);
-    return c.json({ vapid_public_key: publicKey }, 200, {
-      "Cache-Control": "public, max-age=300",
-    });
-  });
-
   // --- Minimal browser approval page for RFC 8628 device-code flow ---
 
   app.get("/device", async (c) => {
     const userCode = c.req.query("user_code") ?? "";
     return c.html(
-      renderDeviceApprovalPage(userCode),
+      renderDeviceApprovalPage(userCode, {
+        google: googleClient(c.env) !== null,
+        problem: c.req.query("problem"),
+      }),
       200,
       await devicePageHeaders(new URL(getIssuer(c.env)).origin),
     );
   });
 
-  // --- Device-code CSRF protection & read-only/POST handlers ---
-  // Block Better Auth's GET /api/auth/device route which claims a pending code
-  // on GET (without CSRF origin protection). Claiming happens exclusively inside
-  // the same-origin, session-checked POST /approve and /deny handlers below.
+  app.use("/api/auth/*", async (c, next) => {
+    if (!PUBLIC_AUTH.has(`${c.req.raw.method} ${new URL(c.req.url).pathname}`)) {
+      throw new ConnectError(404, "not_found", "Not found");
+    }
+    await next();
+  });
 
-  const rejectDirectDeviceEndpoint = () =>
-    errorResponse(
-      new ConnectError(
-        405,
-        "method_not_allowed",
-        "Direct access to /api/auth/device is disabled; use same-origin POST /api/auth/device/verify, /approve, or /deny",
-      ),
-    );
-
-  app.all("/api/auth/device", rejectDirectDeviceEndpoint);
-  app.all("/api/auth/device/", rejectDirectDeviceEndpoint);
+  // Claiming the code via Better Auth's GET /device is internal to the protected
+  // POST /approve and /deny handlers. Inspection alone never claims a code.
 
   app.post("/api/auth/device/verify", async (c) => {
     requireSameOrigin(c);
@@ -567,15 +535,45 @@ export function createApp(options: AppOptions = {}) {
   app.post("/api/auth/device/approve", (c) => handleDeviceDecision(c, "approve"));
   app.post("/api/auth/device/deny", (c) => handleDeviceDecision(c, "deny"));
 
+  // --- Signing in with Google (PROTOCOL.md §16) ---
+
+  app.get("/v1/sign-in-options", (c) =>
+    c.json(
+      { password: true, google: googleClient(c.env) !== null, email_codes: mailSettings(c.env) !== null },
+      200,
+      { "Cache-Control": "no-store" },
+    ),
+  );
+
+  const signInPage = async (c: Context<{ Bindings: Env }>, page: ReturnPage, status: 200 | 400 | 404) =>
+    c.html(renderReturnPage(page), status, await returnPageHeaders(new URL(getIssuer(c.env)).origin));
+
+  app.get(START_PATH, async (c) => {
+    if (!googleClient(c.env)) return signInPage(c, "no_google", 404);
+    // A HEAD (a link check) starts nothing.
+    if (c.req.method !== "GET") throw new ConnectError(405, "method_not_allowed", "Method not allowed");
+    return (await startGoogle(c.env, new URL(c.req.url).searchParams)) ?? signInPage(c, "sign_in_over", 400);
+  });
+
+  app.get(CALLBACK_PATH, async (c) => {
+    if (c.req.method !== "GET") throw new ConnectError(405, "method_not_allowed", "Method not allowed");
+    return (await finishGoogle(c.env, c.req.raw)) ?? signInPage(c, "sign_in_over", 400);
+  });
+
+  app.post("/v1/sign-in/exchange", async (c) => {
+    const body = await parseJsonBody(c);
+    return c.json(await exchangeCode(c.env, body["code"], body["verifier"], Date.now(), clientAddress(c)), 200, { "Cache-Control": "no-store" });
+  });
+
+  // Android opens this address in the app. A browser shows it only when it did not.
+  app.get(ANDROID_PATH, (c) => signInPage(c, "open_app", 200));
+  app.get("/.well-known/assetlinks.json", (c) => c.json(ASSET_LINKS, 200, { "Cache-Control": "public, max-age=3600" }));
+
   // --- Better Auth routes ---
 
   app.all("/api/auth/*", async (c) => {
-    const normalizedPath = new URL(c.req.url).pathname.replace(/\/+$/, "");
-    if (normalizedPath === "/api/auth/device") {
-      return rejectDirectDeviceEndpoint();
-    }
     // A sign-up writes the new account's choice about email in the same request (plan/18 §3).
-    const signUp = c.req.method === "POST" && normalizedPath === "/api/auth/sign-up/email";
+    const signUp = c.req.path === "/api/auth/sign-up/email";
     const taken = signUp ? await takeMarketingChoice(c.req.raw) : { request: c.req.raw, ticked: false };
     let created: { id: string; email: string } | null = null;
     const auth = createAuth(
@@ -589,7 +587,10 @@ export function createApp(options: AppOptions = {}) {
           }
         : {},
     );
-    const answer = await auth.handler(taken.request);
+    const handling = auth.handler(taken.request);
+    // Finish settling a password attempt even when the caller disconnects.
+    later(c, handling);
+    const answer = await handling;
     // A ticked box is pending until the address confirms it: one email, sent after the answer.
     const pending = created as { id: string; email: string } | null;
     if (taken.ticked && pending && answer.ok) {
@@ -598,15 +599,50 @@ export function createApp(options: AppOptions = {}) {
     return fromBrowser(c.req.raw) ? withoutSessionToken(answer) : answer;
   });
 
-  // --- Email about zerohead: the account's own choice (PROTOCOL.md §13) ---
+  // --- Codes by email: confirming the address, a new password (PROTOCOL.md §15) ---
+
+  app.post("/v1/me/email/code", async (c) => {
+    const user = await requireUserSession(c);
+    if (user.email_confirmed) return c.json({ sent: false, email_confirmed: true }, 200, { "Cache-Control": "no-store" });
+    await sendConfirmCode(c.env, resendFetch, user.email, clientAddress(c));
+    return c.json({ sent: true, email_confirmed: false }, 200, { "Cache-Control": "no-store" });
+  });
+
+  app.post("/v1/me/email/confirm", async (c) => {
+    const user = await requireUserSession(c);
+    const body = await parseJsonBody(c);
+    if (!user.email_confirmed) await confirmEmail(c.env, user.email, body["code"]);
+    return c.json({ email_confirmed: true }, 200, { "Cache-Control": "no-store" });
+  });
+
+  // Public. The email goes after the answer, so neither its words nor its time say whether an
+  // account has the address.
+  app.post("/v1/password/code", async (c) => {
+    const email = (await parseJsonBody(c))["email"];
+    if (typeof email !== "string") throw new ConnectError(400, "invalid_request", "email is required");
+    const { request, send } = await prepareResetCode(c.env, resendFetch, email, clientAddress(c), Date.now(), async () => {
+      if (!c.req.header("authorization") && !c.req.header("cookie")) return null;
+      return account(c).then(auth => auth.user.id, () => null);
+    });
+    later(c, send());
+    return c.json({ sent: true, request }, 200, { "Cache-Control": "no-store" });
+  });
+
+  app.post("/v1/password/reset", async (c) => {
+    const body = await parseJsonBody(c).catch(() => ({}));
+    const cleared = await resetPassword(c.env, body, clientAddress(c));
+    return c.json({ reset: true, cleared }, 200, { "Cache-Control": "no-store" });
+  });
+
+  // --- Email about zerohead: the account's own choice (PROTOCOL.md §13), for a session or a listed device ---
 
   app.get("/v1/me/marketing", async (c) => {
-    const user = await requireUserSession(c);
+    const { user } = await account(c);
     return c.json({ marketing: await marketingView(c.env, user.id) }, 200, { "Cache-Control": "no-store" });
   });
 
   app.put("/v1/me/marketing", async (c) => {
-    const user = await requireUserSession(c);
+    const { user } = await account(c);
     const body = await parseJsonBody(c);
     const optIn = body["opt_in"];
     if (typeof optIn !== "boolean") {
@@ -632,7 +668,7 @@ export function createApp(options: AppOptions = {}) {
 
   // "Send it again": a new link for a choice that is still pending, under the same limits.
   app.post("/v1/me/marketing/resend", async (c) => {
-    const user = await requireUserSession(c);
+    const { user } = await account(c);
     if ((await getChoice(c.env.DB, user.id)).status !== "pending") {
       throw new ConnectError(409, "not_pending", "There is nothing to confirm");
     }
@@ -688,29 +724,38 @@ export function createApp(options: AppOptions = {}) {
   // --- Account & plan info ---
 
   app.get("/v1/me", async (c) => {
-    const user = await requireUserSession(c);
+    const { user } = await account(c);
     const [plan, usage] = await Promise.all([
       getAccountPlan(c.env.DB, user.id),
       getAccountUsage(c.env.DB, user.id),
     ]);
-    return c.json({ user, plan, usage });
+    return c.json({ user, plan: { ...plan, max_trusted: MAX_TRUSTED }, usage }, 200, { "Cache-Control": "no-store" });
   });
 
   // --- Computers (linking, listing, renaming, unlinking) ---
 
   app.post("/v1/computers", async (c) => {
-    const user = await requireUserSession(c);
+    await trustLimit(c);
+    const { user, requester, sessionId } = await account(c);
     const body = await parseJsonBody(c);
     const { computer, credential } = await registerComputer(c.env.DB, {
       userId: user.id,
       name: body["name"],
       publicKey: body["public_key"],
+      serverId: body["server_id"], requester, sessionId,
     });
-    return c.json({ computer, credential }, 201);
+    return c.json({ computer, credential }, 201, { "Cache-Control": "no-store" });
   });
 
   app.get("/v1/computers", async (c) => {
-    const user = await requireUserSession(c);
+    if (c.req.query("waiting") === "1") {
+      const device = await accountDevice(c, true);
+      const rows = await c.env.DB.prepare(`SELECT id, user_id, name, public_key, created_at, updated_at, last_seen_at,
+        state, server_id, attached_device_id FROM computers WHERE user_id = ? AND (state = 'rejoin' OR (state = 'waiting' AND created_at > ?))
+        ORDER BY created_at`).bind(device.user_id, Date.now() - 86_400_000).all();
+      return c.json({ computers: rows.results }, 200, { "Cache-Control": "no-store" });
+    }
+    const { user } = await account(c);
     const computers = await listComputers(c.env.DB, user.id);
     const enriched = await Promise.all(
       computers.map(async (comp) => {
@@ -719,7 +764,7 @@ export function createApp(options: AppOptions = {}) {
         return { ...comp, online };
       }),
     );
-    return c.json({ computers: enriched });
+    return c.json({ computers: enriched }, 200, { "Cache-Control": "no-store" });
   });
 
   app.get("/v1/computers/me", async (c) => {
@@ -731,8 +776,8 @@ export function createApp(options: AppOptions = {}) {
   // computer alone, without an account session (PROTOCOL.md §4.3). Registered before
   // `/v1/computers/:computerId`, which takes only an account session.
   app.delete("/v1/computers/me", async (c) => {
-    const computer = await requireComputerAuth(c);
-    await deleteComputer(c.env.DB, computer.user_id, computer.id);
+    const computer = await requireComputerAuth(c, true);
+    if (!(await deleteComputer(c.env.DB, computer.user_id, computer.id, true))) throw approvalNeeded();
     await c.env.COMPUTER_RELAY.getByName(computer.id).unlink();
     return c.json({ unlinked: true, computer_id: computer.id });
   });
@@ -746,36 +791,15 @@ export function createApp(options: AppOptions = {}) {
     });
   });
 
-  // --- Pairing by code: the computer's side (PROTOCOL.md §10) ---
-
-  app.post("/v1/computers/me/pairing-codes", async (c) => {
-    const computer = await requireComputerAuth(c);
-    const created = await createPairingCode(c.env, computer);
-    return c.json(
-      {
-        pairing: {
-          id: created.id,
-          code: formatPairingCode(created.code),
-          expires_at: created.expires_at,
-        },
-      },
-      201,
-      { "Cache-Control": "no-store" },
-    );
-  });
-
-  app.get("/v1/computers/me/pairing-codes/:pairingId", async (c) => {
-    const computer = await requireComputerAuth(c);
-    const status = await getPairingStatus(c.env.DB, computer.id, c.req.param("pairingId"));
-    if (!status) throw new ConnectError(404, "pairing_not_found", "Pairing code not found");
-    return c.json({ pairing: status }, 200, { "Cache-Control": "no-store" });
-  });
-
-  app.delete("/v1/computers/me/pairing-codes/:pairingId", async (c) => {
-    const computer = await requireComputerAuth(c);
-    const cancelled = await cancelPairingCode(c.env.DB, computer.id, c.req.param("pairingId"));
-    return c.json({ cancelled });
-  });
+  // Never inspect a code or issue a credential, even for requests begun before cutover.
+  // Keep the old error envelope. A 401 here would suggest somebody was signed out.
+  const update = () => errorResponse(new ConnectError(410, "update_required",
+    "Pairing codes have ended. Update zerohead on your computer and sign in on both devices."));
+  app.post("/v1/computers/me/pairing-codes", update);
+  app.get("/v1/computers/me/pairing-codes/:pairingId", update);
+  app.delete("/v1/computers/me/pairing-codes/:pairingId", update);
+  app.post("/v1/pairing/redeem", update);
+  app.get("/v1/pairing/session", update);
 
   // Removes a device paired to this computer, so its credential stops working at once.
   app.delete("/v1/computers/me/devices/:deviceId", async (c) => {
@@ -854,49 +878,12 @@ export function createApp(options: AppOptions = {}) {
     );
   });
 
-  // --- Pairing by code: the device's side ---
-
-  app.post("/v1/pairing/redeem", async (c) => {
-    const body = await parseJsonBody(c);
-    const redeemed = await redeemPairingCode(c.env, {
-      code: body["code"],
-      name: body["name"],
-      publicKey: body["public_key"],
-      address: c.req.header("cf-connecting-ip") ?? "unknown",
-    });
-    const payload = {
-      device: publicDevice(redeemed.device),
-      computer: await publicComputer(c, redeemed.computer),
-    };
-    c.header("Cache-Control", "no-store");
-    // A browser keeps the credential in a cookie its scripts cannot read, and is not given it.
-    // A script (not a page) is given it to keep.
-    if (fromBrowser(c.req.raw)) {
-      c.header("Set-Cookie", deviceCookie(c.env, redeemed.credential, 365 * 24 * 60 * 60));
-      return c.json(payload, 201);
-    }
-    return c.json({ ...payload, credential: redeemed.credential }, 201);
-  });
-
-  // Who this browser is, if it was paired: always 200, so a page that is not paired makes no
-  // failed request.
-  app.get("/v1/pairing/session", async (c) => {
-    c.header("Cache-Control", "no-store");
-    const device = await pairedDeviceOf(c);
-    const computer = device ? await getComputerById(c.env.DB, device.computer_id) : null;
-    if (!device || !computer) {
-      if (readDeviceCredential(c) && !extractBearerToken(c.req.raw)) {
-        c.header("Set-Cookie", deviceCookie(c.env, "", 0));
-      }
-      return c.json({ paired: null });
-    }
-    return c.json({
-      paired: { device: publicDevice(device), computer: await publicComputer(c, computer) },
-    });
-  });
-
   // A paired device removes itself. Registered before `/v1/devices/:deviceId`.
   app.delete("/v1/devices/me", async (c) => {
+    if (extractBearerToken(c.req.raw)?.startsWith(DEVICE_CREDENTIAL_PREFIX)) {
+      const own = await credentialDevice(c);
+      if (own.key_id) return signOut(c, options);
+    }
     const device = await requirePairedDevice(c);
     await deleteDevice(c.env.DB, device.user_id, device.id);
     await c.env.COMPUTER_RELAY.getByName(device.computer_id).disconnectDevice(device.id);
@@ -929,7 +916,14 @@ export function createApp(options: AppOptions = {}) {
   });
 
   app.delete("/v1/computers/:computerId", async (c) => {
+    if (extractBearerToken(c.req.raw)?.startsWith(DEVICE_CREDENTIAL_PREFIX)) {
+      const device = await accountDevice(c, true);
+      const id = c.req.param("computerId");
+      await discardComputer(c.env, device, id);
+      return c.json({ unlinked: true, computer_id: id }, 200, { "Cache-Control": "no-store" });
+    }
     const user = await requireUserSession(c);
+    if (await hasList(c.env.DB, user.id)) throw approvalNeeded();
     const computerId = c.req.param("computerId");
     const deleted = await deleteComputer(c.env.DB, user.id, computerId);
     if (!deleted) {
@@ -962,6 +956,7 @@ export function createApp(options: AppOptions = {}) {
       throw new ConnectError(404, "computer_not_found", "Computer not found");
     }
     // A device paired to one computer has no pass for another.
+    if (computer.state !== "active") throw approvalNeeded(403);
     if (!device || (device.computer_id !== null && device.computer_id !== computer.id)) {
       throw new ConnectError(404, "device_not_found", "Device not found");
     }
@@ -991,10 +986,12 @@ export function createApp(options: AppOptions = {}) {
   // --- Devices ---
 
   app.post("/v1/devices", async (c) => {
-    const user = await requireUserSession(c);
+    const { user, sessionId } = await session(c);
+    if (await hasList(c.env.DB, user.id)) throw approvalNeeded();
     const body = await parseJsonBody(c);
     const device = await registerDevice(c.env.DB, {
       userId: user.id,
+      sessionId,
       name: body["name"],
       publicKey: body["public_key"],
     });
@@ -1002,9 +999,9 @@ export function createApp(options: AppOptions = {}) {
   });
 
   app.get("/v1/devices", async (c) => {
-    const user = await requireUserSession(c);
-    const devices = await listDevices(c.env.DB, user.id);
-    return c.json({ devices });
+    const { user, requester } = await account(c);
+    const devices = await listDevices(c.env.DB, user.id, requester.startsWith("device:"));
+    return c.json({ devices: devices.map(display) }, 200, { "Cache-Control": "no-store" });
   });
 
   app.delete("/v1/devices/:deviceId", async (c) => {
@@ -1032,13 +1029,11 @@ export function createApp(options: AppOptions = {}) {
     const deviceId = c.req.param("deviceId");
     const user = { id: (await requireDeviceActor(c, deviceId)).userId };
     const body = await parseJsonBody(c);
+    if ("endpoint" in body) throw new ConnectError(400, "invalid_push_endpoint", "Use the zerohead app for notifications.");
     const subscription = await upsertPushSubscription(c.env.DB, {
       userId: user.id,
       deviceId,
-      endpoint: body["endpoint"],
-      ...(body["fid"] === undefined ? {} : { app: fcmAddress(c.env, body["fid"]) }),
-      extraAllowedHosts: c.env.PUSH_ALLOWED_EXTRA_HOSTS,
-      allowLoopback: allowPushLoopback(c.env.PUSH_ALLOW_LOOPBACK),
+      endpoint: fcmAddress(c.env, body["fid"]),
     });
     return c.json({
       device_id: subscription.device_id,
@@ -1128,6 +1123,7 @@ export function createApp(options: AppOptions = {}) {
       throw new ConnectError(403, "device_not_registered", "Device is not registered to this account");
     }
 
+    if (computer.state !== "active") throw approvalNeeded(403);
     const stub = c.env.COMPUTER_RELAY.getByName(computer.id);
     const headers = new Headers(c.req.raw.headers);
     headers.set("x-relay-role", "device");
@@ -1284,10 +1280,7 @@ export function createApp(options: AppOptions = {}) {
     return show((await relay.getStatus()).online ? "sent" : "away", 200);
   });
 
-  // --- The hosted web app ---
-  // Registered last: every route above is the service's own and wins. Whatever is left is the
-  // app's files, or the app's page for an address inside the app.
-  app.all("*", (c) => serveApp(c.req.raw, c.env));
+  app.all("*", (c) => publicPage(c.req.raw, getIssuer(c.env)));
 
   return app;
 }

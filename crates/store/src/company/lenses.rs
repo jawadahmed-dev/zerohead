@@ -229,20 +229,13 @@ fn evaluate(conn: &Connection, section: &LensSection, now: i64) -> Result<UiBloc
         }
         LensSection::RoutineSchedule { include_paused } => {
             let mut q = conn.prepare(
-                "SELECT title,kind,at_minute,days,every_hours,time_zone,paused
+                "SELECT title,kind,at_minute,also,days,every_hours,time_zone,paused
                  FROM routines WHERE ?1 OR paused=0
                  ORDER BY paused,next_due_at,title,id LIMIT 8",
             )?;
             let rows = q
                 .query_map([include_paused], |r| {
-                    let schedule = match super::routines::schedule_from_row(r)? {
-                        RoutineSchedule::Daily { at } => format!("Daily at {at}"),
-                        RoutineSchedule::Weekdays { days, at } => {
-                            let days = days.iter().map(enum_str).collect::<Vec<_>>().join(", ");
-                            format!("{days} at {at}")
-                        }
-                        RoutineSchedule::EveryHours { hours } => format!("Every {hours}h"),
-                    };
+                    let schedule = super::routines::schedule_from_row(r)?.words();
                     let status = if r.get::<_, bool>("paused")? {
                         "Paused"
                     } else {

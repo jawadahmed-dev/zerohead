@@ -22,9 +22,11 @@ use crate::{Result, StoreError};
 
 pub(super) mod conversations;
 
-/// The engine's note on a task it marked done after a run. The app and the terminal say it as
-/// it is (`web/src/lib/whatHappened.ts`, `crates/tui/src/what_happened.rs`).
+/// The engine's note on a task it marked done after a run. The apps show it as written.
 pub const AUTO_DONE_NOTE: &str = "Marked done: the run finished and nothing was left to do.";
+/// The same end of a run in which the agent's tool was not allowed to do something.
+pub const NOT_ALLOWED_NOTE: &str = "Not marked done: something the agent wanted to do was not \
+allowed. Write what it should do instead, or close the task.";
 
 /// What `create_task` needs.
 #[derive(Debug, Clone)]
@@ -159,8 +161,11 @@ pub struct TaskUpdateOutcome {
     pub task: Task,
     /// Whether the root task itself was mutated in this transaction.
     pub root_changed: bool,
-    /// Open non-chat descendant tasks that transitioned to `Done` in the same transaction.
+    /// Open non-chat descendant tasks that were closed with it in the same transaction.
     pub cascaded: Vec<Task>,
+    /// What was closed with a task the owner stopped with its parts. Its runs are still going: the
+    /// caller cancels them.
+    pub ended: super::EndedWork,
 }
 
 /// Which tasks `list_tasks` returns. Empty means all non-chat tasks.
@@ -183,6 +188,48 @@ type CommentBundle = (
     Vec<Attachment>,
 );
 
+/// The chat the owner made a task in, and the press he made it with.
+#[derive(Debug, Clone, Copy)]
+pub struct MadeIn<'a> {
+    pub chat: &'a TaskId,
+    /// The same key gives the same task.
+    pub key: &'a str,
+    /// Everything that was asked for. Something else under the same key is refused.
+    pub payload: &'a str,
+}
+
+fn made_before(
+    conn: &Connection,
+    made: &MadeIn<'_>,
+) -> Result<(super::bot_chats::BotChat, Option<Task>)> {
+    if made.key.trim().is_empty() || made.key.len() > 200 {
+        return Err(StoreError::Invalid("Missing request key.".into()));
+    }
+    let chat = super::bot_chats::chat_in(conn, made.chat)?;
+    let before: Option<(Option<String>, TaskId)> = conn
+        .query_row(
+            "SELECT payload, task_id FROM chat_tasks WHERE chat_task_id = ?1 AND key = ?2",
+            params![made.chat.as_str(), made.key],
+            |row| Ok((row.get(0)?, get_id(row, "task_id")?)),
+        )
+        .optional()?;
+    if let Some((payload, task)) = before {
+        if payload.as_deref() != Some(made.payload) {
+            return Err(StoreError::Conflict(
+                "This request key was already used for something else.".into(),
+            ));
+        }
+        return Ok((chat, Some(get_task(conn, &task)?)));
+    }
+    if chat.archived_at.is_some() {
+        return Err(StoreError::Conflict(
+            "This thread is archived. Restore it first.".into(),
+        ));
+    }
+    super::assistants::ensure_can_chat(conn, &chat.agent_id)?;
+    Ok((chat, None))
+}
+
 impl CompanyDb {
     /// Creates a task and records its activity and assignment wakeup atomically.
     pub fn create_task_with_side_effects(&self, new: NewTask) -> Result<Task> {
@@ -201,6 +248,55 @@ impl CompanyDb {
         self.create_task_bundle(new, None, uploads)
     }
 
+    /// The task the same press made before, or `None` when it is new and could be made now. Ask
+    /// before anything else has an effect, such as uploads that are placed.
+    pub fn task_made_in_chat(&self, made: &MadeIn<'_>) -> Result<Option<Task>> {
+        made_before(&self.conn(), made).map(|(_, before)| before)
+    }
+
+    /// Makes a task where the owner pressed: in a chat of the agent that gets it. In a thread it
+    /// belongs to that thread, as everything else said there. Says whether it is new.
+    pub fn create_task_in_chat(
+        &self,
+        new: NewTask,
+        uploads: &[OwnerUpload],
+        made: &MadeIn<'_>,
+    ) -> Result<(Task, Vec<Attachment>, bool)> {
+        self.chat_tx(|tx, now| {
+            let (chat, before) = made_before(tx, made)?;
+            if let Some(task) = before {
+                return Ok((task, Vec::new(), false));
+            }
+            if new.assignee_agent_id.as_ref() != Some(&chat.agent_id)
+                || new.assignee_team_id.is_some()
+                || new.kind != TaskKind::Work
+                || new.created_by != Actor::User
+            {
+                return Err(StoreError::Invalid(
+                    "A task made in a chat is work for the agent of that chat.".into(),
+                ));
+            }
+            let start = Start::OwnerTask;
+            let (task, files) =
+                insert_task_bundle_with_uploads(tx, &new, None, start, now, uploads)?;
+            if !chat.is_main {
+                super::bot_chats::adopt_task(tx, &chat.task_id, &task.id)?;
+                super::task_entries::made_in(tx, &task.id, &chat.task_id)?;
+            }
+            tx.execute(
+                "INSERT INTO chat_tasks (chat_task_id, key, seq, task_id, payload)
+                 VALUES (?1, ?2, 0, ?3, ?4)",
+                params![
+                    chat.task_id.as_str(),
+                    made.key,
+                    task.id.as_str(),
+                    made.payload
+                ],
+            )?;
+            Ok((get_task(tx, &task.id)?, files, true))
+        })
+    }
+
     fn create_task_bundle(
         &self,
         new: NewTask,
@@ -209,6 +305,19 @@ impl CompanyDb {
     ) -> Result<(Task, Vec<Attachment>)> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let from = match tool_run {
+            Some(run) => {
+                match super::handoffs::delegation(&tx, run, &new)? {
+                    Ok(from) => from,
+                    Err(_) => {
+                        tx.commit()?;
+                        return Err(StoreError::Conflict("This message has no runs left for new work. Tell the owner what is left.".into()));
+                    }
+                }
+            }
+            None => None,
+        };
+        let now = now_ms();
         let (task, attachments) = insert_task_bundle_with_uploads(
             &tx,
             &new,
@@ -218,9 +327,13 @@ impl CompanyDb {
                 (None, Actor::User) => Start::OwnerTask,
                 _ => Start::Unknown,
             },
-            now_ms(),
+            now,
             uploads,
         )?;
+        if let (Some(run), Some(from)) = (tool_run, from) {
+            super::handoffs::delegated(&tx, run, &from, &task, now)?;
+        }
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok((task, attachments))
     }
@@ -296,6 +409,7 @@ impl CompanyDb {
         }
         let created = get_task(&tx, &id)?;
         super::assistants::validate_chat_invariant(&tx, &created)?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(created)
     }
@@ -444,7 +558,12 @@ impl CompanyDb {
         tool_run: Option<(&str, &RunId)>,
         enforce_agent_scope: bool,
     ) -> Result<TaskUpdateOutcome> {
-        if patch.include_subtasks && patch.status != Some(TaskStatus::Done) {
+        // Only the owner stops a whole tree. An agent closes its parts one by one.
+        let stops = patch.include_subtasks
+            && patch.status == Some(TaskStatus::Cancelled)
+            && actor == &Actor::User
+            && tool_run.is_none();
+        if patch.include_subtasks && patch.status != Some(TaskStatus::Done) && !stops {
             return Err(StoreError::Invalid(
                 "include_subtasks can only be used when marking a task done".into(),
             ));
@@ -482,7 +601,17 @@ impl CompanyDb {
             ));
         }
 
-        let open_descendants = if patch.include_subtasks {
+        let ended = if stops {
+            super::bot_chats::stop_parts(&tx, id, now)?
+        } else {
+            super::EndedWork::default()
+        };
+        let open_descendants = if stops {
+            let mut parts = collect_open_non_chat_descendants(&tx, id)?;
+            // His own todos are his.
+            parts.retain(|part| part.kind != TaskKind::Personal);
+            parts
+        } else if patch.include_subtasks {
             collect_open_non_chat_descendants(&tx, id)?
         } else {
             Vec::new()
@@ -514,7 +643,7 @@ impl CompanyDb {
             check_descendants_in_agent_scope(&tx, caller_id, &open_descendants)?;
         }
 
-        if patch.include_subtasks {
+        if patch.include_subtasks && !stops {
             check_cascade_external_blockers(
                 &tx,
                 &before_root,
@@ -524,8 +653,9 @@ impl CompanyDb {
             )?;
         }
 
+        let closed = patch.status.unwrap_or(TaskStatus::Done);
         let root_needs_update = !patch.include_subtasks
-            || before_root.status != TaskStatus::Done
+            || before_root.status != closed
             || patch_has_non_status_fields(&patch);
 
         let (before_root, after_root) = if root_needs_update {
@@ -537,9 +667,9 @@ impl CompanyDb {
         let mut cascaded_pairs: Vec<(Task, Task)> = Vec::with_capacity(open_descendants.len());
         for desc_before in open_descendants {
             tx.execute(
-                "UPDATE tasks SET status = 'done', status_version = status_version + 1, updated_at = ?2
+                "UPDATE tasks SET status = ?3, status_version = status_version + 1, updated_at = ?2
                  WHERE id = ?1",
-                params![desc_before.id.as_str(), now],
+                params![desc_before.id.as_str(), now, enum_str(&closed)],
             )?;
             let desc_after = get_task(&tx, &desc_before.id)?;
             cascaded_pairs.push((desc_before, desc_after));
@@ -679,6 +809,21 @@ impl CompanyDb {
         if before_root.parent_task_id != after_root.parent_task_id {
             super::guard::take_from_parent(&tx, id)?;
         }
+        // Moving or renaming a part can change the question about what was left open.
+        if before_root.parent_task_id != after_root.parent_task_id
+            || before_root.title != after_root.title
+        {
+            for parent in before_root
+                .parent_task_id
+                .iter()
+                .chain(&after_root.parent_task_id)
+            {
+                tx.execute(
+                    "UPDATE task_marks SET due = 1 WHERE task_id = ?1",
+                    [parent.as_str()],
+                )?;
+            }
+        }
         if root_needs_update {
             let start = match (run, actor) {
                 (Some(r), _) => Start::Run(r),
@@ -747,6 +892,11 @@ impl CompanyDb {
             super::handoffs::opened_again(&tx, id, now)?;
             super::steps::opened_again(&tx, id, actor, now)?;
         }
+        if before_root.assignee_agent_id != after_root.assignee_agent_id
+            || before_root.assignee_team_id != after_root.assignee_team_id
+        {
+            super::handoffs::retarget(&tx, &after_root)?;
+        }
 
         if root_needs_update {
             super::inbox::sync_task_inbox(&tx, Some(&before_root), &after_root, actor, now)?;
@@ -772,6 +922,7 @@ impl CompanyDb {
             super::handoffs::settle(&tx, &subtask.id, now)?;
         }
 
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         let cascaded = cascaded_pairs.into_iter().map(|(_, after)| after).collect();
         Ok(TaskUpdateOutcome {
@@ -779,6 +930,7 @@ impl CompanyDb {
             task: after_root,
             root_changed: root_needs_update,
             cascaded,
+            ended,
         })
     }
 
@@ -810,6 +962,9 @@ impl CompanyDb {
     /// or after this one or is still going (only the newest run closes its task). A tie on
     /// `created_at` (`>=`) keeps the task open on purpose. Writes `task.auto_done` and
     /// the engine's note as a comment, and releases waiting parents and dependents.
+    ///
+    /// When the owner did not allow something the agent's own tool wanted to do in this run, the
+    /// task waits for him In review instead, with a note, and nothing is released.
     pub fn auto_done_task(&self, run: &Run) -> Result<Option<(Task, TaskComment)>> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -817,6 +972,7 @@ impl CompanyDb {
         if let Some((task, _)) = &result {
             super::handoffs::settle(&tx, &task.id, now_ms())?;
         }
+        super::task_entries::look(&tx, now_ms())?;
         tx.commit()?;
         Ok(result)
     }
@@ -882,8 +1038,14 @@ impl CompanyDb {
         if !nothing_pending {
             return Ok(None);
         }
+        let refused = super::tool_questions::was_refused(tx, &run.id)?;
+        let (status, action, note) = if refused {
+            (TaskStatus::InReview, "task.updated", NOT_ALLOWED_NOTE)
+        } else {
+            (TaskStatus::Done, "task.auto_done", AUTO_DONE_NOTE)
+        };
         let patch = TaskPatch {
-            status: Some(TaskStatus::Done),
+            status: Some(status),
             ..TaskPatch::default()
         };
         let (before, task) = update_task_inner(tx, task_id, patch)?;
@@ -892,7 +1054,7 @@ impl CompanyDb {
         insert_activity(
             tx,
             &Actor::System,
-            "task.auto_done",
+            action,
             "task",
             task_id.as_str(),
             json!({"run_id": run.id, "status": {"from": before.status, "to": task.status}}),
@@ -903,7 +1065,11 @@ impl CompanyDb {
             id: CommentId::new(),
             task_id: task_id.clone(),
             author: Actor::System,
-            body: AUTO_DONE_NOTE.to_owned(),
+            body: if refused && super::inbox::is_of_a_routine(tx, task_id)? {
+                format!("{note} {}", super::inbox::ROUTINE_WAITS)
+            } else {
+                note.to_owned()
+            },
             invocation: None,
             created_at: now,
         };
@@ -920,15 +1086,13 @@ impl CompanyDb {
             json!({"comment_id": comment.id}),
             now,
         )?;
-        emit_closure_wakeups(
-            tx,
-            &before,
-            &task,
-            &Actor::Agent(run.agent_id.clone()),
-            Some(&run.id),
-            now,
-        )?;
-        super::inbox::sync_task_inbox(tx, Some(&before), &task, &Actor::System, now)?;
+        let agent = Actor::Agent(run.agent_id.clone());
+        if !refused {
+            emit_closure_wakeups(tx, &before, &task, &agent, Some(&run.id), now)?;
+        }
+        // What waits for him In review is in his Inbox as if the agent had put it there.
+        let by = if refused { agent } else { Actor::System };
+        super::inbox::sync_task_inbox(tx, Some(&before), &task, &by, now)?;
         Ok(Some((task, comment)))
     }
 
@@ -1042,6 +1206,7 @@ impl CompanyDb {
                 now_ms(),
             )?;
             let attachments = insert_owner_uploads(&tx, uploads, task_id, Some(&comment.id))?;
+            super::task_entries::look(&tx, now_ms())?;
             tx.commit()?;
             return Ok((comment, None, attachments));
         }
@@ -1133,6 +1298,7 @@ impl CompanyDb {
         if let (Some(run), Some(reply)) = (tool_run, &propagated) {
             super::guard::hold_tracker_edits(&tx, run, &reply.source_task.id)?;
         }
+        super::task_entries::look(&tx, now_ms())?;
         tx.commit()?;
         Ok((comment, propagated, attachments))
     }
@@ -1474,7 +1640,9 @@ fn update_task_inner_at(
     now: i64,
     actor: &Actor,
 ) -> Result<(Task, Task)> {
-    if patch.include_subtasks && patch.status != Some(TaskStatus::Done) {
+    if patch.include_subtasks
+        && !matches!(patch.status, Some(TaskStatus::Done | TaskStatus::Cancelled))
+    {
         return Err(StoreError::Invalid(
             "include_subtasks can only be used when marking a task done".into(),
         ));
@@ -3054,11 +3222,14 @@ pub(crate) mod tests {
         child.parent_task_id = Some(root.id.clone());
         let child = db.create_task(child).unwrap();
 
-        for bad_status in [
-            None,
-            Some(TaskStatus::Todo),
-            Some(TaskStatus::InProgress),
-            Some(TaskStatus::Cancelled),
+        let agent = Actor::Agent(AgentId::new());
+        for (bad_status, by) in [
+            (None, &Actor::User),
+            (Some(TaskStatus::Todo), &Actor::User),
+            (Some(TaskStatus::InProgress), &Actor::User),
+            // Only the owner stops a task with its parts.
+            (Some(TaskStatus::Cancelled), &agent),
+            (Some(TaskStatus::Cancelled), &Actor::System),
         ] {
             let err = db
                 .update_task_cascade_with_side_effects(
@@ -3068,7 +3239,7 @@ pub(crate) mod tests {
                         include_subtasks: true,
                         ..Default::default()
                     },
-                    &Actor::User,
+                    by,
                 )
                 .unwrap_err();
             assert!(matches!(err, StoreError::Invalid(_)), "{err:?}");

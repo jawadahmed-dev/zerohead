@@ -59,7 +59,11 @@ class AgentsApi internal constructor(private val company: CompanyApi) {
         if (before != null) put("before", before)
     }.whole()
 
-    suspend fun files(agent: String): AgentBotFiles = company.read("bot_files.get") { put("agent_id", agent) }.whole()
+    /** Both files, or with [path] that one alone with all it holds, which a computer below level 90 does not know. */
+    suspend fun files(agent: String, path: String? = null): AgentBotFiles = company.read("bot_files.get") {
+        put("agent_id", agent)
+        path?.let { put("path", it) }
+    }.whole()
 
     suspend fun fileAccess(agent: String, revision: Long, companyRead: Boolean): AgentBotFiles = company.change("bot_files.set_access") {
         put("agent_id", agent)
@@ -121,9 +125,10 @@ class AgentModelsApi internal constructor(private val computer: Computer) {
         if (refresh) put("refresh", true)
     }.field("catalogs")
 
-    suspend fun openRouter(refresh: Boolean = false): List<AgentModel> = computer.read("openrouter.models") {
-        if (refresh) put("refresh", true)
-    }.field("models")
+    suspend fun openRouter(refresh: Boolean = false): AgentModelCatalog {
+        val said = computer.read("openrouter.models") { if (refresh) put("refresh", true) }.whole<JsonObject>()
+        return JsonObject(said + ("harness" to JsonPrimitive("openrouter"))).whole()
+    }
 }
 
 object AgentChanges {

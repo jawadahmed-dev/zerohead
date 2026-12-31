@@ -8,7 +8,6 @@ mod common;
 mod composio_standin;
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Client, HoldingAdapter, PATIENCE, next_run};
@@ -24,15 +23,7 @@ use zerohead_link::{
 };
 use zerohead_runner::RunSpec;
 use zerohead_server::connect_link::{self, StoredLink};
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
+use zerohead_server::{Config, Server};
 
 fn made_up_key() -> String {
     ["made", "up", "composio", "trigger", "key", "777"].join("-")
@@ -55,6 +46,7 @@ async fn link_at(service: &FakeService) -> StoredLink {
         keys,
         account,
         linked_at: 1,
+        list_id: None,
     }
 }
 
@@ -63,7 +55,6 @@ fn config(home: &std::path::Path) -> Config {
         home: home.join("data"),
         bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port: 0,
-        web_dir: Some(home.join("no-web-app")),
         allowed_hosts: Vec::new(),
         engine: EngineConfig {
             tick: Duration::from_millis(20),
@@ -73,7 +64,6 @@ fn config(home: &std::path::Path) -> Config {
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),
@@ -105,27 +95,22 @@ async fn start(
     .unwrap();
     let fake = zerohead_fake_agent::binary_path();
     for kind in zerohead_runner::harness::HARNESSES {
+        // As `TestServer::connect_harnesses`: the stand-in needs a scenario for those.
+        if matches!(kind, zerohead_core::AdapterKind::Acp(_)) {
+            continue;
+        }
         server
             .harnesses()
             .connect(kind, fake.to_str())
             .await
             .unwrap();
     }
-    let code = server
-        .store()
-        .create_pairing_code(Duration::from_secs(60))
-        .unwrap();
-    let url = format!("http://{}/api/pair", server.address());
-    let (status, body) =
-        common::post(&url, None, json!({"code": code, "device_name": "Test"})).await;
-    assert_eq!(status, 200, "{body}");
+    let token = server.test_device("Test").unwrap();
     let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{}/ws", server.address()))
         .await
         .unwrap();
     let mut client = Client::from_socket(socket);
-    client
-        .ok("auth.login", json!({"token": body["token"]}))
-        .await;
+    client.ok("auth.login", json!({"token": token})).await;
     (server, client, specs)
 }
 

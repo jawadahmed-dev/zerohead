@@ -6,7 +6,7 @@
 //! - `DecisionCard`: formats choices cleanly as inline buttons (`chat_callbacks`) or numbered
 //!   replies, plus a Dismiss button.
 //! - `ActionProposal`: formats as a concise summary prompting review and execution in the
-//!   zerohead web app — NEVER executes multi-step write proposals directly from chat bridge.
+//!   zerohead app. Never execute multi-step write proposals directly from chat bridge.
 //! - `EntitySnapshot`, `MetricTable`, `ChecklistCard`: clean, concise plain-text readouts.
 
 use std::collections::BTreeMap;
@@ -17,7 +17,7 @@ use zerohead_core::{
     DecisionField, EntityRef, InboxItemId, ProposedAction, ProposedActionStepStatus,
     RoutineSchedule, RunId, TaskId, TaskStatus, UiBlockAction, UiBlockId, UiBlockKind,
     UiBlockPayload, UiBlockRecord, UiBlockResolution, UiBlockStatus, UiBlocksListParams,
-    UiBlocksResolveParams, Weekday, now_ms,
+    UiBlocksResolveParams, now_ms,
 };
 use zerohead_store::{
     CHAT_CALLBACK_RETENTION_MS, CompanyDb, NewChatCallback, StoredChatBridge, StoredChatCallback,
@@ -32,8 +32,7 @@ const MAX_INLINE_CHOICE_BUTTONS: usize = 4;
 const MAX_ATTACHED_INFO_BLOCKS: usize = 3;
 const CLIP_LABEL: usize = 32;
 const CLIP_TEXT: usize = 160;
-pub(crate) const PROPOSAL_WEB_FOOTER: &str =
-    "Review and apply this proposal in the zerohead web app.";
+pub(crate) const PROPOSAL_FOOTER: &str = "Review and apply this proposal in the zerohead app.";
 pub(crate) const MULTI_FIELD_DECISION_REPLY: &str =
     "This decision has multiple fields — open zerohead to answer it, or tap Dismiss.";
 
@@ -50,7 +49,7 @@ pub(crate) fn platform_message_limit(platform: ChatPlatform, has_buttons: bool) 
 }
 
 /// Bounds `body` + optional `footer` to the platform's safe character limit while ALWAYS
-/// preserving `footer` verbatim (such as the web-review guidance on action proposals or
+/// preserving `footer` verbatim (such as the review guidance on action proposals or
 /// decision reply instructions).
 pub(crate) fn bound_message_with_footer(
     platform: ChatPlatform,
@@ -120,7 +119,11 @@ pub(crate) fn format_run_informational_blocks(
             && exclude_block_id.is_none_or(|ex| b.id != *ex)
             && matches!(
                 b.kind,
-                UiBlockKind::EntitySnapshot | UiBlockKind::MetricTable | UiBlockKind::ChecklistCard
+                UiBlockKind::EntitySnapshot
+                    | UiBlockKind::MetricTable
+                    | UiBlockKind::Page
+                    | UiBlockKind::Chart
+                    | UiBlockKind::ChecklistCard
             )
     }) {
         if parts.len() >= MAX_ATTACHED_INFO_BLOCKS {
@@ -227,31 +230,7 @@ fn format_money_e7(e7: i64) -> String {
 fn format_schedule(schedule: &RoutineSchedule, time_zone: &str) -> String {
     let tz = time_zone.trim();
     let tz = if tz.is_empty() { "UTC" } else { tz };
-    match schedule {
-        RoutineSchedule::Daily { at } => format!("daily at {at} {tz}"),
-        RoutineSchedule::Weekdays { days, at } => {
-            let names: Vec<&str> = days
-                .iter()
-                .map(|d| match d {
-                    Weekday::Mon => "Mon",
-                    Weekday::Tue => "Tue",
-                    Weekday::Wed => "Wed",
-                    Weekday::Thu => "Thu",
-                    Weekday::Fri => "Fri",
-                    Weekday::Sat => "Sat",
-                    Weekday::Sun => "Sun",
-                })
-                .collect();
-            format!("{} at {at} {tz}", names.join(", "))
-        }
-        RoutineSchedule::EveryHours { hours } => {
-            if *hours == 1 {
-                "every hour".into()
-            } else {
-                format!("every {hours}h")
-            }
-        }
-    }
+    format!("{} {tz}", schedule.words())
 }
 
 fn task_status_label(status: TaskStatus) -> &'static str {
@@ -353,11 +332,12 @@ fn describe_proposed_action(db: Option<&CompanyDb>, op: &ProposedAction) -> Stri
         ProposedAction::CreateRoutine {
             name,
             schedule,
+            time_zone,
             assignee_agent_id,
             ..
         } => format!(
             "Create routine {name} ({}, {})",
-            format_schedule(schedule, "UTC"),
+            format_schedule(schedule, time_zone.as_deref().unwrap_or("UTC")),
             agent_name(assignee_agent_id)
         ),
         ProposedAction::ToggleRoutine { routine_id, paused } => format!(
@@ -598,7 +578,7 @@ pub(crate) fn format_ui_block_plain(
                 }
             }
             out.push_str("\n\n");
-            out.push_str(PROPOSAL_WEB_FOOTER);
+            out.push_str(PROPOSAL_FOOTER);
             out
         }
         UiBlockPayload::EntitySnapshot { title, refs } => {
@@ -611,6 +591,31 @@ pub(crate) fn format_ui_block_plain(
             if !titles_only {
                 for entity in refs {
                     out.push_str(&format!("\n• {}", describe_entity_ref(db, entity)));
+                }
+            }
+            out
+        }
+        UiBlockPayload::Page { title, about, .. } => {
+            if titles_only {
+                clip(title, 120)
+            } else {
+                format!("{}\n{}", clip(title, 120), clip(about, 600))
+            }
+        }
+        UiBlockPayload::Chart(c) => {
+            let mut out = clip(&c.title, 120);
+            if !titles_only {
+                for i in 0..c.labels.len().min(12) {
+                    out.push_str(&format!("\n• {}", c.row(i)));
+                }
+                if c.labels.len() > 12 {
+                    out.push_str(&format!(
+                        "\n(and {} more rows in zerohead)",
+                        c.labels.len() - 12
+                    ));
+                }
+                if let Some(note) = &c.footnote {
+                    out.push_str(&format!("\n\n{}", clip(note, 160)));
                 }
             }
             out
@@ -690,7 +695,7 @@ fn single_toggle_button_field(fields: &[DecisionField]) -> Option<&str> {
 }
 
 /// Whether a plain-text chat reply can uniquely resolve this `DecisionCard` (genuinely
-/// single-field decisions only; any mixed or multi-field card directs to the web app).
+/// single-field decisions only. Mixed or multi-field cards direct to the app).
 fn can_reply_resolve_decision(fields: &[DecisionField]) -> bool {
     fields.len() == 1
 }
@@ -762,10 +767,10 @@ pub(crate) fn format_ui_block_outbound(
     let raw_body = format_ui_block_plain(db.as_deref(), block, bridge.config.titles_only);
     let (plain_body, preserved_footer) = if block.kind == UiBlockKind::ActionProposal {
         let stripped = raw_body
-            .strip_suffix(PROPOSAL_WEB_FOOTER)
+            .strip_suffix(PROPOSAL_FOOTER)
             .map(str::trim_end)
             .unwrap_or(&raw_body);
-        (stripped.to_owned(), Some(PROPOSAL_WEB_FOOTER))
+        (stripped.to_owned(), Some(PROPOSAL_FOOTER))
     } else {
         (raw_body, None)
     };
@@ -1208,7 +1213,7 @@ pub(crate) fn handle_ui_block_callback(
     let edit_base = crate::chat::router::edit_base_text(original_text, titles_only);
     match stored.action_kind.as_str() {
         "ui_block_apply" => Some(CallbackOutcome {
-            toast: "Action proposals must be reviewed and applied in the zerohead web app.".into(),
+            toast: PROPOSAL_FOOTER.into(),
             edit_text: None,
             follow_up: None,
             follow_up_link_task: None,
@@ -1508,10 +1513,19 @@ mod tests {
             assert!(!plain.trim().is_empty());
         }
 
+        let page = sample_block(UiBlockPayload::Page {
+            title: "Order timeline".into(),
+            about: "Three days".into(),
+        });
+        assert_eq!(format_ui_block_plain(None, &page, true), "Order timeline");
+        assert_eq!(
+            format_ui_block_plain(None, &page, false),
+            "Order timeline\nThree days"
+        );
         let proposal = format_ui_block_plain(None, &blocks[1], false);
         assert!(proposal.contains("Create team QA"));
         assert!(proposal.contains("Set company budget to $30/mo"));
-        assert!(proposal.contains("Review and apply this proposal in the zerohead web app."));
+        assert!(proposal.contains("Review and apply this proposal in the zerohead app."));
 
         let table = format_ui_block_plain(None, &blocks[3], false);
         assert!(table.contains("Agent | Cost"));
@@ -1552,7 +1566,7 @@ mod tests {
         assert!(plain.contains("2. Production"), "plain: {plain}");
 
         // Long ActionProposal body is truncated to each platform's limit while preserving
-        // the web-review guidance footer verbatim.
+        // the review guidance footer verbatim.
         let huge_body = format!(
             "Action proposal: Bulk migration\n\n{}",
             (1..=200)
@@ -1567,19 +1581,15 @@ mod tests {
             (ChatPlatform::Whatsapp, false),
         ] {
             let limit = platform_message_limit(platform, has_buttons);
-            let bounded = bound_message_with_footer(
-                platform,
-                has_buttons,
-                &huge_body,
-                Some(PROPOSAL_WEB_FOOTER),
-            );
+            let bounded =
+                bound_message_with_footer(platform, has_buttons, &huge_body, Some(PROPOSAL_FOOTER));
             assert!(
                 bounded.chars().count() <= limit,
                 "{platform:?} buttons={has_buttons}: len {} > {limit}",
                 bounded.chars().count()
             );
             assert!(
-                bounded.ends_with(PROPOSAL_WEB_FOOTER),
+                bounded.ends_with(PROPOSAL_FOOTER),
                 "{platform:?} must preserve web review footer: {bounded}"
             );
         }
@@ -1821,17 +1831,22 @@ mod tests {
 
     #[test]
     fn formats_schedule_with_timezone_and_money_without_truncating_cents() {
+        use zerohead_core::Weekday;
         assert_eq!(
             format_schedule(
-                &RoutineSchedule::Daily { at: "09:00".into() },
+                &RoutineSchedule::Daily {
+                    at: "09:00".into(),
+                    also: vec!["11:00".into()]
+                },
                 "Asia/Kuala_Lumpur"
             ),
-            "daily at 09:00 Asia/Kuala_Lumpur"
+            "Every day at 09:00, 11:00 Asia/Kuala_Lumpur"
         );
         assert_eq!(
             format_schedule(
                 &RoutineSchedule::Weekdays {
                     days: vec![Weekday::Mon, Weekday::Fri],
+                    also: vec![],
                     at: "08:30".into()
                 },
                 "Asia/Kuala_Lumpur"

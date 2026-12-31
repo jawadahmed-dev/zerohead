@@ -1,6 +1,7 @@
 package app.zerohead.mobile
 
 import app.zerohead.mobile.connect.ChannelClosed
+import app.zerohead.mobile.connect.Hello
 import app.zerohead.mobile.connect.Session
 import app.zerohead.mobile.crypto.AgreementKey
 import app.zerohead.mobile.crypto.Crypto
@@ -48,7 +49,7 @@ internal class KnownKey(private val private: ByteArray, override val publicKey: 
 }
 
 /**
- * The same vectors the service, the computer and the web app are held to
+ * The same vectors the service and the computer are held to
  * (`connect/protocol/vectors`, PROTOCOL.md §7.8).
  */
 @OptIn(ExperimentalStdlibApi::class)
@@ -71,7 +72,7 @@ class VectorTest {
             device = KnownKey(vector.hex("device_private_key_hex"), vector.hex("device_public_key_hex")),
             computerKey = vector.hex("computer_public_key_hex"),
             computerId = vector.text("computer_id"),
-            accessPass = vector.text("access_pass"),
+            hello = Hello(vector.text("access_pass")),
             ephemeral = KnownKey(seed, handshake.copyOfRange(1, 66)),
         )
     }

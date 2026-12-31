@@ -18,7 +18,15 @@ on:
         type: string
         default: ""
       lint:
-        description: cargo fmt and clippy, the web app's types and the design check
+        description: cargo fmt and clippy, workflow and design checks
+        type: boolean
+        default: false
+      release_scripts:
+        description: Release scripts, artifact selection and deployment gates
+        type: boolean
+        default: false
+      cross:
+        description: clippy for macOS and Windows too (scripts/cross-lint.sh)
         type: boolean
         default: false
       rust:
@@ -30,14 +38,42 @@ on:
         type: choice
         options: [ubuntu-latest, windows-latest, macos-latest]
         default: ubuntu-latest
-      web:
-        description: 'Arguments of vitest, or "all"'
+      gradle:
+        description: 'Arguments of gradlew in mobile/, several lists apart with ";" (example: :shared:jvmTest --tests *AccountTest; :shared:compileKotlinIosArm64), or "all": everything, divided over several machines'
         type: string
         default: ""
-      browser:
-        description: 'Playwright spec files (example: chats-page.spec.ts)'
+      update:
+        description: Write the test vectors and event fixtures again (the result is the artifact changed-files)
+        type: boolean
+        default: false
+      connect:
+        description: 'The Connect service: arguments of vitest, or "all" (its types are checked too)'
         type: string
         default: ""
+      interop:
+        description: Connect, relay, phone, notifications and public pages together
+        type: boolean
+        default: false
+      interop_accounts:
+        description: 'Accounts end to end: true, a step prefix, journey, mobile for the phone alone, or before for the new apps against the previous Connect service'
+        type: string
+        default: ""
+      site:
+        description: The website's types, tests, export, links and policy
+        type: boolean
+        default: false
+      move:
+        description: Move a synthetic installation from Linux to Windows and macOS
+        type: boolean
+        default: false
+      trial:
+        description: 'Run ID of a portable Desktop build to try beside a 0.41.0 home (optional linux: or windows: prefix for one system)'
+        type: string
+        default: ''
+      bridge:
+        description: 'Desktop build run ID for the signed update and cached tabs from 0.41.0 (optional linux:, macos: or windows: prefix), tabs or local-tabs'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -47,6 +83,217 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  release_scripts:
+    if: inputs.release_scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - run: |
+          python3 scripts/test-release-stage.py
+          for test in scripts/test-release-*.sh scripts/test-desktop-update-sign.py; do "$test"; done
+
+  pictures:
+    if: contains(inputs.rust, 'zerohead-page')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - run: bash scripts/page-sdk.sh
+      - run: |
+          if [ "$RUNNER_OS" = Windows ]; then export RUSTFLAGS='-C target-feature=+crt-static'; fi
+          cargo build --locked --release -p zerohead-page
+          python3 -m venv env
+          if [ -d env/Scripts ]; then python=env/Scripts/python; else python=env/bin/python; fi
+          "$python" -m pip install pillow psutil
+          if [ "$RUNNER_OS" = Linux ]; then
+            dbus-run-session -- xvfb-run -a "$python" scripts/test-page.py
+          else
+            "$python" scripts/test-page.py
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pages-${{ runner.os }}
+          path: pictures
+          retention-days: 3
+  cached-tabs:
+    if: inputs.bridge == 'tabs' || (inputs.bridge != '' && !contains(inputs.bridge, ':'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: branch-rust
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 12
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Open and reopen the cached app across a server upgrade
+        run: |
+          pnpm --dir site install --frozen-lockfile
+          pnpm --dir site exec playwright install --with-deps chromium
+          cargo build --locked -p zerohead
+          curl -fsSL --retry 3 https://zerohead.app/download/releases/0.41.0/zerohead-0.41.0-linux-x86_64.tar.gz -o old.tar.gz
+          echo 'b09d3a9f482ff6c20a23616aca6b36dc87e610da1999b3c5787e793e8b0b8c49  old.tar.gz' | sha256sum -c -
+          tar -xzf old.tar.gz
+          node site/scripts/test-cached-tabs.mjs zerohead-0.41.0-linux-x86_64/zerohead target/debug/zerohead
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: ${{ !cancelled() && inputs.bridge != 'local-tabs' }}
+        with:
+          ref: v0.41.0
+          path: before
+          persist-credentials: false
+      - name: Upgrade from the hosted app of the tag to the local Connect Worker
+        if: ${{ !cancelled() && inputs.bridge != 'local-tabs' }}
+        run: |
+          test "$(git -C before rev-parse HEAD)" = f62bdb0bb28d9c4b494867a67bd291c86cc08122
+          pnpm --dir before/web install --frozen-lockfile
+          pnpm --dir before/web build:hosted
+          pnpm --dir connect install --frozen-lockfile
+          ZEROHEAD_HOSTED_FIXTURE="$PWD/before/web/dist-hosted" pnpm --dir connect exec tsx scripts/interop-email.ts
+
+  bridge:
+    if: inputs.bridge != '' && inputs.bridge != 'tabs' && inputs.bridge != 'local-tabs'
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(startsWith(inputs.bridge, 'windows:') && '["windows-x86_64"]' || startsWith(inputs.bridge, 'linux:') && '["linux-x86_64"]' || startsWith(inputs.bridge, 'macos:') && '["macos-aarch64"]' || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
+    runs-on: ${{ startsWith(matrix.system, 'linux') && 'ubuntu-24.04' || startsWith(matrix.system, 'macos') && 'macos-latest' || 'windows-latest' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: v0.41.0
+          path: before
+          persist-credentials: false
+      - id: build
+        env:
+          BRIDGE: ${{ inputs.bridge }}
+        run: |
+          test "$(git -C before rev-parse HEAD)" = f62bdb0bb28d9c4b494867a67bd291c86cc08122
+          [[ "$BRIDGE" =~ ^((windows|linux|macos):)?[0-9]+$ ]]
+          echo "run=${BRIDGE##*:}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          name: desktop-${{ matrix.system }}
+          path: packed
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: bridge-${{ matrix.system }}
+          workspaces: |
+            .
+            before/desktop
+          cache-on-failure: true
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2t64 xvfb xauth dbus-x11 python3-dbus python3-gi squashfs-tools
+      - name: Sign with a temporary key and exercise the installed app
+        env:
+          SYSTEM: ${{ matrix.system }}
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          python -m venv venv
+          if [ -d venv/Scripts ]; then py=venv/Scripts/python; else py=venv/bin/python; fi
+          "$py" -m pip install -q psutil==7.2.2 websocket-client==1.9.2
+          run=("$py" -u scripts/test-desktop-bridge.py)
+          if [ "$RUNNER_OS" = Linux ]; then run=(xvfb-run -a dbus-run-session -- "${run[@]}"); fi
+          "${run[@]}"
+
+  trial:
+    if: inputs.trial != ''
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(startsWith(inputs.trial, 'windows:') && '["windows-latest"]' || startsWith(inputs.trial, 'linux:') && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: build
+        shell: bash
+        env:
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          [[ "$TRIAL" =~ ^((windows|linux):)?[0-9]+$ ]]
+          echo "run=${TRIAL##*:}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          name: trial-${{ runner.os == 'Windows' && 'windows' || 'linux' }}-x86_64
+          path: packed
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: scripts/trial/test-windows.ps1
+      - uses: pnpm/action-setup@v4
+        if: runner.os == 'Linux'
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        if: runner.os == 'Linux'
+      - if: runner.os == 'Linux'
+        run: |
+          shellcheck scripts/trial.sh
+          sudo apt-get update -qq
+          sudo apt-get install -y -q xvfb xauth libasound2t64 libgl1
+          xvfb-run -a python3 -Bu scripts/trial/test.py
+
   lint:
     name: Lint
     if: inputs.lint
@@ -66,13 +313,16 @@ jobs:
         with:
           shared-key: branch-lint
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+
+      - name: Workflow files
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color -shellcheck= -pyflakes=
 
       - name: Format
         run: cargo fmt --all --check
@@ -81,12 +331,32 @@ jobs:
         if: "!cancelled()"
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Web types and design
+      - name: Design
         if: "!cancelled()"
-        run: |
-          pnpm --dir web install --frozen-lockfile
-          pnpm --dir web typecheck
-          node --test design/scripts/check.mjs
+        run: node --test design/scripts/check.mjs
+
+  cross:
+    name: Lint for macOS and Windows
+    if: inputs.cross
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+          components: clippy
+          targets: aarch64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: branch-cross
+
+      - name: Clippy
+        run: scripts/cross-lint.sh
 
   rust:
     name: Rust tests
@@ -111,7 +381,9 @@ jobs:
         shell: bash
         env:
           LISTS: ${{ inputs.rust }}
+          UPDATE: ${{ inputs.update }}
         run: |
+          [ "$UPDATE" != true ] || export ZEROHEAD_UPDATE_VECTORS=1 ZEROHEAD_UPDATE_FIXTURES=1
           failed=0
           while IFS= read -r list; do
             read -ra words <<<"$list"
@@ -126,7 +398,7 @@ jobs:
         if: "!cancelled()"
         shell: bash
         run: |
-          git add -A -- web/src/api/generated
+          git add -A -- contract connect/protocol crates/engine/tests/fixtures/prompts_today.txt Cargo.lock
           git diff --cached > "$RUNNER_TEMP/changed.patch"
 
       - uses: actions/upload-artifact@v4
@@ -136,9 +408,131 @@ jobs:
           path: ${{ runner.temp }}/changed.patch
           retention-days: 3
 
-  web:
-    name: Web tests
-    if: inputs.web != ''
+  # Chosen tests stay on one machine, because every other one compiles the app again (two minutes). A run
+  # of everything is divided by how long the tests took (`-Ppart`, mobile/shared/test-times.txt).
+  gradle:
+    name: Phone and desktop apps
+    if: inputs.gradle != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        lists: >-
+          ${{ fromJSON(inputs.gradle != 'all' && format('[{0}]', toJSON(inputs.gradle)) || '[
+            ":shared:jvmTest -Ppart=1/5", ":shared:jvmTest -Ppart=2/5", ":shared:jvmTest -Ppart=3/5", ":shared:jvmTest -Ppart=4/5", ":shared:jvmTest -Ppart=5/5",
+            ":desktopApp:test :androidApp:assembleDebug :shared:compileKotlinIosArm64; :shared:jvmTest --tests *presence*"
+          ]') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/cache@v4
+        if: contains(matrix.lists, 'Ios')
+        with:
+          path: ~/.konan
+          key: konan-linux-${{ hashFiles('mobile/gradle/libs.versions.toml') }}
+
+      # The approval key's own program, which its tests start.
+      - uses: dtolnay/rust-toolchain@master
+        if: contains(matrix.lists, 'presence')
+        with:
+          toolchain: 1.98.1
+
+      - name: The approval key's program
+        if: contains(matrix.lists, 'presence')
+        run: |
+          cargo build -p zerohead-presence
+          echo "ZEROHEAD_PRESENCE=$PWD/target/debug/zerohead-presence" >> "$GITHUB_ENV"
+
+      - name: Draw real pages in the chat
+        if: contains(matrix.lists, 'PagePreviewTest')
+        run: |
+          bash scripts/page-sdk.sh
+          ZEROHEAD_BUILD_PAGE=1 cargo build --release -p zerohead-page
+          echo "ZEROHEAD_PAGE_TEST=$PWD/target/release/zerohead-page" >> "$GITHUB_ENV"
+          Xvfb :96 -screen 0 1280x1024x24 &
+          echo 'DISPLAY=:96' >> "$GITHUB_ENV"
+
+      # As for Rust: the words are split at spaces and never read as a command or a file name.
+      - name: Test
+        working-directory: mobile
+        env:
+          LISTS: ${{ matrix.lists }}
+          ZEROHEAD_SCREENSHOTS: ${{ runner.temp }}/pictures
+          ZEROHEAD_LOOKS: all
+        run: |
+          set -o pipefail
+          mkdir -p "$ZEROHEAD_SCREENSHOTS"
+          # A test that never ends would use up the whole hour and say nothing. Every test that ends says
+          # so. When none has for six minutes, say where they stand and stop them.
+          said="$RUNNER_TEMP/gradle.log"
+          touch "$said"
+          (
+            while sleep 30; do
+              [ -n "$(find "$said" -mmin +6)" ] || continue
+              # Several of them run at once.
+              for tests in $(pgrep -f 'Gradle Test Executor'); do
+                since="$(ps -o etimes= -p "$tests" | tr -d ' ')" || continue
+                [ "${since:-0}" -gt 360 ] || continue
+                echo "== No test has ended for six minutes. This is where they stand:"
+                jstack "$tests" | grep -E -A 60 '^"(Test worker|AWT-EventQueue|main)' | grep -vE '^\s+(- |at (java|jdk|org\.gradle|org\.junit)\b)' | head -120 || true
+                kill -9 "$tests"
+              done
+            done
+          ) &
+          watch=$!
+          failed=0
+          while IFS= read -r list; do
+            read -ra words <<<"$list"
+            [ "${#words[@]}" -gt 0 ] || continue
+            echo "== gradlew ${words[*]}"
+            ./gradlew --continue --console=plain "${words[@]}" 2>&1 | tee -a "$said" || failed=1
+          done < <(tr ';' '\n' <<<"$LISTS")
+          kill "$watch" 2>/dev/null || true
+          exit "$failed"
+
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: ${{ inputs.gradle == 'all' && format('apps-{0}', strategy.job-index) || 'apps' }}
+          path: |
+            ${{ runner.temp }}/pictures
+            mobile/shared/build/reports/tests
+            mobile/shared/build/test-results
+          retention-days: 3
+          if-no-files-found: ignore
+
+  # A test that no machine ran would be missed by nobody else.
+  gradle_all_ran:
+    name: Every test of the apps ran
+    if: inputs.gradle == 'all' && !cancelled()
+    needs: gradle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: apps-*
+          path: reports
+
+      - run: python3 scripts/test-parts.py reports
+
+  connect:
+    name: Connect service
+    if: inputs.connect != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -154,20 +548,26 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+          cache-dependency-path: connect/pnpm-lock.yaml
+
+      - name: Types
+        run: |
+          pnpm --dir connect install --frozen-lockfile
+          pnpm --dir connect typecheck
 
       - name: Test
+        if: "!cancelled()"
         env:
-          FILES: ${{ inputs.web }}
+          FILES: ${{ inputs.connect }}
         run: |
-          pnpm --dir web install --frozen-lockfile
           [ "$FILES" != all ] || FILES=""
           read -ra words <<<"$FILES"
-          pnpm --dir web exec vitest run "${words[@]}"
+          pnpm --dir connect exec vitest run "${words[@]}"
 
-  browser:
-    name: Browser tests
-    if: inputs.browser != ''
+  # Everything stays on the runner: the service runs in the local Workers runtime.
+  interop:
+    name: Connect end to end
+    if: inputs.interop
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -181,7 +581,64 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: branch-browser
+          shared-key: branch-interop
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install
+        run: |
+          pnpm --dir connect install --frozen-lockfile
+          pnpm --dir site install --frozen-lockfile
+          pnpm --dir site exec playwright install --with-deps chromium
+
+      - name: Test
+        env:
+          ZEROHEAD_E2E_SCREENSHOT_COPY_DIR: ${{ runner.temp }}/pictures
+        run: |
+          pnpm --dir connect interop
+          pnpm --dir connect interop:mobile
+
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: interop
+          path: |
+            ${{ runner.temp }}/pictures
+            connect/interop-screenshots
+          retention-days: 3
+          if-no-files-found: ignore
+
+  # The apps' account code, `zerohead serve` with its commands and the service, together.
+  interop-accounts:
+    name: Accounts end to end
+    if: inputs.interop_accounts != '' && inputs.interop_accounts != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: branch-interop
 
       - uses: pnpm/action-setup@v4
         with:
@@ -191,31 +648,132 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+          cache-dependency-path: connect/pnpm-lock.yaml
 
-      - name: Build
-        run: |
-          pnpm --dir web install --frozen-lockfile
-          pnpm --dir web exec playwright install --with-deps chromium &
-          browser=$!
-          pnpm --dir web build
-          cargo build -p zerohead -p zerohead-fake-agent
-          wait "$browser"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Test
         env:
-          SPECS: ${{ inputs.browser }}
-          ZEROHEAD_E2E_SCREENSHOT_COPY_DIR: ${{ runner.temp }}/pictures
+          STEPS: ${{ inputs.interop_accounts }}
+          ZEROHEAD_SCREENSHOTS: ${{ runner.temp }}/pictures
         run: |
-          read -ra words <<<"$SPECS"
-          pnpm --dir web e2e "${words[@]}"
+          pnpm --dir connect install --frozen-lockfile
+          if [ "$STEPS" = mobile ]; then
+            exec pnpm --dir connect interop:mobile
+          fi
+          if [ "$STEPS" = before ]; then
+            # Only the previous Worker's handlers. Use today's apps, fixtures,
+            # migrations and asset-free local bindings on the same runner.
+            git fetch --depth=1 origin 3807a49cce529cffff54a4988bc90de2c8bc55ce
+            git restore --source=FETCH_HEAD -- connect/src
+            STEPS=true
+          fi
+          [ "$STEPS" != true ] || STEPS=""
+          read -ra words <<<"$STEPS"
+          pnpm --dir connect interop:accounts "${words[@]}"
 
       - uses: actions/upload-artifact@v4
         if: "!cancelled()"
         with:
-          name: pictures
+          name: accounts
           path: |
             ${{ runner.temp }}/pictures
-            web/test-results
+            mobile/shared/build/reports/tests
           retention-days: 3
           if-no-files-found: ignore
+
+  site:
+    name: Website
+    if: inputs.site
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - name: Check the icons the apps use
+        working-directory: .
+        run: |
+          node mobile/scripts/icons.mjs
+          git diff --exit-code -- '*icons/Lucide.kt'
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm generate
+      - run: pnpm links
+      - run: node scripts/csp.mjs --verify out
+
+  move_from:
+    name: Save on Linux
+    if: inputs.move
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: branch-rust
+      - name: Save through the local server and restore on Linux
+        env:
+          ZEROHEAD_MOVE_FILE: ${{ runner.temp }}/p5.age
+          ZEROHEAD_COMPUTER_NAME: Sample computer
+        run: cargo test -p zerohead-server --test account move_save_on_linux -- --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-move
+          path: ${{ runner.temp }}/p5.age
+          if-no-files-found: error
+          retention-days: 1
+
+  move_to:
+    name: Restore on ${{ matrix.system }}
+    if: inputs.move
+    needs: move_from
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-latest, macos-15]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: branch-rust
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-move
+          path: ${{ runner.temp }}
+      - name: Restore the Linux file through the local server
+        env:
+          ZEROHEAD_MOVE_FILE: ${{ runner.temp }}/p5.age
+        run: cargo test -p zerohead-server --test account move_restore_from_linux -- --nocapture

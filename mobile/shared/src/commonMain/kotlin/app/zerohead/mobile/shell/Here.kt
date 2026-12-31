@@ -22,8 +22,11 @@ import app.zerohead.mobile.data.CompanyApi
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.desktop.Over
+import app.zerohead.mobile.desktop.THIS_SYSTEM
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.Company
+import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.chats.ChatsRoute
 import app.zerohead.mobile.screens.connectors.ConnectorsRoute
@@ -34,6 +37,7 @@ import app.zerohead.mobile.screens.library.LibraryRoute
 import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.screens.spending.SpendingRoute
 import app.zerohead.mobile.screens.tasks.RunsRoute
+import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.tasks.TasksRoute
 import app.zerohead.mobile.screens.work.ActivityRoute
 import app.zerohead.mobile.screens.work.GraphRoute
@@ -44,7 +48,7 @@ import app.zerohead.mobile.theme.Appearance
 
 /** This phone with the computer it opened: what is the same in every company. */
 @Stable
-class Phone(val account: Account, val stage: Stage.Open, val appVersion: String, val appearance: Appearance) {
+class Phone(val account: Account, val stage: Stage.Open, val appVersion: String, val appearance: Appearance, val platform: Platform) {
     val computer: Computer get() = stage.api
 
     /** The version whose "What's new" was put away. */
@@ -70,7 +74,7 @@ enum class Section(val label: String, val icon: ImageVector, val root: Any) {
     GRAPH("Graph", Lucide.Waypoints, GraphRoute),
     ROUTINES("Routines", Lucide.Repeat, RoutinesRoute),
     VIEWS("Views", Lucide.PanelsTopLeft, ViewsRoute),
-    PROJECTS("Projects", Lucide.FolderGit2, ProjectsRoute),
+    PROJECTS("Projects", Lucide.FolderGit2, ProjectsRoute()),
     RUNS("Runs", Lucide.Play, RunsRoute),
     SPENDING("Spending", Lucide.Wallet, SpendingRoute),
     CONNECTORS("Connectors", Lucide.Plug, ConnectorsRoute),
@@ -90,9 +94,19 @@ class Sections internal constructor(private val current: androidx.compose.runtim
     /** Opened over the section as soon as it is there. */
     internal var waiting by mutableStateOf<Any?>(null)
 
+    /** [waiting] is opened over the first screen of its section, and over nothing that was there. */
+    internal var fresh = false
+
     fun open(section: Section, over: Any? = null) {
+        fresh = false
         waiting = over
         current.value = section
+    }
+
+    /** As the sidebar of the desktop app opens a chat: the one before it is not under it. */
+    internal fun start(section: Section, over: Any) {
+        open(section, over)
+        fresh = true
     }
 }
 
@@ -108,28 +122,55 @@ class Here(
     val all: Overview,
     val sections: Sections,
     val nav: NavHostController,
+    /** In a window: what stands over the open screen. Null on a phone. */
+    internal val over: Over? = null,
+    /** This is for what stands over it, whose way back is to close. */
+    private val inside: Boolean = false,
+    /** Set for a list that stays beside what it opens: the next one takes the place of the last. */
+    private val under: Any? = null,
+    /** In a wide chat the task has a place beside the messages. */
+    private val openTask: ((String) -> Unit)? = null,
     /** Shows another company. Nothing of this one stays. */
     val choose: (String) -> Unit,
 ) {
     val computer: Computer get() = phone.computer
+
+    /** Its files are on the disk that this app sees, by the same names. Never on a phone. */
+    internal val onThisDisk: Boolean get() = over != null && phone.stage.computer.id == THIS_SYSTEM
 
     /** Named for the company, so a switch never shows what belongs to another one. */
     fun key(name: String) = "${company.id}/$name"
 
     /** Opens [route] over this screen. A second press while it opens does nothing. */
     fun go(route: Any) {
-        if (settled) nav.navigate(route)
+        if (over != null && over.takes(route)) {
+            over.route = route
+            return
+        }
+        if (inside) over?.route = null
+        if (!settled) return
+        if (route is TaskRoute && openTask != null) return openTask(route.id)
+        if (under != null) nav.popBackStack(under, inclusive = false)
+        nav.navigate(route)
     }
+
+    internal fun inside() = Here(phone, company, companies, api, levels, all, sections, nav, over, inside = true, choose = choose)
+
+    internal fun beside(under: Any) = Here(phone, company, companies, api, levels, all, sections, nav, over, under = under, choose = choose)
+
+    internal fun withTask(open: (String) -> Unit) = Here(phone, company, companies, api, levels, all, sections, nav, over, openTask = open, choose = choose)
 
     /** Opens [route] in place of this screen, such as a new task after it was written. */
     fun replace(route: Any) {
+        if (inside) return go(route)
         if (!settled) return
         nav.popBackStack()
         nav.navigate(route)
     }
 
     fun back() {
-        if (settled) nav.popBackStack()
+        if (inside) over?.route = null
+        else if (settled) nav.popBackStack()
     }
 
     /** The way back for the top of a screen, or null for the first one of its section. */
@@ -144,9 +185,17 @@ class Here(
     private val settled: Boolean get() = nav.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false
 
     /** A conversation, in Team, where its way back is the list of everybody. */
-    fun openChat(task: String, bot: String) {
-        val route = ChatRoute(task, bot)
+    fun openChat(task: String, bot: String, create: Boolean = false) {
+        val route = ChatRoute(task, bot, create = create)
         if (sections.now == Section.TEAM) go(route) else sections.open(Section.TEAM, route)
+    }
+
+    /** The chat of the lead, where work begins. With [create] the dialog for a task is open there. */
+    fun openLead(create: Boolean = false) {
+        val bots = all.bots.value?.bots.orEmpty().filter { it.closed == null && it.taskId != null }
+        val lead = bots.firstOrNull { it.lead } ?: bots.firstOrNull()
+        val chat = lead?.taskId
+        if (chat != null) openChat(chat, lead.name, create) else sections.open(Section.TEAM)
     }
 }
 

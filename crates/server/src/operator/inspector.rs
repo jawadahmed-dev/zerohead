@@ -268,7 +268,14 @@ impl Inspector {
                     block: UiBlockPayload,
                 }
                 let input: Emit = serde_json::from_value(args).map_err(|_| bad())?;
-                let plan = Plan::new(&db, &self.company, &self.turn, input.block)?;
+                let zone = self.state.engine.time_zone();
+                let plan = Plan::new(
+                    &db,
+                    &self.company,
+                    &self.turn,
+                    input.block,
+                    zerohead_engine::time_zone::name(&zone),
+                )?;
                 self.check_output(&json!(plan.block.payload).to_string())?;
                 let mut plans = self.plans.lock().map_err(|_| unavailable())?;
                 if plans.len() >= MAX_UI_BLOCKS || !self.live() {
@@ -319,7 +326,8 @@ fn tool(name: &str) -> Value {
              entity_snapshot has refs [{kind,id}]. action_proposal has title, rationale and \
              operations with op and named fields: set_budget(scope,target_id?,monthly_limit_cents), \
              update_agent(agent_id,patch), create_team(name), create_task(title,assignee_agent_id?), \
-             update_task(task_id,status), create_routine(name,schedule,prompt,assignee_agent_id), \
+             update_task(task_id,status), create_routine(name,schedule,prompt,assignee_agent_id,time_zone?) in the owner's time zone by default \
+             (daily and weekdays take at and optional also: later HH:MM times in order at least an hour apart, including across midnight), \
              toggle_routine(routine_id,paused), toggle_connector_tool(connector_id,tool_name,disabled), \
              update_company_policy(field,enabled), save_lens(title,description?,sections). \
              Use 1-4 sections tagged by kind: filtered_tasks(status array,team_id?,limit 1-8), \

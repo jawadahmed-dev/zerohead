@@ -1,18 +1,17 @@
-//! Plain HTTP, pairing, the socket's rules, and each group of client protocol methods.
+//! Plain HTTP, the socket rules and client protocol methods.
 
 mod common;
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use common::{Client, HoldingAdapter, TestServer, fake_agent, get, next_run, post, post_text};
+use common::{Client, HoldingAdapter, TestServer, fake_agent, get, next_run, post};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use zerohead_core::rpc::METHODS;
 use zerohead_core::{
     Actor, AdapterKind, AgentTrust, DeviceId, TaskKind, TaskPriority, TaskStatus, WakeReason,
 };
-use zerohead_server::PAIRING_CODE_LIFETIME;
 use zerohead_store::{NewAgent, NewTask, Store};
 
 /// A company plus a socket that is logged in and subscribed to it.
@@ -70,11 +69,50 @@ async fn health_answers_and_unknown_api_routes_do_not() {
     let (status, _) = get(&server.url("/mcp")).await;
     assert_eq!(status, 405, "the tool endpoint only takes POST");
 
-    // Without a built web app, only app routes get the placeholder.
-    for path in ["/", "/pair", "/some/app/route"] {
+    for path in [
+        "/",
+        "/index.html",
+        "/?check=123",
+        "/pair",
+        "/tasks/123",
+        "/memory/page/notes/a.md",
+    ] {
         let (status, body) = get(&server.url(path)).await;
         assert_eq!(status, 200, "{path}");
-        assert!(body.contains("zerohead is running"), "{path}: {body}");
+        assert!(
+            body.contains("zerohead has a new app")
+                && body.contains("Using the zerohead desktop app? Close its window. The new app installs itself and takes its place.")
+                && !body.contains("<script")
+                && body.contains("https://zerohead.app/docs/get-started/install"),
+            "{body}"
+        );
+    }
+    for path in [
+        "/api",
+        "/api/",
+        "/api/missing",
+        "/assets",
+        "/assets/old",
+        "/assets/old.js",
+        "/old.css",
+        "/push-sw.js",
+        "/manifest.webmanifest",
+        "/api/attachments/chat/c/a",
+    ] {
+        let (status, body) = get(&server.url(path)).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(!body.contains("<html"));
+    }
+    // A browser that still has the old web app in its cache gets out of it.
+    let (status, body) = get(&server.url("/sw.js")).await;
+    assert_eq!(status, 200);
+    for step in [
+        "skipWaiting",
+        "caches.delete",
+        "registration.unregister",
+        "client.navigate",
+    ] {
+        assert!(body.contains(step), "{step}");
     }
     server.stop().await;
 }
@@ -224,223 +262,85 @@ async fn raw_http(address: SocketAddr, request: &str) -> (u16, String) {
 }
 
 #[tokio::test]
-async fn pairing_failures_are_rate_limited_server_wide() {
-    let server = TestServer::start().await;
-    for attempt in 0..10 {
-        let (status, _) = post(
-            &server.url("/api/pair"),
-            None,
-            json!({"code":"wrong", "device_name":"Phone"}),
+async fn an_old_browser_and_a_proxy_login_cannot_write_here() {
+    let server = TestServer::start_unconnected().await;
+    assert_eq!(post(&server.url("/api/pair"), None, json!({})).await.0, 404);
+    let (device, old) = server.server.store().add_device("Old browser").unwrap();
+    let mut c = server.connect().await;
+    let bytes = std::fs::read(server.dir.path().join("data/access.json")).unwrap();
+    let access: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        c.fails(
+            "auth.login",
+            json!({"token":access["token"],"remote_id":"another"})
         )
-        .await;
-        assert_eq!(status, 401, "failure {attempt} is below the limit");
+        .await,
+        "invalid"
+    );
+    assert_eq!(
+        c.fails("companies.create", json!({"name":"Wrong computer"}))
+            .await,
+        "unauthenticated"
+    );
+    c.ok("auth.login", json!({"token":access["token"]})).await;
+    for method in [
+        "remotes.add_by_code",
+        "remotes.rename",
+        "remotes.list",
+        "remotes.remove",
+        "connect.account",
+        "connect.pair_start",
+        "connect.pair_cancel",
+        "push.public_key",
+    ] {
+        let error = c.call(method, json!({})).await.unwrap_err();
+        assert!(
+            error.message.contains("unknown method"),
+            "{method}: {error:?}"
+        );
     }
-    let (status, body) = post(
-        &server.url("/api/pair"),
-        None,
-        json!({"code":"wrong", "device_name":"Phone"}),
-    )
-    .await;
-    assert_eq!(status, 429, "the eleventh failure is refused: {body}");
-    let retry_url = server.url("/api/pair");
-    let retry_header = tokio::task::spawn_blocking(move || {
-        let client = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        let response = client
-            .post(&retry_url)
-            .header("Content-Type", "application/json")
-            .send(json!({"code":"wrong-again", "device_name":"Phone"}).to_string())
-            .unwrap();
-        response
-            .headers()
-            .get("retry-after")
-            .map(|header| header.to_str().unwrap().to_owned())
-    })
-    .await
-    .unwrap();
-    assert_eq!(retry_header.as_deref(), Some("60"));
-    let code = server
-        .server
-        .store()
-        .create_pairing_code(PAIRING_CODE_LIFETIME)
-        .unwrap();
-    let (status, body) = post(
-        &server.url("/api/pair"),
-        None,
-        json!({"code":code, "device_name":"Phone"}),
-    )
-    .await;
+    assert!(server.server.store().list_companies().unwrap().is_empty());
+    let mut updater = server.connect().await;
+    let login = updater.ok("auth.login", json!({"token":old})).await;
+    assert_eq!(login["device"]["id"], device.id.as_str());
+    assert_eq!(login["server"]["api_level"], zerohead_core::API_LEVEL);
+    assert!(login.get("companies").is_none());
+    let status = c.ok("update.status", json!({})).await;
+    assert_eq!(status["running"], zerohead_core::version());
+    for method in METHODS {
+        if method == "update.status" {
+            assert_eq!(updater.ok(method, json!({})).await, status);
+        } else {
+            assert_eq!(
+                updater.fails(method, json!({})).await,
+                "forbidden",
+                "{method}"
+            );
+        }
+    }
     assert_eq!(
-        status, 200,
-        "a successful pairing is never throttled: {body}"
+        updater
+            .fails("auth.login", json!({"token":access["token"]}))
+            .await,
+        "forbidden"
+    );
+    assert_eq!(updater.fails("remotes.list", json!({})).await, "forbidden");
+    c.ok("companies.create", json!({"name":"Private"})).await;
+    c.event_named("company.created").await;
+    c.ok("instance.update_settings", json!({"max_runs":3}))
+        .await;
+    c.event_named("instance.settings_changed").await;
+    assert!(updater.no_event_within(Duration::from_millis(200)).await);
+    c.ok("devices.revoke", json!({"device_id":device.id})).await;
+    assert!(updater.frame().await.is_none());
+    let mut revoked = server.connect().await;
+    assert_eq!(
+        revoked.fails("auth.login", json!({"token":old})).await,
+        "unauthenticated"
     );
     server.stop().await;
 }
 
-#[tokio::test]
-async fn a_built_web_app_is_served_with_its_own_routes() {
-    let web = tempfile::tempdir().unwrap();
-    std::fs::write(web.path().join("index.html"), "<h1>the app</h1>").unwrap();
-    std::fs::create_dir(web.path().join("assets")).unwrap();
-    std::fs::write(
-        web.path().join("assets").join("app.js"),
-        "console.log('app')",
-    )
-    .unwrap();
-    let web_dir = web.path().to_owned();
-    let server = TestServer::start_with(move |config| config.web_dir = Some(web_dir)).await;
-
-    assert_eq!(
-        get(&server.url("/")).await,
-        (200, "<h1>the app</h1>".to_owned())
-    );
-    assert_eq!(
-        get(&server.url("/assets/app.js")).await,
-        (200, "console.log('app')".to_owned())
-    );
-    let (status, body) = get(&server.url("/pair")).await;
-    assert_eq!(
-        (status, body.as_str()),
-        (200, "<h1>the app</h1>"),
-        "app routes get index.html"
-    );
-    assert_eq!(
-        get(&server.url("/api/health")).await.0,
-        200,
-        "the API still answers"
-    );
-    server.stop().await;
-}
-
-/// With the `embedded-web` feature (CI builds it with ZEROHEAD_EMBED_WEB_DIR set to
-/// tests/web-fixture), the app inside the program answers through the router.
-#[cfg(feature = "embedded-web")]
-#[tokio::test]
-async fn embedded_web_app_is_served_through_the_router() {
-    let server = TestServer::start_with(|config| config.web_dir = None).await;
-    let (status, index) = get(&server.url("/")).await;
-    assert_eq!(status, 200);
-    assert!(
-        !index.contains("zerohead is running"),
-        "not the placeholder: {index}"
-    );
-    assert_eq!(
-        get(&server.url("/pair")).await,
-        (200, index.clone()),
-        "app routes get index.html"
-    );
-    let asset = index
-        .split('"')
-        .find(|part| part.starts_with("/assets/") && part.ends_with(".js"))
-        .expect("index.html names a script under /assets/");
-    let (status, body) = get(&server.url(asset)).await;
-    assert_eq!(status, 200, "{asset}");
-    assert_ne!(body, index, "{asset} is the file, not index.html");
-    assert_eq!(
-        get(&server.url("/api/health")).await.0,
-        200,
-        "the API still answers"
-    );
-    server.stop().await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn static_files_cannot_escape_the_web_root_through_symlinks() {
-    use std::os::unix::fs::symlink;
-
-    let dir = tempfile::tempdir().unwrap();
-    let web = dir.path().join("web");
-    std::fs::create_dir(&web).unwrap();
-    std::fs::write(web.join("index.html"), "app").unwrap();
-    let outside = dir.path().join("secret.txt");
-    std::fs::write(&outside, "secret").unwrap();
-    symlink(&outside, web.join("leak")).unwrap();
-    let server = TestServer::start_with(|config| config.web_dir = Some(web)).await;
-    let (status, body) = get(&server.url("/leak")).await;
-    assert_eq!(status, 404, "outside file is never served: {body}");
-    server.stop().await;
-}
-
-// Pairing
-
-#[tokio::test]
-async fn a_pairing_code_works_exactly_once() {
-    let server = TestServer::start().await;
-    let code = server
-        .server
-        .store()
-        .create_pairing_code(Duration::from_secs(600))
-        .unwrap();
-    let body = json!({"code": code, "device_name": "Laptop"});
-
-    let (status, paired) = post(&server.url("/api/pair"), None, body.clone()).await;
-    assert_eq!(status, 200, "{paired}");
-    let token = paired["token"].as_str().unwrap();
-    assert_eq!(token.len(), 64);
-    assert!(paired["device_id"].is_string());
-
-    let (status, again) = post(&server.url("/api/pair"), None, body).await;
-    assert_eq!(status, 401, "a code is used up by its first use");
-    assert_eq!(again["error"]["code"], "unauthenticated");
-
-    let mut client = server.connect().await;
-    let login = client.ok("auth.login", json!({"token": token})).await;
-    assert_eq!(login["device"]["id"], paired["device_id"]);
-    assert_eq!(login["device"]["name"], "Laptop");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn expired_wrong_and_malformed_pairing_requests_are_refused() {
-    let server = TestServer::start().await;
-    let url = server.url("/api/pair");
-    let store = server.server.store();
-
-    let expired = store.create_pairing_code(Duration::ZERO).unwrap();
-    let (status, body) = post(
-        &url,
-        None,
-        json!({"code": expired, "device_name": "Laptop"}),
-    )
-    .await;
-    assert_eq!(
-        (status, &body["error"]["code"]),
-        (401, &json!("unauthenticated")),
-        "expired code"
-    );
-
-    let (status, _) = post(
-        &url,
-        None,
-        json!({"code": "AAAA-AAAA", "device_name": "Laptop"}),
-    )
-    .await;
-    assert_eq!(status, 401, "wrong code");
-
-    let (status, body) = post_text(&url, None, "not json".into()).await;
-    assert_eq!(status, 400, "{body}");
-    let (status, body) = post(&url, None, json!({"code": "AAAA-AAAA"})).await;
-    assert_eq!(
-        (status, &body["error"]["code"]),
-        (400, &json!("invalid")),
-        "no device name"
-    );
-
-    // A request that is refused for its device name does not use the code up.
-    let code = store.create_pairing_code(Duration::from_secs(600)).unwrap();
-    let (status, _) = post(&url, None, json!({"code": code, "device_name": "  "})).await;
-    assert_eq!(status, 400);
-    let (status, _) = post(&url, None, json!({"code": code, "device_name": "Laptop"})).await;
-    assert_eq!(status, 200);
-    assert_eq!(store.list_devices().unwrap().len(), 1);
-    server.stop().await;
-}
-
-/// A program that is just starting has a copy of every open file for a moment, so closing the lock
-/// does not give it back at once.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stopped_server_gives_its_data_folder_back_while_programs_start() {
@@ -621,27 +521,45 @@ async fn bad_frames_get_an_error_and_the_socket_stays_usable() {
 async fn every_method_in_the_design_is_implemented() {
     let server = TestServer::start().await;
     let mut client = server.connect().await;
-    let token = server.pair("Laptop").await;
+    // The access file, because some methods are only for the app beside the server.
+    let access = std::fs::read(server.dir.path().join("data/access.json")).unwrap();
+    let token = serde_json::from_slice::<Value>(&access).unwrap()["token"].clone();
+    client.ok("auth.login", json!({"token": token})).await;
+    // An export of nothing is refused.
+    client.ok("companies.create", json!({"name": "Acme"})).await;
     for method in METHODS {
         if method == "auth.login" {
-            client.ok(method, json!({"token": token})).await;
             continue;
         }
         let expects_success = matches!(
             method,
-            "devices.list"
+            "backup.suggest_password"
+                | "backup.plan"
+                | "backup.status"
+                | "restore.checklist"
+                | "devices.list"
                 | "companies.list"
                 | "usage.windows"
                 | "connectors.presets"
-                | "push.public_key"
                 | "push.unsubscribe"
                 | "connect.status"
-                | "connect.pair_cancel"
-                | "remotes.list"
+                | "account.status"
+                | "account.sync"
+                | "trust.entries"
+                | "agents.hold_status"
                 | "harness.list"
                 | "harness.models"
                 | "harness.commands"
                 | "openrouter.models"
+                | "openrouter.status"
+                | "openrouter.remove_key"
+                | "openrouter.test_key"
+                | "browser.config_get"
+                | "browser.config_set"
+                | "browser.sessions"
+                | "browser.stop"
+                | "browser.status"
+                | "update.status"
                 | "composio.status"
                 | "composio.remove_key"
                 | "composio.test_key"
@@ -668,6 +586,11 @@ async fn every_method_in_the_design_is_implemented() {
                 | "notices.test"
         );
         match client.call(method, json!({})).await {
+            Err(error) if matches!(method, "update.check" | "update.apply") => assert_eq!(
+                error.code,
+                zerohead_core::ErrorCode::Conflict,
+                "{method}: {error:?}"
+            ),
             Ok(_) => assert!(
                 expects_success,
                 "{method} unexpectedly accepts empty params"
@@ -689,7 +612,7 @@ async fn every_method_in_the_design_is_implemented() {
             }
         }
     }
-    assert_eq!(METHODS.len(), 295);
+    assert_eq!(METHODS.len(), 332);
     server.stop().await;
 }
 
@@ -1582,9 +1505,18 @@ async fn runs_list_can_ask_for_the_failed_runs_not_yet_seen() {
                 json!({"company_id": company_id, "title": name, "assignee_agent_id": created["id"]}),
             )
             .await;
-        let finished = client.event_named("run.finished").await["data"]["run"].clone();
-        assert_eq!(finished["agent_id"], created["id"]);
-        run_ids.insert(scenario, finished);
+        // The one that failed also answers for it in its chat, and that fails like the task.
+        for of_task in [true, false] {
+            if !of_task && scenario != "fail" {
+                continue;
+            }
+            let finished = client.event_named("run.finished").await["data"]["run"].clone();
+            assert_eq!(finished["agent_id"], created["id"]);
+            assert_eq!(finished["purpose"], if of_task { "work" } else { "chat" });
+            if of_task {
+                run_ids.insert(scenario, finished);
+            }
+        }
     }
     assert_eq!(run_ids["fail"]["status"], "failed");
     assert_eq!(run_ids["text_only"]["status"], "succeeded");
@@ -1597,7 +1529,7 @@ async fn runs_list_can_ask_for_the_failed_runs_not_yet_seen() {
     );
     let everything = json!({"company_id": company_id, "unseen_failed": false});
     let all = client.ok("runs.list", everything).await["runs"].clone();
-    assert_eq!(all.as_array().unwrap().len(), 2, "false is no filter");
+    assert_eq!(all.as_array().unwrap().len(), 3, "false is no filter");
 
     let by_id = json!({"company_id": company_id, "run_id": run_ids["fail"]["id"]});
     client.ok("runs.mark_seen", by_id).await;

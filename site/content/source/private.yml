@@ -2,6 +2,6 @@ description: Run a company of AI agents on your own computer. The source will be
 status:
   lead: Free.
   text: The source is not public yet. It will be published under MIT.
-trustSource: "Local SQLite and git storage — source will be published under MIT."
-faqLicense: "zerohead is free to run locally on your own machine, and the source will be published under the MIT license. You only pay for whatever AI agent subscriptions or API keys you choose to connect."
+trustSource: "Local storage on your computer."
+faqLicense: "zerohead is free to run on your computer without an account. A free account connects up to three devices. Your providers may charge for the tools you connect. The source will be published under the MIT license."
 docsNotice: The source is not public yet. It will be published under MIT. The pages under Contributing describe working on it once it is.

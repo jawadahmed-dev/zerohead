@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -163,7 +162,19 @@ fun Fold(title: String, open: Boolean, onOpen: (Boolean) -> Unit, modifier: Modi
 /** One thing that can be changed: its name small, what it is now, and a pencil when it can be pressed (`.line`). */
 @Composable
 fun EditRow(label: String, value: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier, note: String? = null) = Column(modifier) {
-    Row(
+    val desk = Zh.desk
+    // In a window a short one is one line: its name, and at the right of it what it is now.
+    if (desk && value.length <= 80 && '\n' !in value) Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier).heightIn(min = 38.dp).padding(horizontal = 6.dp, vertical = 7.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(0.42f), Zh.type.small, Zh.colors.textMuted)
+        Column(Modifier.weight(0.58f)) {
+            Text(value, style = Zh.type.body.copy(fontSize = 14.sp, lineHeight = 20.sp))
+            if (!note.isNullOrBlank()) Text(note, style = Zh.type.small, color = Zh.colors.textMuted)
+        }
+        if (onClick != null) Icon(Lucide.Pencil, size = 14.dp, color = Zh.colors.textMuted)
+    } else Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier).heightIn(min = 56.dp).padding(horizontal = 2.dp, vertical = 10.dp),
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
@@ -275,7 +286,7 @@ fun Facts(facts: List<Fact>, modifier: Modifier = Modifier) {
             if (fact.long) {
                 Column(Modifier.padding(vertical = 3.dp).semantics(mergeDescendants = true) {}) {
                     Text(fact.label, color = muted)
-                    SelectionContainer { Text(fact.value) }
+                    Selectable { Text(fact.value) }
                 }
             } else {
                 Leader(Modifier.fillMaxWidth().padding(vertical = 3.dp).semantics(mergeDescendants = true) {}, { Text(fact.label, color = muted) }) {
@@ -354,7 +365,7 @@ fun BudgetBar(percent: Int, label: String, modifier: Modifier = Modifier, warnAt
 /** Words as they were given or are sent: selectable, and never cut (`.tk-quote`). */
 @Composable
 fun Exact(text: String, modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().border(1.dp, Zh.colors.line, ControlShape).padding(12.dp)) {
-    SelectionContainer { Text(text, style = Zh.type.code.copy(fontSize = 12.5.sp)) }
+    Selectable { Text(text, style = Zh.type.code.copy(fontSize = 12.5.sp)) }
 }
 
 @Composable

@@ -1,5 +1,7 @@
 # 46. Agentic GUI — Phased Implementation Plan
 
+> For the current screens see [plan 61](61-three-apps-and-sign-in.md). Browser and terminal examples describe the previous apps.
+
 > **Status** All three phases are implemented. Interactive cards use API level 64, the command bar and Operator use 65, and saved views use 66.
 
 ---

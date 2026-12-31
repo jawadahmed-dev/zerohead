@@ -375,12 +375,17 @@ fn default_adapter() -> AdapterKind {
     AdapterKind::ClaudeCode
 }
 
+fn local_zone() -> String {
+    "local".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ManifestRoutine {
     slug: String,
     title: String,
     agent: String,
     schedule: RoutineSchedule,
+    #[serde(default = "local_zone")]
     time_zone: String,
     #[serde(default)]
     notify: RoutineNotify,
@@ -646,6 +651,7 @@ pub fn import_company(engine: &Engine, params: &CompaniesImportParams) -> Result
                 &parsed,
                 &resolved_agents,
                 params.introduce_on_resume,
+                crate::time_zone::name(&engine.time_zone()),
                 now,
                 &mut counts,
             )
@@ -699,6 +705,7 @@ fn apply_import_in_staging(
     parsed: &ParsedBundle,
     resolved_agents: &[ResolvedAgent],
     introduce_on_resume: bool,
+    local_zone: &str,
     now: i64,
     counts: &mut ImportCounts,
 ) -> Result<()> {
@@ -822,7 +829,6 @@ fn apply_import_in_staging(
     }
 
     // 6. Routines (always forced paused = true on import so $0 is spent until owner turns them on)
-    let local_zone = resolve_local_zone();
     for routine in &parsed.manifest.routines {
         let agent_id = agent_ids
             .get(&routine.agent)
@@ -831,7 +837,7 @@ fn apply_import_in_staging(
             })?
             .clone();
         let time_zone = if routine.time_zone.eq_ignore_ascii_case("local") {
-            local_zone.clone()
+            local_zone.to_owned()
         } else {
             routine.time_zone.clone()
         };
@@ -1385,7 +1391,7 @@ fn strip_adapter_config(
         recommended_model: str_opt("model"),
         effort: str_opt("effort"),
         thinking: str_opt("thinking"),
-        permission_mode: str_opt("permission_mode"),
+        permission_mode: str_opt("permission_mode").or_else(|| str_opt("permission")),
         sandbox: str_opt("sandbox"),
         bypass_approvals_and_sandbox: bool_opt("bypass_approvals_and_sandbox"),
         agent: str_opt("agent"),
@@ -2135,7 +2141,7 @@ fn parse_bundle_files(
             )));
         }
         validate_routine_steps(r, &manifest.agents)?;
-        validate_routine_schedule(&r.schedule)?;
+        crate::routines::check_schedule(&r.schedule)?;
         if !r.time_zone.eq_ignore_ascii_case("local") {
             crate::routines::zone_of(&r.time_zone)?;
             if r.time_zone == "Factory" {
@@ -2369,38 +2375,6 @@ fn validate_routine_steps(routine: &ManifestRoutine, agents: &[ManifestAgent]) -
     Ok(())
 }
 
-fn validate_routine_schedule(schedule: &RoutineSchedule) -> Result<()> {
-    match schedule {
-        RoutineSchedule::Daily { at } => {
-            if zerohead_core::parse_clock(at).is_none() {
-                return Err(EngineError::Invalid(format!(
-                    "invalid routine clock `{at}` (expected HH:MM)"
-                )));
-            }
-        }
-        RoutineSchedule::Weekdays { days, at } => {
-            if days.is_empty() {
-                return Err(EngineError::Invalid(
-                    "weekday routine must include at least one day".into(),
-                ));
-            }
-            if zerohead_core::parse_clock(at).is_none() {
-                return Err(EngineError::Invalid(format!(
-                    "invalid routine clock `{at}` (expected HH:MM)"
-                )));
-            }
-        }
-        RoutineSchedule::EveryHours { hours } => {
-            if !(1..=24).contains(hours) {
-                return Err(EngineError::Invalid(
-                    "routine every_hours must be 1 to 24".into(),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Topologically orders teams (parents before children) and rejects cycles.
 fn topological_teams(teams: &[ManifestTeam]) -> Result<Vec<ManifestTeam>> {
     let by_slug: HashMap<&str, &ManifestTeam> =
@@ -2602,6 +2576,17 @@ fn resolve_agent_mappings(
             target_model.as_deref(),
             target_adapter == recommended_adapter,
         );
+        if agent.runtime.permission_mode.as_deref() == Some("ask")
+            && !agent_config::promises_to_ask(target_adapter)
+        {
+            let label = harness::spec(target_adapter)
+                .map_or_else(|| enum_str(&target_adapter), |s| s.label.to_owned());
+            warnings.push(format!(
+                "{} asked the owner before it did something. {label} does not promise that, so \
+                 look at its settings before you resume it.",
+                agent.name
+            ));
+        }
         agent_config::check_strings(&raw_config).map_err(|err| {
             EngineError::Invalid(format!(
                 "agent `{}` adapter config invalid for {}: {err}",
@@ -2647,6 +2632,13 @@ fn build_compatible_adapter_config(
     let mut map = serde_json::Map::new();
     if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
         map.insert("model".to_owned(), serde_json::Value::String(m.to_owned()));
+    }
+    let asks = runtime
+        .permission_mode
+        .as_deref()
+        .filter(|mode| *mode == "ask");
+    if matches!(target, AdapterKind::Acp(_)) {
+        insert_opt_str(&mut map, "permission", asks);
     }
     if !same_adapter {
         return serde_json::Value::Object(map);
@@ -2706,6 +2698,9 @@ fn build_compatible_adapter_config(
                 runtime.permission_mode.as_deref(),
             );
             insert_opt_str(&mut map, "sandbox", runtime.sandbox.as_deref());
+        }
+        AdapterKind::Acp(_) => {
+            insert_opt_str(&mut map, "effort", runtime.effort.as_deref());
         }
         AdapterKind::Http | AdapterKind::Process => {}
     }
@@ -2852,17 +2847,6 @@ fn budget_reservation_e7(b: &ManifestBudget) -> Result<i64> {
     Ok(e7)
 }
 
-fn resolve_local_zone() -> String {
-    let sys = jiff::tz::TimeZone::system();
-    if let Some(name) = sys.iana_name()
-        && name != "Factory"
-        && crate::routines::zone_of(name).is_ok()
-    {
-        return name.to_owned();
-    }
-    "UTC".to_owned()
-}
-
 fn normalize_lf(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -2979,6 +2963,10 @@ mod tests {
             })
             .unwrap();
 
+        engine.set_time_zones(crate::time_zone::TimeZones {
+            chosen: Some(crate::zone_of("Asia/Kathmandu").unwrap()),
+            desktop: None,
+        });
         for tpl in &templates {
             let result = import_company(
                 &engine,
@@ -3004,6 +2992,7 @@ mod tests {
             assert!(agents.iter().all(|a| a.status == AgentStatus::Paused));
             let routines = db.list_routines(None).unwrap();
             assert!(routines.iter().all(|r| r.paused));
+            assert!(routines.iter().all(|r| r.time_zone == "Asia/Kathmandu"));
 
             // Re-export twice and verify byte-identical archive output
             let export_a = export_company(
@@ -3240,7 +3229,10 @@ mod tests {
                 title: "Evening post".into(),
                 instructions: "Write a post.".into(),
                 agent_id: ada.id.clone(),
-                schedule: RoutineSchedule::Daily { at: "18:00".into() },
+                schedule: RoutineSchedule::Daily {
+                    at: "18:00".into(),
+                    also: vec!["20:15".into()],
+                },
                 time_zone: "UTC".into(),
                 paused: false,
                 notify: RoutineNotify::EachTime,
@@ -3260,6 +3252,10 @@ mod tests {
         let manifest: BundleManifest =
             toml::from_str(std::str::from_utf8(&files["company.toml"]).unwrap()).unwrap();
         assert_eq!(manifest.routines[0].steps[0].agent, "bo");
+        assert_eq!(
+            manifest.routines[0].schedule.words(),
+            "Every day at 18:00, 20:15"
+        );
         assert_eq!(
             manifest.routines[0].steps[0].instructions,
             "Check it.\nThen say so."

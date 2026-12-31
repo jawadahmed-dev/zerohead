@@ -343,6 +343,10 @@ pub struct Approval {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub ask: Option<Box<crate::handoffs::AskRequest>>,
+    /// Proposed schedule in full when a routine has or had several times (API 90).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub routine_times: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -373,7 +377,7 @@ pub struct ApprovalAsker {
     pub name: String,
 }
 
-/// A browser push subscription, as the Push API reports it.
+/// The subscription identifier and encryption keys of a phone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PushSubscription {
@@ -550,7 +554,7 @@ pub struct ApprovalsPayloadParams {
 pub const APPROVAL_PAYLOAD_CHARS: usize = 6_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[ts(export, optional_fields)]
 pub struct ApprovalPayload {
     /// Word for word, in the order they are sent. One part for each field.
     pub parts: Vec<ApprovalPayloadPart>,
@@ -560,6 +564,12 @@ pub struct ApprovalPayload {
     pub hidden: bool,
     /// How long all of it is.
     pub chars: i64,
+    /// What the agent's own tool did not say, in one sentence. Then this is not everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
+    /// Set when it can only be rejected, because of what is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_no: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -585,13 +595,6 @@ pub struct ApprovalsDecideParams {
     pub decision: ApprovalDecision,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct PushPublicKeyResult {
-    /// Uncompressed VAPID public key, base64url without padding. This is `applicationServerKey`.
-    pub public_key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

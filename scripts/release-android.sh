@@ -15,7 +15,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
 
-[ "$("$tools/aapt2" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.* versionName='\([^']*\)'.*/\1 \2/p")" = "app.zerohead.mobile $VERSION" ] ||
+bash "$here/check-apk.sh" "$apk"
+[ "$(sed -n 's/^zerohead\.version=//p' mobile/gradle.properties)" = "$VERSION" ] ||
   { echo "::error::$apk is not app.zerohead.mobile $VERSION; nothing was signed" >&2; exit 1; }
 
 file="$("$here/release-files.sh" android "$VERSION")"

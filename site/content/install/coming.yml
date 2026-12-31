@@ -1,7 +1,7 @@
 status: The installer for Linux is coming.
 start:
   title: The installer for Linux is coming.
-  text: It will install zerohead for your user with one command, start it in the background, and print a link to pair your browser. macOS and Windows come after it.
+  text: It will install zerohead for your user with one command and start it in the background. You can use it here without an account. macOS and Windows come after it.
   link:
     label: Read how zerohead works
     to: /docs/get-started/install

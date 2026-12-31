@@ -37,6 +37,7 @@ response headers. See `../plan/48-site-nextjs-migration.md` §8 for export parit
 | `lib/content/`, `lib/seo.ts` | Content validation, Markdown rendering, navigation, feeds, search and metadata |
 | `content/home.yml`, `content/source/` | Shared Home words and the public/private source variants |
 | `content/installer.yml`, `content/install/` | Installer flags and Home copy for the four release states |
+| `content/connect.yml` | Whether signing in with Google is offered (`google`), for the `::if-google` parts of the sign-in and privacy pages |
 | `content/docs/` | Numbered docs groups and pages. `.navigation.yml` names the group. The install flags select one of four source files for the same Install URL |
 | `public/` | Installer scripts, artwork, the pre-paint appearance script, `_redirects` and `.assetsignore` |
 | `scripts/` | Export and staging, links and CSP verification, unit and browser checks, artwork and live deployment checks |
@@ -66,6 +67,14 @@ add an event-scoped custom dimension for `file`. Use links with `?utm_source=…
 
 In a page, lines between `::if-analytics` or `::unless-analytics` and `::end-if` work like the ones for `desktop`.
 
+## Google sign-in, the privacy date and pictures
+
+- **Google:** `google` in `content/connect.yml` is off until Connect has its Google settings. Turn it on together with them. Lines between `::if-google` or `::unless-google` and `::end-if` belong to one state.
+- **Date of the privacy page:** `[RELEASE DATE]` stands for the day the new apps ship. Write the day in before that release.
+- **Pictures of the app:** a line such as `![What it shows](/pictures/sign-in.png)` stays out of the build until `public/pictures/sign-in.png` is there. Add the file and the picture appears. `grep -rn '(/pictures/' content` lists them.
+  Run `branch-tests.yml` with `-f gradle=":shared:jvmTest --tests *SignedInTest.sitePictures -PsitePictures=true"`.
+  Copy the four PNGs from `_temp/pictures/` in the `apps` artifact into `site/public/pictures/`. Check them with `-f site=true`.
+
 ## The installer switch
 
 The flags in `content/installer.yml` select the Home copy and the page served at
@@ -85,7 +94,7 @@ page shows every download without JavaScript. In any page, lines between `::if-d
 `::unless-desktop` and `::end-if` belong to one state of the switch. Put an empty line inside the part, before
 `::end-if`, and none after it, so that the other state is not changed.
 
-`ready` and `macos_windows` are on. `desktop` is off until a release has the desktop app's installers. After changing them, generate the site and run the link and browser checks.
+All three are on. After changing them, generate the site and run the link and browser checks.
 
 ## The Content-Security-Policy
 

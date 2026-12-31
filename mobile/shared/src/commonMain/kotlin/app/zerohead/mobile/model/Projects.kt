@@ -34,6 +34,7 @@ data class WorkSettings(
     @SerialName("agents_full_subagent_control") val agentsFullSubagentControl: Boolean = false,
     @SerialName("granular_connector_access") val granularConnectorAccess: Boolean = false,
     @SerialName("agents_use_all_connectors") val agentsUseAllConnectors: Boolean = false,
+    @SerialName("outside_calls_need_approval") val outsideCallsNeedApproval: Boolean? = null,
     @SerialName("default_fallback_chain") val defaultFallbackChain: List<AgentFallback> = emptyList(),
 )
 
@@ -60,7 +61,12 @@ data class Routine(
 )
 
 @Serializable
-data class RoutineSchedule(val kind: String, val at: String? = null, val days: List<String> = emptyList(), val hours: Int? = null)
+data class RoutineSchedule(
+    val kind: String, val at: String? = null, val days: List<String> = emptyList(), val hours: Int? = null,
+    val also: List<String> = emptyList(),
+) {
+    val times get() = listOfNotNull(at) + also
+}
 
 @Serializable
 data class ActivityEntry(

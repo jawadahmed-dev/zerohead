@@ -1,11 +1,15 @@
 name: Tests
 
 # Every test, on GitHub, only when someone asks: Actions, "Tests", "Run workflow". Nothing runs
-# it by itself. Pull requests get only the fast checks of ci.yml and site.yml; the tests run on
-# the developer's machine before a pull request is opened (AGENTS.md, "Commands"). This is for
+# it by itself. For selected tests use branch-tests.yml. This is for
 # what a laptop cannot show: Windows and macOS, and the install command on a clean runner.
 on:
   workflow_dispatch:
+    inputs:
+      install_only:
+        description: Run only the release script, installation and update tests
+        type: boolean
+        default: false
 
 concurrency:
   group: tests-${{ github.ref }}
@@ -21,6 +25,7 @@ env:
 
 jobs:
   rust:
+    if: ${{ !inputs.install_only }}
     name: Rust tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Windows builds and runs them slowest.
@@ -42,14 +47,9 @@ jobs:
       - name: Test
         run: cargo test --workspace --no-fail-fast
 
-      - name: The router serves the web app inside the program (embedded-web)
-        if: matrix.os == 'ubuntu-latest'
-        env:
-          ZEROHEAD_EMBED_WEB_DIR: ${{ github.workspace }}/crates/server/tests/web-fixture
-        run: cargo test -p zerohead-server --features embedded-web --test api embedded_web_app
-
   javascript:
-    name: Web, Connect and website tests
+    if: ${{ !inputs.install_only }}
+    name: Connect and website tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -62,9 +62,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-
-      - name: Web app
-        run: pnpm --dir web install --frozen-lockfile && pnpm --dir web test
 
       - name: Connect service
         run: pnpm --dir connect install --frozen-lockfile && pnpm --dir connect test
@@ -86,7 +83,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: The release plan
-        run: scripts/test-release-plan.sh
+        run: scripts/test-release-plan.sh && python3 scripts/test-release-stage.py
 
       - name: The release upload rules
         run: scripts/test-release-upload.sh
@@ -106,12 +103,8 @@ jobs:
       - name: Build zerohead
         run: cargo build -p zerohead
 
-      # This build has no web app inside, which is what the release check exists to catch.
-      - name: The release check refuses a program without the web app
-        run: |
-          out="$(scripts/serves-web-app.sh target/debug/zerohead 2>&1)" && { echo "$out"; exit 1; }
-          echo "$out"
-          grep -q 'it serves the placeholder page' <<<"$out"
+      - name: Check startup and old addresses
+        run: scripts/check-server.sh target/debug/zerohead
 
       - name: Install test
         run: scripts/test-install.sh --program target/debug/zerohead
@@ -142,6 +135,9 @@ jobs:
 
       - name: Install test
         run: scripts/test-install.sh --program target/debug/zerohead
+
+      - name: LaunchAgent restart and crash recovery
+        run: scripts/test-install-macos.sh target/debug/zerohead
 
   # install.ps1 on Windows: a temporary install folder and data folder, the test scheduled task
   # \zerohead\zerohead-test-<pid>, a free port and a stand-in download server on localhost; in

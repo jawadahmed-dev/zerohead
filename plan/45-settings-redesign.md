@@ -1,5 +1,7 @@
 # 45. Settings Redesign — Distinct URL-Addressable Sections
 
+> The browser addresses and terminal layout are historical. The apps in [plan 61](61-three-apps-and-sign-in.md) share Settings.
+
 > **Status:** Built (web + TUI overview parity, zero backend/protocol changes, `API_LEVEL` unchanged).
 
 ---

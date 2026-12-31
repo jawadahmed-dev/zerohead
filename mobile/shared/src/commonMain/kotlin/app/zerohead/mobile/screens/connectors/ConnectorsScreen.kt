@@ -13,14 +13,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.WithActs
+import app.zerohead.mobile.desktop.apart
+import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.startingRule
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.settings.SettingsRoute
+import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
-import kotlin.time.Duration.Companion.seconds
 
 // The web shows these supported apps while Composio's live catalog is unavailable.
 private val featuredApps = listOf(
@@ -53,6 +59,8 @@ internal fun ConnectorsScreen(here: Here) {
     var advanced by rememberSaveable { mutableStateOf(false) }
     var custom by remember { mutableStateOf(false) }
     val importing = rememberWork()
+    val changing = rememberWork()
+    var removing by remember { mutableStateOf<Connector?>(null) }
     val apps = catalog.value?.apps.orEmpty()
     val connectors = here.all.connectors.value.orEmpty()
     val needle = query.trim()
@@ -73,13 +81,22 @@ internal fun ConnectorsScreen(here: Here) {
     Screen(here.onBack) {
         item {
             Say("Connectors", "The apps your bots can use.")
-            Input(query, { query = it }, "Search apps", placeholder = "Search apps")
+            Input(query, { query = it }, "Search apps", Modifier.apart(), placeholder = "Search apps")
+            Trouble(changing.error)
         }
         live(here.all.connectors, "Loading your apps…") {
             if (connected.isNotEmpty()) item { Label("Connected") }
             items(connected, key = { "connector/${it.id}" }) { connector ->
                 val who = if (granular.value == false && connector.enabled) "\nWho may use it: All your bots" else ""
-                AppLine(connector.name, connector.stateWords() + who) { here.go(ConnectorRoute(connector.id)) }
+                WithActs(connector.name, buildList {
+                    add(Act("Open", Lucide.ChevronRight) { here.go(ConnectorRoute(connector.id)) })
+                    if (here.levels.hasRemoteSettings) {
+                        add(Act(if (connector.enabled) "Turn off" else "Turn on", Lucide.Plug, enabled = !changing.busy) {
+                            changing.run { api.update(connector.id) { put("enabled", !connector.enabled) }; here.all.connectors.refresh() }
+                        })
+                        add(Act("Remove", Lucide.Trash2) { removing = connector })
+                    }
+                }) { AppLine(connector.name, connector.stateWords() + who) { here.go(ConnectorRoute(connector.id)) } }
             }
             item {
                 if (connectors.any { it.composio != null }) accounts.value?.let {
@@ -125,6 +142,17 @@ internal fun ConnectorsScreen(here: Here) {
             }
         }
     }
+    removing?.let { connector ->
+        ConfirmSheet(
+            "Remove ${connector.name}?",
+            "Your bots can no longer use it, and requests that wait for you stop working. The call history stays.",
+            "Remove ${connector.name}", { removing = null }, calm = true,
+        ) {
+            api.delete(connector.id)
+            here.all.connectors.refresh()
+            removing = null
+        }
+    }
     app?.let { candidate ->
         DirectSignIn(here, candidate, null, catalog.value?.unavailable, { app = null }) {
             app = null
@@ -151,6 +179,7 @@ internal fun Connector.stateWords(): String = when {
     signIn != null -> "Connected"
     composio?.accountStatus == "active" -> "Connected through Composio"
     composio?.accountStatus == "pending" -> "Waiting for you to sign in, through Composio"
+    composio?.accountStatus == "failed" -> "Sign-in was not finished, through Composio. Open it to start again."
     composio != null -> "Not connected, through Composio"
     else -> "Added by hand"
 }
@@ -181,7 +210,9 @@ internal fun DirectSignIn(here: Here, app: SignInApp, connector: String?, unavai
         rememberLive(here.computer, here.key("apps/sign-in/$id"), ConnectorChanges::signIn, every = 2.seconds) { api.signIn(id) }
     }
     val current = status?.value ?: initial
-    val ready = unavailable == null && current?.onlyOnComputer != true
+    val policy = rememberLive(here.computer, here.key("work/settings"), ProjectChanges::settings) { here.api.projects.settings() }
+    val local = LocalPlaces.current?.now?.here == true
+    val ready = unavailable == null && (local || current?.onlyOnComputer != true)
     LaunchedEffect(current?.state) {
         if (current?.state == "connected") here.all.connectors.refresh()
     }
@@ -218,7 +249,7 @@ internal fun DirectSignIn(here: Here, app: SignInApp, connector: String?, unavai
                     browserError = false
                     work.run {
                         val id = attempt
-                        val response = if (waiting && id != null) api.resumeSignIn(id, launch) else api.startSignIn(app.id, connector, launch)
+                        val response = if (waiting && id != null) api.resumeSignIn(id, local, launch) else api.startSignIn(app.id, connector, local, launch)
                         initial = response
                         attempt = response.id
                         status?.refresh()
@@ -232,13 +263,17 @@ internal fun DirectSignIn(here: Here, app: SignInApp, connector: String?, unavai
         app.can.forEach { Text("• $it") }
         app.note?.let { Note(it) }
         when (current?.state) {
-            "connected" -> Alert("${app.name} is connected.", tone = AlertTone.SUCCESS)
+            "connected" -> {
+                Alert("${app.name} is connected.", tone = AlertTone.SUCCESS)
+                val made = here.all.connectors.value.orEmpty().firstOrNull { it.id == current.connectorId }
+                if (made != null && policy.settled) Note(startingRule(made, policy.value?.outsideCallsNeedApproval))
+            }
             "waiting" -> if (opened) Note("Waiting for you to sign in. Come back here when you’re done.")
             "refused" -> Note("Sign-in was refused.")
             "ended" -> Note("This sign-in has ended.")
             "failed" -> Note("The sign-in could not be completed.")
         }
-        if (current?.onlyOnComputer == true) Note(ON_THE_COMPUTER)
+        if (!local && current?.onlyOnComputer == true) Note(ON_THE_COMPUTER)
         unavailable?.let { Note(it) }
         if (browserError) Alert("The browser could not open the sign-in. Try again.")
         if (status?.error != null && current?.state != "connected") Failed("Could not check the sign-in.", onRetry = status::refresh)

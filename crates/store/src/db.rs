@@ -92,6 +92,51 @@ pub(crate) fn open_blank(migrations: &[&str]) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Compare the entire schema (including trigger bodies, views, indexes and internal tables)
+/// before any migration or data-changing statement on a database supplied by a file.
+pub fn check_backup_schema(path: &Path, company: bool) -> Result<()> {
+    let migrations = if company {
+        crate::company::MIGRATIONS
+    } else {
+        crate::instance::MIGRATIONS
+    };
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+    let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let invalid = || StoreError::Conflict("The database layout does not match zerohead.".into());
+    let steps = migrations
+        .get(..version as usize)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(invalid)?;
+    let mut expected = Connection::open_in_memory()?;
+    expected.pragma_update(None, "foreign_keys", true)?;
+    while migrate_one(&mut expected, path, steps)? {}
+    // ANALYZE maintains these optional internal tables. Never ignore a trigger, view,
+    // or any other object just because its name begins with sqlite_.
+    let sql = "SELECT type,name,tbl_name,sql FROM sqlite_schema
+        WHERE NOT (type='table' AND name=tbl_name AND name IN ('sqlite_stat1','sqlite_stat2','sqlite_stat3','sqlite_stat4'))
+        ORDER BY type,name,tbl_name,sql";
+    let mut left = expected.prepare(sql)?;
+    let mut right = db.prepare(sql)?;
+    let mut actual = right.query([])?;
+    let mut wanted = left.query([])?;
+    while let Some(row) = wanted.next()? {
+        let found = actual.next()?.ok_or_else(invalid)?;
+        for column in 0..4 {
+            if row.get_ref(column)? != found.get_ref(column)? {
+                return Err(invalid());
+            }
+        }
+    }
+    if actual.next()?.is_some() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Applies the next migration, if there is one. Returns whether it applied one.
 fn migrate_one(conn: &mut Connection, path: &Path, migrations: &[&str]) -> Result<bool> {
     // Immediate, so two processes opening a new database don't both apply a migration.

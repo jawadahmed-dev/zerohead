@@ -35,13 +35,14 @@ data class RunStory(
 
 private enum class ToolKind {
     READ, CHANGE, SEARCH, COMMAND, WEB_FETCH, WEB_SEARCH, HELPER, MEMORY_READ, MEMORY_SEARCH, CHAT_SEARCH, REACT, MEMORY_LIST, MEMORY_WRITE,
-    TASK_GET, TASK_LIST, TASK_COMMENT, TASK_STATUS, TASK_CREATE, APPROVAL, APPROVED, INSTRUCTIONS, HIRE, DELETE, CONNECTOR, MCP,
+    TASK_GET, TASK_LIST, TASK_COMMENT, TASK_STATUS, TASK_CREATE, GO_ON, TRY_AGAIN, APPROVAL, APPROVED, INSTRUCTIONS, HIRE, DELETE, CONNECTOR, MCP,
 }
 private data class Tool(val kind: ToolKind, val server: String = "", val words: String = "")
 private val ownTools = mapOf(
     "task_get" to ToolKind.TASK_GET, "task_list_mine" to ToolKind.TASK_LIST, "task_comment" to ToolKind.TASK_COMMENT,
     "task_set_status" to ToolKind.TASK_STATUS, "task_create" to ToolKind.TASK_CREATE, "memory_search" to ToolKind.MEMORY_SEARCH,
     "chat_search" to ToolKind.CHAT_SEARCH, "message_react" to ToolKind.REACT,
+    "go_on_in_chat" to ToolKind.GO_ON, "task_try_again" to ToolKind.TRY_AGAIN,
     "memory_list" to ToolKind.MEMORY_LIST, "memory_read" to ToolKind.MEMORY_READ,
     "memory_write" to ToolKind.MEMORY_WRITE, "approval_request" to ToolKind.APPROVAL, "approval_run" to ToolKind.APPROVED,
     "set_my_instructions" to ToolKind.INSTRUCTIONS, "hire_agent" to ToolKind.HIRE, "delete_agent" to ToolKind.DELETE,
@@ -244,7 +245,7 @@ private fun maskAddress(word: String): String =
     addressSecret.replace(addressUser.replace(word, "://…@")) { "${it.groupValues[1]}…" }
 
 /**
- * The words of a command with what looks like a secret cut out, as `hideSecrets` in the web app:
+ * The words of a command with what looks like a secret cut out:
  * every assigned value, and what follows a secret option, `Bearer`, a secret header or `-u name:`.
  */
 private fun hideSecrets(command: String, raw: Boolean = false, hides: (String) -> Boolean = { true }): List<String> = buildList {
@@ -314,7 +315,7 @@ private data class Call(val entry: RunLogEntry, val name: String, val tool: Tool
 private fun mergeWord(adapter: String?): String? = when (adapter) {
     "pi", "antigravity" -> ""
     "process" -> "\n"
-    else -> null
+    else -> if (adapter != null && canAskFirst(adapter)) "" else null
 }
 
 private fun say(call: Call, context: StoryContext, live: Boolean): String {
@@ -348,6 +349,7 @@ private fun say(call: Call, context: StoryContext, live: Boolean): String {
         ToolKind.TASK_COMMENT -> verb("Commented on the task", "Commenting on the task")
         ToolKind.TASK_STATUS -> "${verb("Set", "Setting")} the task to ${detail.words().ifEmpty { "a new status" }}"
         ToolKind.TASK_CREATE -> verb("Created the task", "Creating the task") + if (detail.isEmpty()) "" else ": ${clipped(detail, 80)}"
+        ToolKind.GO_ON, ToolKind.TRY_AGAIN -> taskStep(call.tool.kind, detail)
         ToolKind.APPROVAL -> verb("Asked you to approve", "Asking you to approve") + if (detail.isEmpty()) "" else ": ${clipped(detail.trimEnd('.', '!', '?', '…'), 100)}"
         ToolKind.APPROVED -> verb("Ran the action you approved", "Running the action you approved")
         ToolKind.INSTRUCTIONS -> verb("Wrote its instructions", "Writing its instructions")
@@ -357,6 +359,12 @@ private fun say(call: Call, context: StoryContext, live: Boolean): String {
         ToolKind.MCP -> "${verb("Used", "Using")} ${call.tool.server}" + if (call.tool.words.isBlank()) "" else ": ${call.tool.words}"
     }
 }
+
+private fun taskStep(kind: ToolKind, detail: String) = (if (kind == ToolKind.GO_ON) "Goes on in the chat" else "Tries again") +
+    if (detail.isBlank()) "" else ": ${clipped(detail.trim(), 100)}"
+
+internal fun taskStep(name: String, detail: String): String? = tool(name, StoryContext())?.kind
+    ?.takeIf { it == ToolKind.GO_ON || it == ToolKind.TRY_AGAIN }?.let { taskStep(it, detail) }
 
 private fun files(call: Call, context: StoryContext): List<String> =
     call.detail.split(if (call.name.lowercase() == "file_change") ", " else "\u0000")

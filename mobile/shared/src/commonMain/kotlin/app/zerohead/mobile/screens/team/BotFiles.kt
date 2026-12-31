@@ -1,22 +1,29 @@
 package app.zerohead.mobile.screens.team
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.AgentBotFile
 import app.zerohead.mobile.model.AgentBotFiles
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.rpc.ApiError
+import app.zerohead.mobile.shared.Reading
+import app.zerohead.mobile.shared.RestOfFile
+import app.zerohead.mobile.shared.WholeChange
 import app.zerohead.mobile.shell.Here
 
-internal fun botFileState(state: String): String = when (state) {
-    "saved" -> "Saved on the computer."
-    "waiting" -> "Waiting to be saved on the computer."
-    "changed" -> "Changed outside zerohead."
-    "deleted" -> "Deleted outside zerohead."
-    "unusable" -> "The file cannot be read."
-    "too_large" -> "The file is too large to read."
-    "unavailable" -> "The file is unavailable."
-    else -> state
+/** The files that wait for the owner, over everything else of the agent. */
+@Composable
+internal fun FileQuestions(here: Here, name: String, files: AgentBotFiles, changed: (String) -> Unit) {
+    val questions = fileQuestions(files)
+    if (questions.isNotEmpty()) Raised(Modifier.padding(top = 12.dp)) {
+        Text(name + questionWords(questions))
+        Note(untilDecided(name, questions))
+        BotFiles(here, name, files, readOnly = false, changed)
+    }
 }
 
 @Composable
@@ -24,26 +31,24 @@ internal fun BotFiles(here: Here, name: String, files: AgentBotFiles, readOnly: 
     var reading by remember(files.agentId) { mutableStateOf<AgentBotFile?>(null) }
     var proposed by remember(files.agentId) { mutableStateOf(false) }
     for (file in files.files) {
-        if (file.lookalikes.isNotEmpty()) Note("Other files with similar names: ${file.lookalikes.joinToString(", ")}.")
-        file.problem?.let { Note(it) }
-        if (file.long) Note("${file.path} is long. Its text is kept in full.")
         if (!readOnly && file.reviewId != null) {
-            TextLink("Look at ${file.path}") { reading = file; proposed = false }
+            OutlineButton("Look at ${file.path}") { reading = file; proposed = false }
         }
         if (!readOnly && file.proposal != null) {
-            TextLink("Review suggested change to ${file.path}") { reading = file; proposed = true }
+            OutlineButton("Look at the change to ${file.path}") { reading = file; proposed = true }
         }
     }
     reading?.let { opened ->
-        BotFileSheet(here, name, files, opened.path, proposed, { reading = null }) { answer ->
+        AgentFileSheet(here, name, files, opened.path, proposed, { reading = null }) { answer ->
             reading = null
             changed(answer)
         }
     }
 }
 
+/** One question about a file. **Use it** is there once all of the change was read. */
 @Composable
-private fun BotFileSheet(
+internal fun AgentFileSheet(
     here: Here, name: String, initial: AgentBotFiles, path: String, proposed: Boolean,
     close: () -> Unit, changed: (String) -> Unit,
 ) {
@@ -79,16 +84,24 @@ private fun BotFileSheet(
             }
         }
     }
-    val use = review != null && (proposed || state == "deleted" || state == "changed" && file?.shortened == false &&
-        (file.observed != null || file.diff != null))
+    val change = remember(file, proposed) {
+        when {
+            file == null -> null
+            proposed -> file.proposal?.let { textDiff(file.approved, it.text) }
+            state == "changed" -> file.diff ?: file.observed?.let { textDiff(file.approved, it) }
+            else -> null
+        }
+    }
+    val read = remember(change) { change?.let { Reading(it) } }
+    val use = review != null && read != null
     val restore = review != null && !proposed && (state == "deleted" || file?.observedHash != null)
-    Sheet(title, close, large = true, busy = work.busy, error = work.error,
+    Sheet(title, close, if (path == SOUL_FILE) "$name's instructions, read in every run." else "What $name always remembers, read in every run.", large = true, busy = work.busy, error = work.error,
         out = { PlainButton(if (review == null) "Close" else "Not now", enabled = !work.busy, onClick = close) },
         main = {
             if (review != null) when {
                 proposed -> {
                     PlainButton("Ignore", enabled = !work.busy) { decide("ignore") }
-                    MainButton("Use it", enabled = !work.busy && use) { decide("use") }
+                    MainButton("Use it", enabled = !work.busy && read?.done == true) { decide("use") }
                 }
                 state == "deleted" -> {
                     PlainButton("Leave it empty", enabled = !work.busy) { decide("use") }
@@ -96,7 +109,7 @@ private fun BotFileSheet(
                 }
                 use -> {
                     if (restore) PlainButton("Put it back", enabled = !work.busy) { decide("restore") }
-                    MainButton("Use it", enabled = !work.busy) { decide("use") }
+                    MainButton("Use it", enabled = !work.busy && read.done) { decide("use") }
                 }
                 restore -> OutlineButton("Put it back", enabled = !work.busy) { decide("restore") }
                 else -> OutlineButton("Look again", enabled = !work.busy) { work.run { lookAgain() } }
@@ -108,36 +121,25 @@ private fun BotFileSheet(
             review == null || file == null -> Note("Nothing about $path waits for you any more. Your answer changed nothing.")
             proposed -> {
                 file.proposal?.message?.takeIf(String::isNotBlank)?.let { Facts(listOf(Fact("Why", it, long = true))) }
-                Label("Saved text")
-                Exact(file.approved)
-                Label("Suggested text")
-                Exact(file.proposal?.text.orEmpty())
-                Note("$name uses the new text only after you say so.")
+                read?.let { WholeChange(it, Modifier.padding(top = 10.dp)) }
+                Note("− is taken out, + is added. $name uses the new text only after you say so.")
             }
             state == "deleted" -> {
                 Note("The file is gone from the computer. $name keeps using the saved text until you decide.")
-                Note("Put it back writes the saved text again. Leave it empty clears it from the next run on.")
+                Note("Put it back writes the saved text again. Leave it empty means $name has no ${if (path == SOUL_FILE) "instructions" else "notes"} from its next run on.")
                 Exact(file.approved)
             }
             state == "unusable" || state == "too_large" -> {
-                Note(file.problem ?: botFileState(state))
+                Note(unusableWords(file))
                 Note("$name keeps using the saved text.")
                 if (!restore) Note("zerohead cannot replace it. Move it away on the computer, then look again.")
                 else Exact(file.approved)
             }
-            file.shortened -> {
-                Note("The change is too long to show here. Open $path on the computer before you decide.")
-                if (restore) Exact(file.approved)
-            }
-            file.diff != null -> {
-                Exact(file.diff)
+            read != null -> {
+                WholeChange(read, Modifier.padding(top = 10.dp))
                 Note("− is what $name uses now, + is what the file holds. Put it back writes the saved text over the file.")
             }
-            file.observed != null -> {
-                Label("Saved text"); Exact(file.approved)
-                Label("Text on the computer"); Exact(file.observed)
-            }
-            else -> Note("Look at the file on the computer before you decide.")
+            else -> RestOfFile(file.observedHash) { shown = here.api.agents.files(shown.agentId, path) }
         }
     }
 }

@@ -40,13 +40,7 @@ async fn setup(chat: bool) -> (TestServer, Client, Value, Value, Value, String) 
         .await["agent"]["id"]
         .clone();
     let task = if chat {
-        client
-            .ok(
-                "assistants.create_thread",
-                json!({"company_id":company,"agent_id":agent,"message":"Review this"}),
-            )
-            .await["thread"]["id"]
-            .clone()
+        client.thread(&company, &agent, "Review this").await["chat"]["task_id"].clone()
     } else {
         client
             .ok(
@@ -61,12 +55,136 @@ async fn setup(chat: bool) -> (TestServer, Client, Value, Value, Value, String) 
     (server, client, company, agent, task, run.mcp.unwrap().token)
 }
 
+#[tokio::test]
+async fn charts_are_read_only_in_work_and_conversations() {
+    let chart = json!({"kind":"chart","title":"Change","shape":"stacked_bar",
+        "labels":["Mon","Tue","Wed"],"series":[{"name":"Sales","values":[1.5,null,-2]}],
+        "unit":"money","currency":"USD","x_axis":"Day","y_axis":"Amount","footnote":"After tax"});
+    for chat in [true, false] {
+        let (server, mut client, c, _, t, token) = setup(chat).await;
+        assert!(emit(&server, &token, chart.clone(), true).await.is_err());
+        emit(&server, &token, chart.clone(), false).await.unwrap();
+        let card = event(&mut client, "ui_block.created").await;
+        assert_eq!(
+            card[if chat {
+                "assistant_thread_id"
+            } else {
+                "task_id"
+            }],
+            t
+        );
+        assert_eq!(card["kind"], "chart");
+        assert_eq!(card["payload"], chart);
+        assert_eq!(
+            client.ok("ui_blocks.list", json!({"company_id":c})).await[0],
+            card
+        );
+        assert_eq!(
+            client.ok("inbox.list", json!({"company_id":c})).await["items"],
+            json!([])
+        );
+        client
+            .fails(
+                "ui_blocks.resolve",
+                json!({"company_id":c,"block_id":card["id"],"action":"submit","answers":{}}),
+            )
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn chart_limits_are_checked_before_storage() {
+    let (server, _, _, _, _, token) = setup(false).await;
+    let series = json!({"name":"Orders","values":vec![1;8]});
+    let ring = json!({"kind":"chart","title":"Orders","shape":"ring","labels":vec!["A";8],"series":[series],"unit":"number"});
+    for patch in [
+        json!({"series":[series,series]}),
+        json!({"series":[]}),
+        json!({"series":[{"name":"Orders","values":vec![-1;8]}]}),
+        json!({"series":[{"name":"Orders","values":vec!["NaN";8]}]}),
+        json!({"series":[{"name":"Orders","values":[1]}]}),
+        json!({"labels":vec!["A";9],"series":[{"name":"Orders","values":vec![1;9]}]}),
+        json!({"shape":"bar","series":vec![series.clone();7]}),
+        json!({"shape":"area","labels":vec!["A";201],"series":[{"name":"Orders","values":vec![1;201]}]}),
+        json!({"shape":"line","labels":vec!["語".repeat(80);200],"series":[{"name":"Orders","values":vec![1;200]}]}),
+        json!({"currency":"USD"}),
+        json!({"unit":"money"}),
+        json!({"unit":"money","currency":"usd"}),
+        json!({"y_axis":"y".repeat(81)}),
+        json!({"title":" "}),
+        json!({"shape":"pie"}),
+        json!({"extra":true}),
+    ] {
+        let mut bad = ring.clone();
+        bad.as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        assert!(emit(&server, &token, bad, false).await.is_err(), "{patch}");
+    }
+    emit(&server, &token, ring, false).await.unwrap();
+    emit(&server,&token,json!({"kind":"chart","shape":"line","title":"Change","unit":"percent","labels":vec!["A";200],"series":vec![json!({"name":"Orders","values":vec![1;200]});6]}),false).await.unwrap();
+}
+
 fn decision() -> Value {
     json!({"kind":"decision_card","title":"Which plan?","fields":[
         {"input":"single_choice","key":"plan","label":"Plan","required":true,
          "options":[{"label":"Basic","value":"b"}]},
         {"input":"text","key":"note","label":"Note","max_len":4}
     ]})
+}
+
+#[tokio::test]
+async fn page_source_is_read_apart_and_can_never_answer() {
+    let (server, mut client, c, _, t, token) = setup(false).await;
+    let page =
+        |html: &str| json!({"kind":"page","title":"Calendar","about":"Three days","html":html});
+    let text = "<p>private page source</p><script src='https://example.invalid/file'></script>";
+    for bad in [
+        page(" "),
+        page(&"é".repeat(zerohead_core::PAGE_BYTES / 2 + 1)),
+        json!({"kind":"page","title":"A","about":"B","path":"../outside"}),
+        json!({"kind":"page","title":"A","about":"B","html":text,"pictures":[]}),
+        json!({"kind":"page","title":"A","about":"B","html":text,"path":"test"}),
+    ] {
+        assert!(emit(&server, &token, bad, false).await.is_err());
+    }
+    assert!(emit(&server, &token, page(text), true).await.is_err());
+    let (_, response) = post(&server.url("/mcp"),Some(&token),json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"present_ui","arguments":{"block":page(text)}}
+    })).await;
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let report = response["result"]["content"][0]["text"].as_str().unwrap();
+    let card = event(&mut client, "ui_block.created").await;
+    assert_eq!(card["task_id"], t);
+    assert!(!card.to_string().contains("private page source"));
+    assert_eq!(
+        client
+            .ok("ui_blocks.list", json!({"company_id":c,"task_id":t}))
+            .await,
+        json!([card])
+    );
+    let mut read = json!({"company_id":c,"block_id":card["id"],"offset":0});
+    let response = client.ok("ui_blocks.read_page", read.clone()).await;
+    assert_eq!(response["total_bytes"], text.len());
+    assert_eq!(response["mime_type"], "application/octet-stream");
+    assert!(card["payload"].get("pictures").is_none());
+    assert!(report.contains("offline") && !report.contains("example.invalid"));
+    read["width"] = json!(360);
+    client.fails("ui_blocks.read_page", read).await;
+    for action in ["dismiss", "apply", "submit"] {
+        client
+            .fails(
+                "ui_blocks.resolve",
+                json!({"company_id":c,"block_id":card["id"],"action":action}),
+            )
+            .await;
+    }
+    assert!(
+        client.ok("inbox.list", json!({"company_id":c})).await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 fn checklist() -> Value {
@@ -311,6 +429,12 @@ async fn unchecking_a_full_card_returns_a_validation_error_and_preserves_the_car
 #[tokio::test]
 async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     let (server, mut client, c, a, _, token) = setup(false).await;
+    client
+        .ok(
+            "instance.update_settings",
+            json!({"time_zone":"Asia/Tokyo"}),
+        )
+        .await;
     let other =
         client.ok("companies.create", json!({"name":"Other"})).await["company"]["id"].clone();
     let foreign = client
@@ -331,6 +455,7 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     for bad in [
         json!({"op":"create_team","name":"Child","parent_team_id":foreign}),
         json!({"op":"create_task","title":"/mode auto"}),
+        json!({"op":"create_routine","name":"Too often","prompt":"Check","schedule":{"kind":"daily","at":"08:00","also":["08:30"]},"assignee_agent_id":a}),
         json!({"op":"update_company_policy","field":"agents_hire_without_approval","enabled":true}),
         json!({"op":"update_agent","agent_id":a,"patch":{"adapter_config":{"command":"no"}}}),
     ] {
@@ -343,7 +468,7 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     let ops = json!([
     {"op":"create_team","name":"Review"},
     {"op":"create_task","title":"Prepare report"},
-    {"op":"create_routine","name":"Daily","prompt":"Prepare briefing","schedule":{"kind":"daily","at":"08:00"},"assignee_agent_id":a},
+    {"op":"create_routine","name":"Daily","prompt":"Prepare briefing","schedule":{"kind":"daily","at":"08:00","also":["10:00","13:15"]},"assignee_agent_id":a},
     {"op":"set_budget","scope":"company","monthly_limit_cents":3000},
     {"op":"update_agent","agent_id":a,"patch":{"role":"Lead"}},
     {"op":"create_agent","name":"Writer","role":"Writer","instructions":"Write reviews","adapter":"claude_code"},
@@ -352,6 +477,13 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     ]);
     emit(&server, &token, proposal(ops), false).await.unwrap();
     let card = event(&mut client, "ui_block.created").await;
+    assert_eq!(card["payload"]["operations"][2]["time_zone"], "Asia/Tokyo");
+    client
+        .ok(
+            "instance.update_settings",
+            json!({"time_zone":"Europe/Paris"}),
+        )
+        .await;
     assert!(
         card["payload"]["impact_notes"][3]
             .as_str()
@@ -397,6 +529,22 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
     }
     assert!(steps[5]["approval_id"].is_string(), "{steps}");
     assert!(steps[2]["approval_id"].is_string(), "{steps}");
+    let review = client
+        .ok(
+            "approvals.get",
+            json!({"company_id":c,"approval_id":steps[2]["approval_id"]}),
+        )
+        .await;
+    assert_eq!(
+        review["approval"]["routine_times"],
+        "Every day at 08:00, 10:00, 13:15"
+    );
+    assert!(
+        review["approval"]["details"]
+            .as_str()
+            .unwrap()
+            .contains("08:00, 10:00, 13:15")
+    );
     // The role edit in the same proposal leaves what this request shows as it was.
     let result = client
         .ok(
@@ -405,6 +553,16 @@ async fn proposals_check_company_drift_and_claim_before_concurrent_apply() {
         )
         .await;
     assert_eq!(result["approval"]["status"], "approved");
+    assert_eq!(
+        client.ok("routines.list", company.clone()).await["routines"][0]["schedule"]["also"],
+        json!(["10:00", "13:15"])
+    );
+    assert!(
+        result["approval"]["details"]
+            .as_str()
+            .unwrap()
+            .contains("08:00, 10:00, 13:15 (Asia/Tokyo)")
+    );
     assert_eq!(steps[6]["status"], "skipped");
     assert_eq!(steps[7]["status"], "failed");
     for (method, field, n) in [
@@ -461,163 +619,6 @@ async fn dismiss_waiting_card_answers_inbox_and_normal_answers_expire_it() {
     assert_eq!(
         client.ok("ui_blocks.list", query).await[1]["status"],
         "expired"
-    );
-    server.stop().await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn standalone_chat_is_non_mutating_and_commits_answers_with_turns() {
-    use std::os::unix::fs::PermissionsExt;
-    let server = TestServer::start_unconnected().await;
-    server.server.enable_old_chat_for_test();
-    let mut client = server.client().await;
-    let company = client
-        .ok("companies.create", json!({"name":"Context"}))
-        .await["company"]["id"]
-        .clone();
-    let fence = |block: Value| format!("```zerohead-ui\n{block}\n```\n");
-    let forbidden = format!(
-        "{}{}```zerohead-ui\ninvalid\n```\n",
-        fence(
-            json!({"kind":"action_proposal","title":"Change","operations":[{"op":"create_team","name":"Forbidden"}]})
-        ),
-        fence(json!({"kind":"entity_snapshot","refs":[{"kind":"agent","id":"abc"}]}))
-    );
-    let table =
-        fence(json!({"kind":"metric_table","title":"Scores","columns":["Test"],"rows":[["Pass"]]}));
-    let link = json!({"kind":"link","url":"https://example.com/report","title":"Report"});
-    let reply = format!(
-        "Summary\n{forbidden}{}{}{}{table}{table}```zerohead-attach\n{link}\n```",
-        fence(decision()),
-        fence(checklist()),
-        fence(full_checklist())
-    );
-    let result = json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":"test"});
-    let script = server.dir.path().join("card-chat.sh");
-    std::fs::write(
-        &script,
-        format!(
-            r#"#!/bin/sh
-if [ "$1" = "--version" ]; then echo "claude 1.0.0"; exit 0; fi
-if [ "$1" = "auth" ]; then echo '{{"loggedIn":true}}'; exit 0; fi
-test -n "$ZEROHEAD_AGENT_SESSION" || exit 1
-case "$*" in
-  *zerohead-ui*zerohead-attach*) ;;
-  *) exit 1 ;;
-esac
-cat >/dev/null
-printf '%s\n' '{result}'
-"#
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    server
-        .server
-        .harnesses()
-        .connect(zerohead_core::AdapterKind::ClaudeCode, script.to_str())
-        .await
-        .unwrap();
-    let chat = client
-        .ok(
-            "standalone_chat.create",
-            json!({"company_id":company,"adapter":"claude_code","initial_message":"Review"}),
-        )
-        .await["chat"]["id"]
-        .clone();
-    let query = json!({"chat_id":chat});
-    let first = event(&mut client, "standalone_chat.ui_block_created").await;
-    let cards = client.ok("standalone_chat.ui_blocks", query.clone()).await;
-    assert_eq!(cards.as_array().unwrap().len(), 4);
-    assert_eq!(cards[0], first);
-    let attached = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        client.event_named("standalone_chat.attachment_created"),
-    )
-    .await
-    .unwrap();
-    assert_eq!(attached["data"]["attachment"]["url"], link["url"]);
-    let transcript = client.ok("standalone_chat.get", query.clone()).await;
-    assert_eq!(
-        transcript["messages"][1]["content"]
-            .as_str()
-            .unwrap()
-            .trim(),
-        format!("Summary\n{forbidden}{table}").trim()
-    );
-    assert_eq!(
-        client.ok("teams.list", json!({"company_id":company})).await["teams"],
-        json!([])
-    );
-    let method = "standalone_chat.resolve_ui_block";
-    let error = client.call(method, json!({
-        "chat_id":chat,"block_id":cards[2]["id"],"action":"toggle_check","item_index":0,"checked":false
-    })).await.unwrap_err();
-    assert_eq!(error.message, "Card exceeds 32 KiB.");
-    assert_eq!(
-        client.ok("standalone_chat.ui_blocks", query.clone()).await[2],
-        cards[2]
-    );
-    let toggled=client.ok(method,json!({"chat_id":chat,"block_id":cards[1]["id"],"action":"toggle_check","item_index":0,"checked":true})).await;
-    assert_eq!(toggled["payload"]["items"][0]["checked"], true);
-    assert_eq!(
-        event(&mut client, "standalone_chat.ui_block_updated").await,
-        toggled
-    );
-    let dismissed = client
-        .ok(
-            method,
-            json!({"chat_id":chat,"block_id":cards[2]["id"],"action":"dismiss"}),
-        )
-        .await;
-    assert_eq!(dismissed["status"], "dismissed");
-    let submit =
-        json!({"chat_id":chat,"block_id":first["id"],"action":"submit","answers":{"plan":"b"}});
-    let resolved = client.ok(method, submit.clone()).await;
-    assert_eq!(resolved["status"], "resolved");
-    assert_eq!(client.ok(method, submit).await, resolved);
-    let transcript = client.ok("standalone_chat.get", query.clone()).await;
-    assert_eq!(transcript["messages"].as_array().unwrap().len(), 4);
-    assert!(
-        transcript["messages"][2]["content"]
-            .as_str()
-            .unwrap()
-            .contains("Plan: Basic")
-    );
-    // Answering a decision quotes the old title and field labels in a new user turn.
-    // Keep the card visible after disconnect without sending that text to the new context.
-    let next = event(&mut client, "standalone_chat.ui_block_created").await;
-    assert_eq!(next["kind"], "decision_card");
-    client
-        .ok(
-            "standalone_chat.update",
-            json!({"chat_id":chat,"company_id":null}),
-        )
-        .await;
-    let stale =
-        json!({"chat_id":chat,"block_id":next["id"],"action":"submit","answers":{"plan":"b"}});
-    let error = client.call(method, stale).await.unwrap_err();
-    assert_eq!(error.code, zerohead_core::ErrorCode::Conflict);
-    assert_eq!(
-        client.ok("standalone_chat.ui_blocks", query.clone()).await[4],
-        next
-    );
-    assert_eq!(
-        client.ok("standalone_chat.get", query.clone()).await["messages"]
-            .as_array()
-            .unwrap()
-            .len(),
-        4
-    );
-    client.ok("standalone_chat.delete", query).await;
-    assert!(
-        server
-            .server
-            .store()
-            .standalone_ui_blocks(&chat.as_str().unwrap().into())
-            .unwrap()
-            .is_empty()
     );
     server.stop().await;
 }
@@ -805,7 +806,7 @@ async fn saved_views_are_scoped_bounded_and_transient() {
             "routines.create",
             json!({
                 "company_id":c,"title":"Morning","agent_id":agent,"instructions":"Check work",
-                "schedule":{"kind":"daily","at":"09:00"},"time_zone":"UTC","paused":true
+                "schedule":{"kind":"daily","at":"09:00","also":["11:00","16:30"]},"time_zone":"UTC","paused":true
             }),
         )
         .await;
@@ -817,7 +818,12 @@ async fn saved_views_are_scoped_bounded_and_transient() {
     assert_eq!(rows[1]["refs"], json!([{"kind":"agent","id":agent}]));
     assert_eq!(
         rows[2]["rows"][0],
-        json!(["Morning", "Daily at 09:00", "UTC", "Paused"])
+        json!([
+            "Morning",
+            "Every day at 09:00, 11:00, 16:30",
+            "UTC",
+            "Paused"
+        ])
     );
     assert_eq!(rows[3]["rows"], json!([]));
     client.ok("lenses.delete", key.clone()).await;
@@ -886,6 +892,83 @@ async fn save_lens_requires_review_tracks_teams_and_rechecks_capacity() {
                 .unwrap()
                 .len(),
             if full { 10 } else { 1 }
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn review2_a_page_over_the_limit_of_cards_starts_no_browser() {
+    use std::os::unix::fs::PermissionsExt;
+    let (server, _client, _, _, _, token) = setup(false).await;
+    let started = server.dir.path().join("started");
+    let browser = server.dir.path().join("browser");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *remote-debugging-port*) echo x >> '{}';; esac\n",
+        started.display()
+    );
+    std::fs::write(&browser, script).unwrap();
+    std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let store = server.server.store().clone();
+    let mut config = store.get_browser_config().unwrap();
+    config.binary_path = Some(browser.display().to_string());
+    store.set_browser_config(&config).unwrap();
+    let page = json!({"kind":"page","title":"Calendar","about":"Three days","html":"<p>Mon</p>"});
+    emit(&server, &token, page.clone(), false).await.unwrap();
+    assert!(!started.exists(), "posting a page started Chromium");
+    for _ in 0..3 {
+        emit(&server, &token, checklist(), false).await.unwrap();
+    }
+    let refused = emit(&server, &token, page, false).await.unwrap_err();
+    assert!(refused.contains("four cards"), "{refused}");
+    assert!(!started.exists(), "Chromium was started for a refused card");
+}
+
+// PAGE2-5: zerohead writes the words of a page before inserting its card.
+// When it ends in between (an update, a restart), the words stay. No card names them, so they do
+// not go away with the chat or the task, and they travel with every export.
+#[tokio::test]
+async fn review2_a_page_that_was_cut_off_is_gone_after_the_next_start() {
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path().join("data");
+    let at = data.clone();
+    let server = TestServer::start_with(|config| config.home = at).await;
+    let mut client = server.client().await;
+    let company =
+        client.ok("companies.create", json!({"name":"Cards"})).await["company"]["id"].clone();
+    let company = zerohead_core::CompanyId::from(company.as_str().unwrap());
+    let cut = server
+        .server
+        .store()
+        .company_attachments_dir(&company)
+        .join("pages")
+        .join(zerohead_core::UiBlockId::new().as_str());
+    std::fs::create_dir_all(&cut).unwrap();
+    std::fs::write(cut.join("source"), "<p>private page source</p>").unwrap();
+    client.close().await;
+    server.stop().await;
+    let server = TestServer::start_with(|config| config.home = data).await;
+    assert!(!cut.exists(), "the words of a page without a card stayed");
+    server.stop().await;
+}
+
+// PAGE2-10: Windows reads `/\` and `\/` at the beginning of a path as it reads `\\`: as another
+// computer's folder. Looking for it signs in there with this person's name and password hash.
+#[cfg(windows)]
+#[tokio::test]
+async fn review2_a_network_path_is_refused_before_anything_looks_for_it() {
+    let (server, _client, _, _, _, token) = setup(false).await;
+    for path in [
+        r"\\127.0.0.1\sample\a.html",
+        r"//127.0.0.1/sample/a.html",
+        r"/\127.0.0.1\sample\a.html",
+        r"\/127.0.0.1/sample/a.html",
+    ] {
+        let page = json!({"kind":"page","title":"A","about":"B","path":path});
+        let refused = emit(&server, &token, page, false).await.unwrap_err();
+        assert!(
+            refused.contains("local file in the run folder"),
+            "{path}: {refused}"
         );
     }
 }

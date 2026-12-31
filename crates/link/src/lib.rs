@@ -1,17 +1,19 @@
-//! Client for zerohead Connect, on the computer and on a code-paired device.
+//! Client for zerohead Connect, on the computer and on a device.
 //!
 //! The computer side is the hosted device-code flow, computer registration,
 //! the authenticated relay, offline access-pass checks, and E2EE. The device
-//! side is pairing-code redemption, access passes, and the device relay channel.
+//! side uses access passes and the device relay channel. [`account`] is
+//! what an account with a trust list adds.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
-use std::{fmt, sync::Arc, time::Duration};
+use std::{fmt, future::Future, sync::Arc, time::Duration};
 use thiserror::Error;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use url::Url;
 use zeroize::Zeroize;
 
+pub mod account;
 mod crypto;
 mod device;
 mod framing;
@@ -29,15 +31,14 @@ pub use device::{
 };
 pub use framing::{CloseFrame, Frame, FrameType};
 pub use http::{
-    account_info, cancel_pairing_code, create_hook, create_pairing_code, create_whatsapp_hook,
-    delete_hook, delete_paired_device_self, delete_whatsapp_hook, fetch_access_pass,
-    list_account_devices, open_app_sign_in, pairing_status, poll_device_login, redeem_pairing_code,
-    register_computer, remove_paired_device, send_push, sign_in_with_password, sign_out,
-    sign_up_with_password, start_device_login, unlink_computer, unlink_this_computer,
+    account_info, create_hook, create_whatsapp_hook, delete_hook, delete_paired_device_self,
+    delete_whatsapp_hook, fetch_access_pass, list_account_devices, open_app_sign_in,
+    poll_device_login, register_computer, remove_paired_device, send_push, sign_out,
+    start_device_login, unlink_computer, unlink_this_computer,
 };
 pub use relay::{
-    APP_SIGN_IN_KIND, CloseDone, DEVICE_REFUSED, HookDelivery, Link, LinkStatus, Session,
-    SessionCloser, SessionParts, Urgency,
+    APP_SIGN_IN_KIND, CloseDone, DEVICE_REFUSED, HookDelivery, JUDGE_TIMEOUT, Link, LinkStatus,
+    Session, SessionCloser, SessionParts, Urgency,
 };
 
 const DEFAULT_HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -342,9 +343,43 @@ pub enum PushOutcome {
     Rejected,
 }
 
+/// A device that proved its key and showed a valid pass, before the computer says whether it may
+/// come in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceHello {
+    pub device_id: String,
+    pub public_key: Vec<u8>,
+    /// What it said about its trust list (PROTOCOL.md §17.6): the hash of its newest entry, and
+    /// its entries from the start.
+    pub trust_head: Option<[u8; 32]>,
+    pub trust_entries: Vec<Vec<u8>>,
+}
+
+/// `Err` with the reason of the `4401` close.
+pub type Judgement = std::pin::Pin<Box<dyn Future<Output = Result<(), &'static str>> + Send>>;
+
+/// The reasons of a `4401` when a computer with a trust list does not take a device
+/// (PROTOCOL.md §17.6). After the first one an app connects once more, with its entries.
+pub const TRUST_BEHIND: &str = "trust_behind";
+pub const DEVICE_NOT_APPROVED: &str = "device_not_approved";
+
 /// The computer's own record of devices: the public key pinned for each one (PROTOCOL.md §7.3
 /// step 4), and the devices the owner refused on this computer.
 pub trait DevicePins: Send + Sync + 'static {
+    /// Whether this device may come in. The link goes on with its other devices meanwhile, and
+    /// gives up after [`JUDGE_TIMEOUT`]. By default a key is the one pinned for the device, or
+    /// new.
+    fn judge(self: Arc<Self>, hello: DeviceHello) -> Judgement {
+        let pinned = self.get(&hello.device_id);
+        let allowed = pinned.is_none_or(|key| key == hello.public_key);
+        Box::pin(std::future::ready(if allowed {
+            Ok(())
+        } else {
+            Err("unauthorized")
+        }))
+    }
+    /// The service says that something about the account changed (PROTOCOL.md §18.8).
+    fn account_changed(&self) {}
     fn get(&self, device_id: &str) -> Option<Vec<u8>>;
     fn pin(&self, device_id: &str, public_key: &[u8]);
     /// `true` turns the device's sockets away with `4401` as they open, before a handshake is
@@ -365,36 +400,6 @@ pub struct AccountInfo {
 pub struct RegisteredDevice {
     pub id: String,
     pub name: String,
-}
-
-/// A pairing code a computer asked for, to be shown to the owner (PROTOCOL.md §10.1).
-///
-/// # Secret handling
-///
-/// The code is a secret for ten minutes: whoever enters it first becomes a device of this
-/// computer. Serializing this type writes it in plaintext, [`fmt::Debug`] redacts it, and
-/// [`Drop`] zeroizes it.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct PairingCode {
-    pub id: String,
-    /// `ABCDE-FGHJK`.
-    pub code: String,
-    /// Unix milliseconds.
-    pub expires_at: i64,
-}
-impl fmt::Debug for PairingCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PairingCode")
-            .field("id", &self.id)
-            .field("code", &"[REDACTED]")
-            .field("expires_at", &self.expires_at)
-            .finish()
-    }
-}
-impl Drop for PairingCode {
-    fn drop(&mut self) {
-        self.code.zeroize();
-    }
 }
 
 /// The computer's hook address (`POST /v1/computers/me/hook`, PROTOCOL.md §12.1). Whoever holds
@@ -423,23 +428,6 @@ impl Drop for HookAddress {
     fn drop(&mut self) {
         self.url.zeroize();
     }
-}
-
-/// What became of a pairing code (`GET /v1/computers/me/pairing-codes/:id`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PairingProgress {
-    pub status: PairingOutcome,
-    pub expires_at: i64,
-    /// The device that used the code, once one has.
-    pub device: Option<RegisteredDevice>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PairingOutcome {
-    Pending,
-    Redeemed,
-    Expired,
 }
 
 pub fn generate_computer_keys() -> ComputerKeys {

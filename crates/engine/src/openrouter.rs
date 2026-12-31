@@ -1,8 +1,7 @@
 //! Agents that run on OpenRouter models through Pi or OpenCode (`plan/15`).
 //!
 //! There is no field that says so: an agent uses OpenRouter when its settings name it, so a hand
-//! configured agent and one made by the app are the same. The app (`web/src/lib/openrouter.ts`)
-//! and the terminal UI (`crates/tui/src/openrouter.rs`) mirror these rules.
+//! configured agent and one made by the app are the same.
 
 use serde_json::Value;
 use zerohead_core::Agent;

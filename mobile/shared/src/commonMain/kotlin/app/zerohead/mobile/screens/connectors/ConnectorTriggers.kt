@@ -6,12 +6,14 @@ import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Connector
 import app.zerohead.mobile.model.Trigger
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.settings.NeedsAccount
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.OccasionSteps
 import app.zerohead.mobile.shared.StepsField
 import app.zerohead.mobile.shared.stepsHint
 import app.zerohead.mobile.shared.stepsText
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.json.*
 
 @Composable
@@ -25,15 +27,17 @@ internal fun ConnectorTriggers(here: Here, connector: Connector) {
     var events by remember { mutableStateOf<Trigger?>(null) }
     var removing by remember { mutableStateOf<Trigger?>(null) }
     val work = rememberWork()
-    val delivery = rememberLive(here.computer, here.key("composio/trigger-delivery"), { it.name == "composio.changed" }) {
+    val delivery = rememberLive(here.computer, here.key("composio/trigger-delivery"), { it.name == "composio.changed" || DeviceSettingsChanges.connected(it) }) {
         api.triggerDelivery()
     }
     Label("Triggers")
     Loaded(delivery, "Checking trigger delivery…") { state ->
-        if (state.on) {
+        if (!state.linked) {
+            NeedsAccount("To receive events from Composio, add this computer to a free zerohead account.")
+        } else if (state.on) {
             if (writable && connector.composio?.accountStatus == "active") OutlineButton("Add a trigger") { adding = true }
         } else {
-            Note(if (state.linked) "Trigger events are turned off." else "Link this computer to zerohead Connect to receive trigger events.")
+            Note("Triggers start a task or record events when something happens in ${connector.name}. They are turned off.")
         }
         if (writable && state.linked) PlainButton(if (state.on) "Turn off trigger delivery" else "Turn on trigger delivery") {
             toggleDelivery = true
@@ -54,14 +58,13 @@ internal fun ConnectorTriggers(here: Here, connector: Connector) {
             var released by remember(trigger.id, trigger.held?.since) { mutableStateOf(false) }
             Card {
                 Text(trigger.name)
-                Note(if (trigger.rule == "record") "Records events" else "Creates a task for ${here.all.nameOf(trigger.agentId)}")
+                Note(triggerLine(trigger, trigger.agentId?.let(here.all::nameOf), here.all.now))
                 if (here.levels.hasSteps && trigger.rule == "create_task") {
                     if (trigger.steps.isNotEmpty()) Note(stepsText(here, trigger.steps))
                     trigger.lastOccasion?.let { last -> OccasionSteps(here, last) { triggers.refresh() } }
                 }
-                if (trigger.paused) Note("Paused")
-                else trigger.held?.takeIf { trigger.rule == "create_task" }?.let { hold ->
-                    Note("Reached its limit of ${hold.limit} tasks ${if (hold.cap == "day") "today" else "this hour"}.")
+                triggerHold(trigger)?.let { hold ->
+                    Note(hold, color = if (trigger.resume == "owner") Zh.colors.text else Zh.colors.textMuted)
                     if (writable && !released) OutlineButton("Let it create tasks again", enabled = !work.busy) {
                         work.run {
                             api.triggerUpdate(trigger.id) { put("release", true) }
@@ -105,21 +108,12 @@ internal fun ConnectorTriggers(here: Here, connector: Connector) {
                 list.forEach { event ->
                     Card {
                         Text(event.summary)
-                        Note(when (event.outcome) {
-                            "recorded" -> "Recorded"
-                            "added_to_task" -> "Added to a task"
-                            "created_task" -> "Created a task"
-                            "held_by_cap" -> "Held by its cap"
-                            "own_action" -> "Recorded. It came from an agent’s own action."
-                            "not_handled" -> "Not handled"
-                            else -> event.outcome
-                        })
-                        event.detail?.let { Note(it) }
+                        Note("${eventOutcome(event) { here.all.task(it)?.number }} · ${agoWords(event.receivedAt, here.all.now)}")
                         event.taskId?.let { TextLink("Open task") { events = null; here.go(TaskRoute(it)) } }
                         event.payload?.let { data ->
                             var expanded by remember(event.id) { mutableStateOf(false) }
                             PlainButton(if (expanded) "Hide event details" else "Show event details") { expanded = !expanded }
-                            if (expanded) Exact(data.toString())
+                            if (expanded) Exact(readable.encodeToString(JsonElement.serializer(), data))
                         }
                     }
                 }
@@ -127,6 +121,8 @@ internal fun ConnectorTriggers(here: Here, connector: Connector) {
         }
     }
 }
+
+private val readable = Json { prettyPrint = true }
 
 @Composable
 private fun TriggerEditor(here: Here, connector: Connector, trigger: Trigger?, close: () -> Unit, saved: () -> Unit) {
@@ -200,7 +196,7 @@ private fun TriggerEditor(here: Here, connector: Connector, trigger: Trigger?, c
             fields.forEach { field ->
                 val value = values[field.name] ?: field.initial
                 val label = if (field.required) field.label else "${field.label} (optional)"
-                Field(label, hint = field.hint.takeIf { it.isNotEmpty() }) {
+                Field(label, hint = listOf(field.hint, if (field.kind == "list") "Separate items with commas." else "").filter(String::isNotEmpty).joinToString(" ").ifEmpty { null }) {
                     if (field.kind == "boolean") Select(label, listOf(Option("", "Choose"), Option("true", "Yes"), Option("false", "No")), value,
                         { values = values + (field.name to it) }, enabled = !work.busy)
                     else Input(value, { values = values + (field.name to it) }, label, enabled = !work.busy)
@@ -217,9 +213,10 @@ private fun TriggerEditor(here: Here, connector: Connector, trigger: Trigger?, c
                 "Changing them stops the steps that have not started yet." else stepsHint(steps)) {
                 StepsField(here, steps, { steps = it }, !work.busy)
             }
-            Field("Task title (optional)") { Input(template, { template = it }, "Task title (optional)", enabled = !work.busy) }
+            Field("Task title (optional)", hint = "Use {field} for a field of the event, such as “New email from {sender}”.") { Input(template, { template = it }, "Task title (optional)", enabled = !work.busy) }
             Field("Tasks an hour, at most", hint = "0 to 60") { Input(hour, { hour = it }, "Tasks an hour, at most", enabled = !work.busy) }
             Field("Tasks a day, at most", hint = "0 to 60") { Input(day, { day = it }, "Tasks a day, at most", enabled = !work.busy) }
+            Note("One task at a time: while a task is open, later events are added to it without starting another run.")
             Field("At a cap") {
                 Select("At a cap", listOf(Option("owner", "Wait for me"), Option("auto", "Resume automatically")), resume, { resume = it }, enabled = !work.busy)
             }

@@ -1,23 +1,37 @@
 package app.zerohead.mobile.screens.inbox
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.MemoryChanges
 import app.zerohead.mobile.data.approvals
@@ -26,10 +40,18 @@ import app.zerohead.mobile.data.memory
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.data.runs
+import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.Room
+import app.zerohead.mobile.desktop.TwoParts
+import app.zerohead.mobile.desktop.idOf
+import app.zerohead.mobile.desktop.rememberDraft
+import app.zerohead.mobile.desktop.standsBeside
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.approvalActor
 import app.zerohead.mobile.lib.asksForBrowser
 import app.zerohead.mobile.lib.cleanInboxWords
+import app.zerohead.mobile.lib.connectorsToSignIn
 import app.zerohead.mobile.lib.inboxKind
 import app.zerohead.mobile.lib.inboxKinds
 import app.zerohead.mobile.lib.inboxMatches
@@ -47,7 +69,9 @@ import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Field
+import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.Hairline
+import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Input
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
@@ -63,7 +87,10 @@ import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
+import app.zerohead.mobile.parts.Top
 import app.zerohead.mobile.parts.Trouble
+import app.zerohead.mobile.parts.Wide
+import app.zerohead.mobile.parts.WriteBox
 import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.press
@@ -90,7 +117,17 @@ import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 
 @Composable
-fun InboxScreen(here: Here) {
+fun InboxScreen(here: Here) = Room { InboxList(here, it) }
+
+/** [width] is the room of a window. In one, what needs the owner is a card, and the rest is a row that opens beside the list. */
+@Composable
+private fun InboxList(here: Here, width: Dp) {
+    val desk = Zh.desk
+    val beside = here.standsBeside()
+    val opened = beside.idOf<ItemRoute> { it.id } ?: beside.idOf<ApprovalRoute> { it.id }
+    // Read as soon as it is opened, it stays where it was until another one is.
+    var last by rememberSaveable { mutableStateOf("") }
+    if (opened != null) SideEffect { last = opened }
     var search by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf("all") }
     var filters by rememberSaveable { mutableStateOf(false) }
@@ -105,7 +142,38 @@ fun InboxScreen(here: Here) {
     val byInbox = blocks.value.orEmpty().groupBy { it.inboxItemId }
     val names = here.all.agentList.associate { it.id to it.name }
     val filtering = search.isNotBlank() || kind != "all"
-    Screen {
+    fun InboxItem.unread() = readAt == null && doneAt == null
+    fun InboxItem.new() = toRead || desk && id == last && !needsYou && doneAt == null
+
+    /** In a window: one line, which opens the whole item beside the list. */
+    @Composable
+    fun Line(item: InboxItem) {
+        val said = inboxNote(item, item.agentId?.let(here.all::nameOf), here.all.now)
+        val kindWord = said.substringBefore(" · ")
+        val amber = Zh.colors.light
+        val title = titleOf(here, item, names)
+        val approval = byApproval[item.approvalId]
+        val preview = if (isTrackerBody(item, approval)) approval?.let(::trackerWrite)?.let(::trackerWriteLine).orEmpty()
+            else inboxPreview(cleanInboxWords(item.body, names), title, item.needsYou).text
+        val target = targetLabel(here, item)
+        DeskRow(
+            AnnotatedString(title), { here.go(routeOf(item)) }, over = rich { if (item.needsYou) colored(kindWord, amber) else append(kindWord); append(said.removePrefix(kindWord)) },
+            note = preview, noteLines = if (beside == null) 2 else 1,
+            acts = listOfNotNull(
+                target?.let { Act(it, Lucide.ExternalLink) { openInboxTarget(here, item) } },
+                Act("Mark read", Lucide.Check, enabled = !work.busy) { work.run { here.api.inbox.markRead(item.id); all.refresh() } }.takeIf { item.unread() && item.kind != "run_limit" },
+            ),
+            on = opened != null && (opened == item.id || opened == item.approvalId), alone = beside == null,
+            leading = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Unread(item.unread(), item.needsYou)
+                    AgentFace(item.agentId, item.agentId?.let(here.all::nameOf) ?: "zerohead", size = 30.dp)
+                }
+            },
+        )
+    }
+
+    Screen(wide = if (desk && beside == null && width >= TWO) Wide.LIST else Wide.WORDS) {
         live(all, "Loading your Inbox.") { inbox ->
             val available = inbox.items.filter { it.kind != "run_limit" || it.doneAt == null }
             val shown = available.filter { item ->
@@ -119,7 +187,31 @@ fun InboxScreen(here: Here) {
             val subtitle = if (filtering) "Showing ${shown.size} of ${available.size} items." else listOfNotNull(
                 "$needs ${if (needs == 1) "needs" else "need"} you".takeIf { needs > 0 }, "$toRead to read".takeIf { toRead > 0 },
             ).joinToString(", ").ifEmpty { "You are all caught up" } + "."
-            item {
+            val canMark = (inbox.unreadCount > 0 || available.any { it.unread() }) && !work.busy
+            val markAll = { work.run { here.api.inbox.markAllRead(); all.refresh() } }
+            if (desk) item {
+                val box: @Composable (Modifier) -> Unit = { Input(search, { search = it }, "Search inbox items", it, placeholder = "Search inbox") }
+                val kinds = listOf(Option("all", "All kinds")) + (inboxKinds + available.map { it.kind }).distinct().map { Option(it, inboxKind(it)) }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (beside == null) Top("Inbox", subtitle) { if (!filtering) PlainButton("Mark all read", enabled = canMark, onClick = markAll) }
+                    else Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Inbox", Modifier.weight(1f).semantics { heading() }, Zh.type.label)
+                        IconButton(Lucide.Search, if (filtering) "Search and filter (on)" else "Search and filter") { filters = !filters }
+                        IconButton(Lucide.Check, "Mark all read", enabled = canMark, onClick = markAll)
+                    }
+                    if (beside == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        box(Modifier.weight(1f, fill = false).widthIn(max = 320.dp))
+                        Select("Kind", kinds, kind, { kind = it }, compact = true)
+                        if (filtering) PlainButton("Reset filters") { search = ""; kind = "all" }
+                    } else if (filters || filtering) {
+                        box(Modifier)
+                        Select("Kind", kinds, kind, { kind = it })
+                        if (filtering) Note(subtitle)
+                        PlainButton("Reset filters", enabled = filtering) { search = ""; kind = "all" }
+                    }
+                    Trouble(work.error)
+                }
+            } else item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Say("Inbox", subtitle)
                     Actions {
@@ -139,17 +231,31 @@ fun InboxScreen(here: Here) {
                     Trouble(work.error)
                 }
             }
-            for ((label, entries) in listOf("Needs you" to shown.filter { it.needsYou }, "To read" to shown.filter { it.toRead })) {
+            val first = shown.filter { it.needsYou }
+            val then = shown.filter { it.new() }
+            if (desk && beside == null && width >= TWO && first.isNotEmpty() && then.isNotEmpty()) item(key = "inbox/two") {
+                TwoParts(one = {
+                    Label("Needs you")
+                    for (item in first) key(item.id) { InboxCard(here, item, byInbox[item.id].orEmpty(), byApproval[item.approvalId], names) }
+                }) {
+                    Label("To read")
+                    for (item in then) key(item.id) { Line(item) }
+                }
+            } else for ((label, entries) in listOf("Needs you" to first, "To read" to then)) {
                 if (entries.isNotEmpty()) item(key = "inbox/$label") { Label(label) }
                 items(entries, { it.id }) { item ->
-                    InboxCard(here, item, byInbox[item.id].orEmpty(), byApproval[item.approvalId], names)
+                    if (desk && (beside != null || !item.needsYou)) Line(item)
+                    else InboxCard(here, item, byInbox[item.id].orEmpty(), byApproval[item.approvalId], names)
                 }
             }
-            val earlier = shown.filter { !it.needsYou && !it.toRead }
+            val earlier = shown.filter { !it.needsYou && !it.new() }
             if (earlier.isNotEmpty()) {
-                item { PlainButton("Earlier · ${earlier.size}") { earlierOpen = !earlierOpen } }
+                item {
+                    PlainButton("Earlier · ${earlier.size}", if (desk) Modifier.padding(top = 16.dp) else Modifier,
+                        icon = if (!desk) null else if (earlierOpen || filtering) Lucide.ChevronDown else Lucide.ChevronRight) { earlierOpen = !earlierOpen }
+                }
                 if (earlierOpen || filtering) items(earlier, { it.id }) { item ->
-                    InboxCard(here, item, byInbox[item.id].orEmpty(), byApproval[item.approvalId], names)
+                    if (desk) Line(item) else InboxCard(here, item, byInbox[item.id].orEmpty(), byApproval[item.approvalId], names)
                 }
             }
             if (filtering && shown.isEmpty()) item { Note("No items match your search and kind filters.") }
@@ -157,6 +263,19 @@ fun InboxScreen(here: Here) {
         }
     }
 }
+
+/** From here on what needs the owner stands beside what is only to read. */
+private val TWO = 900.dp
+
+/** A request opens its own page while it waits, and anything else itself. */
+private fun routeOf(item: InboxItem): Any = item.approvalId?.takeIf { item.needsYou }?.let(::ApprovalRoute) ?: ItemRoute(item.id)
+
+/** Something new is before a row, or the room for it. */
+@Composable
+private fun Unread(on: Boolean, needsYou: Boolean) = Box(
+    Modifier.size(7.dp).background(if (!on) Color.Transparent else if (needsYou) Zh.colors.light else Zh.colors.textSecondary, CircleShape)
+        .then(if (on) Modifier.semantics { contentDescription = "Unread" } else Modifier),
+)
 
 /** The computer calls every failed run "Run failed", as its kind says already. The task's name says more. */
 private fun titleOf(here: Here, item: InboxItem, names: Map<String, String>): String =
@@ -191,17 +310,17 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
                     work.run { here.api.inbox.markRead(item.id); here.all.inbox.refresh() }
                 }
             }
-            Text(title, Modifier.fillMaxWidth().press { here.go(item.approvalId?.takeIf { item.needsYou }?.let(::ApprovalRoute) ?: ItemRoute(item.id)) }.heightIn(min = 44.dp).wrapContentHeight(), Zh.type.strong)
+            Text(title, Modifier.fillMaxWidth().press { here.go(routeOf(item)) }.heightIn(min = Finger).wrapContentHeight(), Zh.type.strong)
             when {
                 approval?.ask != null && item.needsYou -> {
                     val bot = approvalActor(approval, here.all::nameOf)
-                    ApprovalBody(approval, bot, here.all.task(approval.taskId), here.all.now, null)
+                    ApprovalBody(here, approval, bot, null)
                     var result by remember(approval.id) { mutableStateOf<String?>(null) }
                     if (result == null) AskAnswers(here, approval, bot) { result = it; here.all.inbox.refresh() }
                     result?.let { Note(it) }
                 }
                 open && approval != null && (rawTracker || approval.handoff != null) -> {
-                    ApprovalBody(approval, approvalActor(approval, here.all::nameOf), here.all.task(item.taskId), here.all.now, rememberExact(here, approval))
+                    ApprovalBody(here, approval, approvalActor(approval, here.all::nameOf), rememberExact(here, approval))
                 }
                 tracker != null -> Note(trackerWriteLine(tracker))
                 rawTracker -> Note("Open the approval to review details.")
@@ -236,7 +355,7 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
 @Composable
 fun InboxRow(here: Here, item: InboxItem) = ListRow(
     item.title, null,
-    onClick = { here.go(item.approvalId?.takeIf { item.needsYou }?.let(::ApprovalRoute) ?: ItemRoute(item.id)) },
+    onClick = { here.go(routeOf(item)) },
     line = false,
     leading = if (item.needsYou) ({ Dot(Tone.YOU) }) else null,
 )
@@ -259,7 +378,13 @@ private fun InboxTarget(here: Here, item: InboxItem, enabled: Boolean, open: () 
     if (item.needsYou && asksForBrowser(item, browser)) OutlineButton("Open browser takeover", enabled = enabled) {
         here.go(BrowserRoute(item.agentId?.let(here.all::nameOf)))
     }
+    if (Zh.desk && item.doneAt == null && item.kind == "expired_account" && connectorsToSignIn(here.all.connectors.value.orEmpty()).any { it.id == item.connectorId }) {
+        OutlineButton("Sign in", enabled = enabled) { here.go(ConnectorRoute(checkNotNull(item.connectorId))) }
+    }
     targetLabel(here, item)?.let { PlainButton(it, enabled = enabled, onClick = open) }
+    // An approval opens its own page, and one from a chat can also be answered there.
+    val bot = if (Zh.desk && item.approvalId != null) here.all.chatOf(item.taskId) else null
+    if (bot != null) PlainButton("Open chat", enabled = enabled) { here.openChat(checkNotNull(item.taskId), here.all.nameOf(bot.agentId)) }
 }
 
 private fun openInboxTarget(here: Here, item: InboxItem) {
@@ -282,7 +407,8 @@ private fun openInboxTarget(here: Here, item: InboxItem) {
 internal fun InboxAnswer(here: Here, item: InboxItem, after: () -> Unit = {}) {
     if (!item.needsYou) return
     val work = rememberWork()
-    var answer by rememberSaveable { mutableStateOf("") }
+    val draft = rememberDraft(here, "answer/${item.id}")
+    var answer by draft
     var choice by rememberSaveable { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf(false) }
     if (done) {
@@ -295,7 +421,7 @@ internal fun InboxAnswer(here: Here, item: InboxItem, after: () -> Unit = {}) {
     }
     suspend fun send(option: String?, body: String?) {
         here.api.inbox.answer(item.id, option, body)
-        answer = ""
+        draft.clear()
         done = true
         here.all.inbox.refresh()
         after()
@@ -306,10 +432,14 @@ internal fun InboxAnswer(here: Here, item: InboxItem, after: () -> Unit = {}) {
         }
         "question", "action_needed" -> {
             val placeholder = if (item.kind == "action_needed") "Confirm what you did or reply…" else "Write your answer…"
+            if (Zh.desk) WriteBox(answer, { answer = it }, "Your answer", placeholder, "Send", busy = work.busy, actions = {
+                DictateButton(here, !work.busy) { answer = appendDictation(answer, it) }
+            }) { work.run { send(null, answer.trim()) } } else {
             Input(answer, { answer = it }, "Your answer", placeholder = placeholder, enabled = !work.busy, rows = 3)
             DictateButton(here, !work.busy) { answer = appendDictation(answer, it) }
             OutlineButton("Send", Modifier.fillMaxWidth(), enabled = answer.isNotBlank() && !work.busy) {
                 work.run { send(null, answer.trim()) }
+            }
             }
         }
         "run_limit" -> {
@@ -383,18 +513,21 @@ private fun InboxProposal(here: Here, item: InboxItem) {
 }
 
 @Composable
-internal fun MarkInboxTarget(here: Here, task: String? = null, run: String? = null) {
+internal fun MarkInboxTarget(here: Here, task: String? = null, run: String? = null, resultAt: Long? = null) {
     val unread = here.all.inbox.value?.items.orEmpty().any {
         !it.needsYou && it.readAt == null && it.doneAt == null &&
             (task != null && it.taskId == task || run != null && it.runId == run)
     }
-    var sent by remember(here.company.id, task, run) { mutableStateOf(false) }
-    LaunchedEffect(unread) {
-        if (unread && !sent) {
+    // A task result can count in a chat even when it made no Inbox item.
+    val result = resultAt.takeIf { here.levels.hasTasksInChat }
+    var sent by remember(here.company.id, task, run, result) { mutableStateOf(false) }
+    LaunchedEffect(unread, result) {
+        if ((unread || result != null) && !sent) {
             sent = true
             try {
                 here.api.inbox.markTarget(task, run)
                 here.all.inbox.refresh()
+                if (result != null) here.all.bots.refresh()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

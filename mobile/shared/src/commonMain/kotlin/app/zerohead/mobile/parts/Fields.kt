@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.theme.Zh
 
 /** Inside a dialog fields have no box, and buttons a stronger line. */
@@ -109,13 +110,15 @@ fun Input(
         else -> Zh.type.field
     }
     val style = if (ticket && rows > 1) base.copy(lineHeight = 30.sp) else base
+    // Without an action of its own, Compose never tells anybody that Enter was pressed.
+    val keyboard = if (onGo != null && options.imeAction in setOf(ImeAction.Default, ImeAction.Unspecified)) options.copy(imeAction = ImeAction.Go) else options
     Entry(
         value, onValue,
         modifier.fillMaxWidth().semantics {
             contentDescription = label
             problem?.let { error(it) }
         },
-        style, if (rows == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(rows), interactions, enabled, readOnly = false, options, onGo,
+        style, if (rows == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(rows), interactions, enabled, readOnly = false, keyboard, onGo,
     ) { inner ->
         FieldBox(focused, enabled, ticket, rows > 1) {
             if (value.isEmpty() && placeholder != null) {
@@ -136,6 +139,8 @@ fun PasswordInput(
     go: ImeAction = ImeAction.Go,
     onGo: () -> Unit,
 ) {
+    // Never written down, so an update waits for it.
+    HoldRestart { state.text.isNotEmpty() }
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val ticket = LocalInTicket.current

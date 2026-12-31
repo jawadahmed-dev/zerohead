@@ -34,6 +34,7 @@ pub fn is_harness_adapter(adapter: AdapterKind) -> bool {
             | AdapterKind::Cursor
             | AdapterKind::Pi
             | AdapterKind::Antigravity
+            | AdapterKind::Acp(_)
     )
 }
 
@@ -48,6 +49,7 @@ pub fn adapter_display_name(adapter: AdapterKind) -> &'static str {
         AdapterKind::Antigravity => "Antigravity",
         AdapterKind::Http => "HTTP",
         AdapterKind::Process => "Process",
+        AdapterKind::Acp(tool) => tool.label(),
     }
 }
 
@@ -788,11 +790,24 @@ impl Engine {
             {
                 continue;
             }
-            let cfg = if target.adapter == tools.bot.adapter && target.adapter != agent.adapter {
+            // An agent that asks before it does something never goes on with a tool that does not.
+            let asks = agent_config::asks_first(agent.adapter, &effective_config);
+            if asks && !agent_config::promises_to_ask(target.adapter) {
+                reasons.push(format!(
+                    "{} cannot ask you first",
+                    adapter_display_name(target.adapter)
+                ));
+                continue;
+            }
+            let mut cfg = if target.adapter == tools.bot.adapter && target.adapter != agent.adapter
+            {
                 target_config_for_agent(tools.bot, target)
             } else {
                 target_config_for_agent_with_primary(agent, target, &effective_config)
             };
+            if asks && let Some(cfg) = cfg.as_object_mut() {
+                cfg.insert("permission".to_owned(), Value::from("ask"));
+            }
             // Skip inherited company default entry that matches this agent's primary.
             if target_identity(target.adapter, &cfg) == primary_id {
                 continue;
@@ -859,6 +874,39 @@ impl Engine {
             });
         }
         Ok(Resolution::Exhausted)
+    }
+
+    /// Why no other tool was tried after a run that failed for want of its tool: the agent asks
+    /// first, and the others do not promise that.
+    pub(crate) fn kept_from_fallback(
+        &self,
+        db: &CompanyDb,
+        context: &crate::RunContext,
+    ) -> Option<String> {
+        let agent = db.get_agent(&context.agent_id).ok()?;
+        let task = context.task_id.as_ref().map(|id| db.get_task(id));
+        let task = task.transpose().ok()?;
+        let tools = crate::chat_options::for_task(db, &agent, task.as_ref()).ok()?;
+        let agent = tools.selected.as_ref();
+        let cooldowns = self.inner.store.list_adapter_cooldowns(now_ms()).ok()?;
+        if !agent_config::asks_first(agent.adapter, &agent.adapter_config)
+            || (!cooldowns.iter().any(|one| one.adapter == agent.adapter)
+                && self.usage_hold(agent.adapter, now_ms()).ok()?.is_none())
+        {
+            return None;
+        }
+        let mut names: Vec<_> = effective_chain(agent, &db.company_settings().ok()?)
+            .iter()
+            .filter(|target| !agent_config::promises_to_ask(target.adapter))
+            .map(|target| adapter_display_name(target.adapter))
+            .collect();
+        names.dedup();
+        (!names.is_empty()).then(|| {
+            format!(
+                "It waits for its own tool, because it asks you first and {} cannot promise that.",
+                names.join(" and ")
+            )
+        })
     }
 
     /// Lists all active install-wide adapter cooldowns.

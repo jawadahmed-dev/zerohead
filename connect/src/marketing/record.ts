@@ -3,8 +3,8 @@
  * PROTOCOL.md §13). `pending` is a ticked box that the address has not confirmed; only the link
  * in a confirmation email makes it `on`. No row is `off`.
  */
-import { generateRandomToken, hmacSha256Hex, sha256Hex } from "../crypto/encoding.js";
-import { bump, clientOfAddress, giveBack } from "../db/pairing.js";
+import { generateRandomToken, sha256Hex } from "../crypto/encoding.js";
+import { addressKey, allowSend as allow, type SendAllowance } from "../email/limits.js";
 import type { Env } from "../env.js";
 
 export type MarketingStatus = "off" | "pending" | "on";
@@ -199,42 +199,17 @@ const PER_ACCOUNT_DAY = 3;
 /** For one network address, whichever accounts it speaks for: five in a day. */
 const PER_ADDRESS_DAY = 5;
 
-export interface SendAllowance {
-  allowed: boolean;
-  /** When refused: how long until the limit that refused lets one through. */
-  retryAfterMs: number;
-  /** Gives the email back to the limits: it did not go. */
-  giveBack: () => Promise<void>;
-}
-
 /**
- * Counts one confirmation email for the account and for the network address it was asked from
- * (only a keyed hash of the address is kept, as for pairing codes). The count is the check. An
- * email that is refused here counts for nothing.
+ * Counts one confirmation email for the account and for the network address it was asked from.
  */
-export async function allowSend(
-  env: Env,
-  userId: string,
-  address: string,
-  now: number,
-): Promise<SendAllowance> {
-  const db = env.DB;
-  const from = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `marketing-address:${clientOfAddress(address)}`);
-  const limits: Array<[bucket: string, windowMs: number, most: number]> = [
-    [`marketing:account:5m:${userId}`, FIVE_MINUTES_MS, 1],
-    [`marketing:account:1d:${userId}`, DAY_MS, PER_ACCOUNT_DAY],
-    [`marketing:address:1d:${from}`, DAY_MS, PER_ADDRESS_DAY],
-  ];
-  const buckets = limits.map(([bucket]) => bucket);
-  let retryAfterMs = 0;
-  for (const [bucket, windowMs, most] of limits) {
-    const counted = await bump(db, bucket, now, windowMs);
-    if (counted.count > most) retryAfterMs = Math.max(retryAfterMs, counted.retryAfterMs, 1000);
-  }
-  const giveBackAll = () => giveBack(db, buckets);
-  if (retryAfterMs > 0) {
-    await giveBackAll();
-    return { allowed: false, retryAfterMs, giveBack: async () => undefined };
-  }
-  return { allowed: true, retryAfterMs: 0, giveBack: giveBackAll };
+export async function allowSend(env: Env, userId: string, address: string, now: number): Promise<SendAllowance> {
+  return allow(
+    env.DB,
+    [
+      [`marketing:account:5m:${userId}`, FIVE_MINUTES_MS, 1],
+      [`marketing:account:1d:${userId}`, DAY_MS, PER_ACCOUNT_DAY],
+      [`marketing:address:1d:${await addressKey(env, "marketing-address", address)}`, DAY_MS, PER_ADDRESS_DAY],
+    ],
+    now,
+  );
 }

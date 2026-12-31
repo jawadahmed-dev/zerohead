@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::RunEvent;
 use crate::process::StreamParser;
-use crate::summary::{one_line, tool_input};
+use crate::summary::tool_input;
 
 /// Turns output lines into events and remembers how the run ended.
 #[derive(Debug, Default)]
@@ -91,15 +91,15 @@ impl Parser {
             if block["type"] != "tool_result" {
                 continue;
             }
-            let name = block["tool_use_id"]
-                .as_str()
-                .and_then(|id| self.tools.get(id))
-                .cloned()
-                .unwrap_or_default();
+            let id = block["tool_use_id"].as_str();
+            let name = id.and_then(|id| self.tools.remove(id)).unwrap_or_default();
             events.push(RunEvent::ToolResult {
                 name,
                 ok: block["is_error"] != true,
-                summary: one_line(&content_text(&block["content"])),
+                summary: crate::summary::result_line(
+                    &content_text(&block["content"]),
+                    id.is_none(),
+                ),
             });
         }
         events
@@ -543,6 +543,34 @@ mod tests {
         let second = parser.line(r#"{"type":"system","subtype":"init","session_id":"s-1"}"#);
         assert_eq!(first, vec![RunEvent::Session { id: "s-1".into() }]);
         assert!(second.is_empty());
+    }
+
+    #[test]
+    fn review3_an_unlabelled_card_report_must_match_the_call_id_when_present() {
+        let mut parser = Parser::default();
+        let id = zerohead_core::UiBlockId::new();
+        let report = format!("Presented card {id}.{}", zerohead_core::PAGE_OFFLINE_HINT);
+        for (key, name) in [
+            ("ours", "mcp__zerohead__present_ui"),
+            ("other", "mcp__acme__present_ui"),
+        ] {
+            parser.line(&serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":key,"name":name,"input":{}}]}}).to_string());
+        }
+        for (key, words, hidden) in [
+            (Some("other"), report.clone(), false),
+            (Some("missing"), report.clone(), false),
+            (Some("ours"), report.clone(), true),
+            (None, report.clone(), true),
+            (None, format!("{report}\nAdditional text"), false),
+            (None, "Presented card 1. Removed files".to_owned(), false),
+        ] {
+            let mut events = parser.line(&serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":key,"content":words}]}}).to_string());
+            crate::process::redact_event(&mut events[0], &[]);
+            let RunEvent::ToolResult { summary, .. } = &events[0] else {
+                unreachable!()
+            };
+            assert_eq!(summary.is_empty(), hidden, "{key:?}: {words}");
+        }
     }
 
     #[test]

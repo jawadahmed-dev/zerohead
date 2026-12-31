@@ -18,17 +18,17 @@ import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Sheet
-import app.zerohead.mobile.rpc.ConnectionState
-import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.platform.PhoneRecording
 import app.zerohead.mobile.platform.rememberPhoneMicrophone
+import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.time.TimeSource
 
 /** Records on the phone, transcribes on the computer, then inserts the words into the field. */
 @Composable
@@ -43,6 +43,7 @@ fun DictateButton(here: Here, enabled: Boolean = true, onText: (String) -> Unit)
     var seconds by remember(api) { mutableStateOf(0) }
     var processing by remember(api) { mutableStateOf(false) }
     var opening by remember(api) { mutableStateOf(false) }
+    app.zerohead.mobile.desktop.HoldRestart { opening || recording != null || processing }
     var progress by remember(api) { mutableStateOf(0) }
     var problem by remember(api) { mutableStateOf<String?>(null) }
     var setup by remember(api) { mutableStateOf(false) }
@@ -116,13 +117,13 @@ fun DictateButton(here: Here, enabled: Boolean = true, onText: (String) -> Unit)
         }
     }
     if (recording != null) {
-        Sheet("Voice dictation active", ::cancel, out = { PlainButton("Cancel dictation", onClick = ::cancel) },
-            main = { MainButton("Stop dictation", onClick = ::finish) }) {
+        Sheet("Voice dictation active", { cancel() }, out = { PlainButton("Cancel dictation", onClick = { cancel() }) },
+            main = { MainButton("Stop dictation", onClick = { finish() }) }) {
             Note("Recording… ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
         }
     }
     if (processing) {
-        Sheet("Transcribing recording", ::cancel, out = { PlainButton("Cancel transcription", onClick = ::cancel) }) {
+        Sheet("Transcribing recording", { cancel() }, out = { PlainButton("Cancel transcription", onClick = { cancel() }) }) {
             Note(if (progress < 100) "Uploading… $progress%" else "Transcribing…")
         }
     }

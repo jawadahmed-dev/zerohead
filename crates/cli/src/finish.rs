@@ -429,6 +429,18 @@ mod tests {
         use clap::Parser;
         let mut argv = vec!["zerohead".to_owned()];
         argv.extend(install_args("zerohead-test"));
+        // The helper distributed in 0.41.0 runs this exact command on the new binary.
+        assert_eq!(
+            argv,
+            [
+                "zerohead",
+                "service",
+                "--name",
+                "zerohead-test",
+                "install",
+                "--no-pairing-link"
+            ]
+        );
         let cli = crate::Cli::try_parse_from(&argv).unwrap_or_else(|error| panic!("{error}"));
         let crate::Command::Service { name, action, .. } = cli.command else {
             panic!("not a service command: {argv:?}");

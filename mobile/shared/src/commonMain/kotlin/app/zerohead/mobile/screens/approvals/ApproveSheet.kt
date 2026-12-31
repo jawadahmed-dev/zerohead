@@ -10,11 +10,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.words
-import app.zerohead.mobile.lib.decidedWords
+import app.zerohead.mobile.lib.TOOL_ACTION
 import app.zerohead.mobile.lib.approvalActor
+import app.zerohead.mobile.lib.decidedWords
 import app.zerohead.mobile.lib.trackerProvider
 import app.zerohead.mobile.lib.trackerWrite
-import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Input
@@ -27,12 +27,16 @@ import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.TicketText
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.rpc.ApiError
+import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shell.Here
 
 private const val MAX_REASON = 2000
 
 /** Why a decision was not saved. A conflict means that another device was first. */
-private fun Throwable.decideWords(): String = when ((this as? ApiError)?.code) {
+private fun Throwable.decideWords(tracker: Boolean): String = when ((this as? ApiError)?.code) {
+    "conflict" if message.orEmpty().contains("tracker write failed or is no longer applicable", ignoreCase = true) ->
+        "Your approval was recorded, but the update could not be sent to the tracker. The task and Settings → Project trackers say why."
+    "conflict" if tracker -> "This tracker update was already decided, maybe from another device. The task says what became of it."
     "conflict" -> "This approval was already decided, maybe from another device. Nothing was changed."
     "not_found" -> "This approval no longer exists. Nothing was changed."
     null -> words()
@@ -50,7 +54,7 @@ fun ApproveSheet(here: Here, approval: Approval, approve: Boolean = true, onClos
     val exact = rememberExact(here, approval)
     var yes by remember { mutableStateOf<Boolean?>(approve) }
     var reason by remember { mutableStateOf("") }
-    val work = rememberWork { it.decideWords() }
+    val work = rememberWork { it.decideWords(approval.kind == "tracker_write") }
     // What would be sent has to be on the screen first.
     val unread = !canApprove(approval, exact)
     val deletes = approval.delete != null
@@ -83,7 +87,7 @@ fun ApproveSheet(here: Here, approval: Approval, approve: Boolean = true, onClos
             }
         },
     ) {
-        ApprovalBody(approval, bot, here.all.task(approval.taskId), here.all.now, exact)
+        ApprovalBody(here, approval, bot, exact)
         TextLink("Open the approval", Modifier.padding(top = 8.dp)) {
             onClose()
             here.go(ApprovalRoute(approval.id))
@@ -96,6 +100,8 @@ fun ApproveSheet(here: Here, approval: Approval, approve: Boolean = true, onClos
             val question = if (approval.kind == "tracker_write") {
                 val target = tracker?.let { "${trackerProvider(it.kind)} (${it.externalKey})" } ?: "the external tracker"
                 if (it) "Approve this request? Zerohead will send this update to $target." else "Reject this request? Nothing will be sent to $target."
+            } else if (approval.external?.connectorId == TOOL_ACTION) {
+                if (it) "Allow this, for this one time? $bot goes on with your answer." else "Say no to this? $bot goes on without it."
             } else "${if (it) "Approve" else "Reject"} this request? $bot will be woken once and told your decision."
             TicketText(question)
         }

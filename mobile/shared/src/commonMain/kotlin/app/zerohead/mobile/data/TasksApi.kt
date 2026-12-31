@@ -35,10 +35,16 @@ data class NewTask(
     val model: String? = null,
     val effort: String? = null,
     val files: List<String> = emptyList(),
+    /** The chat it is made in. The same [key] in the same chat gives the same task again. */
+    val chat: String? = null,
+    val key: String? = null,
 )
 
 class TasksApi internal constructor(private val company: CompanyApi) {
     suspend fun list(): List<Task> = company.read("tasks.list").field("tasks")
+
+    /** The chats of [agent], which are in no list of tasks. */
+    suspend fun chatsOf(agent: String): List<Task> = company.read("tasks.list") { put("assignee_agent_id", agent); put("kind", "chat") }.field("tasks")
 
     suspend fun get(task: String): Task = company.read("tasks.get") { put("task_id", task) }.field("task")
 
@@ -67,14 +73,18 @@ class TasksApi internal constructor(private val company: CompanyApi) {
         new.effort?.let { put("effort_override", it) }
         if (new.blockers.isNotEmpty()) put("blocked_by", strings(new.blockers))
         if (new.files.isNotEmpty()) put("staged_upload_ids", strings(new.files))
+        new.chat?.let { put("chat_task_id", it) }
+        new.key?.let { put("key", it) }
     }.field("task")
 
-    suspend fun comment(task: String, body: String, files: List<String> = emptyList()) {
-        company.change("tasks.comment") {
+    /** Gives the message as the task has it, when the computer says it. */
+    suspend fun comment(task: String, body: String, files: List<String> = emptyList()): TaskComment? {
+        val answer = company.change("tasks.comment") {
             put("task_id", task)
             put("body", body)
             if (files.isNotEmpty()) put("staged_upload_ids", strings(files))
         }
+        return runCatching { answer.field<TaskComment>("comment") }.getOrNull()
     }
 
     suspend fun update(task: String, patch: JsonObjectBuilder.() -> Unit): Task = company.change("tasks.update") {
@@ -90,7 +100,7 @@ class TasksApi internal constructor(private val company: CompanyApi) {
     suspend fun attachments(task: String): List<TaskFile> {
         val files: List<JsonObject> = company.read("attachments.list") { put("task_id", task) }.field("attachments")
         return files.map { node ->
-            TaskFile(node.whole(), node["run_id"]?.whole<String?>(), node["comment_id"]?.whole<String?>())
+            TaskFile(node.whole(), node["run_id"]?.whole<String?>(), node["comment_id"]?.whole<String?>(), node["created_at"]?.whole<Long?>() ?: 0)
         }
     }
 

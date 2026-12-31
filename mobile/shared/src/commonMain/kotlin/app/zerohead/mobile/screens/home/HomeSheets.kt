@@ -47,7 +47,6 @@ import app.zerohead.mobile.parts.TicketText
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.screens.memory.NewMemoryPageRoute
-import app.zerohead.mobile.screens.tasks.NewTaskRoute
 import app.zerohead.mobile.screens.team.NewAgentRoute
 import app.zerohead.mobile.screens.work.ActivityRoute
 import app.zerohead.mobile.shell.Here
@@ -128,7 +127,7 @@ internal fun BudgetSheet(here: Here, about: HomeSheet.RaiseBudget, onClose: () -
                     spending.deleteBudget(budget.id)
                     done()
                 }
-            } else MainButton(if (work.busy) "Saving…" else if (budget != null) "Save budget" else "Set budget", enabled = !work.busy, onClick = ::save)
+            } else MainButton(if (work.busy) "Saving…" else if (budget != null) "Save budget" else "Set budget", enabled = !work.busy, onClick = { save() })
         },
     ) {
         if (removing) {
@@ -175,13 +174,11 @@ internal fun SetupSheet(here: Here, onClose: () -> Unit) {
                     )
                     if (done) Note("Done") else OutlineButton("Go") {
                         onClose()
-                        here.go(
-                            when (step) {
-                                SetupStep.AGENT -> NewAgentRoute
-                                SetupStep.TASK -> NewTaskRoute()
-                                SetupStep.MEMORY -> NewMemoryPageRoute()
-                            },
-                        )
+                        when (step) {
+                            SetupStep.AGENT -> here.go(NewAgentRoute)
+                            SetupStep.TASK -> here.openLead(create = true)
+                            SetupStep.MEMORY -> here.go(NewMemoryPageRoute())
+                        }
                     }
                 }
                 Hairline()

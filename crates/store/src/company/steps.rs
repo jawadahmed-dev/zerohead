@@ -1123,6 +1123,7 @@ impl CompanyDb {
             now,
         )?;
         let occasion = view_of(&tx, &by_id(&tx, id)?)?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok((occasion, task))
     }
@@ -1136,6 +1137,7 @@ impl CompanyDb {
         }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let wrong = settle_all(&tx, now)?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         wrong.map_or(Ok(()), Err)
     }

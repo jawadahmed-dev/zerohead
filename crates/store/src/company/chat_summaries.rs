@@ -207,6 +207,7 @@ pub(super) fn after_reply(tx: &Transaction<'_>, run: &Run, now: i64) -> Result<(
             after,
             through: chat.last_seq,
             shared: false,
+            ends: false,
         },
     )?
     .into_iter()
@@ -261,6 +262,7 @@ pub(super) fn ask_now(tx: &Transaction<'_>, chat: &BotChat, now: i64) -> Result<
             after,
             through: chat.last_seq,
             shared: false,
+            ends: false,
         },
     )?
     .into_iter()
@@ -378,6 +380,7 @@ pub(super) fn before_first_reply(
             after,
             through: place.through_seq,
             shared: true,
+            ends: false,
         },
         RANGE_CHARS,
     )?;
@@ -614,6 +617,7 @@ impl CompanyDb {
                 after,
                 through: summary.through_seq,
                 shared: true,
+                ends: false,
             },
             RANGE_CHARS,
         )?;

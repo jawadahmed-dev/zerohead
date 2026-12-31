@@ -100,8 +100,7 @@ impl Parser {
             _ => {
                 let name = item["id"]
                     .as_str()
-                    .and_then(|id| self.tools.get(id))
-                    .cloned()
+                    .and_then(|id| self.tools.remove(id))
                     .unwrap_or_else(|| tool_name(item));
                 vec![RunEvent::ToolResult {
                     name,
@@ -155,7 +154,7 @@ fn item_summary(item: &Value) -> String {
         return one_line(query);
     }
     if item["type"] == "mcp_tool_call" {
-        return tool_input(item["tool"].as_str().unwrap_or("tool"), &item["arguments"]);
+        return tool_input(&tool_name(item), &item["arguments"]);
     }
     // The files a `file_change` item touched, in the order it lists them. The item's shape is
     // from Codex's documentation; no captured run has one (`ADAPTER-NOTES.md`).

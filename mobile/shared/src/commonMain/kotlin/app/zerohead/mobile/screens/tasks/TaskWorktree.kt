@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.TaskChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.Task
@@ -37,6 +38,7 @@ import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.screens.settings.CopySetting
 import app.zerohead.mobile.shell.Here
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -66,6 +68,7 @@ internal fun TaskWorktreePanel(here: Here, task: Task, refresh: () -> Unit) {
     val canMutate = tree.status == "active" && here.levels.hasRemoteSettings
     val summary = diff.value?.get("diff") as? JsonObject
     fun updated() { diff.refresh(); refresh() }
+    HoldRestart { merging && message != "Task #${task.number}: ${task.title}" }
     Raised {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Label("Worktree changes")
@@ -74,6 +77,8 @@ internal fun TaskWorktreePanel(here: Here, task: Task, refresh: () -> Unit) {
                 Note("${summary.text("ahead") ?: "0"} ahead · ${summary.text("behind") ?: "0"} behind · ${summary.text("dirty_count") ?: "0"} uncommitted")
             }
             Actions {
+                CopySetting("Copy branch", tree.branch)
+                tree.path?.let { CopySetting("Copy path", it) }
                 PlainButton(if (expanded) "Hide changes" else "Show changes") { expanded = !expanded }
                 if (canMutate) {
                     OutlineButton("Merge into ${tree.baseBranch}", enabled = !work.busy) { merging = !merging }

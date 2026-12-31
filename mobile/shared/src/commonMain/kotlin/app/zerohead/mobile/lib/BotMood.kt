@@ -3,7 +3,7 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.model.BotRow
 
-/* What a bot acts out and says, as `web/src/lib/botChats/{mood,rows,wait,links}.ts`. */
+/* What a bot acts out and says. */
 
 private val STEP = mapOf(
     "reading" to Mood.READ, "remembering" to Mood.READ, "searching" to Mood.SEARCH, "looking_up" to Mood.SEARCH, "browsing" to Mood.SEARCH,
@@ -19,7 +19,7 @@ fun threadMood(state: String): Mood = when (state) {
 }
 
 /** The limits that the owner has to do something about. The others end by themselves. */
-private val WAITS_FOR_YOU = setOf("run_limit", "unknown_start", "spend_fault", "budget_reached", "sandbox_required", "not_connected", "key_missing")
+private val WAITS_FOR_YOU = setOf("run_limit", "unknown_start", "spend_fault", "budget_reached", "sandbox_required", "not_connected", "key_missing", "project_folder")
 
 /** The computer says `held` for every limit. Only one that needs the owner is shown as such. */
 fun shownState(bot: BotRow): String =

@@ -4,10 +4,11 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
+use crate::account::*;
 use crate::attachments::*;
 use crate::chat::*;
 use crate::composio::*;
-use crate::connect::{ConnectStatus, RemoteBinding, RemoteComputer};
+use crate::connect::ConnectStatus;
 use crate::connectors::*;
 use crate::fs::*;
 use crate::governance::*;
@@ -143,7 +144,48 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 295] = [
+pub const METHODS: [&str; 332] = [
+    "agents.archive",
+    "agents.restore",
+    "agents.delete",
+    "browser.config_get",
+    "browser.config_set",
+    "browser.policy_get",
+    "browser.policy_set",
+    "browser.sessions",
+    "browser.status",
+    "browser.watch",
+    "browser.unwatch",
+    "browser.input",
+    "browser.stop",
+    "browser.profile_reset",
+    "browser.takeover",
+    "browser.handback",
+    "openrouter.status",
+    "openrouter.remove_key",
+    "openrouter.waiting",
+    "openrouter.set_key",
+    "openrouter.test_key",
+    "update.status",
+    "update.set_mode",
+    "update.check",
+    "update.apply",
+    "instance.run_usage",
+    "standalone_chat.ui_blocks",
+    "ui_blocks.list",
+    "ui_blocks.resolve",
+    "ui_blocks.toggle_check",
+    "ui_blocks.read_page",
+    "backup.suggest_password",
+    "backup.plan",
+    "backup.start",
+    "backup.status",
+    "backup.cancel",
+    "restore.check",
+    "restore.start",
+    "restore.checklist",
+    "restore.start_here",
+    "auth.challenge",
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -174,6 +216,8 @@ pub const METHODS: [&str; 295] = [
     "agents.update",
     "agents.run_now",
     "agents.arrange",
+    "agents.hold_status",
+    "agents.release_hold",
     "tasks.list",
     "tasks.get",
     "tasks.create",
@@ -230,7 +274,6 @@ pub const METHODS: [&str; 295] = [
     "app_sign_in.start",
     "app_sign_in.get",
     "app_sign_in.cancel",
-    "push.public_key",
     "push.subscribe",
     "push.unsubscribe",
     "push.test",
@@ -242,14 +285,18 @@ pub const METHODS: [&str; 295] = [
     "connect.status",
     "connect.refuse",
     "connect.allow",
-    "connect.account",
-    "connect.pair_start",
-    "connect.pair_cancel",
     "connect.remove_device",
-    "remotes.list",
-    "remotes.add_by_code",
-    "remotes.rename",
-    "remotes.remove",
+    "account.status",
+    "account.host_offer",
+    "account.withdraw_offer",
+    "account.attach",
+    "account.detach",
+    "account.trust_new_list",
+    "account.choose_branch",
+    "account.link_credential",
+    "account.sync",
+    "trust.entries",
+    "trust.follow",
     "harness.list",
     "harness.check",
     "harness.connect",
@@ -303,11 +350,6 @@ pub const METHODS: [&str; 295] = [
     "inbox.mark_read",
     "inbox.mark_all_read",
     "inbox.answer",
-    "assistants.list_threads",
-    "assistants.create_thread",
-    "assistants.send_message",
-    "assistants.update_thread",
-    "assistants.promote_to_task",
     "fallback.cooldowns",
     "fallback.clear_cooldown",
     "personal_skills.list",
@@ -407,10 +449,6 @@ pub const METHODS: [&str; 295] = [
     "operator.promote",
     "standalone_chat.list",
     "standalone_chat.get",
-    "standalone_chat.create",
-    "standalone_chat.send",
-    "standalone_chat.cancel",
-    "standalone_chat.update",
     "standalone_chat.delete",
     "fs.list_dirs",
     "fs.create_dir",
@@ -452,24 +490,6 @@ pub struct Health {
     pub version: String,
 }
 
-/// Body of `POST /api/pair`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct PairRequest {
-    /// The one-time code printed by `zerohead pair`.
-    pub code: String,
-    /// What to call this device in the device list.
-    pub device_name: String,
-}
-
-/// Answer of `POST /api/pair`. The token is shown once and is what `auth.login` takes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct PairResponse {
-    pub token: String,
-    pub device_id: DeviceId,
-}
-
 /// Body of a failed HTTP request: `{"error":{"code":"…","message":"…"}}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -494,15 +514,30 @@ pub struct Empty {}
 
 // Session
 
+/// Before a program sends the token of the access file, it asks whoever has the port to show that
+/// it is the server that wrote the file. The only method besides `auth.login` that a connection may
+/// use before it is signed in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct AuthChallengeParams {
+    /// New random bytes for each connection, written as 16 to 128 visible ASCII characters.
+    pub nonce: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AuthChallengeResult {
+    /// Lowercase hex of HMAC-SHA-256, with `proof_key` of the access file as the key, over
+    /// `zerohead-access-v1`, the `url` of the access file and the nonce, a line feed between them.
+    pub proof: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct AuthLoginParams {
-    /// The device token returned by `POST /api/pair`.
+    /// The current token from this computer's access file. Never accept a proxy target.
     pub token: String,
-    /// Binds this connection to a remembered computer. Omitted: this computer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub remote_id: Option<RemoteId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -514,10 +549,6 @@ pub struct AuthLoginResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub server: Option<crate::connect::ServerInfo>,
-    /// Set when this connection is bound to a remembered computer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub remote: Option<RemoteBinding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -982,6 +1013,15 @@ pub struct TasksCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub staged_upload_ids: Option<Vec<String>>,
+    /// The chat the owner makes it in (`plan/63` §3a, API level 90): the main chat or a thread of
+    /// `assignee_agent_id`, which is not archived. Its card stands there at once, and its result
+    /// comes there. Needs `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_task_id: Option<TaskId>,
+    /// The same key in the same chat gives the same task, so a request whose answer was lost can be
+    /// sent again as it was. With other words under it the request is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1057,7 +1097,9 @@ pub struct TasksUpdateParams {
     #[ts(optional = nullable, as = "Option<String>")]
     pub effort_override: Option<Option<String>>,
     /// When `true` alongside `status: "done"`, atomically marks all open non-chat descendant
-    /// subtasks `done` in the same transaction (API level 48). Defaults to `false`.
+    /// subtasks `done` in the same transaction (API level 48). Defaults to `false`. Alongside
+    /// `status: "cancelled"` it stops the task with all its parts: their runs end, what they wait
+    /// for is closed, and nobody is woken for it (API level 90, only for the owner).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional = nullable, type = "boolean")]
     pub include_subtasks: bool,
@@ -1540,101 +1582,13 @@ pub struct HarnessConnectParams {
     pub harness: AdapterKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-}
-
-/// `connect.account`: signs in to the Connect service for the owner and links this computer to
-/// that account, as `zerohead connect` does (level 5). The service is the one this computer is
-/// set to offer (`default_service_url`), never one the request names.
-///
-/// The server reads `password` apart from the rest (it takes it out before the other fields are
-/// parsed, so no error can quote it), never stores it and never logs it. It is a field here only
-/// so the web app's type for the call is complete; the server's own copy of this type has none.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ConnectAccountParams {
-    pub mode: ConnectAccountMode,
-    pub email: String,
-    pub password: String,
-    /// The owner's name, for a new account (`sign_up`).
-    #[serde(default)]
-    #[ts(optional)]
-    pub name: Option<String>,
-    /// "Email me news about zerohead", for a new account (`sign_up`). Left out or `false`, the
-    /// account is not opted in. `true` only asks: the service sends the address a confirmation
-    /// email, and nobody is opted in before its link is pressed. An app sends it only to a
-    /// computer of API level 15 or newer.
+    /// What stands behind the path of a program zerohead does not know (`acp_other` only, API
+    /// level 90). One word each, and no shell reads them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub marketing_opt_in: Option<bool>,
+    pub args: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum ConnectAccountMode {
-    SignIn,
-    SignUp,
-}
-
-/// `remotes.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RemotesListResult {
-    pub remotes: Vec<RemoteComputer>,
-    /// This computer's own name (`ZEROHEAD_COMPUTER_NAME`, else `COMPUTERNAME`, else `HOSTNAME`,
-    /// else "This computer").
-    pub local_name: String,
-}
-
-/// `remotes.add_by_code`. `code` is read apart from the other fields before they are parsed, so
-/// an error cannot quote it. It is a field here so the web app's type for the call is complete.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, optional_fields)]
-pub struct RemotesAddByCodeParams {
-    pub code: String,
-    /// The name to show. Omitted: the other computer's own name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
-/// `remotes.add_by_code` and `remotes.rename`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RemoteResult {
-    pub remote: RemoteComputer,
-}
-
-/// `remotes.rename`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RemotesRenameParams {
-    pub remote_id: RemoteId,
-    pub name: String,
-}
-
-/// `remotes.remove`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RemotesRemoveParams {
-    pub remote_id: RemoteId,
-}
-
-/// What `connect.pair_start` returns: the code, once, and where to enter it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ConnectPairStartResult {
-    /// `ABCDE-FGHJK`. Only this answer carries it.
-    pub code: String,
-    pub expires_at: i64,
-    /// The service's address, as the person types it.
-    pub service_url: String,
-    /// The same service with the code filled in (`<service>/#code=ABCDE-FGHJK`, a fragment, so the browser never sends the code to the service).
-    pub link_url: String,
-    pub status: ConnectStatus,
-}
-
-/// The params and result types of one method. Only used to give the web app a typed method
-/// table; see [`Methods`].
+/// The params and result types of one method in the contract table. See [`Methods`].
 #[derive(TS)]
 #[ts(export)]
 pub struct MethodDef<P, R> {
@@ -1642,11 +1596,29 @@ pub struct MethodDef<P, R> {
     pub result: R,
 }
 
-/// Every method with its params and result types, exported so the web app can type its client
-/// from the method name. Never built in Rust.
+/// Every method with its params and result types, exported for the apps' contract tests.
+/// Never built in Rust.
 #[derive(TS)]
 #[ts(export)]
 pub struct Methods {
+    #[ts(rename = "backup.plan")]
+    pub backup_plan: MethodDef<crate::BackupJobParams, crate::BackupPlan>,
+    #[ts(rename = "backup.start")]
+    pub backup_start: MethodDef<crate::BackupStartParams, crate::BackupStatus>,
+    #[ts(rename = "backup.suggest_password")]
+    pub backup_suggest_password: MethodDef<Empty, crate::SuggestedPassword>,
+    #[ts(rename = "backup.status")]
+    pub backup_status: MethodDef<crate::BackupJobParams, crate::BackupStatus>,
+    #[ts(rename = "backup.cancel")]
+    pub backup_cancel: MethodDef<crate::BackupCancelParams, crate::BackupStatus>,
+    #[ts(rename = "restore.check")]
+    pub restore_check: MethodDef<crate::RestoreParams, crate::RestoreCheck>,
+    #[ts(rename = "restore.start")]
+    pub restore_start: MethodDef<crate::RestoreParams, crate::BackupStatus>,
+    #[ts(rename = "restore.checklist")]
+    pub restore_checklist: MethodDef<Empty, crate::RestoreChecklist>,
+    #[ts(rename = "restore.start_here")]
+    pub restore_start_here: MethodDef<crate::RestoreHereParams, crate::RestoreChecklist>,
     #[ts(rename = "trackers.list")]
     pub trackers_list: MethodDef<CompaniesGetParams, crate::TrackersListResult>,
     #[ts(rename = "trackers.get")]
@@ -1666,6 +1638,8 @@ pub struct Methods {
     #[ts(rename = "trackers.links_list")]
     pub trackers_links_list: MethodDef<crate::TrackerLinksParams, crate::TrackerLinksResult>,
 
+    #[ts(rename = "auth.challenge")]
+    pub auth_challenge: MethodDef<AuthChallengeParams, AuthChallengeResult>,
     #[ts(rename = "auth.login")]
     pub auth_login: MethodDef<AuthLoginParams, AuthLoginResult>,
     #[ts(rename = "events.subscribe")]
@@ -1712,6 +1686,10 @@ pub struct Methods {
     pub agents_delete: MethodDef<AgentsGetParams, Empty>,
     #[ts(rename = "agents.arrange")]
     pub agents_arrange: MethodDef<AgentsArrangeParams, AgentsArrangeResult>,
+    #[ts(rename = "agents.hold_status")]
+    pub agents_hold_status: MethodDef<Empty, AgentsHoldStatus>,
+    #[ts(rename = "agents.release_hold")]
+    pub agents_release_hold: MethodDef<AgentsReleaseHoldParams, AgentsHoldStatus>,
     #[ts(rename = "tasks.list")]
     pub tasks_list: MethodDef<TasksListParams, TasksListResult>,
     #[ts(rename = "tasks.get")]
@@ -1824,8 +1802,6 @@ pub struct Methods {
     pub app_sign_in_get: MethodDef<crate::AppSignInParams, crate::AppSignInResult>,
     #[ts(rename = "app_sign_in.cancel")]
     pub app_sign_in_cancel: MethodDef<crate::AppSignInParams, crate::AppSignInResult>,
-    #[ts(rename = "push.public_key")]
-    pub push_public_key: MethodDef<Empty, PushPublicKeyResult>,
     #[ts(rename = "push.subscribe")]
     pub push_subscribe: MethodDef<PushSubscribeParams, PushLiveResult>,
     #[ts(rename = "push.unsubscribe")]
@@ -1848,22 +1824,30 @@ pub struct Methods {
     pub connect_refuse: MethodDef<ConnectDeviceParams, ConnectStatusResult>,
     #[ts(rename = "connect.allow")]
     pub connect_allow: MethodDef<ConnectDeviceParams, ConnectStatusResult>,
-    #[ts(rename = "connect.account")]
-    pub connect_account: MethodDef<ConnectAccountParams, ConnectStatusResult>,
-    #[ts(rename = "connect.pair_start")]
-    pub connect_pair_start: MethodDef<Empty, ConnectPairStartResult>,
-    #[ts(rename = "connect.pair_cancel")]
-    pub connect_pair_cancel: MethodDef<Empty, ConnectStatusResult>,
     #[ts(rename = "connect.remove_device")]
     pub connect_remove_device: MethodDef<ConnectDeviceParams, ConnectStatusResult>,
-    #[ts(rename = "remotes.list")]
-    pub remotes_list: MethodDef<Empty, RemotesListResult>,
-    #[ts(rename = "remotes.add_by_code")]
-    pub remotes_add_by_code: MethodDef<RemotesAddByCodeParams, RemoteResult>,
-    #[ts(rename = "remotes.rename")]
-    pub remotes_rename: MethodDef<RemotesRenameParams, RemoteResult>,
-    #[ts(rename = "remotes.remove")]
-    pub remotes_remove: MethodDef<RemotesRemoveParams, Empty>,
+    #[ts(rename = "account.status")]
+    pub account_status: MethodDef<Empty, AccountStatus>,
+    #[ts(rename = "account.host_offer")]
+    pub account_host_offer: MethodDef<AccountHostOfferParams, AccountHostOffer>,
+    #[ts(rename = "account.withdraw_offer")]
+    pub account_withdraw_offer: MethodDef<AccountWithdrawOfferParams, Empty>,
+    #[ts(rename = "account.attach")]
+    pub account_attach: MethodDef<AccountAttachParams, AccountStatus>,
+    #[ts(rename = "account.detach")]
+    pub account_detach: MethodDef<AccountDetachParams, AccountStatus>,
+    #[ts(rename = "account.trust_new_list")]
+    pub account_trust_new_list: MethodDef<AccountTrustNewListParams, AccountStatus>,
+    #[ts(rename = "account.choose_branch")]
+    pub account_choose_branch: MethodDef<AccountChooseBranchParams, AccountStatus>,
+    #[ts(rename = "account.link_credential")]
+    pub account_link_credential: MethodDef<Empty, AccountLinkCredential>,
+    #[ts(rename = "account.sync")]
+    pub account_sync: MethodDef<Empty, AccountStatus>,
+    #[ts(rename = "trust.entries")]
+    pub trust_entries: MethodDef<TrustEntriesParams, TrustEntriesResult>,
+    #[ts(rename = "trust.follow")]
+    pub trust_follow: MethodDef<TrustFollowParams, TrustFollowResult>,
     #[ts(rename = "harness.list")]
     pub harness_list: MethodDef<Empty, HarnessesResult>,
     #[ts(rename = "harness.check")]
@@ -2004,29 +1988,6 @@ pub struct Methods {
         MethodDef<crate::inbox::InboxMarkAllReadParams, crate::inbox::InboxMarkAllReadResult>,
     #[ts(rename = "inbox.answer")]
     pub inbox_answer: MethodDef<crate::inbox::InboxAnswerParams, crate::inbox::InboxAnswerResult>,
-    #[ts(rename = "assistants.list_threads")]
-    pub assistants_list_threads: MethodDef<
-        crate::assistants::AssistantsListThreadsParams,
-        crate::assistants::AssistantsListThreadsResult,
-    >,
-    #[ts(rename = "assistants.create_thread")]
-    pub assistants_create_thread: MethodDef<
-        crate::assistants::AssistantsCreateThreadParams,
-        crate::assistants::AssistantsCreateThreadResult,
-    >,
-    #[ts(rename = "assistants.send_message")]
-    pub assistants_send_message: MethodDef<
-        crate::assistants::AssistantsSendMessageParams,
-        crate::assistants::AssistantsSendMessageResult,
-    >,
-    #[ts(rename = "assistants.update_thread")]
-    pub assistants_update_thread: MethodDef<
-        crate::assistants::AssistantsUpdateThreadParams,
-        crate::assistants::AssistantsUpdateThreadResult,
-    >,
-    #[ts(rename = "assistants.promote_to_task")]
-    pub assistants_promote_to_task:
-        MethodDef<crate::assistants::AssistantsPromoteToTaskParams, TaskResult>,
     #[ts(rename = "fallback.cooldowns")]
     pub fallback_cooldowns: MethodDef<Empty, crate::fallback::FallbackCooldownsResult>,
     #[ts(rename = "fallback.clear_cooldown")]
@@ -2241,6 +2202,8 @@ pub struct Methods {
     pub lenses_evaluate: MethodDef<LensParams, Vec<UiBlockPayload>>,
     #[ts(rename = "ui_blocks.list")]
     pub ui_blocks_list: MethodDef<UiBlocksListParams, Vec<UiBlockRecord>>,
+    #[ts(rename = "ui_blocks.read_page")]
+    pub ui_blocks_read_page: MethodDef<UiBlocksReadPageParams, AttachmentsReadResult>,
     #[ts(rename = "ui_blocks.resolve")]
     pub ui_blocks_resolve: MethodDef<UiBlocksResolveParams, UiBlocksResolveResult>,
     #[ts(rename = "ui_blocks.toggle_check")]
@@ -2248,9 +2211,6 @@ pub struct Methods {
     #[ts(rename = "standalone_chat.ui_blocks")]
     pub standalone_chat_ui_blocks:
         MethodDef<StandaloneChatUiBlocksParams, Vec<StandaloneChatUiBlockRecord>>,
-    #[ts(rename = "standalone_chat.resolve_ui_block")]
-    pub standalone_chat_resolve_ui_block:
-        MethodDef<StandaloneChatResolveUiBlockParams, StandaloneChatUiBlockRecord>,
     #[ts(rename = "operator.config_get")]
     pub operator_config_get: MethodDef<Empty, OperatorConfigView>,
     #[ts(rename = "operator.config_set")]
@@ -2262,19 +2222,11 @@ pub struct Methods {
     #[ts(rename = "operator.cancel")]
     pub operator_cancel: MethodDef<OperatorCancelParams, Empty>,
     #[ts(rename = "operator.promote")]
-    pub operator_promote: MethodDef<OperatorPromoteParams, OperatorPromoteResult>,
+    pub operator_promote: MethodDef<OperatorPromoteParams, crate::BotChatResult>,
     #[ts(rename = "standalone_chat.list")]
     pub standalone_chat_list: MethodDef<StandaloneChatListParams, StandaloneChatListResult>,
     #[ts(rename = "standalone_chat.get")]
     pub standalone_chat_get: MethodDef<StandaloneChatGetParams, StandaloneChatGetResult>,
-    #[ts(rename = "standalone_chat.create")]
-    pub standalone_chat_create: MethodDef<StandaloneChatCreateParams, StandaloneChatCreateResult>,
-    #[ts(rename = "standalone_chat.send")]
-    pub standalone_chat_send: MethodDef<StandaloneChatSendParams, StandaloneChatSendResult>,
-    #[ts(rename = "standalone_chat.cancel")]
-    pub standalone_chat_cancel: MethodDef<StandaloneChatCancelParams, StandaloneChatCancelResult>,
-    #[ts(rename = "standalone_chat.update")]
-    pub standalone_chat_update: MethodDef<StandaloneChatUpdateParams, StandaloneChatUpdateResult>,
     #[ts(rename = "standalone_chat.delete")]
     pub standalone_chat_delete: MethodDef<StandaloneChatDeleteParams, StandaloneChatDeleteResult>,
     #[ts(rename = "fs.list_dirs")]
@@ -2462,5 +2414,18 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), METHODS.len());
+        let mut declared: Vec<_> = include_str!("rpc.rs")
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("#[ts(rename = \"")?
+                    .strip_suffix("\")]")
+            })
+            .collect();
+        declared.sort_unstable();
+        assert_eq!(
+            names, declared,
+            "the permission test must cover every wire method"
+        );
     }
 }

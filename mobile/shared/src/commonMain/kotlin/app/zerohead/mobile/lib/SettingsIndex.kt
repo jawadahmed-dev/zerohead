@@ -3,8 +3,18 @@ package app.zerohead.mobile.lib
 /** One setting by its name on the screen, with other words an owner may look for. [card] is where it is in its [section]. */
 data class SettingEntry(val section: String, val card: String, val label: String, val words: String)
 
-/** What the search in Settings knows (`SETTINGS_INDEX` in `web/src/lib/settings.ts`). A new setting goes in here too. */
-val settingsIndex = listOf(
+/**
+ * Search covers `SETTINGS_INDEX` in `contract/settingsIndex.ts` and [appSettings].
+ * A new setting goes in here too.
+ */
+val settingsIndex: List<SettingEntry> get() = contractSettings + appSettings
+
+internal val appSettings = listOf(
+    SettingEntry("general", "time-zone", "Time zone", "timezone city clock automatic local time UTC routines"),
+    SettingEntry("devices", "account", "Account and devices", "email password recovery code device remove sign out delete approve phone computer news newsletter"),
+)
+
+internal val contractSettings = listOf(
     SettingEntry("general", "appearance", "Appearance", "theme look dark light colour color night ashfall photocopy"),
     SettingEntry("general", "concurrency", "Runs at once", "same time parallel limit speed faster"),
     SettingEntry("general", "runs-per-hour", "Runs per agent per hour", "limit hourly speed"),
@@ -34,17 +44,15 @@ val settingsIndex = listOf(
     SettingEntry("notifications", "chat-bridge", "Telegram, Slack and WhatsApp", "chat bridge message phone"),
     SettingEntry("devices", "connection", "Connection", "server computer offline"),
     SettingEntry("devices", "this-device", "This phone", "name sign out"),
-    SettingEntry("devices", "pair-device", "Pair a device", "phone code add mobile"),
     SettingEntry("devices", "remote-access", "Remote access", "connect away internet account"),
-    SettingEntry("devices", "other-computers", "Other computers", "switch remote"),
     SettingEntry("devices", "paired-devices", "Paired devices", "phone revoke remove"),
 )
 
 /** Every word that was typed must be in the name, the other words or the section of a setting. */
-fun findSettings(query: String, sections: Map<String, String>, without: Set<String> = emptySet()): List<SettingEntry> {
+fun findSettings(query: String, sections: Map<String, String>, without: Set<String> = emptySet(), index: List<SettingEntry> = settingsIndex): List<SettingEntry> {
     val words = query.lowercase().split(Regex("\\s+")).filter(String::isNotEmpty)
     if (words.isEmpty()) return emptyList()
-    return settingsIndex.filter { entry ->
+    return index.filter { entry ->
         val section = sections[entry.section]
         section != null && entry.card !in without && "${entry.label} ${entry.words} $section".lowercase().let { text -> words.all { it in text } }
     }

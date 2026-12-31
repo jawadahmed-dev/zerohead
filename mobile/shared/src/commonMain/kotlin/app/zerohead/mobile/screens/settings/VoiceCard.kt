@@ -14,10 +14,10 @@ import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.put
 import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.put
 
 private val voiceModes = mapOf("off" to "Off", "local" to "Local (whisper-cli)", "api" to "API (OpenAI-compatible HTTPS)")
 
@@ -172,6 +172,7 @@ private fun VoiceForm(here: Here, status: Live<JsonObject>, current: JsonObject)
             }
         }
     }
+    app.zerohead.mobile.desktop.HoldRestart { dirty || installing }
     if (dirty) Note("Save changes before testing.")
     notice?.let { Note(it) }
     Trouble(work.error)

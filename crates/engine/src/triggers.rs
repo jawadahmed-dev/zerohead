@@ -227,6 +227,26 @@ impl Engine {
             payload: capped_payload(&delivery.payload),
             own_action: self.is_own_action(company_id, &delivery.data, now),
         };
+        if self.agents_held()
+            && let Some(id) = &delivery.composio_trigger_id
+            && let Some(id) = db.trigger_by_composio_id(id)?
+        {
+            let trigger = db.get_trigger(&id, now)?;
+            if trigger.rule == TriggerRule::CreateTask {
+                let summary = write_words(Some(&trigger), delivery).summary;
+                let why = "Your agents are on hold, so this event started nothing.";
+                let event = db.record_unhandled_trigger_event(&incoming, &summary, why, now)?;
+                if let Some(event) = &event {
+                    self.publish(
+                        company_id,
+                        Event::TriggerEvent {
+                            event: Box::new(event.clone()),
+                        },
+                    );
+                }
+                return Ok(event);
+            }
+        }
         let words = |trigger: Option<&Trigger>| write_words(trigger, delivery);
         let record = match db.record_trigger_event(&incoming, now, &words) {
             Ok(record) => record,

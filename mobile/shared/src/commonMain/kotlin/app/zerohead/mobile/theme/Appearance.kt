@@ -8,15 +8,14 @@ import app.zerohead.mobile.platform.SettingsStore
 
 enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 
-/** The two looks (`LOOKS` in `web/src/lib/theme.ts`). */
+/** The two looks in design/tokens.css. */
 enum class LookChoice(val label: String, val says: String) {
     ASHFALL("Ashfall", "Charcoal, ash and an ember."),
     PHOTOCOPY("Photocopy", "Black, bone and one red."),
 }
 
 /**
- * The look, and light, dark or as the phone has it, kept on this phone under the names the web app keeps
- * them in the browser. They are read before the first frame.
+ * The look and theme are stored on this device and read before the first frame.
  */
 @Stable
 class Appearance(private val store: SettingsStore) {

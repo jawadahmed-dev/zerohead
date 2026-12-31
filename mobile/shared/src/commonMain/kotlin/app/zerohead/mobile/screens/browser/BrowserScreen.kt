@@ -28,6 +28,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.browser
 import app.zerohead.mobile.data.words
+import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.MoreButton
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.PageInput
 import app.zerohead.mobile.lib.PageInputs
@@ -74,6 +76,7 @@ internal fun BrowserScreen(here: Here, bot: String?) {
     var returning by remember { mutableStateOf(false) }
     var trouble by remember { mutableStateOf<String?>(null) }
     val mine = session?.mine == true
+    val desk = Zh.desk
 
     // One goes out at a time, in the order they were done. What waits is dropped when one fails.
     val inputs = remember(here.api) { PageInputs() }
@@ -97,7 +100,7 @@ internal fun BrowserScreen(here: Here, bot: String?) {
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Zh.colors.page).statusBarsPadding()) {
         // A phone on its side has no height for a row of its own.
-        val flat = maxHeight < 480.dp && maxWidth >= 560.dp
+        val flat = !desk && maxHeight < 480.dp && maxWidth >= 560.dp
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
@@ -117,7 +120,10 @@ internal fun BrowserScreen(here: Here, bot: String?) {
                     else if (session.active || session.asked) MainButton(if (work.busy) "Taking over…" else "Take over", enabled = !work.busy) {
                         work.run { live.value = listOf(here.api.browser.takeOver()) }
                     }
-                    Box {
+                    if (desk) {
+                        PlainButton("Stop browser", icon = Lucide.Square) { stopping = true }
+                        if (mine) MoreButton("More for the browser", listOf(Act("Send Esc to the page", Lucide.CornerDownLeft) { send(PageInput.Press("Escape")) }))
+                    } else Box {
                         IconButton(Lucide.Ellipsis, "More for the browser") { menu = true }
                         if (menu) Menu("More for the browser", { menu = false }) {
                             MenuItem("Stop browser", { menu = false; stopping = true }, Lucide.Square)
@@ -146,7 +152,7 @@ internal fun BrowserScreen(here: Here, bot: String?) {
                 },
                 session.tabs.firstOrNull { it.active }?.id.orEmpty(),
                 { id ->
-                    // As in the web app: the page of the other tab opens in this one.
+                    // The page of the other tab opens in this one.
                     val tab = session.tabs.first { it.id == id }
                     if (mine && !tab.active && Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(tab.url)) send(PageInput.Go(tab.url))
                 },
@@ -156,7 +162,7 @@ internal fun BrowserScreen(here: Here, bot: String?) {
             else if (!mine) session.url?.let { Text(it, Modifier.padding(horizontal = Sides, vertical = 7.dp), Zh.type.small, Zh.colors.textMuted, maxLines = 1) }
             (work.error ?: trouble)?.let { Alert(it, Modifier.padding(horizontal = Sides, vertical = 6.dp)) }
             BrowserStage(here, session, Modifier.weight(1f).fillMaxWidth(), send, flat)
-            if (mine) TypeRow(send, flat)
+            if (mine && !desk) TypeRow(send, flat)
         }
     }
     if (stopping) ConfirmSheet("Stop the browser?", "Stop this company's managed Chromium process now? Open tabs will close.",

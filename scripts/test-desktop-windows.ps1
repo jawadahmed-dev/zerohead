@@ -1,305 +1,304 @@
-# Runs the setup program of the desktop app (made by scripts/desktop-windows.sh) end to end on Windows.
-#
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-desktop-windows.ps1 -Release <out folder>
-#
-# What it proves, above all: zerohead's data folder (%LOCALAPPDATA%\zerohead) is the same, byte for byte,
-# after an install, an install told with /D= to go there, an upgrade whose registry names it, an uninstall
-# as part of an upgrade, a refused one and a real one. Also: no administrator question is built in, the
-# app is in %LOCALAPPDATA%\Programs\zerohead-desktop and nowhere else, it starts, and uninstalling runs
-# `zerohead.exe service uninstall --from-app --json` of the app's folder before its files go, but not
-# in an upgrade.
-#
-# For those checks the carried zerohead.exe is swapped, after the install, for a stand-in that notes how
-# it was called. A second round starts the app itself. It sets up a real service under a test name and signs itself
-# in (scripts/test-desktop-signed-in.mjs asks the server), and that service an
-# upgrade and an upgrade's uninstaller leave running as the same process, and a real uninstall removes
-# with its scheduled task, its program and its PATH entry, and keeps its data.
-#
-# The setup program goes by the real folders of the user, so this refuses to run where zerohead or its app
-# is: it is for GitHub's runners. The app gets a test service name (zerohead-desktoptest-<pid>), a free
-# port (never 4747) and folders of its own. Needs Windows PowerShell 5.1 (it compiles the stand-in)
-# and Node 22 or newer.
-param(
-  [Parameter(Mandatory = $true)][string]$Release,
-  [string]$Screens = ''
-)
-Set-StrictMode -Version 2.0
+param([string]$Release)
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'run this in Windows PowerShell 5.1 (powershell.exe)' }
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Only on a fresh runner' }
+$app = "$env:LOCALAPPDATA\Programs\zerohead-desktop"
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\zerohead'
+$data = "$env:LOCALAPPDATA\zerohead"
+foreach ($path in $app,$key,$data,"$env:LOCALAPPDATA\Programs\zerohead") {
+    if (Test-Path $path) { throw "Already present: $path" }
+}
+$work = (New-Item -Type Directory "$env:TEMP\desktop-test-$PID").FullName
+$env:ZEROHEAD_SERVICE_NAME = "zerohead-test-$PID"
+$env:ZEROHEAD_INSTALL_DIR = "$work\program"
+$env:ZEROHEAD_HOME = "$work\home"
+$env:ZEROHEAD_APP_HOME = "$work\preferences"
+$index = Get-Content -Raw "$Release\latest\desktop-windows-x86_64" | ConvertFrom-StringData
+$setup = (Resolve-Path "$Release\releases\$($index.version)\$($index.file)").Path
+function Run-App($program, $arguments) {
+    $process = Start-Process $program -ArgumentList $arguments -PassThru -Wait
+    if ($process.ExitCode -ne 0) { throw "$program failed: $($process.ExitCode)" }
+}
+function State {
+    (Get-ChildItem $data -Force -Recurse | Sort-Object FullName | ForEach-Object {
+        "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $((Get-FileHash $_.FullName).Hash)"
+    }) -join "`n"
+}
+function Window {
+    # With this Java does not start when the archive of classes does not fit the files that were installed.
+    $env:JAVA_TOOL_OPTIONS = '-Xshare:on'
+    Run-App "$app\zerohead-desktop.exe" '--check'
+    $env:JAVA_TOOL_OPTIONS = $null
+    if ((Get-Content -Raw "$env:ZEROHEAD_APP_HOME\ready") -ne $index.version) { throw 'Wrong app' }
+    Remove-Item "$env:ZEROHEAD_APP_HOME\ready"
+    if ((State) -cne $before) { throw 'Changed the data' }
+}
+New-Item -Type Directory $data | Out-Null
+Set-Content "$data\instance.sqlite" 'keep me'
+$before = State
+Invoke-WebRequest 'https://zerohead.app/download/releases/0.41.0/zerohead-desktop-0.41.0-windows-x86_64-setup.exe' -OutFile "$work\old.exe"
+if ((Get-FileHash "$work\old.exe").Hash -ne 'd7b6ae6d924b38b32574b6ba6eb83a2b4c491cd51d95b772ca9f629c8c1eb747') { throw 'Wrong old installer' }
+Run-App "$work\old.exe" '/S'
+if (!(Test-Path "$app\zerohead.exe")) { throw 'Old app not installed' }
+Set-ItemProperty $key InstallLocation $data
+Run-App $setup "/P /UPDATE /D=$data"
+if ((Test-Path "$app\zerohead.exe") -or (Get-ItemProperty $key).DisplayVersion -ne $index.version) { throw 'Upgrade failed' }
+foreach ($helper in 'zerohead','zerohead-presence','zerohead-page','zerohead-app-update') {
+    if (!(Test-Path "$app\app\resources\$helper.exe")) { throw "Missing $helper" }
+}
+Window
+$env:TEST_DESKTOP_APP = $app
+$env:TEST_DESKTOP_UPDATE = $setup
+cargo test --locked -p zerohead-update --test desktop -- --include-ignored --nocapture
+if ($LASTEXITCODE) { throw 'App update failed' }
+Window
+Run-App "$app\uninstall.exe" '/S'
+if ((Test-Path $key) -or (Test-Path $app) -or (State) -cne $before) { throw 'Removal failed' }
+if (Test-Path "$env:LOCALAPPDATA\zerohead-desktop\*.exe") { throw 'Programs left behind' }
 
-$data = Join-Path $env:LOCALAPPDATA 'zerohead'
-$app = Join-Path $env:LOCALAPPDATA 'Programs\zerohead-desktop'
-$own = Join-Path $env:LOCALAPPDATA 'app.zerohead.desktop'
-$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\zerohead'
-$ownKey = 'HKCU:\Software\zerohead\zerohead'
-# The app's plugin writes the second one when it runs as an administrator, as on GitHub's runner.
-$runKeys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
-function Get-LoginEntry { @($runKeys | Where-Object { Get-ItemProperty $_ -Name zerohead -ErrorAction SilentlyContinue }) }
-$links = @((Join-Path ([Environment]::GetFolderPath('Programs')) 'zerohead.lnk'), (Join-Path ([Environment]::GetFolderPath('Desktop')) 'zerohead.lnk'))
-foreach ($there in @($data, $app, $own, $uninstallKey, $ownKey) + $links) {
-  if (Test-Path -LiteralPath $there) { throw "$there is on this computer: this test would touch it" }
+# What a person is left with when something goes wrong. All of them are tried, and the run fails at the end.
+$problems = @()
+function Ends($program, $arguments, $seconds) {
+    # A launcher that finds no Java waits behind a message, so nothing here waits for ever.
+    $process = Start-Process $program -ArgumentList $arguments -PassThru
+    if (!$process.WaitForExit($seconds * 1000)) { taskkill /F /T /PID $process.Id | Out-Null; return 'never' }
+    return $process.ExitCode
 }
-
-$Release = (Resolve-Path -LiteralPath $Release).Path
-$latest = @{}
-foreach ($line in Get-Content -LiteralPath (Join-Path $Release 'latest\desktop-windows-x86_64')) {
-  $name, $value = $line -split '=', 2
-  $latest[$name] = $value
-}
-$version = $latest['version']
-$setup = Join-Path $Release "releases\$version\$($latest['file'])"
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "zerohead-desktoptest-$PID"
-$service = "zerohead-desktoptest-$PID"
-$script:failures = 0
-
-function Check([string]$Text, [bool]$Ok) {
-  if ($Ok) { Write-Host "PASS $Text" } else { Write-Host "FAIL $Text"; $script:failures++ }
-}
-# Runs a program and gives its exit code. Its words are Tauri's and NSIS' own, so they are one string,
-# as NSIS wants /D= and _?= last and without quotes.
-function Run([string]$Program, [string]$Arguments) {
-  $p = Start-Process -FilePath $Program -ArgumentList $Arguments -PassThru
-  $null = $p.Handle
-  if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$Program $Arguments did not end" }
-  return $p.ExitCode
-}
-function Get-State {
-  $lines = foreach ($item in Get-ChildItem -LiteralPath $data -Recurse -Force | Sort-Object FullName) {
-    # Asked of the item itself: a listing gives the time its parent has noted, which can lag behind.
-    $time = [IO.File]::GetLastWriteTimeUtc($item.FullName).Ticks
-    if ($item.PSIsContainer) { "$($item.FullName) folder $time" }
-    else { "$($item.FullName) $($item.Length) $time $((Get-FileHash -LiteralPath $item.FullName).Hash)" }
-  }
-  return ($lines -join "`n")
-}
-function Test-Data([string]$After) {
-  $now = Get-State
-  Check "the data folder is untouched after $After" ($now -ceq $script:before)
-  if ($now -cne $script:before) {
-    Compare-Object ($script:before -split "`n") ($now -split "`n") | ForEach-Object { Write-Host "  | $($_.SideIndicator) $($_.InputObject)" }
-  }
-}
-function Test-Installed([string]$After) {
-  $files = @(Get-ChildItem -LiteralPath $app -Recurse -Force | Where-Object { -not $_.PSIsContainer } | ForEach-Object { $_.FullName.Substring($app.Length + 1) } | Sort-Object)
-  Check "the app is in Programs\zerohead-desktop after $After ($($files -join ', '))" (-not (Compare-Object $files @('uninstall.exe', 'zerohead-desktop.exe', 'zerohead.exe')))
-  $said = (& (Join-Path $app 'zerohead.exe') --version | Out-String).Trim()
-  Check "it carries zerohead $version" ($said -ceq "zerohead $version")
-}
-# Uninstalls as Windows does: the program copies itself to a temporary folder and goes on there.
-function Uninstall {
-  $null = Run (Join-Path $app 'uninstall.exe') '/S'
-  for ($i = 0; $i -lt 120 -and ((Test-Path -LiteralPath $app) -or (Test-Path $uninstallKey) -or (Test-Path -LiteralPath $own)); $i++) { Start-Sleep -Milliseconds 500 }
-  # The registry and the shortcuts go after the files.
-  Start-Sleep -Seconds 2
-}
-function Test-Gone {
-  Check 'the app folder is gone' (-not (Test-Path -LiteralPath $app))
-  Check 'its entry in Settings and its other keys are gone' (-not (Test-Path $uninstallKey) -and -not (Test-Path 'HKCU:\Software\zerohead'))
-  Check 'its shortcuts are gone' (-not ($links | Where-Object { Test-Path -LiteralPath $_ }))
-  Check "the app's own folder is gone" (-not (Test-Path -LiteralPath $own))
+function Until($seconds, $test) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) { if (& $test) { return $true }; Start-Sleep -Milliseconds 50 }
+    return $false
 }
 
-$installed = Join-Path $tmp 'bin\zerohead.exe'
-$script:serverPid = 0
-$userPath = $null
-function Get-TestTask { Get-ScheduledTask -TaskPath '\zerohead\' -TaskName $service -ErrorAction SilentlyContinue }
-function Get-ListenerPid {
-  $c = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($c) { return [int]$c.OwningProcess } else { return 0 }
+# The last update of the Tauri app, which starts by itself while the window is closed, and the computer is
+# switched off in the middle. Whenever that is, the old app is there, or the next login or setup repairs it.
+$once = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+$beside = "$env:LOCALAPPDATA\Programs\.zerohead-setup1"
+$menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\zerohead.lnk"
+$shell = New-Object -ComObject WScript.Shell
+function Within($folder) { Get-Process | Where-Object { $_.Path -like "$folder\*" } }
+function Files { (Get-ChildItem $app -File -Recurse | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n" }
+function Login {
+    $said = (Get-ItemProperty $once -ErrorAction SilentlyContinue).'!zerohead-repair'
+    if (!$said) { return }
+    Start-Process cmd.exe "/d /s /c `"$said`"" -Wait -WindowStyle Hidden
+    # Because of the ! Windows does this only now.
+    Remove-ItemProperty $once '!zerohead-repair' -ErrorAction SilentlyContinue
 }
-function Get-UserPath {
-  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
-  try { return [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $key.Close() }
+function Arranged {
+    $values = Get-ItemProperty $once -ErrorAction SilentlyContinue
+    return [bool]($values.'!zerohead-repair' -or $values.'zerohead-repair')
 }
-# Starts the installed app and waits for its window with a web view in it.
-function Start-App {
-  $script:appProcess = Start-Process -FilePath (Join-Path $app 'zerohead-desktop.exe') -PassThru
-  $null = $script:appProcess.Handle
-  $page = $false
-  for ($i = 0; $i -lt 60 -and -not $page -and -not $script:appProcess.HasExited; $i++) {
-    Start-Sleep -Seconds 1
-    $script:appProcess.Refresh()
-    $page = $script:appProcess.MainWindowTitle -eq 'zerohead' -and @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($script:appProcess.Id)").Count -gt 0
-  }
-  Check 'the app opens its window and its page' $page
+Run-App "$work\old.exe" '/S'
+$old = Files
+function Cut($point, $reached) {
+    $process = Start-Process $setup '/P /UPDATE' -PassThru
+    $there = Until 180 { $process.HasExited -or (& $reached) }
+    if (!$there -or $process.HasExited) { throw "Not cut short: $point" }
+    taskkill /F /T /PID $process.Id | Out-Null
+    $process.WaitForExit()
+    if (!(Until 30 { !(Within $beside) })) { throw 'The new app still runs' }
+    Write-Host "Cut short $point. The app is there: $(Test-Path $app)"
 }
-# The app sets everything up by itself, and the server knows it as one device.
-function Test-SignedIn {
-  node (Join-Path $PSScriptRoot 'test-desktop-signed-in.mjs') $own $port | Out-Host
-  if ($LASTEXITCODE -ne 0) { $script:failures++ }
-  Start-Sleep -Seconds 5
-  $script:appProcess.Refresh()
-  Check 'the app is still open, at its window' (-not $script:appProcess.HasExited -and $script:appProcess.MainWindowTitle -eq 'zerohead')
+Cut 'while it unpacks' { Test-Path "$beside\new\runtime" }
+if ((Files) -cne $old) { $problems += 'A setup that was cut short while it unpacked changed the old app' }
+Cut 'while the new app is tried' { Within "$beside\new" }
+if ((Files) -cne $old) { $problems += 'A setup that was cut short while it tried the new app changed the old one' }
+# Something that stands in the new folder keeps it from being moved, so the setup waits between the two moves.
+foreach ($repair in 'login','setup') {
+    $script:holds = $null
+    Cut "between the two moves, before the next $repair" {
+        if (!$script:holds -and (Within "$beside\new")) { $script:holds = Start-Process ping.exe '-n 90 127.0.0.1' -WorkingDirectory "$beside\new\app" -PassThru -WindowStyle Hidden }
+        !(Test-Path $app)
+    }
+    $holds.Kill(); $holds.WaitForExit()
+    if (Test-Path $app) { throw 'Not between the two moves' }
+    if ($repair -eq 'login') {
+        Login
+        if (!(Test-Path $app) -or (Files) -cne $old) { $problems += 'The next login does not bring the old app back' }
+        if ((Test-Path $beside) -or !(Test-Path $key) -or !(Test-Path $menu)) { $problems += 'The next login leaves something behind, or takes something away' }
+    } else {
+        Run-App $setup '/P /UPDATE'
+        Window
+        if ((Test-Path $beside) -or (Test-Path "$app\zerohead.exe") -or (Arranged)) { $problems += 'The next setup leaves something behind' }
+    }
 }
-function Save-Screen([string]$Name) {
-  if (-not $Screens) { return }
-  New-Item -ItemType Directory -Force -Path $Screens | Out-Null
-  Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-  $size = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $picture = New-Object Drawing.Bitmap $size.Width, $size.Height
-  [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
-  $picture.Save((Join-Path (Resolve-Path $Screens) "$Name.png"))
-}
-function Test-Service([string]$After) {
-  $answers = try { (Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$port/api/health").version } catch { '' }
-  $now = Get-ListenerPid
-  Check "the service runs on, untouched, after $After (process $now)" ($answers -eq $version -and $now -ne 0 -and $now -eq $script:serverPid -and (Test-Path -LiteralPath $installed))
-}
+# And when only Windows was not told yet: its menu and its list of apps are still those of before.
+$link = $shell.CreateShortcut($menu); $link.WorkingDirectory = $app; $link.Save()
+Set-ItemProperty $key DisplayVersion '0.0.1'
+if (!(Test-Path $once)) { New-Item $once | Out-Null }
+Set-ItemProperty $once '!zerohead-repair' "`"$env:LOCALAPPDATA\zerohead-desktop\zerohead-setup.exe`" --repair `"$beside`""
+Login
+if ($shell.CreateShortcut($menu).WorkingDirectory -eq $app -or (Get-ItemProperty $key).DisplayVersion -ne $index.version) { $problems += 'After a login Windows still knows the old app' }
+Window
 
-New-Item -ItemType Directory -Path $tmp | Out-Null
-$script:appProcess = $null
+# An earlier helper is still fetching with the window closed. Neither setup nor removal may
+# wait for an hour, disturb the installed copy or discard the download underneath that helper.
+$helpers = "$env:LOCALAPPDATA\zerohead-desktop"
+$held = [IO.File]::Open("$helpers\app-update.lock", 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+$installed = Files
 try {
-  $env:ZEROHEAD_SERVICE_NAME = $service
-  $env:ZEROHEAD_SERVICE_RUNTIME = '1'
-  $env:ZEROHEAD_HOME = Join-Path $tmp 'home'
-  $env:ZEROHEAD_INSTALL_DIR = Join-Path $tmp 'bin'
-  $listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
-  $listener.Start()
-  $port = $listener.LocalEndpoint.Port
-  $listener.Stop()
-  if ($port -eq 4747) { $port = 47821 }
-  $env:ZEROHEAD_PORT = "$port"
+    $held.Lock(0, 1)
+    $busy = Ends $setup '/S' 60
+    if ($busy -ne 6 -or (Test-Path $beside) -or (Files) -cne $installed) { throw "Setup while fetching: $busy" }
+    $busy = Ends "$app\uninstall.exe" "/S _?=$app" 60
+    if ($busy -ne 6 -or (Files) -cne $installed -or !(Test-Path $key)) { throw "Uninstall while fetching: $busy" }
+} finally { $held.Dispose() }
+Write-Host 'Setup and uninstall both left the busy updater alone'
 
-  # A data folder, with files named as the ones an uninstaller deletes.
-  New-Item -ItemType Directory -Path (Join-Path $data 'companies\one\memory'), (Join-Path $data 'updates') | Out-Null
-  $bytes = New-Object byte[] 200000
-  (New-Object Random 7).NextBytes($bytes)
-  [IO.File]::WriteAllBytes((Join-Path $data 'instance.sqlite'), $bytes)
-  [IO.File]::WriteAllText((Join-Path $data 'companies\one\memory\page.md'), "a page`n")
-  foreach ($name in 'zerohead.exe', 'zerohead-desktop.exe', 'uninstall.exe') { [IO.File]::WriteAllText((Join-Path $data $name), 'mine') }
-  $script:before = Get-State
+# Links in the app's folder and in the place of the old app's data. What they point to is somebody else's.
+$else = (New-Item -Type Directory "$work\somebody else's").FullName
+Set-Content "$else\page.md" 'keep me'
+New-Item -Type Junction "$app\app\linked" -Target $else | Out-Null
+New-Item -Type Junction "$env:APPDATA\app.zerohead.desktop" -Target $else | Out-Null
+New-Item -Type Directory "$env:LOCALAPPDATA\app.zerohead.desktop\EBWebView" -Force | Out-Null
+Run-App "$app\uninstall.exe" '/S'
+if ((Get-Content "$else\page.md" -ErrorAction SilentlyContinue) -ne 'keep me') { $problems += 'The uninstaller deleted what a link points to' }
+foreach ($path in $app,"$env:LOCALAPPDATA\app.zerohead.desktop","$env:APPDATA\app.zerohead.desktop") { if (Test-Path $path) { $problems += "Left behind: $path" } }
+if ((State) -cne $before) { throw 'Changed the data' }
 
-  # The stand-in for the carried program.
-  $standIn = Join-Path $tmp 'stand-in.exe'
-  $log = Join-Path $tmp 'calls.txt'
-  $env:STANDIN_LOG = $log
-  Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition @'
-using System;
-using System.IO;
-public static class StandIn {
-  public static int Main(string[] args) {
-    string folder = AppDomain.CurrentDomain.BaseDirectory;
-    string rest = File.Exists(Path.Combine(folder, "zerohead-desktop.exe")) ? " [app still there]" : " [app gone]";
-    File.AppendAllText(Environment.GetEnvironmentVariable("STANDIN_LOG"), string.Join(" ", args) + rest + "\n");
-    bool fails = Environment.GetEnvironmentVariable("STANDIN_FAILS") == "1";
-    Console.WriteLine(fails ? "{\"ok\":false,\"error\":\"It did not work.\"}" : "{\"ok\":true,\"home\":\"C:\\\\data\"}");
-    return fails ? 1 : 0;
-  }
+# A virus scanner took the updater out of the new app. The check that decides whether an update stays must see it.
+Run-App $setup '/S'
+Move-Item "$app\app\resources\zerohead-page.exe" "$work\page.exe"
+if ((Ends "$app\zerohead-desktop.exe" '--check --offscreen' 120) -eq 0) { $problems += 'An app without its page helper passes the check' }
+Move-Item "$work\page.exe" "$app\app\resources\zerohead-page.exe"
+Remove-Item "$app\app\resources\zerohead-app-update.exe"
+if ((Ends "$app\zerohead-desktop.exe" '--check --offscreen' 120) -eq 0) { $problems += 'An app without its updater passes the check, and would never be updated again' }
+Remove-Item "$env:ZEROHEAD_APP_HOME\ready" -ErrorAction SilentlyContinue
+
+# An update was cut short while it was tried, and the person removes the app before the next login.
+Run-App $setup '/S'
+$left = "$env:LOCALAPPDATA\Programs\.zerohead-abc123"
+$helper = "$work\zerohead-desktop\helper.exe"
+New-Item -Type Directory "$left\previous","$work\zerohead-desktop" | Out-Null
+Copy-Item "$app\app\resources\zerohead-app-update.exe" $helper
+Copy-Item "$app\zerohead-desktop.exe" "$left\previous"
+[IO.File]::WriteAllText("$left\zerohead-staging-v1", $app)
+if (!(Test-Path $once)) { New-Item $once | Out-Null }
+# One name is of today, and the other of a version before.
+foreach ($name in '!zerohead-repair','zerohead-repair') { Set-ItemProperty $once $name "`"$helper`" --repair `"$left`"" }
+Set-Content "$helpers\app-update.mine" 'keep me'
+Set-Content "$helpers\my-zerohead-app-update.exe" 'keep me'
+Run-App "$app\uninstall.exe" '/S'
+if (Test-Path $app) { throw 'Removal failed' }
+if (Test-Path $left) { $problems += 'Removal left an update behind' }
+foreach ($name in 'app-update.mine','my-zerohead-app-update.exe') {
+    if ((Get-Content "$helpers\$name" -ErrorAction SilentlyContinue) -ne 'keep me') { $problems += "Removed another file: $name" }
+    Remove-Item "$helpers\$name" -ErrorAction SilentlyContinue
 }
-'@
-  function Use-StandIn { Copy-Item -LiteralPath $standIn -Destination (Join-Path $app 'zerohead.exe') -Force }
+if (Arranged) { $repaired = Ends $helper "--repair `"$left`"" 60 }
+if (Test-Path $app) { $problems += "The login repair brings back an app that was removed ($repaired)" }
+foreach ($name in '!zerohead-repair','zerohead-repair') { Remove-ItemProperty $once $name -ErrorAction SilentlyContinue }
+Remove-Item $left,$app -Recurse -Force -ErrorAction SilentlyContinue
 
-  $manifest = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($setup))
-  Check 'the setup asks for no administrator' ($manifest.Contains('level="asInvoker"') -and -not $manifest.Contains('requireAdministrator') -and -not $manifest.Contains('highestAvailable'))
-  $manifest = $null
-
-  Check 'a silent install works' ((Run $setup '/S') -eq 0)
-  Test-Installed 'a silent install'
-  Test-Data 'a silent install'
-  $location = (Get-ItemProperty $uninstallKey).InstallLocation
-  Check "Settings lists it at $location" ($location -eq "`"$app`"")
-  Check 'it has its shortcuts' (@($links | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2)
-
-  # Without this name on the Start menu entry Windows shows none of the app's notices.
-  $entry = (New-Object -ComObject Shell.Application).Namespace((Split-Path $links[0])).ParseName('zerohead.lnk')
-  Check 'its Start menu entry has the name for notices' ($entry.ExtendedProperty('System.AppUserModel.ID') -ceq 'app.zerohead.desktop')
-
-  # Told to go to the data folder, and then with a registry that says it is there.
-  Check 'a silent install with /D= works' ((Run $setup "/S /D=$data") -eq 0)
-  Test-Installed 'an install told to go to the data folder'
-  Test-Data 'an install told to go to the data folder'
-  Set-ItemProperty $uninstallKey UninstallString "`"$data\uninstall.exe`""
-  Set-ItemProperty $uninstallKey InstallLocation "`"$data`""
-  Set-ItemProperty $ownKey '(default)' $data
-  Check 'an upgrade works' ((Run $setup '/P /UPDATE') -eq 0)
-  Test-Installed 'an upgrade'
-  Test-Data 'an upgrade whose registry named it'
-  Check 'and the registry names the right folder again' ((Get-ItemProperty $uninstallKey).UninstallString -eq "`"$app\uninstall.exe`"")
-
-  # The uninstaller of an upgrade keeps the service.
-  Use-StandIn
-  $null = Run (Join-Path $app 'uninstall.exe') "/S /UPDATE _?=$app"
-  Check 'uninstalling for an upgrade does not touch the service' (-not (Test-Path -LiteralPath $log))
-  Check 'and keeps the shortcuts' (@($links | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2)
-  Test-Data 'an uninstall for an upgrade'
-
-  # A service that cannot be removed: nothing is.
-  Check 'it installs again' ((Run $setup '/S') -eq 0)
-  Use-StandIn
-  $env:STANDIN_FAILS = '1'
-  $code = Run (Join-Path $app 'uninstall.exe') "/S _?=$app"
-  $env:STANDIN_FAILS = ''
-  Check "a service that cannot be removed stops the uninstall (exit $code)" ($code -ne 0 -and (Test-Path -LiteralPath (Join-Path $app 'zerohead-desktop.exe')) -and (Test-Path $uninstallKey))
-  Remove-Item -LiteralPath $log
-
-  # The uninstaller in the data folder, as if it had been installed there.
-  $lost = Join-Path $tmp 'uninstall.exe'
-  Copy-Item -LiteralPath (Join-Path $app 'uninstall.exe') -Destination $lost
-  $code = Run $lost "/S _?=$data"
-  Check "an uninstaller pointed at the data folder refuses (exit $code)" ($code -ne 0 -and -not (Test-Path -LiteralPath $log))
-  Test-Data 'an uninstaller pointed at it'
-
-  # A real uninstall, also with the switch that deletes app data in Tauri's own uninstaller.
-  New-Item -ItemType Directory -Force -Path (Join-Path $own 'EBWebView') | Out-Null
-  $null = Run (Join-Path $app 'uninstall.exe') '/S /DELETEAPPDATA'
-  for ($i = 0; $i -lt 120 -and (Test-Path -LiteralPath $own); $i++) { Start-Sleep -Milliseconds 500 }
-  Start-Sleep -Seconds 2
-  $calls = if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log).Trim() } else { '' }
-  Check "uninstalling removes the service first ($calls)" ($calls -ceq 'service uninstall --from-app --json [app still there]')
-  Test-Gone
-  Test-Data 'an uninstall'
-
-  # From here on the app as it is, on a first start.
-  Check 'it installs again' ((Run $setup '/S') -eq 0)
-  $userPath = Get-UserPath
-  Start-App
-  Test-SignedIn
-  $answer = @(& (Join-Path $app 'zerohead.exe') service status --json)[-1] | ConvertFrom-Json
-  Check 'its service runs, on the test port, from the test folder' ($answer.ok -and $answer.running -and $answer.ours -and $answer.answers -eq $version -and $answer.port -eq $port -and $answer.program.path -eq $installed)
-  Check 'it is the scheduled task of the test' ($null -ne (Get-TestTask))
-  $script:serverPid = Get-ListenerPid
-  Test-Service 'its first start'
-  Save-Screen 'windows-first-start'
-  Check "the app starts at login ($(Get-LoginEntry))" (@(Get-LoginEntry).Count -eq 1)
-
-  # The app closes at an upgrade, and the service goes on: the same process answers.
-  Check 'an upgrade over the running app works' ((Run $setup '/P /UPDATE') -eq 0)
-  Check 'the upgrade closes the app' ($script:appProcess.WaitForExit(5000))
-  Test-Service 'an upgrade'
-  $null = Run (Join-Path $app 'uninstall.exe') "/S /UPDATE _?=$app"
-  Test-Service 'the uninstaller of an upgrade'
-  Check 'it installs again' ((Run $setup '/S') -eq 0)
-  Test-Service 'another install'
-  Test-Data 'all of that with a real service'
-  # Opened again it is still the same device, and uninstalling closes it.
-  Start-App
-  Test-SignedIn
-  Save-Screen 'windows-after-upgrade'
-
-  Uninstall
-  Check 'the uninstaller closes the running app' ($script:appProcess.WaitForExit(5000))
-  Test-Gone
-  Check 'it no longer starts at login' (@(Get-LoginEntry).Count -eq 0)
-  Check 'the scheduled task is gone' ($null -eq (Get-TestTask))
-  Check 'its process has ended and nothing answers' (-not (Get-Process -Id $script:serverPid -ErrorAction SilentlyContinue) -and (Get-ListenerPid) -eq 0)
-  Check 'the installed server is gone' (-not (Test-Path -LiteralPath $installed))
-  Check "the user's PATH is as it was" ((Get-UserPath) -ceq $userPath)
-  Check "the service's own data is kept" ((Test-Path -LiteralPath (Join-Path $env:ZEROHEAD_HOME 'instance.sqlite')) -and (Get-Item -LiteralPath (Join-Path $env:ZEROHEAD_HOME 'instance.sqlite')).Length -gt 0)
-  Test-Data 'everything'
-} finally {
-  if ($script:appProcess -and -not $script:appProcess.HasExited) { $script:appProcess.Kill() }
-  Get-ScheduledTask -TaskPath '\zerohead\' -TaskName $service -ErrorAction SilentlyContinue | ForEach-Object {
-    $_ | Stop-ScheduledTask
-    $_ | Unregister-ScheduledTask -Confirm:$false
-  }
-  if ($null -ne $userPath -and (Get-UserPath) -cne $userPath) { Set-ItemProperty HKCU:\Environment Path $userPath -Type ExpandString }
-  Get-Process | Where-Object { try { $_.Path -and $_.Path.StartsWith($tmp, [StringComparison]::OrdinalIgnoreCase) } catch { $false } } | Stop-Process -Force
-  Start-Sleep -Seconds 1
-  # All of these are this test's: none existed when it began.
-  Remove-Item -LiteralPath $data, $app, $own, $tmp -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-ItemProperty $runKeys -Name zerohead -ErrorAction SilentlyContinue
-  Remove-Item -Path $uninstallKey, $ownKey -Recurse -Force -ErrorAction SilentlyContinue
-  $links | Where-Object { Test-Path -LiteralPath $_ } | Remove-Item -Force
+# The setup has no first page, and it unpacks for a while. Somebody who sees nothing yet starts it once more.
+function Both($first, $second) {
+    foreach ($one in $first, $second) { if ($one -and !$one.WaitForExit(300000)) { taskkill /F /T /PID $one.Id | Out-Null; $script:problems += 'A setup that never ends' } }
 }
-if ($script:failures) { Write-Host "$($script:failures) check(s) failed."; exit 1 }
-Write-Host 'All Windows desktop checks passed.'
+$first = Start-Process $setup '/S' -PassThru
+$null = $first.Handle
+$there = Until 120 { Test-Path "$beside\new\app" }
+$second = Start-Process $setup '/S' -PassThru
+$null = $second.Handle
+Both $first $second
+Write-Host "Two setups at once, the first one unpacks: $there. They ended with $($first.ExitCode) and $($second.ExitCode). The app is there: $(Test-Path $app)"
+if (!(Test-Path "$app\zerohead-desktop.exe")) { $problems += 'The setup was started twice, and neither of the two puts the app there' }
+if ($there -and ($first.ExitCode -ne 0 -or $second.ExitCode -ne 5)) { $problems += 'The second setup does not leave it to the first one' }
+
+# Somebody opens the app while the setup unpacks beside it. This is what the app does at each start.
+Run-App $setup '/S'
+$first = Start-Process $setup '/S' -PassThru
+$null = $first.Handle
+$there = Until 120 { Test-Path "$beside\new\app" }
+Start-Process "$app\app\resources\zerohead-app-update.exe" "--clean `"$app`"" -WorkingDirectory "$env:LOCALAPPDATA\zerohead-desktop" -Wait -WindowStyle Hidden
+Both $first $null
+Write-Host "The app was opened while the setup unpacked: $there. The setup ended with $($first.ExitCode)"
+if ($first.ExitCode -ne 0) { $problems += 'The app that is opened takes away what the setup unpacks' }
+Window
+
+# The app's own question when somebody uninstalls. Esc is "Keep it". "Remove" has to be pressed itself
+# (`OnlyByPressing`), with the keys of `theKeysOfTheInstallersTestRemoveIt`. Ctrl+Enter is "Finish" after that.
+Add-Type -AssemblyName System.Windows.Forms
+$asked = $false
+function Answer($keys, $programs, $reads = 2) {
+    $script:asked = $false
+    $script:pause = $reads
+    Start-Process "$app\uninstall.exe"
+    $answered = Until 180 {
+        $open = @(Get-Process zerohead-desktop -ErrorAction SilentlyContinue)
+        $window = $open | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+        if ($window -and $open.Count -ge $programs) { $script:asked = $true }
+        if ($window -and $asked) {
+            # The question comes over the app that is open, and its button works only after a look at the companies.
+            Start-Sleep -Seconds $pause
+            $script:pause = 2
+            try { if ($shell.AppActivate($window.Id)) { [System.Windows.Forms.SendKeys]::SendWait($keys) } } catch { Write-Host "No keys: $_" }
+        }
+        $asked -and !$open.Count
+    }
+    Write-Host "Asked: $asked. Answered with ${keys}: $answered"
+    $gone = $answered -and (Until 30 { !(Test-Path "$app\zerohead-desktop.exe") })
+    $over = @(Get-Process | Where-Object { $_.Name -eq 'zerohead-desktop' -or $_.Path -like "$env:TEMP\~nsu*" })
+    if ($over) { $over | Stop-Process -Force -ErrorAction SilentlyContinue; $over | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue }
+    if (!$answered) { return 'no answer' } elseif ($gone) { return 'gone' } else { return 'there' }
+}
+Run-App $setup '/S'
+$process = Start-Process "$app\zerohead-desktop.exe" '--remove' -PassThru
+$null = $process.Handle
+$answered = Until 120 {
+    $window = Get-Process zerohead-desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if ($window) { Start-Sleep -Seconds 2; try { if ($shell.AppActivate($window.Id)) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}') } } catch { Write-Host "No keys: $_" } }
+    $process.HasExited
+}
+Write-Host "Keep it, asked without the uninstaller: $answered, exit code $(if ($answered) { $process.ExitCode })"
+if (!$answered) { Get-Process zerohead-desktop | Stop-Process -Force }
+$kept = Answer '{ESC}' 1
+Write-Host "Keep it: the app is $kept"
+if ($kept -eq 'gone') { $problems += 'The person said Keep it, and the app was taken away all the same' }
+# The usual case: the app is in the tray, so the open one asks. The launcher and the app are two programs.
+Run-App $setup '/S'
+Start-Process "$app\zerohead-desktop.exe"
+$there = Until 90 { Get-Process zerohead-desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } }
+$removed = Answer '+{TAB}{ENTER}{ENTER}+{TAB}{ENTER}^{ENTER}' 3 20
+Write-Host "The app was open: $there. Remove: the app is $removed"
+if ($removed -ne 'gone') { $problems += "The person said Remove while the app was open, and the app is not gone ($removed)" }
+
+# A browser that was opened from the app stands in the folder the app stands in, and keeps it from being moved.
+Run-App $setup '/S'
+$folder = $shell.CreateShortcut($menu).WorkingDirectory
+Write-Host "The app starts in: $folder"
+if ($folder) {
+    $browser = Start-Process ping.exe '-n 90 127.0.0.1' -WorkingDirectory $folder -PassThru -WindowStyle Hidden
+    try { Rename-Item $app 'moved'; Rename-Item "$env:LOCALAPPDATA\Programs\moved" 'zerohead-desktop' }
+    catch { $problems += 'No update can be put in place while a program is open that was started from the app' }
+    $browser.Kill(); $browser.WaitForExit()
+}
+
+# The app does not start any more. Windows Settings, Apps, Uninstall is what is left to the person, who is
+# asked, and the answer is Yes.
+Run-App $setup '/S'
+Copy-Item "$env:SystemRoot\System32\where.exe" "$app\zerohead-desktop.exe" -Force
+# When zerohead cannot be stopped either, the app has to stay: its agents would go on with nobody to see them.
+$server = "$app\app\resources\zerohead.exe"
+Copy-Item $server "$work\server.exe"
+Copy-Item "$env:SystemRoot\System32\where.exe" $server -Force
+Start-Process "$app\uninstall.exe"
+$gone = Until 20 {
+    try { if ($shell.AppActivate('zerohead Uninstall')) { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') } } catch { Write-Host "No keys: $_" }
+    Start-Sleep -Milliseconds 500
+    !(Test-Path "$app\uninstall.exe")
+}
+if ($gone -or !(Test-Path "$app\app")) { $problems += 'The app was removed though zerohead could not be stopped' }
+Get-Process | Where-Object { $_.Path -like "$env:TEMP\~nsu*" } | Stop-Process -Force
+Copy-Item "$work\server.exe" $server -Force
+Start-Process "$app\uninstall.exe"
+$removed = Until 60 {
+    try { if ($shell.AppActivate('zerohead Uninstall')) { [System.Windows.Forms.SendKeys]::SendWait('y') } } catch { Write-Host "No keys: $_" }
+    Start-Sleep -Milliseconds 500
+    !(Test-Path "$app\uninstall.exe")
+}
+if (!$removed) { $problems += 'An app that does not start cannot be removed' }
+if ((State) -cne $before) { throw 'Changed the data' }
+Get-Process | Where-Object { $_.Path -like "$env:TEMP\~nsu*" } | Stop-Process -Force
+Remove-Item $app,$key -Recurse -Force -ErrorAction SilentlyContinue
+
+if ($problems) { throw ($problems -join '. ') }

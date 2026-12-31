@@ -20,7 +20,7 @@ pub use bot_files::{
     BotFileProblem, BotFileQuestionChange, BotFileReview, BotFileRow, BotReviewSource,
     BotReviewState, BotText,
 };
-pub use bot_views::{BotView, ChatView, EntryView};
+pub use bot_views::{BotView, ChatPageView, ChatView, EntryView};
 mod browser;
 mod budgets;
 mod chat_context;
@@ -61,9 +61,13 @@ mod runs;
 mod sign_ins;
 mod skills;
 mod steps;
+mod task_entries;
 pub use steps::ChangedOccasion;
+pub use task_entries::{AboutTask, GivenResult, Parts, RESULT_CHARS, RESULTS_GIVEN, TaskCardView};
 mod tasks;
 mod teams;
+mod tool_questions;
+pub use tool_questions::{LeftOut, TOOL_ACTION, ToolAnswer};
 mod trackers;
 pub use trackers::*;
 mod telemetry;
@@ -103,7 +107,7 @@ pub use sign_ins::{NewSignIn, StoredSignIn};
 pub use skills::{
     MAX_FEEDBACK_NOTE_CHARS, MAX_OPEN_SKILL_PROPOSALS_PER_AGENT, NewRunFeedback, NewSkillSource,
 };
-pub use tasks::{NewTask, TaskFilter, TaskPatch, TaskUpdateOutcome};
+pub use tasks::{MadeIn, NewTask, TaskFilter, TaskPatch, TaskUpdateOutcome};
 pub use teams::TeamsChanged;
 pub use triggers::{
     IncomingTriggerEvent, NewTrigger, TRIGGER_EVENTS_KEPT_MS, TRIGGER_NOTES_PER_TASK, TriggerPatch,
@@ -171,6 +175,9 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/company/0057_agent_order.sql"),
     include_str!("../../migrations/company/0058_document_attachments.sql"),
     include_str!("../../migrations/company/0059_steps.sql"),
+    include_str!("../../migrations/company/0060_tool_questions.sql"),
+    include_str!("../../migrations/company/0061_task_entries.sql"),
+    include_str!("../../migrations/company/0062_routine_times.sql"),
 ];
 
 pub struct CompanyDb {
@@ -578,8 +585,7 @@ impl CompanyDb {
 
     /// Creates the agent, its introduction task (assigned to it and marked on `agents.intro_task_id`),
     /// both activity rows, and one assignment wakeup in a single transaction. The task and the
-    /// agent share one `created_at`: the app finds the introduction by it (`introductionUnderway`
-    /// in `web/src/lib/team.ts`), so keep them equal.
+    /// agent share one `created_at`: the app finds the introduction by it (AgentHolds.kt).
     pub fn create_agent_with_introduction(
         &self,
         new: NewAgent,
@@ -2380,6 +2386,7 @@ pub(crate) mod tests {
                     slot_at: 2_000,
                     agent_id: worker.id.clone(),
                     routine_title: routine.title.clone(),
+                    schedule: routine.schedule.clone(),
                     time_zone: "UTC".into(),
                     block: None,
                     title: "Daily check".into(),

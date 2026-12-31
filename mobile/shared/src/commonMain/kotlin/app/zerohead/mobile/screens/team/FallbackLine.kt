@@ -15,7 +15,7 @@ import kotlinx.serialization.json.*
 private fun paidFallback(target: AgentFallback): Boolean =
     target.provider == "openrouter" || target.model?.startsWith("openrouter/") == true && target.adapter in listOf("pi", "opencode")
 
-private fun fallbackLabel(target: AgentFallback): String {
+internal fun fallbackLabel(target: AgentFallback): String {
     val paid = paidFallback(target)
     val tool = if (paid) "OpenRouter" else adapterLabel(target.adapter)
     val details = listOfNotNull(target.model?.let { if (paid && target.provider == null) it.removePrefix("openrouter/") else it },
@@ -108,9 +108,12 @@ private fun FallbackSheet(here: Here, agent: Agent, defaults: List<AgentFallback
         ) { submit(pending) }
         return
     }
-    val available = toolSpecs.keys.filterNot { it == "http" || it == "process" }
+    val asks = canAskFirst(agent.adapter) && (agent.adapterConfig as? JsonObject)?.setting("permission") == "ask"
+    // An agent that asks first never goes on with a tool that cannot ask.
+    val available = (toolsToOffer(here.all.tools.value, agent.adapter) + agent.fallbackChain.map { it.adapter }).distinct()
+        .filter { isAgentTool(it) && (!asks || promisesToAsk(it)) }
     val routerTool = listOf("pi", "opencode").firstOrNull { kind -> here.all.tools.value.orEmpty().any { it.harness == kind && it.state == "connected" } }
-    val choices = available.map { Option(it, adapterLabel(it)) } + listOfNotNull(routerTool?.let { Option("openrouter", "OpenRouter") })
+    val choices = available.map { Option(it, toolName(it, here.all.tools.value)) } + listOfNotNull(routerTool?.let { Option("openrouter", "OpenRouter") })
     Sheet("Fallback models", close, busy = work.busy, error = problem ?: work.error,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = close) },
         main = {
@@ -140,8 +143,10 @@ private fun FallbackSheet(here: Here, agent: Agent, defaults: List<AgentFallback
         PickRow("Fallback models", listOf(Option("inherit", "Follow company default"), Option("custom", "Use a custom chain"), Option("off", "Off")),
             mode, { mode = it }, enabled = !work.busy)
         Note("If its tool is signed out, rate-limited or reaches its usage window, the next available model is tried.")
+        if (asks) Note("${agent.name} asks you before it does something. Only tools that promise to ask are tried in its place. Without one it waits for its own.")
         if (chain.any(::paidFallback)) TextLink("Set a monthly budget") { close(); here.go(SpendingRoute) }
         if (mode == "custom") {
+            if (chain.any { it.adapter != agent.adapter }) Note("Settings of ${adapterLabel(agent.adapter)}, such as blocked tools, do not carry over to another tool.")
             chain.forEachIndexed { index, target ->
                 fun update(value: AgentFallback) { chain = chain.toMutableList().apply { set(index, value) } }
                 val slug = if (target.provider == "openrouter") target.model else target.model?.takeIf { it.startsWith("openrouter/") }?.removePrefix("openrouter/")

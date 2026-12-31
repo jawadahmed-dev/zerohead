@@ -1,5 +1,7 @@
 # 10: Auto update
 
+> For the current apps and the order of publication, see [plan 61](61-removal.md). The old update screens are historical.
+
 How an installed zerohead keeps itself up to date: how it finds a release, how it knows the release is really zerohead's, how it replaces itself without cutting a run short, and what the owner controls.
 
 > **Status (2026-12-07): built.** The owner asked for it on 2026-12-06 and took every recommendation of §10 on 2026-12-07 ("Go with recommendations"). Milestones 1 to 7 of §9 are built; the rules that changed in `plan/03` and `plan/05` are in those files. 0.2.0, the first release with the updater, was published on 2026-12-07, signed with the owner's key (its `.signed` statement verifies with the owner's public key, key id `a381ac202a077207`), and the site's docs page "Updates" went live with it. What is not done: no real release has updated a real computer yet; a computer on 0.1.4 or older moves to 0.2.0 by the install command, and the first update the updater makes will be to the release after 0.2.0.

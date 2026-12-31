@@ -1,10 +1,12 @@
 package app.zerohead.mobile.screens.work
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -17,6 +19,7 @@ import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.activityActor
 import app.zerohead.mobile.lib.activityWords
 import app.zerohead.mobile.lib.relativeTime
+import app.zerohead.mobile.lib.utcWords
 import app.zerohead.mobile.model.ActivityEntry
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.memory.MemoryChangesRoute
@@ -40,10 +43,13 @@ fun ActivityScreen(here: Here) {
     LaunchedEffect(answer) { if (answer != null) previous = answer }
     val entries = answer ?: previous
     val loadingMore = answer == null && previous != null && activity.error == null
-    Screen(here.onBack) {
+    val desk = Zh.desk
+    Screen(here.onBack, wide = if (desk) Wide.LIST else Wide.WORDS) {
         item {
-            Text("Activity", style = Zh.type.field.copy(fontWeight = FontWeight(650)))
-            Note("What you, your agents and zerohead did, newest first.", Modifier.padding(top = 4.dp, bottom = 16.dp))
+            if (desk) Say("Activity", "What you, your agents and zerohead did, newest first.", Modifier.padding(bottom = 14.dp)) else {
+                Text("Activity", style = Zh.type.field.copy(fontWeight = FontWeight(650)))
+                Note("What you, your agents and zerohead did, newest first.", Modifier.padding(top = 4.dp, bottom = 16.dp))
+            }
         }
         activity.error?.let { error -> item { Failed(error, onRetry = activity::refresh) } }
         if (entries == null && activity.error == null) item { Loading("Loading activity…") }
@@ -52,7 +58,8 @@ fun ActivityScreen(here: Here) {
                 Empty("No activity yet", "Actions taken by you, zerohead and your agents will show up here in real time.", Lucide.Activity) {
                     MainButton("Go to tasks") { here.sections.open(Section.TASKS) }
                 }
-            } else item {
+            } else if (desk) items(entries, key = { it.id }) { ActivityEntryRow(here, it) }
+            else item {
                 Card(pad = 0.dp) {
                     entries.forEachIndexed { index, entry ->
                         if (index > 0) Hairline()
@@ -94,17 +101,37 @@ private fun ActivityEntryRow(here: Here, entry: ActivityEntry) {
         "task" -> TaskRoute(id)
         "agent" -> AgentRoute(id)
         "run" -> RunRoute(id)
-        "project" -> ProjectsRoute
+        "project" -> ProjectsRoute(id)
         "memory" -> if ('/' in id && entry.action != "memory.deleted") MemoryPageRoute(id) else MemoryChangesRoute()
         else -> null
     }
     val details = (entry.details as? JsonObject)?.filterValues { it != JsonNull && it != JsonPrimitive("") }?.entries?.joinToString(" · ") { (key, value) ->
         "$key: ${(value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: value}"
     }
-    androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+    val more = listOfNotNull(entry.action, "${entry.entityType} $id", details?.ifEmpty { null }).joinToString(" · ")
+    val sign = when { who == "system" -> Lucide.Terminal; who.startsWith("agent:") -> Lucide.Bot; else -> Lucide.User }
+    if (Zh.desk) return Column {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Icon(sign, size = 15.dp, color = Zh.colors.textMuted)
+            FlowRow(Modifier.weight(1f), Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(actor, style = Zh.type.strong)
+                Text(activityWords(entry), color = Zh.colors.textSecondary)
+                if (title != null && route != null) TextLink(title, style = Zh.type.body) { here.go(route) }
+            }
+            // The exact moment belongs to it, because "yesterday" says little.
+            Column(horizontalAlignment = Alignment.End) {
+                Note(relativeTime(entry.createdAt, here.all.now))
+                if (open) Note(utcWords(entry.createdAt))
+            }
+            PlainButton("Details", icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
+        }
+        if (open) Selectable { Text(more, Modifier.padding(start = 37.dp, end = 10.dp, bottom = 10.dp), Zh.type.code, Zh.colors.textMuted) }
+        Hairline()
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(when { who == "system" -> Lucide.Terminal; who.startsWith("agent:") -> Lucide.Bot; else -> Lucide.User }, size = 14.dp)
+                Icon(sign, size = 14.dp)
                 Text(actor)
             }
             Text(activityWords(entry), color = Zh.colors.textSecondary)
@@ -112,7 +139,6 @@ private fun ActivityEntryRow(here: Here, entry: ActivityEntry) {
         }
         Note(relativeTime(entry.createdAt, here.all.now))
         PlainButton("Details", icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
-        if (open) Text(listOfNotNull(entry.action, "${entry.entityType} $id", details?.ifEmpty { null }).joinToString(" · "),
-            style = Zh.type.code, color = Zh.colors.textMuted)
+        if (open) Text(more, style = Zh.type.code, color = Zh.colors.textMuted)
     }
 }

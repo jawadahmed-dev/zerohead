@@ -72,6 +72,10 @@ for platform in "$@"; do
     "" | *[!0-9.]* | .* | *. | *..*) fail "the version in latest/$platform is not three numbers: '$version'" ;;
   esac
   [ "$(printf '%s' "$version" | tr -cd . | wc -c)" -eq 2 ] || fail "the version in latest/$platform is not three numbers: '$version'"
+  [ "$version" = "${VERSION:-$version}" ] || fail "latest/$platform is not the planned version $VERSION"
+  case "$platform" in
+    desktop-*) [ -z "${VERSION:-}" ] || [ "$(sed -n 's/^app_version=//p' "$latest")" = "$VERSION" ] || fail "wrong desktop app version" ;;
+  esac
   [ -z "$release" ] || [ "$version" = "$release" ] || fail "latest/$platform is $version, but another platform is $release"
   release="$version"
   [ "$(sed -n 's/^file=//p' "$latest")" = "$("$files_of" "$platform" "$version")" ] ||

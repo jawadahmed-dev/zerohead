@@ -130,7 +130,13 @@ fn same_place(row: &str, run: &str) -> String {
 /// request waiting for a digest, so in a conversation the digest names it too: two threads that ask
 /// for the same call then get two approvals. The agent's own digest stays in `external`.
 /// So does a task in work another bot asked for.
-fn stored_digest(conn: &rusqlite::Connection, run_id: &RunId, digest: &str) -> Result<String> {
+/// And so does the task for a question of the agent's own tool: a yes is for the work he read about.
+pub(super) fn stored_digest(
+    conn: &rusqlite::Connection,
+    run_id: &RunId,
+    connector_id: &str,
+    digest: &str,
+) -> Result<String> {
     let of_work: Option<String> = conn
         .query_row(
             &format!(
@@ -142,7 +148,18 @@ fn stored_digest(conn: &rusqlite::Connection, run_id: &RunId, digest: &str) -> R
         )
         .optional()?
         .flatten();
-    let digest = format!("{digest}{}", of_work.unwrap_or_default());
+    let mut digest = format!("{digest}{}", of_work.unwrap_or_default());
+    if connector_id == super::TOOL_ACTION {
+        let task: Option<String> = conn
+            .query_row(
+                "SELECT task_id FROM runs WHERE id = ?1",
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        digest = format!("{digest}~{}", task.unwrap_or_default());
+    }
     if !super::run_lanes::chats_on(conn)? {
         return Ok(digest);
     }
@@ -552,7 +569,10 @@ impl CompanyDb {
         let now = now_ms();
         let id = ApprovalId::new();
         let digest = external
-            .map(|external| stored_digest(tx, &request.run_id, &external.arguments_digest))
+            .map(|external| {
+                let connector = &external.connector_id;
+                stored_digest(tx, &request.run_id, connector, &external.arguments_digest)
+            })
             .transpose()?;
         if let Some(external) = external {
             let existing = tx
@@ -671,7 +691,9 @@ impl CompanyDb {
                     .into(),
             ));
         }
-        let blocked_task = match &request.task_id {
+        // The run waits for this one itself (`tool_questions.rs`), so its work is not blocked.
+        let held = external.is_some_and(|call| call.connector_id == super::TOOL_ACTION);
+        let blocked_task = match request.task_id.as_ref().filter(|_| !held) {
             Some(task_id) => {
                 let updated = tx.execute(
                     "UPDATE tasks SET status = 'blocked',
@@ -699,9 +721,9 @@ impl CompanyDb {
         tx.execute(
             "INSERT INTO approvals (id, kind, title, details, agent_id, run_id, task_id,
                  blocked_task, status, created_at, updated_at, external, external_connector_id,
-                 external_tool, external_digest, hire, delete_agent, chain_id, handoff)
+                 external_tool, external_digest, hire, delete_agent, chain_id, handoff, held_by)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?9, ?10, ?11, ?12, ?13, ?14,
-                     ?15, ?16, ?17)",
+                     ?15, ?16, ?17, ?18)",
             params![
                 id.as_str(),
                 request.kind,
@@ -720,6 +742,7 @@ impl CompanyDb {
                 delete_json,
                 chain,
                 handoff_json,
+                held.then(|| request.run_id.as_str()),
             ],
         )?;
         let (entity_type, entity_id) = match &request.task_id {
@@ -791,7 +814,7 @@ impl CompanyDb {
                     now_ms() - EXTERNAL_APPROVAL_TTL_MS,
                     source_note_path,
                     run_id.as_str(),
-                    stored_digest(&conn, run_id, digest)?,
+                    stored_digest(&conn, run_id, connector_id, digest)?,
                 ],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
@@ -852,7 +875,9 @@ impl CompanyDb {
             &format!(
                 "UPDATE approvals SET used_at = ?2, updated_at = ?2
                  WHERE id = ?1 AND status = 'approved' AND used_at IS NULL
-                   AND external IS NOT NULL AND decided_at > ?3 AND agent_id = ?4 AND {}",
+                   AND external IS NOT NULL AND decided_at > ?3 AND agent_id = ?4
+                   AND (external_connector_id IS NOT '__tool__'
+                        OR task_id IS (SELECT task_id FROM runs WHERE id = ?5)) AND {}",
                 same_conversation("approvals", "?5")
             ),
             params![
@@ -959,6 +984,11 @@ impl CompanyDb {
             return Err(StoreError::Invalid(
                 "Answer this one with Allow once, Always allow or No.".into(),
             ));
+        }
+        if decision == ApprovalDecision::Approved
+            && let Some(words) = super::tool_questions::only_no(&tx, id)?
+        {
+            return Err(StoreError::Invalid(words));
         }
         let mut status = decision.status();
         let mut reason = reason.map(str::to_owned);
@@ -1110,7 +1140,7 @@ impl CompanyDb {
                 |r| crate::db::get_id(r, "tracker_link_id"),
             )?;
             super::trackers::refresh_tracker_state(&tx, &link)?;
-        } else if !super::guard::is_over(&tx, id)? {
+        } else if !super::tool_questions::is_held(&tx, id)? && !super::guard::is_over(&tx, id)? {
             super::tasks::insert_wakeup(
                 &tx,
                 &current.agent_id,
@@ -1316,6 +1346,7 @@ pub(super) fn approval_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<App
         kind: row.get("kind")?,
         title: row.get("title")?,
         details: row.get("details")?,
+        routine_times: row.get("routine_times")?,
         // Level 66 has required strings. A tracker approval can originate outside a run.
         agent_id: get_opt_id(row, "agent_id")?.unwrap_or_else(|| AgentId::from("")),
         run_id: get_opt_id(row, "run_id")?.unwrap_or_else(|| RunId::from("")),

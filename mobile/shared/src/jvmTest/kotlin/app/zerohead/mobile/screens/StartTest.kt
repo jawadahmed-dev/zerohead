@@ -11,13 +11,14 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.screens.start.ReachScreen
-import app.zerohead.mobile.screens.start.SignInScreen
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Appearance
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlin.test.Test
-import kotlin.test.assertFalse
+import kotlinx.coroutines.runBlocking
 
 /** What stands before an open computer. */
 class StartTest {
@@ -36,15 +37,14 @@ class StartTest {
     }
 
     @Test
-    fun signIn() = everyLook("sign-in", { SignInScreen(account, "Test phone") }) {
-        see("Enter your pairing code")
-        press("Pair this phone")
-        see("Type the code your computer shows.")
+    fun anOlderComputer() = everyLook("older", { ReachScreen(phone(true), ConnectionState.Blocked(Problem.SERVER_OUTDATED)) }) {
+        see("Update zerohead on your computer and sign in there first.")
+        assertFalse(has("pairing code"))
     }
 
     private fun phone(paired: Boolean): Phone {
         val signIn = SignIn("token", computer = ConnectComputer("k", "Studio Mac"), email = "jo@acme.example".takeIf { !paired })
-        return Phone(account, Stage.Open(signIn, signIn.computer!!, Computer(RpcClient { TableComputer(emptyMap()) })), "0.1.0", Appearance(platform.settings))
+        return Phone(account, Stage.Open(signIn, signIn.computer!!, Computer(RpcClient { TableComputer(emptyMap()) })), "0.1.0", Appearance(platform.settings), platform)
     }
 
     @Test
@@ -53,13 +53,30 @@ class StartTest {
         see("Choose another computer")
     }
 
+    /** Signing in again forgets nothing, so nobody is asked whether to sign out. */
+    @Test
+    fun signedOutFromBefore() {
+        val blocked = ConnectionState.Blocked(Problem.SIGNED_OUT)
+        everyLook("signed-out", { ReachScreen(phone(false), blocked) }) {
+            see("Older sign-ins end when a device is removed from your account")
+            see("Nothing on this phone was deleted.")
+        }
+        runBlocking { platform.secrets.set(Account.SIGN_IN, "what it had") }
+        onPhone(content = { Themed(TestLook.DARK) { ReachScreen(phone(false), blocked) } }) {
+            press("Sign in again")
+            waitFor("the sign-in") { account.stage == Stage.SignedOut }
+            assertFalse(has("Sign out?"))
+            assertEquals("what it had", runBlocking { platform.secrets.get(Account.SIGN_IN) })
+        }
+    }
+
     @Test
     fun aComputerThatIsOff() = onPhone(content = { Themed(TestLook.DARK) { ReachScreen(phone(true), ConnectionState.Waiting(Problem.COMPUTER_OFFLINE)) } }) {
         see("Your computer is offline")
         picture("offline")
         assertFalse(has("Choose another computer"))
         press("Forget this computer")
-        see("To come back you need a new code from the computer.")
+        see("To come back, update zerohead on your computer and sign in on both devices.")
         picture("forget-sheet")
         check("forget")
     }

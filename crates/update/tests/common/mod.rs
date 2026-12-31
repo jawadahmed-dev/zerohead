@@ -276,6 +276,12 @@ pub enum Behaviour {
     CutShort,
     /// No content length: send the body until it ends, however big.
     NoLength,
+    /// Promise a body of this length, send the file, and close.
+    Promise(u64),
+    /// Promise the whole body, send half of it, and then nothing for this long.
+    Silent(Duration),
+    /// The body in ten pieces with this long before each. Only the rest of it when `range` asks for that.
+    Slowly(Duration),
 }
 
 pub struct Server {
@@ -401,6 +407,48 @@ fn serve(
                 body.len()
             );
             let _ = stream.write_all(&body[..body.len() / 2]);
+        }
+        Some(Behaviour::Promise(length)) => {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(&body);
+        }
+        Some(Behaviour::Silent(wait)) => {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(&body[..body.len() / 2]);
+            std::thread::sleep(wait);
+        }
+        Some(Behaviour::Slowly(wait)) => {
+            let lower = head.to_ascii_lowercase();
+            let from = lower.lines().find_map(|line| {
+                line.strip_prefix("range: bytes=")?
+                    .strip_suffix('-')?
+                    .parse()
+                    .ok()
+            });
+            let status = if from.is_some() {
+                "206 Partial Content"
+            } else {
+                "200 OK"
+            };
+            let rest = &body[from.unwrap_or(0).min(body.len())..];
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                rest.len()
+            );
+            for piece in rest.chunks(body.len().div_ceil(10)) {
+                std::thread::sleep(wait);
+                if stream.write_all(piece).is_err() {
+                    return;
+                }
+            }
         }
         Some(Behaviour::NoLength) => {
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n");

@@ -27,7 +27,7 @@ import kotlinx.coroutines.CancellationException
 
 private const val TITLE = "Notifications on this phone"
 
-/** The same choices as the web app's card. The words differ where a phone is not a browser. */
+/** Notification choices on this phone. */
 @Composable
 internal fun NotificationsCard(here: Here) {
     val notifications = here.phone.account.notifications

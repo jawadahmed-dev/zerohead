@@ -185,7 +185,7 @@ fn read_runtime_records(data_dir: &Path) -> Vec<(PathBuf, RuntimeMetadataRecord)
     records
 }
 
-fn query_process_start_token(pid: u32) -> Option<String> {
+pub(crate) fn query_process_start_token(pid: u32) -> Option<String> {
     let mut system = System::new().ok()?;
     let target = Pid::from_u32(pid);
     system.refresh_processes_specifics(

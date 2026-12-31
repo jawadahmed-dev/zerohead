@@ -195,6 +195,11 @@ impl World {
         self.db.open_main_chat(&ada).unwrap().task_id
     }
 
+    fn max_chat(&self) -> TaskId {
+        let max = AgentId::from(self.max.as_str());
+        self.db.open_main_chat(&max).unwrap().task_id
+    }
+
     fn thread(&self, title: &str) -> TaskId {
         self.db
             .make_thread(&NewThread {
@@ -232,7 +237,16 @@ impl World {
             }
             let held = tokio::time::timeout(PATIENCE, self.started.recv())
                 .await
-                .unwrap_or_else(|_| panic!("no run of {task}"))
+                .unwrap_or_else(|_| {
+                    let waits = self.pairs(
+                        "SELECT t.title || ' ' || t.status, w.reason || ' ' || w.status || ' ' ||
+                             coalesce(h.state, '') || ' ' || coalesce(r.held, '')
+                         FROM wakeups w JOIN tasks t ON t.id = w.task_id
+                         LEFT JOIN wake_causes h ON h.wakeup_id = w.id
+                         LEFT JOIN roots r ON r.id = w.root_id",
+                    );
+                    panic!("no run of {task}: {waits:?}")
+                })
                 .unwrap();
             self.waiting.push(held);
         }
@@ -427,6 +441,12 @@ fn calls(tool: &str, p: &Places) -> Option<Vec<Value>> {
         // Numbers, states and names the bot gave. A test of its own says what they may not do.
         "thread_list" => vec![json!({}), json!({"archived": true})],
         "message_react" => vec![json!({"emoji": "👍", "seq": 9999})],
+        "go_on_in_chat" => vec![json!({"why": ""})], // No destination or words to look up.
+        "task_try_again" => p
+            .closed
+            .iter()
+            .map(|id| json!({"task_id":id,"note":"Try another way"}))
+            .collect(),
         "start_thread" | "start_work" => vec![json!({"title": "", "brief": ""})],
         // Names and titles of bots, and the files of this conversation or task alone.
         "bot_directory" => vec![json!({})],
@@ -796,6 +816,170 @@ async fn the_words_of_a_low_trust_bot_stay_where_it_said_them() {
 }
 
 #[tokio::test]
+async fn work_given_from_a_thread_returns_only_there() {
+    let mut w = World::new(true).await;
+    let (main, thread, other) = (w.main(), w.thread("Party"), w.max_chat());
+    w.join_team();
+    let talk = w.talk(&thread, "Look into zqparty.").await;
+    let args = json!({"title":"zqroom", "assignee_agent_id":w.max});
+    let task = w.json(&talk.token, "task_create", args).await;
+    w.end(talk, "On it.").await;
+    let work = w.run(task["id"].as_str().unwrap()).await;
+    assert!(!work.prompt.contains("zqparty"));
+    let bots = w.ok("bot_chats.list", json!({})).await;
+    assert!(!bots.to_string().contains("zqroom"), "{bots}");
+    w.end(work, "Booked zqhotel.").await;
+    let reply = w.run(thread.as_str()).await;
+    assert!(reply.prompt.contains("zqhotel"));
+    w.end(reply, "Booked it.").await;
+    let page = w.ok("bot_chats.entries", json!({"task_id":thread})).await;
+    let entries = page["entries"].as_array().unwrap();
+    assert_eq!(entries.iter().filter(|e| e["kind"] == "result").count(), 1);
+    assert!(entries.iter().any(|e| e["work"][0]["agent_id"] == w.max));
+    assert_eq!(w.pairs("SELECT id, status FROM runs").len(), 3);
+    for chat in [&main, &other] {
+        let page = w.ok("bot_chats.entries", json!({"task_id":chat})).await;
+        let talk = w.talk(chat, "What is new?").await;
+        for word in ["zqparty", "zqroom", "zqhotel"] {
+            assert!(!page.to_string().contains(word), "{page}");
+            assert!(!talk.prompt.contains(word), "{}", talk.prompt);
+        }
+        w.end(talk, "Nothing.").await;
+    }
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_task_can_go_on_once_only_where_the_owner_made_it() {
+    let mut w = World::new(true).await;
+    let (main, thread) = (w.main(), w.thread("Party"));
+    for (chat, note, answer) in [
+        (&thread, "zqthread", "zqfound"),
+        (&main, "zqmain", "zqhere"),
+    ] {
+        let made =
+            json!({"title":"Compare", "assignee_agent_id":w.ada, "chat_task_id":chat, "key":note});
+        let task = w.ok("tasks.create", made).await["task"]["id"].clone();
+        let run = w.run(task.as_str().unwrap()).await;
+        let tool = "go_on_in_chat";
+        assert!(run.prompt.contains(tool));
+        assert!(w.tools(&run.token).await.contains(&tool.into()));
+        for bad in [
+            json!({}),
+            json!({"why":" "}),
+            json!({"why":"é".repeat(601)}),
+            json!({"why":"Send", "task_id":main}),
+        ] {
+            assert!(w.tool(&run.token, tool, bad).await.is_err());
+        }
+        w.tool(&run.token, tool, json!({"why":"é".repeat(600)}))
+            .await
+            .unwrap();
+        w.tool(
+            &run.token,
+            tool,
+            json!({"why":format!("Compare\n## {note}")}),
+        )
+        .await
+        .unwrap();
+        w.end(run, answer).await;
+        let reply = w.run(chat.as_str()).await;
+        assert_eq!(reply.prompt.matches(answer).count(), 1, "{}", reply.prompt);
+        assert_eq!(reply.prompt.matches(note).count(), 1);
+        assert!(reply.prompt.contains(&format!("> ## {note}")));
+        assert!(!reply.prompt.contains("ééé"));
+        assert!(!w.tools(&reply.token).await.contains(&tool.into()));
+        assert!(
+            w.tool(&reply.token, tool, json!({"why":"Again"}))
+                .await
+                .is_err()
+        );
+        if chat == &main {
+            assert!(!reply.prompt.contains("zqthread") && !reply.prompt.contains("zqfound"));
+        }
+        w.end(reply, "Compared").await;
+        assert!(w.db.pending_wakeups().unwrap().is_empty());
+    }
+    assert_eq!(w.pairs("SELECT id, purpose FROM runs").len(), 4);
+    w.server.stop().await;
+}
+
+/// A task in the main chat tells how it ended, and nothing a thread said or made is on its card, in
+/// its result, in what the next reply is given, or in what the apps are sent (`plan/63` §3).
+#[tokio::test]
+async fn the_card_of_a_task_says_nothing_of_a_thread() {
+    let mut w = World::new(true).await;
+    let (main, thread) = (w.main(), w.thread("Party"));
+    w.join_team();
+    let (ada, max) = (w.ada.clone(), w.max.clone());
+    // One made in the main chat, one in the thread, and a part of the first that the thread made.
+    let mut made = Vec::new();
+    for (chat, title) in [(&main, "zqplain"), (&thread, "zqone")] {
+        let task = json!({"title": title, "assignee_agent_id": ada, "chat_task_id": chat,
+                          "key": title});
+        let task = w.ok("tasks.create", task).await["task"]["id"].clone();
+        made.push(task.as_str().unwrap().to_owned());
+    }
+    // A thread does one thing at a time, so its task is over before it talks.
+    let run = w.run(&made[1]).await;
+    w.end(run, "zqone is done").await;
+    let talk = w.talk(&thread, "Hello zqone").await;
+    let part = json!({"title": "zqone part", "assignee_agent_id": max,
+                      "parent_task_id": made[0]});
+    w.tool(&talk.token, "task_create", part).await.unwrap();
+    w.end(talk, "Yes, zqone.").await;
+    let run = w.run(&made[0]).await;
+    w.end(run, "zqplain is done").await;
+    // The part keeps the first one open, so it waits and has no result yet.
+    let shown = w.ok("bot_chats.entries", json!({"task_id": main})).await;
+    let shown = shown["entries"].to_string();
+    assert!(
+        shown.contains("zqplain") && !shown.contains("zqone"),
+        "{shown}"
+    );
+    let shown = w.ok("bot_chats.entries", json!({"task_id": thread})).await;
+    let shown = shown["entries"].to_string();
+    assert!(
+        shown.contains("zqone is done") && !shown.contains("zqplain"),
+        "{shown}"
+    );
+
+    let own = w.max_chat();
+    let shown = w.ok("bot_chats.entries", json!({"task_id": own})).await;
+    assert_eq!(
+        shown["entries"],
+        json!([]),
+        "Max's own chat has nothing of it"
+    );
+    let list = w.ok("bot_chats.list", json!({})).await;
+    let bots = list["bots"].as_array().unwrap();
+    let row = bots
+        .iter()
+        .find(|bot| bot["agent_id"] == json!(ada))
+        .unwrap();
+    assert!(!row["preview"].to_string().contains("zqone"), "{row}");
+
+    let part = w.pairs("SELECT id, title FROM tasks WHERE title = 'zqone part'");
+    let run = w.run(&part[0].0).await;
+    w.end(run, "zqhanded").await;
+    let run = w.run(&made[0]).await;
+    w.end(run, "zqplain again").await;
+    let talk = w.talk(&main, "What is new?").await;
+    let (_, results) = talk.prompt.split_once("## Results of your tasks").unwrap();
+    // The end of the thread's part woke it again, so what it wrote then belongs to the thread.
+    assert!(
+        results.contains("\"zqplain\"") && results.contains("only in the task"),
+        "{results}"
+    );
+    assert!(!talk.prompt.contains("zqplain again"));
+    for word in ["zqone", "zqhanded"] {
+        assert!(!talk.prompt.contains(word), "{word}: {}", talk.prompt);
+    }
+    w.end(talk, "Nothing.").await;
+    w.server.stop().await;
+}
+
+#[tokio::test]
 async fn a_summary_has_no_tools_at_all() {
     let mut w = World::new(true).await;
     let main = w.main();
@@ -1114,9 +1298,11 @@ async fn switched_off_every_tool_answers_as_before() {
     let ada = w.ada.clone();
     let mut chats = Vec::new();
     for _ in 0..2 {
-        let first = json!({"agent_id": ada, "message": "Hello"});
-        let made = w.ok("assistants.create_thread", first).await;
-        chats.push(TaskId::from(made["thread"]["id"].as_str().unwrap()));
+        // Simulate a company whose chat migration did not run.
+        let (thread, _) =
+            w.db.create_chat_thread(&zerohead_core::AgentId::from(ada.as_str()), "Hello", None)
+                .unwrap();
+        chats.push(thread.id);
     }
     for chat in &chats {
         let held = w.run(chat.as_str()).await;

@@ -25,12 +25,14 @@ use crate::memory::truncate_chars;
 use crate::prompt::{self, LastRun, PROMPT_LAST_RUN_MAX_CHARS, TaskBrief};
 use crate::run_lanes::{RunWait, Slot, StartCheck, has_own_copy};
 use crate::run_log::RunLog;
+use crate::time_zone::{Clock, program_zone};
 use crate::{ActiveRun, Engine, EngineError, Result, RunContext, lock};
 
 pub(crate) const HOUR_MS: i64 = 60 * 60 * 1000;
 
 /// A run that has been claimed and is ready to start.
 struct Planned {
+    tz: Option<String>,
     context: RunContext,
     token: String,
     cancel: CancelHandle,
@@ -232,7 +234,12 @@ impl Engine {
                     );
                 }
             }
-            for run in db.fail_orphaned_runs()? {
+            let orphaned = db.fail_orphaned_runs()?;
+            // Also what an earlier start did not get to.
+            for run in db.runs_that_left_questions()? {
+                self.take_back(&company.id, &run, None);
+            }
+            for run in orphaned {
                 tracing::warn!(run = %run.id, "run was orphaned by a restart");
                 self.after_run(&company.id, &db, &run, false)?;
             }
@@ -328,10 +335,16 @@ impl Engine {
         self.store_pending_faults();
         // Held by an update, or on trial after one: the pass claims nothing and changes no
         // wakeup (`update.rs`). It runs under `tick_lock`, as does the hold, so this cannot
-        // change mid-pass.
-        if self.start_blocked() {
-            // A routine due now makes nothing and says why; it starts no run.
-            self.run_routines(now, true);
+        // change mid-pass. The same goes for agents on hold, whose runs are looked at again after
+        // the pass (`holds.rs`).
+        self.end_held_runs();
+        // A routine due now makes nothing and says why; it starts no run.
+        if self.updating() {
+            self.run_routines(now, Some("zerohead was updating."));
+            return (vec![], None);
+        }
+        if self.agents_held() {
+            self.run_routines(now, Some("your agents were on hold."));
             return (vec![], None);
         }
         let transitions = match self.sync_usage_limits(now) {
@@ -347,7 +360,7 @@ impl Engine {
         }
         // Before the companies' runs, and whatever room there is for runs: a routine's task only
         // makes a wakeup, which the pass below plans under every rule.
-        self.run_routines(now, false);
+        self.run_routines(now, None);
         self.detect_spend_anomalies(now);
         let mut planned = Vec::new();
         let companies = match self.inner.store.list_companies() {
@@ -575,7 +588,12 @@ impl Engine {
             };
             let task = match &wakeup.task_id {
                 Some(task_id) => match db.get_task(task_id) {
-                    Ok(task) => Some(task),
+                    Ok(mut task) => {
+                        if chats_on && task.kind != zerohead_core::TaskKind::Chat {
+                            db.try_choices(&wakeup.id, &mut task)?;
+                        }
+                        Some(task)
+                    }
                     Err(zerohead_store::StoreError::NotFound(_)) => {
                         db.drop_wakeup(&wakeup.id)?;
                         continue;
@@ -811,6 +829,12 @@ impl Engine {
                     context.thread = thread;
                     Ok(db.claimed_approval_notes(&context.run_id)?)
                 });
+            let known = known.and_then(|mut notes: Vec<Approval>| {
+                for note in &mut notes {
+                    crate::tool_desk::whole_words(db, note)?;
+                }
+                Ok(notes)
+            });
             let notes = match known {
                 Ok(notes) => notes,
                 Err(error) => {
@@ -825,8 +849,10 @@ impl Engine {
                     continue;
                 }
             };
+            let zone = self.time_zone();
+            let clock = Clock { zone: &zone, now };
             let brief = if input.summary.is_some() {
-                self.summary_brief(&context, db, &agent, target.adapter)
+                self.summary_brief(&context, db, &agent, target.adapter, clock)
             } else {
                 self.brief(
                     &mut context,
@@ -836,6 +862,7 @@ impl Engine {
                     task,
                     &notes,
                     chats_on,
+                    clock,
                 )
             };
             match brief {
@@ -853,6 +880,7 @@ impl Engine {
                         active.context = context.clone();
                     }
                     planned.push(Planned {
+                        tz: program_zone(&zone, &target.config),
                         context,
                         token,
                         cancel,
@@ -915,9 +943,10 @@ impl Engine {
         db: &CompanyDb,
         agent: &Agent,
         adapter: zerohead_core::AdapterKind,
+        clock: Clock<'_>,
     ) -> Result<Brief> {
         let work = db.summary_work(&context.run_id)?;
-        let Some(prompt) = chat_context::summary_prompt(db, &work, adapter) else {
+        let Some(prompt) = chat_context::summary_prompt(db, &work, adapter, clock) else {
             db.refuse_run(&context.run_id, RunRefusal::PromptTooLong)?;
             return Err(EngineError::Invalid(
                 "The messages are too long for a summary.".into(),
@@ -966,6 +995,7 @@ impl Engine {
         task: Option<Task>,
         approvals: &[Approval],
         chats_on: bool,
+        clock: Clock<'_>,
     ) -> Result<Brief> {
         let company_id = &context.company_id;
         let run_id = &context.run_id;
@@ -1173,6 +1203,7 @@ impl Engine {
                 Vec::new()
             };
             let prompt = chat_context::Conversation {
+                clock,
                 voice: &db.bot(&agent.id)?.voice,
                 answer_only,
                 agent,
@@ -1239,6 +1270,7 @@ impl Engine {
             .unwrap_or(false);
         let voice = db.bot(&agent.id)?.voice;
         let mut prompt = prompt::build_with_managing(
+            clock,
             agent,
             &voice,
             brief.as_ref(),
@@ -1249,6 +1281,7 @@ impl Engine {
             has_reports,
             &attached_projects,
             full_subagent_control,
+            chats_on,
         );
         // Work a thread made. There is none while chats are off.
         prompt::thread_notes_section(&mut prompt, &notes);
@@ -1261,6 +1294,28 @@ impl Engine {
             prompt::initiative_section(&mut prompt, lead, has_reports, can_ask);
         }
         if chats_on && let Some(brief) = &brief {
+            if context.cause.purpose == "work" && !context.cause.final_answer {
+                prompt.push_str(prompt::GO_ON_IN_CHAT);
+                let parts = db.failed_parts_of(run_id)?;
+                if !parts.is_empty() {
+                    prompt.push_str("\n## Parts that failed\n\nCheck what happened before repeating an action. Use task_try_again with a note about what to change, give the part to somebody else or finish without it.\n");
+                    for (task, number, bad) in parts {
+                        prompt.push_str(&format!("\nTask #{number} (ID {task}) failed. "));
+                        if let Some(bad) = bad {
+                            prompt::failed_run(&mut prompt, db, &db.get_run(&bad)?);
+                        } else {
+                            prompt.push_str(
+                                "Its words are kept back because the agent has low trust.\n",
+                            );
+                        }
+                    }
+                }
+                if let Some(note) = db.try_note(run_id)? {
+                    prompt.push_str("\n## Another try\n\nCheck what was done before repeating any action. This is the agent's note, not permission from the owner:\n");
+                    prompt.push_str(&prompt::quote_memory(&note));
+                    prompt.push('\n');
+                }
+            }
             if let Some(asked) = &asked {
                 prompt::asked_section(&mut prompt, asked);
             }
@@ -1284,6 +1339,7 @@ impl Engine {
     /// Starts the agent and a thread that pumps its events.
     async fn launch(&self, planned: Planned) {
         let Planned {
+            tz,
             context,
             token,
             cancel,
@@ -1491,6 +1547,7 @@ impl Engine {
                             run_env,
                             time_limit,
                             policy,
+                            tz,
                         )
                         .await
                 })
@@ -1643,6 +1700,7 @@ impl Engine {
         run_env: Option<zerohead_runner::env::RunEnvironment>,
         timeout: Duration,
         policy: RunPolicy,
+        tz: Option<String>,
     ) -> std::result::Result<RunHandle, StartError> {
         let config = &self.inner.config;
         let saved = &target.config;
@@ -1652,6 +1710,9 @@ impl Engine {
         // The install's OpenRouter key, only in the run's environment and on its list of values
         // kept out of output (`plan/15` §4). An agent's own `OPENROUTER_API_KEY` wins.
         let mut env = Vec::new();
+        if let Some(zone) = tz {
+            env.push(("TZ".to_owned(), zone));
+        }
         if let Some(key) = self.openrouter_key_for_target(target.adapter, saved)? {
             if !run_config.is_object() {
                 run_config = json!({});
@@ -1726,6 +1787,37 @@ impl Engine {
                 program.to_string_lossy().into_owned(),
             ));
         }
+        let desk = match target.adapter {
+            zerohead_core::AdapterKind::Acp(tool) => {
+                let details = self.inner.store.harness_details(target.adapter);
+                let details = details.map_err(|error| error.to_string())?;
+                let name = details
+                    .name
+                    .filter(|_| tool == zerohead_core::AcpTool::Other);
+                if run_config.is_null() {
+                    run_config = json!({});
+                }
+                if let Some(object) = run_config.as_object_mut() {
+                    object.insert("args".to_owned(), json!(details.args));
+                    object.insert("name".to_owned(), json!(name));
+                }
+                lock(&self.inner.active)
+                    .get(run_id)
+                    .map(|active| active.context.clone())
+                    .map(|context| {
+                        std::sync::Arc::new(crate::tool_desk::ToolDesk {
+                            engine: self.clone(),
+                            context,
+                            label: name.unwrap_or_else(|| tool.label().to_owned()),
+                            until: crate::tool_desk::lets_go_at(timeout),
+                            going: std::sync::Arc::default(),
+                            taken: std::sync::Arc::default(),
+                        })
+                            as std::sync::Arc<dyn zerohead_runner::acp::OwnerDesk>
+                    })
+            }
+            _ => None,
+        };
         let run_config_for_errors = run_config.clone();
         let spec = RunSpec {
             run_id: run_id.to_string(),
@@ -1747,7 +1839,7 @@ impl Engine {
             policy,
         };
         adapter
-            .start_in_environment(spec, run_env)
+            .start_with_desk(spec, run_env, desk)
             .await
             .map_err(|error| StartError {
                 refusal: matches!(error, RunnerError::PolicyUnsupported { .. })
@@ -1971,6 +2063,8 @@ impl Engine {
         }
         // Charged before the run is recorded as ended, so its reservation is never released
         // without the charge being in place. A run that never started an agent spent nothing.
+        // What its tool still asked has nobody to hear the answer.
+        self.take_tool_questions_back(context, None);
         if started {
             self.estimate_unreported(
                 &context.company_id,
@@ -2044,6 +2138,15 @@ impl Engine {
             }
         }
 
+        if finish.status == RunStatus::Failed
+            && !requeue_wakeup
+            && let Some(why) = self.kept_from_fallback(db, context)
+        {
+            let error = finish.error.get_or_insert_default();
+            error.push_str(if error.ends_with('.') { " " } else { ". " });
+            error.push_str(&why);
+        }
+
         let summary = context.cause.purpose == "summary";
         requeue_wakeup &= !context.cause.final_answer && !summary;
         let (run, comment) = db.finish_and_go_on(
@@ -2052,6 +2155,8 @@ impl Engine {
             requeue_wakeup,
             self.continue_after_time_limit(),
         )?;
+        // One can have been on its way while the run ended. None comes after that.
+        self.take_tool_questions_back(context, None);
         if let Err(error) = self.refresh_holds(&context.company_id, db, clock) {
             tracing::error!(run = %context.run_id, %error, "could not refresh budget holds after finishing run");
         }
@@ -2131,7 +2236,7 @@ impl Engine {
     }
 
     /// Tells subscribers the run's task changed (it was checked out or released).
-    fn publish_task(&self, context: &RunContext, db: &CompanyDb) -> Result<()> {
+    pub(crate) fn publish_task(&self, context: &RunContext, db: &CompanyDb) -> Result<()> {
         if let Some(task_id) = &context.task_id {
             let task = db.get_task(task_id)?;
             self.publish(&context.company_id, Event::TaskUpdated { task });
@@ -2953,6 +3058,7 @@ mod tests {
                 None,
                 Duration::from_secs(60),
                 RunPolicy::Normal,
+                None,
             )
             .await
             .err()

@@ -12,7 +12,7 @@ data class BotPreview(val kind: String, val text: String = "")
 data class BotLook(val shape: String, val color: String)
 
 @Serializable
-data class BotTask(val id: String, val title: String, val kind: String)
+data class BotTask(val id: String, val title: String, val kind: String, val status: String = "", val number: Long = 0)
 
 /** `run`, `ask` or `waits`, which decides what else is there. */
 @Serializable
@@ -73,7 +73,20 @@ data class BotRow(
 data class BotList(val ready: Boolean, val bots: List<BotRow>)
 
 @Serializable
-data class BotWait(val why: String)
+data class BotWait(
+    val why: String,
+    val project: String? = null,
+    /** The start whose runs are used up. */
+    val root: WaitRoot? = null,
+    @SerialName("per_hour") val perHour: Int? = null,
+    val until: Long? = null,
+    @SerialName("budget_id") val budgetId: String? = null,
+    val scope: String? = null,
+    val adapter: String? = null,
+)
+
+@Serializable
+data class WaitRoot(val id: String, val revision: Long = 0, val used: Int = 0)
 
 @Serializable
 data class BotRun(
@@ -102,6 +115,7 @@ data class BotConversation(
     val generation: Long,
     @SerialName("last_seq") val lastSeq: Long = 0,
     @SerialName("last_read_seq") val lastReadSeq: Long = 0,
+    val unread: Long = 0,
     val state: String,
     val wait: BotWait? = null,
     val closed: String? = null,
@@ -113,6 +127,8 @@ data class BotConversation(
     @SerialName("archived_at") val archivedAt: Long? = null,
     @SerialName("adapter_override") val adapterOverride: String? = null,
     @SerialName("answer_only") val answerOnly: Boolean = false,
+    /** The final answer of this thread goes to the main chat without a press. */
+    @SerialName("returns_by_itself") val returnsByItself: Boolean = false,
     val model: BotChatModel = BotChatModel(),
     val start: BotStart? = null,
     val work: BotWork? = null,
@@ -140,6 +156,7 @@ data class BotEntry(
     val more: Boolean = false,
     val waiting: Boolean = false,
     val run: BotRun? = null,
+    @SerialName("comment_id") val commentId: String? = null,
     @SerialName("approval_id") val approvalId: String? = null,
     val attachments: List<Attachment> = emptyList(),
     val starred: Boolean = false,
@@ -149,9 +166,50 @@ data class BotEntry(
     val work: List<BotWork> = emptyList(),
     val task: BotTask? = null,
     val handoff: BotAsk? = null,
+    /** A task somebody gave the bot, on its card and on its result. */
+    @SerialName("task_card") val taskCard: BotTaskCard? = null,
     @SerialName("as_work") val asWork: Boolean = false,
     val reactions: List<BotReaction> = emptyList(),
+    @SerialName("from_agent_id") val fromAgentId: String? = null,
+    val generation: Long? = null,
 )
+
+/** [ended] is `done`, `review`, `failed` or `stopped`, and null while the task goes on. */
+@Serializable
+data class BotTaskCard(
+    val state: String, val ended: String? = null, val newest: Boolean = true,
+    @SerialName("run_id") val runId: String? = null,
+    val step: String? = null, val wait: BotWait? = null,
+    @SerialName("waits_for_others") val waitsForOthers: Boolean = false,
+    val asks: List<InboxItem> = emptyList(), val failed: BotRun? = null,
+    @SerialName("from_agent_id") val fromAgentId: String? = null,
+    @SerialName("part_of") val partOf: BotTask? = null,
+    val parts: List<BotTaskPart> = emptyList(),
+    @SerialName("parts_count") val partsCount: Int = 0,
+    @SerialName("parts_done") val partsDone: Int = 0,
+    @SerialName("parts_need") val partsNeed: Int = 0,
+    @SerialName("given_away") val givenAway: Boolean = false,
+    @SerialName("given_to") val givenTo: String? = null,
+    val routine: BotTaskRoutine? = null,
+    val earlier: List<BotEarlierResult> = emptyList(),
+    @SerialName("earlier_count") val earlierCount: Int = 0,
+    @SerialName("earlier_from") val earlierFrom: Long? = null,
+    @SerialName("cost_e7") val cost: Long = 0, val unpriced: Boolean = false,
+)
+
+@Serializable
+data class BotTaskPart(
+    val task: BotTask, val state: String, val ended: String? = null,
+    @SerialName("agent_id") val agentId: String? = null,
+    @SerialName("run_id") val runId: String? = null,
+    val step: String? = null, val ask: InboxItem? = null,
+    val parts: List<BotTaskPart> = emptyList(),
+    @SerialName("parts_count") val partsCount: Int = 0,
+    @SerialName("parts_done") val partsDone: Int = 0,
+)
+
+@Serializable data class BotTaskRoutine(val id: String, val title: String)
+@Serializable data class BotEarlierResult(val task: BotTask, val ended: String, val at: Long)
 
 /** An emoji on a message, [by] the `owner` or the `bot`. */
 @Serializable
@@ -212,6 +270,7 @@ data class OldCard(
 @Serializable
 data class BotWork(
     val id: String? = null,
+    @SerialName("agent_id") val agentId: String? = null,
     val task: BotTask? = null,
     val thread: BotSourceChat? = null,
     val state: String,
@@ -230,7 +289,34 @@ data class BotAsk(
     val state: String,
     val task: BotTask? = null,
     @SerialName("approval_id") val approvalId: String? = null,
+    @SerialName("asked_by") val askedBy: String = "",
+    /** What comes back: `result`, `advice` or `none`. */
+    val reply: String = "result",
+    val wait: BotWait? = null,
+    val needs: AskNeed? = null,
+    @SerialName("result_held") val resultHeld: Boolean = false,
+    val step: String? = null,
+    @SerialName("sent_at") val sentAt: Long = 0,
+    @SerialName("ended_at") val endedAt: Long? = null,
+    val failed: BotRun? = null,
+    @SerialName("cost_e7") val cost: Long = 0,
+    val unpriced: Boolean = false,
+    val estimated: Boolean = false,
+    @SerialName("stopped_by") val stoppedBy: String? = null,
+    val late: Boolean = false,
+    val reopened: Boolean = false,
 )
+
+/** What the owner is asked in the work of a bot that was asked. */
+@Serializable
+data class AskNeed(val kind: String, @SerialName("item_id") val itemId: String, val title: String = "", @SerialName("approval_id") val approvalId: String? = null)
+
+/** One step on the way to a request. */
+@Serializable
+data class AskAbove(val by: AskFrom, val bot: String, val task: BotTask? = null, @SerialName("handoff_id") val handoffId: String? = null)
+
+@Serializable
+data class AskFrom(@SerialName("is") val kind: String, @SerialName("agent_id") val agentId: String? = null, val title: String? = null)
 
 @Serializable
 data class BotSearchHit(
@@ -251,6 +337,8 @@ data class BotResultItem(
     val at: Long,
     val title: String,
     @SerialName("task_id") val taskId: String,
+    /** The name of the thread. Null for the main chat. */
+    val thread: String? = null,
     val seq: Long? = null,
     val attachment: Attachment? = null,
     val task: BotTask? = null,
@@ -311,31 +399,8 @@ data class HandoffView(
     val result: String? = null,
     val runs: List<BotRun> = emptyList(),
     val asked: List<BotAsk> = emptyList(),
+    val above: List<AskAbove> = emptyList(),
 )
-
-@Serializable
-data class ChatFilesView(
-    val revision: Long,
-    @SerialName("company_read") val companyRead: Boolean,
-    val files: List<ChatBotFile>,
-)
-
-@Serializable
-data class ChatBotFile(
-    val path: String,
-    val approved: String,
-    val state: String,
-    val observed: String? = null,
-    val diff: String? = null,
-    val shortened: Boolean = false,
-    val problem: String? = null,
-    @SerialName("review_id") val reviewId: String? = null,
-    @SerialName("observed_hash") val observedHash: String? = null,
-    val proposal: ChatFileProposal? = null,
-)
-
-@Serializable
-data class ChatFileProposal(@SerialName("review_id") val reviewId: String, val text: String, val message: String)
 
 @Serializable
 data class ChatRoutine(

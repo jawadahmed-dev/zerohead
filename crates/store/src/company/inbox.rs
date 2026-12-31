@@ -770,6 +770,7 @@ fn adapter_label(adapter: zerohead_core::AdapterKind) -> &'static str {
         zerohead_core::AdapterKind::Antigravity => "Antigravity",
         zerohead_core::AdapterKind::Http => "HTTP",
         zerohead_core::AdapterKind::Process => "Process",
+        zerohead_core::AdapterKind::Acp(tool) => tool.label(),
     }
 }
 
@@ -1055,8 +1056,79 @@ pub(super) fn task_waiting_on_manager_report(
     Ok(exists != 0)
 }
 
-/// Checks whether a task is waiting on a manager's report reply (public helper for live.rs).
+/// Marks items as read, and closes those that need no answer. A failed run is seen with its item.
+fn read_items(
+    tx: &Transaction<'_>,
+    targets: Vec<InboxItem>,
+    now: i64,
+) -> Result<(Vec<InboxItem>, Vec<Run>)> {
+    let mut updated_items = Vec::with_capacity(targets.len());
+    let mut seen_run_ids = Vec::new();
+    for item in targets {
+        let closes = !item.kind.needs_answer();
+        let needs_update = item.read_at.is_none() || (closes && item.done_at.is_none());
+        if needs_update {
+            if closes {
+                tx.execute(
+                    "UPDATE inbox_items
+                     SET read_at = COALESCE(read_at, ?2),
+                         done_at = COALESCE(done_at, ?2),
+                         updated_at = ?2
+                     WHERE id = ?1",
+                    params![item.id.as_str(), now],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE inbox_items
+                     SET read_at = COALESCE(read_at, ?2), updated_at = ?2
+                     WHERE id = ?1",
+                    params![item.id.as_str(), now],
+                )?;
+            }
+            if item.kind == InboxItemKind::FailedRun
+                && let Some(rid) = &item.run_id
+            {
+                let changed = tx.execute(
+                    "UPDATE runs SET seen_at = ?2, updated_at = ?2
+                     WHERE id = ?1 AND seen_at IS NULL",
+                    params![rid.as_str(), now],
+                )?;
+                if changed > 0 {
+                    seen_run_ids.push(rid.clone());
+                }
+            }
+        }
+        updated_items.push(get_item(tx, &item.id)?);
+    }
+    let mut updated_runs = Vec::with_capacity(seen_run_ids.len());
+    for rid in seen_run_ids {
+        updated_runs.push(super::runs::get_run(tx, &rid)?);
+    }
+    Ok((updated_items, updated_runs))
+}
+
+/// Marks what these causes put into the Inbox as read, as far as it is not. A question stays.
+pub(super) fn read_by_cause(
+    tx: &Transaction<'_>,
+    keys: &[String],
+    now: i64,
+) -> Result<(Vec<InboxItem>, Vec<Run>)> {
+    let mut unread = tx.prepare_cached(
+        "SELECT * FROM inbox_items WHERE cause_key = ?1
+             AND kind IN ('routine_result', 'in_review', 'failed_run')
+             AND (read_at IS NULL OR done_at IS NULL)",
+    )?;
+    let mut targets = Vec::new();
+    for key in keys {
+        for item in unread.query_map([key], inbox_item_from_row)? {
+            targets.push(item?);
+        }
+    }
+    read_items(tx, targets, now)
+}
+
 impl CompanyDb {
+    /// Checks whether a task is waiting on a manager's report reply (public helper for live.rs).
     pub fn task_waiting_on_manager(&self, task_id: &TaskId) -> Result<bool> {
         let exists: i64 = self.conn().query_row(
             "SELECT EXISTS (
@@ -1095,6 +1167,18 @@ fn last_agent_comment_for_task(tx: &Transaction<'_>, task_id: &TaskId) -> Result
             |row| row.get(0),
         )
         .optional()?)
+}
+
+/// Said where a task of a routine waits for the owner: the routine skips its times until then.
+pub(super) const ROUTINE_WAITS: &str = "Its routine makes no new task until you close this one.";
+
+/// Whether a routine made this task, or it is a step of one.
+pub(super) fn is_of_a_routine(tx: &Transaction<'_>, task_id: &TaskId) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND routine_id IS NOT NULL)",
+        [task_id.as_str()],
+        |row| row.get(0),
+    )?)
 }
 
 /// Keeps task-derived Inbox items in sync inside the task's own transaction:
@@ -1179,9 +1263,13 @@ pub(super) fn sync_task_inbox(
     if after.status == TaskStatus::InReview {
         let just_entered = before.is_none_or(|b| b.status != TaskStatus::InReview);
         if just_entered && matches!(actor, Actor::Agent(_)) {
-            let body = last_agent_comment_for_task(tx, &after.id)?
+            let mut body = last_agent_comment_for_task(tx, &after.id)?
                 .or(last_run_result_for_task(tx, &after.id)?)
                 .unwrap_or_default();
+            if is_of_a_routine(tx, &after.id)? {
+                let room = INBOX_BODY_CHARS - ROUTINE_WAITS.len() - 2;
+                body = format!("{}\n\n{ROUTINE_WAITS}", clip_chars(body.trim(), room));
+            }
             upsert_system_item(
                 tx,
                 SystemInboxDraft {
@@ -1411,6 +1499,21 @@ pub(super) fn record_failed_run_inbox(
     if !matches!(run.status, RunStatus::Failed | RunStatus::TimedOut) {
         return Ok(None);
     }
+    if run.status == RunStatus::Failed
+        && (super::task_entries::give_back(tx, run, now)?
+            || super::task_entries::only_answers_failures(tx, &run.id)?)
+    {
+        return Ok(None);
+    }
+    tell_failed_run(tx, run, now)
+}
+
+/// Also used when a failed part can no longer be handed back to its manager.
+pub(super) fn tell_failed_run(
+    tx: &Transaction<'_>,
+    run: &Run,
+    now: i64,
+) -> Result<Option<InboxItem>> {
     let title = match run.status {
         RunStatus::TimedOut => "Ran out of time".to_owned(),
         _ => "Run failed".to_owned(),
@@ -2119,48 +2222,16 @@ impl CompanyDb {
             Vec::new()
         };
 
-        let mut updated_items = Vec::with_capacity(targets.len());
-        let mut seen_run_ids = Vec::new();
-        for item in targets {
-            let closes = !item.kind.needs_answer();
-            let needs_update = item.read_at.is_none() || (closes && item.done_at.is_none());
-            if needs_update {
-                if closes {
-                    tx.execute(
-                        "UPDATE inbox_items
-                         SET read_at = COALESCE(read_at, ?2),
-                             done_at = COALESCE(done_at, ?2),
-                             updated_at = ?2
-                         WHERE id = ?1",
-                        params![item.id.as_str(), now],
-                    )?;
-                } else {
-                    tx.execute(
-                        "UPDATE inbox_items
-                         SET read_at = COALESCE(read_at, ?2), updated_at = ?2
-                         WHERE id = ?1",
-                        params![item.id.as_str(), now],
-                    )?;
-                }
-                if item.kind == InboxItemKind::FailedRun
-                    && let Some(rid) = &item.run_id
-                {
-                    let changed = tx.execute(
-                        "UPDATE runs SET seen_at = ?2, updated_at = ?2
-                         WHERE id = ?1 AND seen_at IS NULL",
-                        params![rid.as_str(), now],
-                    )?;
-                    if changed > 0 {
-                        seen_run_ids.push(rid.clone());
-                    }
-                }
-            }
-            updated_items.push(get_item(&tx, &item.id)?);
+        for item in &targets {
+            super::task_entries::read_item(&tx, item, now)?;
         }
-        let mut updated_runs = Vec::with_capacity(seen_run_ids.len());
-        for rid in seen_run_ids {
-            updated_runs.push(super::runs::get_run(&tx, &rid)?);
+        if let Some(task) = task_id {
+            super::task_entries::read_task(&tx, task, now)?;
         }
+        if let Some(run) = run_id {
+            super::task_entries::read_run(&tx, run, now)?;
+        }
+        let (updated_items, updated_runs) = read_items(&tx, targets, now)?;
         tx.commit()?;
         Ok((updated_items, updated_runs))
     }
@@ -2179,6 +2250,16 @@ impl CompanyDb {
             let rows = stmt.query_map([], |row| row.get(0))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
+        let results = tx
+            .prepare(
+                "SELECT * FROM inbox_items WHERE read_at IS NULL
+                     AND kind IN ('routine_result', 'in_review', 'failed_run')",
+            )?
+            .query_map([], inbox_item_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for item in &results {
+            super::task_entries::read_item(&tx, item, now)?;
+        }
         let to_read = tx.execute(
             "UPDATE inbox_items
              SET read_at = COALESCE(read_at, ?1),
@@ -3175,6 +3256,7 @@ mod tests {
             delete: None,
             handoff: None,
             ask: None,
+            routine_times: None,
             created_at: 102,
             updated_at: 102,
         };
@@ -3225,6 +3307,7 @@ mod tests {
                 delete: None,
                 handoff: None,
                 ask: None,
+                routine_times: None,
                 created_at: 103,
                 updated_at: 103,
             };

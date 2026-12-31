@@ -3,6 +3,9 @@ package app.zerohead.mobile.screens.start
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.HoldRestart
+import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.THIS_SYSTEM
 import app.zerohead.mobile.lib.firstTool
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.parts.*
@@ -10,6 +13,7 @@ import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.settings.ToolSignIn
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Phone
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -17,7 +21,7 @@ internal fun NewCompanyScreen(here: Here) {
     Screen(here.onBack) {
         item {
             Say("New company")
-            CompanyStart(here.computer, "blank") { here.back(); here.choose(it.id) }
+            CompanyStart(here.computer, "blank", here.onThisDisk) { here.back(); here.choose(it.id) }
         }
     }
 }
@@ -28,16 +32,18 @@ fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, cr
     val paired = phone.stage.signIn.paired
     var leaving by remember { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
-    Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired) null else ({ leaving = true })) {
+    Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired || phone.account.member != null) null else ({ leaving = true })) {
         if (mode == null) FirstBot(computer, tools, starting, created, { mode = it })
         else {
             Card {
                 Say("Create your first company", "Start blank, pick a starter template, or import a portable bundle.")
-                CompanyStart(computer, mode ?: "blank") { created(it, null) }
+                CompanyStart(computer, mode ?: "blank", Zh.desk && phone.stage.computer.id == THIS_SYSTEM) { created(it, null) }
             }
             PlainButton("Start with a bot") { mode = null }
         }
-        if (paired) PlainButton("Forget this computer") { leaving = true }
+        app.zerohead.mobile.screens.data.SetUpEntry(computer, first = true)
+        if (phone.account.member != null) PlainButton("Account and devices") { phone.account.showing = true }
+        else if (paired && !Zh.desk) PlainButton("Forget this computer") { leaving = true }
     }
     if (leaving) ForgetSheet(phone.account, paired) { leaving = false }
 }
@@ -58,6 +64,7 @@ private fun FirstBot(computer: Computer, openTools: () -> Unit, starting: () -> 
     var tried by rememberSaveable { mutableStateOf<String?>(null) }
     var made by remember { mutableStateOf<Company?>(null) }
     val work = rememberWork()
+    HoldRestart { bot.isNotBlank() || what.isNotBlank() }
     Card {
         Say("Start with one bot", "It gets its own chat, files and memory. You can add more bots later.")
         if (tool != null) ToolSignIn(computer, tool) { tools.refresh() }
@@ -113,12 +120,14 @@ private val importAdapters = mapOf(
 )
 
 @Composable
-private fun CompanyStart(computer: Computer, initial: String, created: (Company) -> Unit) {
+private fun CompanyStart(computer: Computer, initial: String, /** This app sees the disk of the computer. */ disk: Boolean, created: (Company) -> Unit) {
+    val files = LocalDesk.current?.files?.takeIf { it.asks && disk }
+    val asking = rememberWork()
     val api = computer.start
     var tab by rememberSaveable { mutableStateOf(initial) }
     var name by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var archive by remember { mutableStateOf<CompanyBundle.Archive?>(null) }
+    var archive by remember { mutableStateOf<CompanyBundle?>(null) }
     var mapping by remember { mutableStateOf(CompanyMapping()) }
     var introduce by rememberSaveable { mutableStateOf(false) }
     var pickError by remember { mutableStateOf<String?>(null) }
@@ -131,14 +140,15 @@ private fun CompanyStart(computer: Computer, initial: String, created: (Company)
             else -> null
         }
     }
+    val took: (CompanyBundle) -> Unit = {
+        archive = it
+        name = ""
+        mapping = CompanyMapping()
+    }
     val pick = rememberBundlePicker { result ->
         if (!work.busy && tab == "import") {
             pickError = result.exceptionOrNull()?.message
-            result.getOrNull()?.let {
-                archive = it
-                name = ""
-                mapping = CompanyMapping()
-            }
+            result.getOrNull()?.let(took)
         }
     }
     val preview = source?.let { value ->
@@ -178,9 +188,13 @@ private fun CompanyStart(computer: Computer, initial: String, created: (Company)
             }
         }
         "import" -> {
-            Note(archive?.name ?: "Choose a .zerohead.tar.gz bundle")
-            Note("Up to 1.4 MB.")
-            OutlineButton("Choose file…", enabled = !work.busy, onClick = pick)
+            val name = when (val chosen = archive) { is CompanyBundle.Archive -> chosen.name; is CompanyBundle.File -> chosen.path; else -> null }
+            Note(name ?: "Choose a .zerohead.tar.gz bundle")
+            if (files == null) Note("Up to 1.4 MB.")
+            OutlineButton("Choose file…", enabled = !work.busy && !asking.busy) {
+                if (files == null) pick()
+                else asking.run { files.file("Company bundle", listOf("gz", "tgz"))?.let { took(CompanyBundle.File(it)) } }
+            }
             Trouble(pickError)
         }
     }

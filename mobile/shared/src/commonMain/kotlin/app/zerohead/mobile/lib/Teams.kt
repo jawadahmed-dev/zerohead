@@ -4,7 +4,7 @@ import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.Team
 
-/* Where a team sits and the order agents are drawn in, as `web/src/lib/teams.ts`. */
+/* Where a team sits and the order agents are drawn in. */
 
 private val teamByAge = compareBy<Team>({ it.createdAt }, { it.name }, { it.id })
 
@@ -86,9 +86,21 @@ fun stepped(agents: List<Agent>, teams: List<Team>, agent: Agent, by: Int): List
     val section = sections.first { part -> part.agents.any { it.id == agent.id } }
     val mates = section.agents.filter { it.independent == agent.independent && (section.team != null || boss(it) == boss(agent)) }
     val target = mates.getOrNull(mates.indexOfFirst { it.id == agent.id } + by) ?: return null
-    val order = sections.flatMap { part -> part.agents.map(Agent::id) }.filter { it != agent.id }.toMutableList()
-    order.add(order.indexOf(target.id) + if (by > 0) 1 else 0, agent.id)
-    return order
+    return placeBeside(sections.flatMap { part -> part.agents.map(Agent::id) }, agent.id, target.id, after = by > 0)
+}
+
+/** [order] with [id] taken out and put right before or after [target]. */
+fun placeBeside(order: List<String>, id: String, target: String, after: Boolean): List<String> {
+    val rest = order - id
+    val at = rest.indexOf(target)
+    return if (at < 0) order else rest.take(if (after) at + 1 else at) + id + rest.drop(if (after) at + 1 else at)
+}
+
+/** Whether [agent] can go to [team], or out of every team for null. Never into one it is itself above of, and never one that works on its own. */
+fun canJoin(agent: Agent, team: Team?, teams: List<Team>): Boolean = when {
+    agent.independent || agent.teamId == team?.id -> false
+    team == null -> teams.any { it.id == agent.teamId }
+    else -> agentAboveTeam(team.id, teams) != agent.id
 }
 
 /** A team's name with the teams it sits inside: "Developers › Frontend". */
@@ -152,7 +164,7 @@ fun teamTasksWaiting(tasks: List<Task>, agents: List<Agent>, teams: List<Team>):
 /** One open task as work given on: who it came from, and what it is a part of. [routing] is the agent asked to place a team's task. */
 class Handoff(val task: Task, val detail: String, val routing: String? = null)
 
-/** The open work that was given on, as `web/src/lib/orgFlow.ts` picks it. An agent's own task without parts is not. */
+/** Open work handed on to another agent. Excludes an agent's own task without parts. */
 fun handoffs(tasks: List<Task>, agents: List<Agent>, teams: List<Team>): List<Handoff> {
     val agentById = agents.associateBy { it.id }
     val teamById = teams.associateBy { it.id }

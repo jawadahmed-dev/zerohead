@@ -160,7 +160,8 @@ async fn an_alert_reaches_a_listener_without_any_push_subscription_and_wakes_not
             "kind": "alert",
             "title": "Question",
             "body": "Ada asks: Should we refund annual plans?",
-            "navigate": format!("/tasks/{task}"),
+            // The card of the task, which was the first thing in Ada's chat.
+            "navigate": format!("/chats/{ada}?at=1"),
         })
     );
     assert_eq!(

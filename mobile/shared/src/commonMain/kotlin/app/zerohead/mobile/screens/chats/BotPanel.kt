@@ -12,26 +12,34 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.ProjectChanges
+import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.chatModelForPicker
 import app.zerohead.mobile.lib.chatModelFromPicker
+import app.zerohead.mobile.lib.isListed
 import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.orderedThreads
 import app.zerohead.mobile.lib.threadWord
+import app.zerohead.mobile.model.AgentBotFile
 import app.zerohead.mobile.model.BotRow
-import app.zerohead.mobile.model.ChatBotFile
-import app.zerohead.mobile.model.ChatFilesView
+import app.zerohead.mobile.model.BotThread
+import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Tone
@@ -40,7 +48,6 @@ import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Loaded
-import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Screen
@@ -53,6 +60,8 @@ import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.inbox.ItemRoute
 import app.zerohead.mobile.screens.memory.MemoryRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
+import app.zerohead.mobile.screens.tasks.rememberTaskStates
+import app.zerohead.mobile.screens.team.AgentFileSheet
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.shell.Here
@@ -64,7 +73,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 @Composable
-internal fun BotPanel(here: Here, agent: String, name: String) {
+internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Unit)? = null, taskResults: TaskResults? = null) {
     val api = here.api.chats
     val bots = rememberLive(here.computer, here.key("bot/$agent"), BotChatChanges::list) { api.list(agent) }
     val summary = here.all.bots.value?.bots?.firstOrNull { it.agentId == agent }
@@ -77,7 +86,7 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
     var settings by rememberSaveable(agent) { mutableStateOf(false) }
     var finished by rememberSaveable(agent) { mutableStateOf(false) }
     var routinesOpen by rememberSaveable(agent) { mutableStateOf(false) }
-    val files = rememberLive(here.computer, here.key("bot/$agent/files"), { it.name == "bot_files.changed" }, ask = filesOpen) { api.files(agent) }
+    val files = rememberLive(here.computer, here.key("bot/$agent/files"), { it.name == "bot_files.changed" }, ask = filesOpen) { here.api.agents.files(agent) }
     val routines = rememberLive(here.computer, here.key("bot/$agent/routines"), ProjectChanges::routines, ask = routinesOpen) { api.routines(agent) }
     val member = here.all.agentList.firstOrNull { it.id == agent }
     val asks = here.all.inbox.value?.items.orEmpty().filter { it.agentId == agent && it.doneAt == null && it.kind in
@@ -85,7 +94,9 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
     val tasks = here.all.tasks.value.orEmpty().filter { it.assigneeAgentId == agent && it.kind in setOf("work", "routine_run") }
         .sortedByDescending { it.updatedAt }
     val done = tasks.filterNot { it.open }
+    val states = rememberTaskStates(here)
     val work = rememberWork()
+    val drafts = LocalDesk.current?.drafts
     val config = member?.adapterConfig as? JsonObject
     val model = (config?.get("model") as? JsonPrimitive)?.contentOrNull
     val effort = (config?.get("effort") as? JsonPrimitive)?.contentOrNull
@@ -98,8 +109,9 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
 
     Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
-            Text("What ${bot?.name ?: name} is on", style = Zh.type.strong)
+            if (close == null) IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
+            Text("What ${bot?.name ?: name} is on", if (close == null) Modifier else Modifier.weight(1f).padding(start = 14.dp), Zh.type.strong)
+            if (close != null) IconButton(Lucide.X, "Close the panel", key = app.zerohead.mobile.desktop.Shortcut.PANEL, onClick = close)
         }
         Screen {
             if (work.error != null || bots.error != null) item { Trouble(work.error ?: bots.error) }
@@ -110,7 +122,16 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
             val waiting = tasks.filter { it.open }
             if (waiting.isNotEmpty()) item { Label("Work") }
             items(waiting, { "work/${it.id}" }) { task ->
-                ListRow(task.title, task.status.replace('_', ' ').replaceFirstChar { it.titlecase() }, { here.go(TaskRoute(task.id)) }, line = false)
+                ListRow(task.title, states(task).text, { here.go(TaskRoute(task.id)) }, line = false)
+            }
+            val team = here.all.inOrder.filter { it.reportsTo == agent }
+            if (team.isNotEmpty()) item { Label("Works for $name") }
+            items(team, { "team/${it.id}" }) { one ->
+                val line = here.all.lines[one.id]
+                ListRow(one.name, line?.text, {
+                    val chat = here.all.bots.value?.bots?.firstOrNull { it.agentId == one.id }?.taskId
+                    if (chat != null) here.openChat(chat, one.name) else here.go(AgentRoute(one.id))
+                }, noteLines = 2, line = false, leading = { AgentFace(one.id, one.name, ring = line?.ring) })
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -125,16 +146,10 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
                     }
                 }
             }
-            val threads = orderedThreads(bot?.threads.orEmpty().filter { it.state != "not_sent" || it.titleSource == "owner" })
+            val threads = orderedThreads(bot?.threads.orEmpty().filter { isListed(it, drafts?.holds(here.key("chat/${it.taskId}")) == true, null) })
             if (threads.isEmpty()) item { Note("No threads yet.") }
             items(threads, { "thread/${it.taskId}" }) { thread ->
-                val tone = when (thread.state) {
-                    "needs", "failed" -> Tone.YOU
-                    "working" -> Tone.ALIVE
-                    "done" -> Tone.DONE
-                    else -> Tone.NONE
-                }
-                PanelLine(thread.title, threadWord(thread), tone) { here.go(ChatRoute(thread.taskId, name)) }
+                PanelLine(thread.title, threadWord(thread), threadTone(thread.state)) { here.go(ChatRoute(thread.taskId, name)) }
             }
             if ((bot?.moreThreads ?: 0) > 0 && bots.value == null) item {
                 PlainButton("Show more threads", onClick = bots::refresh)
@@ -144,15 +159,16 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
             }
             item { Label("Results") }
             live(results, "Loading results…") { page ->
-                if (page.items.isEmpty()) item { Note("No results yet.") }
-                items(page.items.take(5)) { result -> ChatResult(here, result, name) }
-                if (page.next != null || page.items.size > 5) item { PlainButton("Show more results") { open = "results" } }
+                val rows = taskResults?.with(page.items) ?: page.items
+                if (rows.isEmpty()) item { Note("No results yet.") }
+                items(rows.take(5)) { result -> ChatResult(here, result, name, jump = taskResults?.jump) }
+                if (page.next != null || rows.size > 5) item { PlainButton("Show more results") { open = "results" } }
             }
             if (done.isNotEmpty()) item {
                 Fold("Finished work · ${done.size}", finished) { finished = !finished }
             }
             if (finished) items(done, { "done/${it.id}" }) { task ->
-                ListRow(task.title, (if (task.status == "done") "Done" else "Cancelled") + " · " + clockTime(task.updatedAt, here.all.now),
+                ListRow(task.title, states(task).text,
                     { here.go(TaskRoute(task.id)) }, line = false)
             }
             item { Fold("Files and memory", filesOpen) { filesOpen = !filesOpen } }
@@ -226,28 +242,35 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
             }
         }
     }
-    val close = { open = "" }
+    val shut = { open = "" }
     when (open) {
-        "results" -> ResultsSheet(here, agent, name, close)
-        "archived" -> ArchivedThreadsSheet(here, agent, name, close)
-        "character" -> if (bot != null) CharacterSheet(here, bot, close, ::refresh)
-        "rate" -> if (bot != null) EditChatWord("Your messages to $name", "Answered in one hour", bot.ownerPerHour.toString(), close) { text ->
+        "results" -> ResultsSheet(here, agent, name, shut, taskResults)
+        "archived" -> ArchivedThreadsSheet(here, agent, name, shut)
+        "character" -> if (bot != null) CharacterSheet(here, bot, shut, { refresh() })
+        "rate" -> if (bot != null) EditChatWord("Your messages to $name", "Answered in one hour", bot.ownerPerHour.toString(), shut) { text ->
             val rate = text.toIntOrNull()?.takeIf { it in 0..600 && text.all(Char::isDigit) } ?: error("Use a number from 0 to 600.")
             api.settings(agent) { put("owner_per_hour", rate) }
             refresh()
         }
         "access" -> files.value?.let { view ->
-            app.zerohead.mobile.parts.ConfirmSheet("Company memory", if (view.companyRead) "Remove this bot’s access to company memory while it works on its own?"
-                else "Allow this bot to read company memory while it works on its own?", if (view.companyRead) "Remove access" else "Allow access", close) {
+            ConfirmSheet("Company memory", if (view.companyRead) "Remove this bot’s access to company memory while it works on its own?"
+                else "Allow this bot to read company memory while it works on its own?", if (view.companyRead) "Remove access" else "Allow access", shut) {
                 api.fileAccess(agent, view.revision, !view.companyRead)
                 files.refresh()
-                close()
+                shut()
             }
         }
     }
     val view = files.value
     val chosen = view?.files?.firstOrNull { it.path == filePath }
-    if (view != null && chosen != null) BotFileSheet(here, bot, agent, name, view, chosen, { filePath = "" }, files::refresh)
+    if (view != null && chosen != null) {
+        // It stays the same dialog while an answer is on its way.
+        val asks = remember(filePath) { chosen.reviewId != null || chosen.proposal != null }
+        if (asks) AgentFileSheet(here, name, view, filePath, proposed = remember(filePath) { chosen.reviewId == null }, { filePath = "" }) {
+            filePath = ""
+            files.refresh()
+        } else SavedTextSheet(here, bot, agent, name, chosen) { filePath = "" }
+    }
 }
 
 @Composable
@@ -258,6 +281,14 @@ private fun PanelLine(title: String, detail: String?, tone: Tone, open: () -> Un
         Text(title, Modifier.weight(1f))
         detail?.let { Note(it, Modifier.weight(0.5f, fill = false)) }
     }
+}
+
+/** The colour of a thread's line. Its word says the same. */
+internal fun threadTone(state: String) = when (state) {
+    "needs", "failed" -> Tone.YOU
+    "working" -> Tone.ALIVE
+    "done" -> Tone.DONE
+    else -> Tone.NONE
 }
 
 @Composable
@@ -273,61 +304,46 @@ private fun SettingToggle(title: String, note: String, on: Boolean, enabled: Boo
 @Composable
 private fun ArchivedThreadsSheet(here: Here, agent: String, name: String, close: () -> Unit) {
     val threads = rememberLive(here.computer, here.key("bot/$agent/archived"), BotChatChanges::list) { here.api.chats.archived(agent) }
-    Sheet("Archived threads", close, out = { PlainButton("Close", onClick = close) }) {
+    val closed = here.all.bots.value?.bots?.firstOrNull { it.agentId == agent }?.closed != null
+    val work = rememberWork()
+    var deleting by remember { mutableStateOf<BotThread?>(null) }
+    Sheet("Archived threads of $name", close, busy = work.busy, error = work.error, out = { PlainButton("Close", onClick = close) }) {
         Loaded(threads, "Loading archived threads…") { rows ->
-            if (rows.isEmpty()) Note("No archived threads.")
-            for (thread in rows) ListRow(thread.title, threadWord(thread), { close(); here.go(ChatRoute(thread.taskId, name)) }, line = false)
+            if (rows.isEmpty()) Note("None. A thread is archived in its own menu.")
+            for (thread in rows) ListRow(thread.title, clockTime(thread.lastAt, here.all.now), { close(); here.go(ChatRoute(thread.taskId, name)) }, line = false, trailing = {
+                Row {
+                    if (!closed) PlainButton("Restore", Modifier.semantics { contentDescription = "Restore ${thread.title}" }, enabled = !work.busy) {
+                        work.run {
+                            here.api.chats.restore(thread.taskId)
+                            here.all.bots.refresh()
+                            close()
+                            here.go(ChatRoute(thread.taskId, name))
+                        }
+                    }
+                    PlainButton("Delete", Modifier.semantics { contentDescription = "Delete ${thread.title}" }, enabled = !work.busy) { deleting = thread }
+                }
+            })
+        }
+    }
+    deleting?.let { thread ->
+        ConfirmSheet("Delete “${thread.title}”?", "What was said in it and its notes are gone for good. Tasks, files and what it cost stay.", "Delete thread", { deleting = null }, calm = true) {
+            here.api.chats.delete(thread.taskId)
+            threads.refresh()
+            here.all.bots.refresh()
+            deleting = null
         }
     }
 }
 
+/** The text runs use. A question about the file is for [AgentFileSheet]. */
 @Composable
-private fun BotFileSheet(here: Here, bot: BotRow?, agent: String, name: String, view: ChatFilesView, file: ChatBotFile, close: () -> Unit, refresh: () -> Unit) {
-    val work = rememberWork()
-    val proposal = file.proposal
-    val review = file.reviewId ?: proposal?.reviewId
-    val complete = !file.shortened && (file.observed != null || file.diff != null)
-    val canUse = review != null && (proposal != null || file.state == "deleted" || complete)
-    val canRestore = file.reviewId != null && (file.state == "deleted" || file.observedHash != null)
-    fun decide(decision: String) {
-        if (review == null) return
-        work.run {
-            try {
-                here.api.chats.resolveFile(agent, view.revision, review, decision, file.observedHash.takeIf { file.reviewId != null })
-                close()
-            } finally {
-                refresh()
-            }
-        }
-    }
-    Sheet(file.path, close, busy = work.busy, error = work.error,
-        out = { PlainButton(if (review == null) "Close" else "Not now", onClick = close) },
-        more = {
-            when {
-                proposal != null -> PlainButton("Ignore", enabled = !work.busy) { decide("ignore") }
-                file.state == "deleted" && canUse -> PlainButton("Leave it empty", enabled = !work.busy) { decide("use") }
-                canRestore && canUse -> PlainButton("Put it back", enabled = !work.busy) { decide("restore") }
-            }
-        },
-        main = {
-            when {
-                file.state == "deleted" && canRestore -> MainButton("Put it back", enabled = !work.busy) { decide("restore") }
-                canUse -> MainButton("Use it", enabled = !work.busy) { decide("use") }
-                canRestore -> MainButton("Put it back", enabled = !work.busy) { decide("restore") }
-            }
-        }) {
+private fun SavedTextSheet(here: Here, bot: BotRow?, agent: String, name: String, file: AgentBotFile, close: () -> Unit) {
+    Sheet(file.path, close, out = { PlainButton("Close", onClick = close) }) {
         Note(if (file.path == "soul.md") "$name’s instructions, read in every run." else "What $name always remembers, read in every run.")
         if (file.approved.isNotBlank()) Exact(file.approved)
         else Note("No saved text.")
         file.problem?.let { Note(it) }
-        if (proposal != null) {
-            Note(proposal.message)
-            Exact(proposal.text)
-        } else if (complete) {
-            Note("What changed")
-            Exact(file.diff ?: file.observed.orEmpty())
-        } else if (file.shortened) Note("The change is too long to show here. Open ${file.path} on the computer before you decide.")
-        if (review == null && bot != null) PlainButton("How $name works") {
+        if (bot != null) PlainButton("How $name works") {
             close()
             here.sections.open(Section.TEAM, AgentRoute(agent))
         }

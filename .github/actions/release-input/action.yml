@@ -1,0 +1,38 @@
+name: Get one checked unsigned release artifact
+description: Download one immutable ID from a complete stage or the build in this run
+inputs:
+  name:
+    required: true
+    description: Build name
+  run:
+    required: false
+    description: Staging run, empty on a rebuild
+  files:
+    required: false
+    description: Artifact IDs selected for that staging run
+  path:
+    required: false
+    description: Destination folder
+    default: dist
+runs:
+  using: composite
+  steps:
+    - if: inputs.run != ''
+      shell: bash
+      env:
+        ARTIFACT: ${{ fromJSON(inputs.files)[inputs.name] }}
+      run: '[[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]'
+    - if: inputs.run != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        github-token: ${{ github.token }}
+        run-id: ${{ inputs.run }}
+        artifact-ids: ${{ fromJSON(inputs.files)[inputs.name] }}
+        merge-multiple: true
+        digest-mismatch: error
+        path: ${{ inputs.path }}
+    - if: inputs.run == ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}

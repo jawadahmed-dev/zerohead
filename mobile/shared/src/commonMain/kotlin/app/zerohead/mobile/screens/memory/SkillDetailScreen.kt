@@ -1,9 +1,15 @@
 package app.zerohead.mobile.screens.memory
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
-import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.desktop.HoldRestart
+import app.zerohead.mobile.desktop.apart
+import app.zerohead.mobile.desktop.rememberUnsentForm
+import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.tasks.RunRoute
@@ -21,36 +27,62 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
     val work = rememberWork()
     val current = detail.value
     val writable = current?.summary?.readOnly == false && current.summary.scope !in listOf("external", "personal_external") && here.canWriteMemory(agent)
+    val form = rememberUnsentForm(here, unsentSkill(personal, agent, path))
+    val rawForm = rememberUnsentForm(here, "raw/${unsentSkill(personal, agent, path)}")
+    // What was written here and not saved, from before another page or the end of the app.
+    var left by remember(form, rawForm, editing) { mutableStateOf(if (form.waits()) "form" else if (rawForm.waits()) "raw" else "") }
     Screen(here.onBack, "Skills") {
         live(detail, "Loading skill…", "skill") { skill ->
             item {
                 if (editing == "form" && writable) {
-                    SkillEditor(here, personal, agent, skill, { editing = "" }) {
-                        editing = ""
-                        detail.refresh()
+                    Form {
+                        SkillEditor(here, personal, agent, skill, { editing = "" }) {
+                            editing = ""
+                            detail.refresh()
+                        }
                     }
                 } else if (editing == "raw" && writable && !personal) {
-                    var raw by rememberSaveable { mutableStateOf(skill.raw) }
-                    val revision = rememberSaveable { skill.revision }
-                    var note by rememberSaveable { mutableStateOf("") }
+                    var raw by rawForm.words("raw", skill.raw)
+                    val revision = rawForm.from(skill.revision)
+                    var note by rawForm.words("note")
                     Say(skill.summary.name)
                     Field("Raw Markdown (including frontmatter)") {
                         Input(raw, { raw = it }, "Raw Markdown (including frontmatter)", rows = 12, mono = true, enabled = !work.busy)
                     }
                     Field("Change note (optional)") { Input(note, { note = it }, "Change note (optional)", enabled = !work.busy) }
                     Actions {
-                        PlainButton("Cancel", enabled = !work.busy) { editing = "" }
+                        PlainButton("Cancel", enabled = !work.busy) { rawForm.forget(); editing = "" }
                         MainButton("Save", enabled = !work.busy) {
-                            work.run { here.api.memory(agent).write(path, raw, revision, note); detail.refresh(); editing = "" }
+                            work.run { here.api.memory(agent).write(path, raw, revision, note); rawForm.forget(); detail.refresh(); editing = "" }
                         }
                     }
                     Trouble(work.error)
                 } else {
                     Say(skill.summary.name, path)
                     MemoryReadOnly(here, agent)
-                    if (!writable) Note("Read only")
-                    skill.summary.frontmatterError?.let { Alert(it) }
-                    if (writable) Actions {
+                    if (skill.summary.readOnly || skill.summary.scope == "personal_external")
+                        Note("This skill is linked from ${skill.summary.sourceName ?: "a folder outside zerohead"} and can only be read here. Change the file on the computer, or make a copy you can edit.")
+                    else if (!writable) Note("Read only")
+                    if (personal && skill.summary.scope == "personal_external") OutlineButton("Copy to Personal", Modifier.apart(), enabled = !work.busy) {
+                        work.run {
+                            val copy = "skills/${skill.summary.slug}.md"
+                            api.save(copy, skill.frontmatter, skill.body, "absent", "Copy ${skill.summary.name}")
+                            here.go(SkillRoute(copy))
+                        }
+                    }
+                    Trouble(work.error)
+                    skill.summary.frontmatterError?.let { Alert("The top of the file has a mistake: $it") }
+                    if (writable && left.isNotEmpty()) Raised(Modifier.padding(vertical = 10.dp)) {
+                        Text("You changed this skill and did not save it.")
+                        Actions {
+                            OutlineButton("Go on writing") { editing = left }
+                            PlainButton("Discard it") {
+                                form.forget()
+                                rawForm.forget()
+                                left = ""
+                            }
+                        }
+                    } else if (writable) Actions(Modifier.apart()) {
                         OutlineButton("Edit") { editing = "form" }
                         if (!personal) PlainButton("Raw Markdown") { editing = "raw" }
                         if (personal) PlainButton("Delete skill") { deleting = true }
@@ -113,30 +145,38 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
 private val skillSurfaces = listOf(Option("chat", "Chat"), Option("assistants", "Assistants"), Option("tasks", "Tasks"), Option("home_dock", "Home"), Option("bridge", "Chat bridge"))
 private val skillEfforts = listOf("", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 
+private fun skillSlugOf(text: String) = text.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+
 private fun splitSkillList(text: String) = text.split(',').map(String::trim).filter(String::isNotEmpty)
+
+/** Under which name the words of its editor are kept until they are saved. A new skill has no [path]. */
+private fun unsentSkill(personal: Boolean, agent: String?, path: String?) = "skill/${if (personal) "mine" else agent.orEmpty()}/${path ?: "new"}"
 
 @Composable
 internal fun SkillEditor(here: Here, personal: Boolean, agent: String?, skill: SkillDetail?, cancel: () -> Unit, saved: (String) -> Unit) {
     val original = skill?.frontmatter ?: SkillFrontmatter()
-    val revision = rememberSaveable { skill?.revision ?: "absent" }
-    var name by rememberSaveable { mutableStateOf(original.name.orEmpty()) }
-    var slug by rememberSaveable { mutableStateOf("") }
-    var description by rememberSaveable { mutableStateOf(original.description.orEmpty()) }
-    var whenToUse by rememberSaveable { mutableStateOf(original.whenToUse.orEmpty()) }
-    var triggers by rememberSaveable { mutableStateOf(original.triggers.joinToString(", ")) }
-    var required by rememberSaveable { mutableStateOf(original.requiredConnectors.joinToString(", ")) }
-    var slash by rememberSaveable { mutableStateOf(original.slash.orEmpty()) }
+    val form = rememberUnsentForm(here, unsentSkill(personal, agent, skill?.summary?.path))
+    val revision = form.from(skill?.revision ?: "absent")
+    var name by form.words("name", original.name.orEmpty())
+    var slug by form.words("slug")
+    var description by form.words("description", original.description.orEmpty())
+    var whenToUse by form.words("when", original.whenToUse.orEmpty())
+    var triggers by form.words("triggers", original.triggers.joinToString(", "))
+    var required by form.words("connectors", original.requiredConnectors.joinToString(", "))
+    var slash by form.words("command", original.slash.orEmpty())
     var invocable by rememberSaveable { mutableStateOf(original.userInvocable ?: true) }
-    var hint by rememberSaveable { mutableStateOf(original.argumentHint.orEmpty()) }
-    var model by rememberSaveable { mutableStateOf(original.defaultModel.orEmpty()) }
+    var hint by form.words("hint", original.argumentHint.orEmpty())
+    var model by form.words("model", original.defaultModel.orEmpty())
     var effort by rememberSaveable { mutableStateOf(original.defaultEffort.orEmpty()) }
-    var instructions by rememberSaveable { mutableStateOf(skill?.body ?: "# New skill\n\n1. ") }
-    var note by rememberSaveable { mutableStateOf("") }
+    var instructions by form.words("instructions", skill?.body ?: "# New skill\n\n1. ")
+    var note by form.words("note")
     var team by rememberSaveable { mutableStateOf("") }
     var teams by remember { mutableStateOf(original.appliesTo.teams.toSet()) }
     var people by remember { mutableStateOf(original.appliesTo.agents.toSet()) }
     var surfaces by remember { mutableStateOf(original.surfaces.toSet()) }
     var arguments by remember { mutableStateOf(original.arguments) }
+    // The words are kept, and these are not.
+    HoldRestart { arguments != original.arguments || teams != original.appliesTo.teams.toSet() || people != original.appliesTo.agents.toSet() || surfaces != original.surfaces.toSet() }
     val work = rememberWork()
     val api = here.api.skills(personal, agent)
     Say(if (skill == null) "New skill" else "Edit skill")
@@ -164,6 +204,9 @@ internal fun SkillEditor(here: Here, personal: Boolean, agent: String?, skill: S
     }
     Label("Slash command")
     Field("Command name") { Input(slash, { slash = it }, "Command name", enabled = !work.busy) }
+    val command = slash.trim().removePrefix("/")
+    val called = command.ifBlank { skill?.summary?.slug ?: skillSlugOf(slug.ifBlank { name }) }
+    (slashProblem(command) ?: slashNote(called, personal, surfaces))?.let { Note(it) }
     Field("Argument hint") { Input(hint, { hint = it }, "Argument hint", enabled = !work.busy) }
     Check("Can be invoked by the owner", invocable, { invocable = it }, enabled = !work.busy)
     Label("Surfaces")
@@ -189,13 +232,20 @@ internal fun SkillEditor(here: Here, personal: Boolean, agent: String?, skill: S
     Field("Instructions", action = { DictateButton(here, !work.busy) { instructions += it } }) {
         Input(instructions, { instructions = it }, "Instructions", rows = 6, mono = true, enabled = !work.busy)
     }
+    var trying by rememberSaveable { mutableStateOf(false) }
+    PlainButton(if (trying) "Hide the preview" else "Preview /${called.ifBlank { "skill" }}") { trying = !trying }
+    if (trying) {
+        var sample by rememberSaveable { mutableStateOf("") }
+        Field("Words after the command") { Input(sample, { sample = it }, "Words after the command") }
+        Exact(skillPreview(instructions, sample, arguments.map { it.copy(name = it.name.trim()) }))
+    }
     if (skill != null) Field("Change note (optional)") { Input(note, { note = it }, "Change note (optional)", enabled = !work.busy) }
     Trouble(work.error)
     Actions {
-        PlainButton("Cancel", enabled = !work.busy, onClick = cancel)
-        MainButton(if (skill == null) "Create skill" else "Save", enabled = !work.busy && (name.isNotBlank() || slug.isNotBlank() || skill != null)) {
+        PlainButton("Cancel", enabled = !work.busy) { form.forget(); cancel() }
+        MainButton(if (skill == null) "Create skill" else "Save", enabled = !work.busy && slashProblem(command) == null && (name.isNotBlank() || slug.isNotBlank() || skill != null)) {
             work.run {
-                val clean = slug.trim().ifBlank { name }.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                val clean = skillSlugOf(slug.ifBlank { name })
                 val directory = if (team.isNotEmpty() && !personal && agent == null) "teams/$team/skills" else "skills"
                 val path = skill?.summary?.path ?: "$directory/${clean.ifBlank { "skill" }}.md"
                 val fields = SkillFrontmatter(
@@ -207,6 +257,7 @@ internal fun SkillEditor(here: Here, personal: Boolean, agent: String?, skill: S
                     surfaces.toList(), model.trim().ifBlank { null }, effort.ifBlank { null },
                 )
                 api.save(path, fields, instructions, revision, note.ifBlank { if (skill == null) "Create skill $clean" else "Update $path" })
+                form.forget()
                 saved(path)
             }
         }

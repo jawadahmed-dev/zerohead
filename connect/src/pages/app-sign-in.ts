@@ -1,4 +1,4 @@
-import { HSTS } from "../hosted-app.js";
+import { HSTS } from "./public.js";
 import { sha256Source } from "./device.js";
 
 /** The page's only style, named by its hash in the page's policy. It has no script. */
@@ -10,7 +10,7 @@ export const RETURN_PAGE_STYLE = `
     p { margin: 0; line-height: 1.5; }
   `;
 
-export type ReturnPage = "sent" | "away" | "gone" | "full";
+export type ReturnPage = "sent" | "away" | "gone" | "full" | "no_google" | "sign_in_over" | "open_app";
 
 const WORDS: Record<ReturnPage, [title: string, text: string]> = {
   sent: ["You can close this window", "zerohead has the answer. Go back to it to see whether the app is connected."],
@@ -22,6 +22,9 @@ const WORDS: Record<ReturnPage, [title: string, text: string]> = {
     "This page is no longer open",
     "Go back to zerohead. If the app is not connected there, start the sign-in again.",
   ],
+  no_google: ["Signing in with Google is not available", "Go back to zerohead and use your email address and password."],
+  sign_in_over: ["This sign-in is over", "Go back to zerohead and start it again."],
+  open_app: ["Go back to zerohead", "If the app does not open by itself, open it and start the sign-in again."],
   full: ["Your computer could not take the answer", "Go back to zerohead and start the sign-in again."],
 };
 

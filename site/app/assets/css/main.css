@@ -734,6 +734,19 @@ svg.i {
 .prose p {
   margin: 12px 0 0;
 }
+.prose img[src^="/pictures/"] {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 24px auto;
+  border-radius: var(--rounded-card);
+}
+.prose img[src="/pictures/sign-in.png"] {
+  width: 520px;
+}
+.prose img[src="/pictures/switch-computer.png"] {
+  width: 256px;
+}
 .prose strong {
   color: var(--text);
   font-weight: 600;

@@ -5,6 +5,7 @@ import app.zerohead.mobile.model.ApprovalPayload
 import app.zerohead.mobile.model.Inbox
 import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.rpc.ServerEvent
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 
@@ -30,7 +31,11 @@ class InboxApi internal constructor(private val company: CompanyApi) {
         company.change("inbox.mark_all_read")
     }
 
-    suspend fun botFiles(agent: String): JsonObject = company.read("bot_files.get") { put("agent_id", agent) }.whole()
+    /** As [AgentsApi.files]. */
+    suspend fun botFiles(agent: String, path: String? = null): JsonObject = company.read("bot_files.get") {
+        put("agent_id", agent)
+        path?.let { put("path", it) }
+    }.whole()
 
     suspend fun resolveBotFile(agent: String, review: String, revision: Long, observed: String?, decision: String): JsonObject =
         company.change("bot_files.resolve") {
@@ -68,17 +73,39 @@ class InboxApi internal constructor(private val company: CompanyApi) {
     }
 }
 
+private val approvalFields = setOf(
+    "id", "kind", "title", "details", "agent_id", "run_id", "task_id", "blocked_task", "status", "decided_by", "decided_at", "reason",
+    "external", "hire", "delete", "handoff", "ask", "routine_times", "created_at", "updated_at",
+)
+
+/** What stands inside a request, as far as this app knows it. A hire is kept whole and shows what it has no words for. */
+private val insideApproval = mapOf(
+    "external" to setOf("connector_id", "connector_name", "tool", "exposed_name", "arguments_summary", "arguments_digest", "used_at", "expires_at", "source_note_path"),
+    "delete" to setOf("agent_id", "name", "title"),
+    "handoff" to setOf("handoff_id", "generation", "asked_by", "task_id", "task_number", "task_title", "destination"),
+)
+
+/** For the test that holds them to what the computer sends. */
+internal val knownApprovalFields = insideApproval + ("" to approvalFields)
+
+private fun JsonObject.beyond(known: Set<String>) = filterValues { it != JsonNull }.keys - known
+
+/** Keeps the names of what this app does not know, because nobody may say yes to what they cannot read. */
+internal fun readApproval(from: JsonObject): Approval = from.whole<Approval>().copy(
+    unknown = from.beyond(approvalFields) + insideApproval.flatMap { (name, known) -> (from[name] as? JsonObject)?.beyond(known).orEmpty().map { "$name.$it" } },
+)
+
 class ApprovalsApi internal constructor(private val company: CompanyApi) {
     /** Those that wait for him. */
     suspend fun pending(): List<Approval> = company.read("approvals.list") {
         put("status", "pending")
         put("limit", 500)
-    }.field("approvals")
+    }.field<List<JsonObject>>("approvals").map(::readApproval)
 
     /** The newest, decided or not. The computer has no word for all of them: it is asked without a status. */
-    suspend fun all(): List<Approval> = company.read("approvals.list") { put("limit", 200) }.field("approvals")
+    suspend fun all(): List<Approval> = company.read("approvals.list") { put("limit", 200) }.field<List<JsonObject>>("approvals").map(::readApproval)
 
-    suspend fun get(approval: String): Approval = company.read("approvals.get") { put("approval_id", approval) }.field("approval")
+    suspend fun get(approval: String): Approval = readApproval(company.read("approvals.get") { put("approval_id", approval) }.field("approval"))
 
     /** Every word an approval would send. */
     suspend fun payload(approval: String): ApprovalPayload = company.read("approvals.payload") {
@@ -87,11 +114,11 @@ class ApprovalsApi internal constructor(private val company: CompanyApi) {
     }.whole()
 
     /** The approval as it is afterwards: approving a hire can come back rejected, with why. */
-    suspend fun decide(approval: String, approve: Boolean, reason: String? = null): Approval = company.change("approvals.decide") {
+    suspend fun decide(approval: String, approve: Boolean, reason: String? = null): Approval = readApproval(company.change("approvals.decide") {
         put("approval_id", approval)
         put("decision", if (approve) "approved" else "rejected")
         reason?.let { put("reason", it) }
-    }.field("approval")
+    }.field("approval"))
 
     /** Whether one bot may ask another: `once`, `always` or `no`. */
     suspend fun decideAsk(approval: String, decision: String) {

@@ -7,9 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-31
+
+**What to know before you update**
+
+- **Send what you have written in the old desktop window first.** Unsent words there do not come along.
+- **Close the old desktop window after the update.** The new app takes its place. If you installed a `.deb` or `.rpm`, download and install the new package once.
+- **The web app is gone.** Use the desktop app or the Android app. On iPhone, use Telegram, Slack or WhatsApp.
+- **Device pairing codes are gone.** A paired Android phone keeps working. Sign in on both devices to add a new one.
+- **Choose Skip sign-up to work on one computer.** Your companies stay there. A free account lets you use other devices, receive WhatsApp messages and respond to Composio events.
+- **The terminal app is gone.** Use the desktop app or the new commands for working with your agents.
+
 ### Added
 
+- **A new desktop app for Windows, Mac and Linux.** It opens faster on Windows and Mac, works with the keyboard, and has Today, your chats, tasks and the whole team in one window.
+- **One account for all your devices.** Sign in on a new phone or computer, compare six digits with one you already have, and it is in. No more pairing codes. A password alone opens nothing.
+- **A recovery code** gets you back in when all your devices are lost. We never have it.
+- **Several computers in one window.** Use the agents on one computer from another, and switch between them.
+- **Tasks live in the chat.** Start one with the plus or `/task`. Its card shows who does what, and the result comes back to the chat. Open it to keep talking about it.
+- **Agents follow up by themselves, within limits.** An agent can go on in the chat when its task is done. When a task fails, it says why and can try again, at most twice. Then it needs a word from you.
+- **When part of a task fails**, the agent that handed it on gets the chance to sort it out before you are asked.
+- **Charts and pages.** Agents can show numbers as a chart, and a drawing, a mockup or a small calculator as a page you can open and use. A page cannot read your files or use the internet.
+- **Seven more AI tools:** Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code and Mistral Vibe. With those that can, choose **Ask me**, and what the tool asks about comes to your Inbox first.
+- **Your time zone** in **Settings → General**. Your agents know it, and new routines start with it.
+- **One routine several times a day**, up to 24 times, each day or on weekdays.
+- **Save everything to a file.** One protected file holds your companies, chats, files and settings. Set up a new computer from it, also from Windows to a Mac.
+- **Remove zerohead** from the app, and choose whether your data stays.
+- **More commands for a computer without a screen:** `zerohead sign-in`, `agents`, `tasks`, `inbox`, `ask`, `approve`, `stop` and others.
 - **On your phone, the Team tab shows your teams.** Each team has its name over its people, and **Rearrange** is there too. The tab follows your own order now, after the lead and the ones you pinned.
+
+### Changed
+
+- Work that an agent hands to somebody else on a task is part of that task, unless the agent says that it is separate. Stopping the task can stop its parts too.
+- You start an agent's task in its chat. **Tasks** shows all of them, and your own todos.
+- The command `zerohead chat` for the Chat bridge is called `zerohead bridge`.
 
 ### Fixed
 

@@ -11,7 +11,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 
-/** The cases of `web/src/lib/week.test.ts`. */
 class WeekTest {
     private fun iso(times: List<Long>) = times.map { Instant.fromEpochMilliseconds(it).toString().take(16) }
     private fun utc(text: String) = Instant.parse("$text:00Z").toEpochMilliseconds()
@@ -50,6 +49,18 @@ class WeekTest {
     private val hour = 3_600_000L
     private val routine = Routine("r1", "Morning check", agentId = "ada", schedule = RoutineSchedule("daily", "09:00"), timeZone = zone.id)
     private fun items(one: Routine) = weekOf(listOf(one), now, zone).map { day -> day.items.map { Triple(it.at, it.hours, it.past) } }
+
+    @Test
+    fun everyClockTimeOnItsOwnDaysAndOnlyOnceWhenClocksChange() {
+        val schedule = RoutineSchedule("weekdays", "09:00", listOf("mon", "fri"), also = listOf("11:00", "15:30"))
+        val week = weekOf(listOf(routine.copy(schedule = schedule)), local(14, 0), zone)
+        assertEquals(listOf(0, 0, 3, 0, 0, 3, 0), week.map { it.items.size })
+        assertEquals(listOf(local(16, 9), local(16, 11), local(16, 15, 30)), week[2].items.map { it.at })
+        val daily = RoutineSchedule("daily", "01:30", also = listOf("02:30", "03:30"))
+        fun on(date: String) = iso(dueBetween(daily, "America/New_York", utc("${date}T00:00"), utc("${date}T12:00")))
+        assertEquals(listOf("2026-03-08T06:30", "2026-03-08T07:30"), on("2026-03-08"))
+        assertEquals(listOf("2026-11-01T05:30", "2026-11-01T07:30", "2026-11-01T08:30"), on("2026-11-01"))
+    }
 
     @Test
     fun sevenDaysInTheOrderOfTheClock() {

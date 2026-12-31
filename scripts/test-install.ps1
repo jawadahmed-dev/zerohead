@@ -192,7 +192,7 @@ $env:TEMP = "$tmp\tmpdir"
 $env:TMP = "$tmp\tmpdir"
 $env:ZEROHEAD_SERVICE_NAME = $name
 $env:ZEROHEAD_SERVICE_RUNTIME = '1'
-foreach ($v in 'ZEROHEAD_HOME', 'ZEROHEAD_PORT', 'ZEROHEAD_INSTALL_DIR', 'ZEROHEAD_BIND', 'ZEROHEAD_WEB_DIR', 'ZEROHEAD_DOWNLOAD_URL') {
+foreach ($v in 'ZEROHEAD_HOME', 'ZEROHEAD_PORT', 'ZEROHEAD_INSTALL_DIR', 'ZEROHEAD_BIND', 'ZEROHEAD_DOWNLOAD_URL') {
   Remove-Item -LiteralPath "Env:$v" -ErrorAction SilentlyContinue
 }
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\zerohead'
@@ -322,7 +322,10 @@ while ($true) {
   } else {
     Check 'install: the scheduled task \zerohead\<name> exists' ($null -ne (Get-Task))
     Check 'install: prints the address' (Has "Address: http://localhost:$port" $r.Out)
-    Check 'install: prints the pairing link' (Has "Open http://localhost:$port/pair#code=" $r.Out)
+    Check 'install: gives both next steps' ((Has 'Open the zerohead app on this computer' $r.Out) -and (Has 'zerohead sign-in' $r.Out))
+    Check 'install: prints no pairing code' ($r.Out -notmatch 'pairing code|pair#code=')
+    & $exe --home $data devices
+    Check 'install: local sign-in works' ($LASTEXITCODE -eq 0)
     Check 'install: the server answers on its port' (Test-Health $port)
     Check 'install: the data folder is the one given' (Test-Path -LiteralPath "$data\instance.sqlite")
     $status = Read-Program $exe @('service', 'status')
@@ -352,6 +355,8 @@ while ($true) {
     Check 'restart: says so' (Has "Restarted $name." $out)
     foreach ($i in 1..100) { if (Test-Health $port) { break }; Start-Sleep -Milliseconds 100 }
     Check 'restart: a new process' ((Get-ListenerPid $port) -notin 0, $pidAfter)
+    & $exe --home $data devices
+    Check 'restart: local sign-in works' ($LASTEXITCODE -eq 0)
   }
 
   # 8. Uninstall, through the scriptblock form: keeps the data and names it. It also removes what an

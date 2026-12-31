@@ -1,5 +1,7 @@
 # 09 — Terminal UI
 
+> The terminal app was retired. [Plan 61 §8](61-three-apps-and-sign-in.md) describes the owner's commands.
+
 Design and milestone plan for zerohead's terminal UI (`zerohead tui`): every screen the web app has, usable over SSH without a browser.
 
 ## 1. Library
@@ -20,6 +22,8 @@ Design and milestone plan for zerohead's terminal UI (`zerohead tui`): every scr
 ## 3. Signing in to local `/ws`
 
 The server requires the first message on `/ws` to be `auth.login {token}` within 10 seconds (`crates/server/src/ws.rs`). To sign in on the same computer without a browser:
+
+**Since plan 61** the terminal UI signs in with `<data dir>/access.json` only (`plan/61-build-plan.md` §2). It pairs no device of its own and uses no `tui-device.json`. What follows is how it was before.
 
 1. **Saved credential:** `zerohead tui` reads `<data dir>/tui-device.json`, holding `{"device_id": "…", "token": "…"}`.
 2. **Reuse first:** If the file exists, the TUI connects to `ws://<addr>/ws` and sends `auth.login {token}`.

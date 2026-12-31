@@ -7,7 +7,6 @@ mod common;
 mod standin;
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{Client, HoldingAdapter, PATIENCE, TestServer, fake_agent, next_run, post};
@@ -17,15 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use zerohead_connectors::Limits;
 use zerohead_engine::EngineConfig;
 use zerohead_runner::RunSpec;
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
+use zerohead_server::{Config, Server};
 
 const SECRET: &str = "tok_Zq81Vw7LmNx40Pk2";
 const OTHER_SECRET: &str = "tok_Hd55Gs9TrYb73Jc6";
@@ -39,7 +30,6 @@ fn config_with(dir: &tempfile::TempDir, run_timeout: Duration) -> Config {
         home: dir.path().join("data"),
         bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port: 0,
-        web_dir: Some(dir.path().join("no-web-app")),
         allowed_hosts: Vec::new(),
         engine: EngineConfig {
             tick: Duration::from_millis(20),
@@ -50,7 +40,6 @@ fn config_with(dir: &tempfile::TempDir, run_timeout: Duration) -> Config {
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),
@@ -949,7 +938,7 @@ async fn nothing_is_listed_or_callable_by_default_and_no_server_is_contacted() {
     let ada = rig.agent("Ada").await;
 
     let own = ada.list(&rig).await;
-    assert_eq!(own.len(), 52, "{own:?}");
+    assert_eq!(own.len(), 54, "{own:?}");
     assert!(own.iter().all(|name| !name.starts_with("x_")));
     // A guess at a name is refused the way an unknown tool is, and nothing leaves this computer.
     let refused: Result<String, String> = Err("That is not a tool you can use.".into());
@@ -1236,7 +1225,7 @@ async fn a_failing_connector_is_a_tool_error_with_a_record_and_the_run_goes_on()
             .iter()
             .filter(|name| !name.starts_with("x_"))
             .count(),
-        52
+        54
     );
     rig.stop().await;
 }
@@ -2396,7 +2385,7 @@ async fn one_slow_connector_does_not_delay_the_agents_tool_list_past_its_budget(
     // zerohead's own tools are always there, and the connector that answered is kept.
     assert_eq!(
         names.iter().filter(|name| !name.starts_with("x_")).count(),
-        52
+        54
     );
     assert!(names.iter().any(|name| name == "x_fast_echo"), "{names:?}");
     assert!(
@@ -3372,10 +3361,10 @@ async fn note_policy_survives_an_owner_reply_and_keeps_the_source_on_approval() 
     let thread = rig
         .client
         .ok(
-            "assistants.list_threads",
+            "bot_chats.open",
             json!({"company_id":rig.company_id,"agent_id":agent.id}),
         )
-        .await["threads"][0]["id"]
+        .await["chat"]["task_id"]
         .clone();
     let first = policy_result(agent.call(&rig, "x_stand_echo", json!({"to":"Alex"})).await);
     assert_eq!(first["status"], "hold_needs_info");
@@ -3386,8 +3375,8 @@ async fn note_policy_survives_an_owner_reply_and_keeps_the_source_on_approval() 
 
     rig.client
         .ok(
-            "assistants.send_message",
-            json!({"company_id":rig.company_id,"thread_id":thread,"body":"Use alex@example.org"}),
+            "tasks.comment",
+            json!({"company_id":rig.company_id,"task_id":thread,"body":"Use alex@example.org"}),
         )
         .await;
     let token = next_run(&mut rig.specs).await.mcp.unwrap().token;
@@ -3446,12 +3435,7 @@ async fn note_policy_limits_checks_to_this_thread_and_pins_writes_to_its_latest_
     finish_turn(&mut rig, &spec.run_id).await;
 
     rig.client
-        .ok(
-            "assistants.create_thread",
-            json!({
-                "company_id":rig.company_id,"agent_id":agent.id,"message":"A separate request."
-            }),
-        )
+        .thread(&rig.company_id, &agent.id, "A separate request.")
         .await;
     let token = next_run(&mut rig.specs).await.mcp.unwrap().token;
     let error = call_as(&rig, &token, "action_check_policy", check)

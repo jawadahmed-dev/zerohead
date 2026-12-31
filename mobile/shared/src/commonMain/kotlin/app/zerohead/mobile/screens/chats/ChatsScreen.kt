@@ -189,7 +189,7 @@ private fun LazyListScope.arranging(here: Here, arrange: Arrange, bots: List<Bot
 private fun BotLine(here: Here, bot: BotRow, now: Long, open: () -> Unit) {
     ListRow(
         bot.name,
-        botLine(bot),
+        botLine(bot, now),
         open,
         line = false,
         noteColor = Zh.colors.textSecondary,

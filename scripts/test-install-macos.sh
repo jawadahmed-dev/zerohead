@@ -4,7 +4,7 @@
 #   scripts/test-install-macos.sh target/debug/zerohead
 #
 # It copies the program into a temporary home's ~/.local/bin, then: `service install` (the
-# LaunchAgent written and loaded, its own process answering on its own port, a pairing link),
+# LaunchAgent written and loaded, its own process answering on its own port, local sign-in),
 # `service status`, an install again on the same port (it keeps the port and data folder and
 # restarts), `restart` (a new process), a crash (launchd starts it again), `service uninstall`
 # (gone from launchd, the plist removed, the data kept), and that nothing is left.
@@ -29,7 +29,7 @@ launchctl print "$domain" >/dev/null 2>&1 || { echo "SKIP no GUI session ($domai
 # The temporary home comes first: the clean-up below only ever acts inside it.
 tmp="$(mktemp -d)"
 export HOME="$tmp/home" TMPDIR="$tmp/tmpdir"
-unset ZEROHEAD_HOME ZEROHEAD_PORT ZEROHEAD_BIND ZEROHEAD_WEB_DIR
+unset ZEROHEAD_HOME ZEROHEAD_PORT ZEROHEAD_BIND
 name="zerohead-installtest-$$"
 label="app.zerohead.$name"
 export ZEROHEAD_SERVICE_NAME="$name" ZEROHEAD_SERVICE_RUNTIME=1
@@ -83,7 +83,8 @@ new_pid() { local pid; pid="$(job_pid)"; [ -n "$pid" ] && [ "$pid" != "$1" ]; }
 out="$("$bin" --home "$data" --port "$port" service install 2>&1)"
 echo "$out"
 check "install says it runs in the background" has "running in the background" "$out"
-check "install prints a pairing link" has "/pair#code=" "$out"
+check "install prints no pairing code" bash -c '! grep -Eiq "pairing code|pair#code=" <<<"$1"' _ "$out"
+check "local sign-in works" "$bin" --home "$data" devices
 # The printed command is meant to be pasted, so it says `gui/$(id -u)` literally, not the number.
 check "install names launchctl, not systemctl" bash -c '! grep -q systemctl <<<"$1" && grep -qF "$2" <<<"$1"' _ "$out" "launchctl bootout gui/\$(id -u)/$label"
 check "the plist is written under the temporary home" test -f "$plist"
@@ -119,6 +120,7 @@ before="$(job_pid)"
 kill -9 "$before"
 check "launchd starts the server again after a crash" wait_for 40 new_pid "$before"
 check "the server answers after the crash" wait_for 30 health
+check "local sign-in after a crash" "$bin" --home "$data" devices
 
 # 6. Uninstall.
 out="$("$bin" service uninstall 2>&1)"

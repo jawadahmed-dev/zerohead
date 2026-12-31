@@ -2,6 +2,7 @@
 //!
 //! The runner knows nothing about tasks or companies.
 
+pub mod acp;
 mod agent_session;
 mod antigravity;
 mod antigravity_config;
@@ -16,6 +17,7 @@ mod cursor_config;
 pub mod cursor_stream;
 pub mod env;
 pub mod harness;
+pub use zerohead_git as git;
 pub mod http;
 mod mcp_file;
 pub mod models;
@@ -160,6 +162,17 @@ pub trait AgentAdapter: Send + Sync {
         let _ = env;
         self.start(spec).await
     }
+    /// The same, with somebody the tool can ask before it does something. An adapter whose tool
+    /// asks nothing has no use for it.
+    async fn start_with_desk(
+        &self,
+        spec: RunSpec,
+        env: Option<env::RunEnvironment>,
+        desk: Option<Arc<dyn acp::OwnerDesk>>,
+    ) -> Result<RunHandle, RunnerError> {
+        let _ = desk;
+        self.start_in_environment(spec, env).await
+    }
 }
 
 /// A started run.
@@ -211,6 +224,7 @@ fn built(kind: AdapterKind) -> Option<Arc<dyn AgentAdapter>> {
         AdapterKind::Antigravity => Arc::new(Antigravity),
         AdapterKind::Http => Arc::new(Http),
         AdapterKind::Process => Arc::new(Process),
+        AdapterKind::Acp(tool) => Arc::new(acp::Acp(tool)),
     })
 }
 
@@ -229,7 +243,10 @@ mod tests {
             AdapterKind::Antigravity,
             AdapterKind::Http,
             AdapterKind::Process,
-        ] {
+        ]
+        .into_iter()
+        .chain(zerohead_core::AcpTool::ALL.map(AdapterKind::Acp))
+        {
             assert_eq!(adapter(kind).unwrap().kind(), kind);
         }
     }

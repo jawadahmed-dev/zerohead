@@ -169,7 +169,7 @@ pub fn anomaly_words(agent_name: &str, avg_e7: f64, today_e7: i64) -> (String, S
 }
 
 /// `$0.0000001` units as dollars with two decimals, rounded up to the next cent so a cost is
-/// never shown as less than it was (matching `web/src/lib/money.ts` and `crates/tui/src/state.rs`).
+/// never shown as less than it was.
 fn money(e7: i64) -> String {
     let negative = e7 < 0;
     let abs = i128::from(e7).abs();

@@ -3,12 +3,13 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.model.BotAsk
 import app.zerohead.mobile.model.BotEntry
 
-/* What one bot asked others, as `web/src/lib/botChats/handoffs.ts` puts it in a chat. */
+/* What one bot asked others in a chat. */
 
 /** One entry as it is drawn. With [group] it stands for several, the oldest first. */
 data class DrawnEntry(val entry: BotEntry, val group: List<BotEntry> = emptyList()) {
     /** This is where the message with [seq] is. */
-    fun holds(seq: Long) = entry.seq == seq || group.any { it.seq == seq }
+    fun holds(seq: Long) = entry.seq == seq || group.any { it.seq == seq } ||
+        entry.taskCard?.earlierFrom?.let { seq in it until entry.seq } == true
 }
 
 /** The ID without its try. */
@@ -40,17 +41,6 @@ private val BotEntry.grouped get() = kind == "handoff" && !handoff?.id.isNullOrE
 private val askedOver = setOf("done", "failed", "stopped", "refused", "archived", "deleted")
 
 val BotAsk.over: Boolean get() = state in askedOver
-
-fun askedWords(ask: BotAsk, name: String): String = when (ask.state) {
-    "asking" -> "Waiting for your yes"
-    "waiting" -> "Waiting for its turn. It starts by itself."
-    "needs" -> "Waiting on you"
-    "review" -> "In review, waiting on you"
-    "done" -> "Finished"
-    "stopped" -> "You stopped this"
-    "refused" -> "You said no, so $name was not asked"
-    else -> capitalize(ask.state.replace('_', ' '))
-}
 
 /** The bots that are at work on what was asked of them, each once. */
 fun stillAtWork(entries: List<BotEntry>): List<String> = entries.mapNotNull { it.handoff }.distinctBy { askOf(it.id) }.filter { it.state == "working" }.map { it.bot }.distinct()

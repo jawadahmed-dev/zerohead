@@ -54,8 +54,8 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
       usage: { computers: number; devices: number };
     };
     expect(meBody.user.email).toBe(email);
-    expect(meBody.plan).toEqual({ id: "free", max_computers: 1, max_devices: 1 });
-    expect(meBody.usage).toEqual({ computers: 0, devices: 0 });
+    expect(meBody.plan).toEqual({ id: "free", max_computers: 1, max_devices: 3, max_trusted: 3 });
+    expect(meBody.usage).toEqual({ computers: 0, devices: 0, trusted: 0 });
 
     const meByBearer = await apiFetch("/v1/me", {
       headers: { Authorization: `Bearer ${bearer}` },
@@ -158,7 +158,7 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
     // Nothing above created anything.
     const usage = async () =>
       ((await (await call("GET", "/v1/me", {})).json()) as { usage: unknown }).usage;
-    expect(await usage()).toEqual({ computers: 0, devices: 0 });
+    expect(await usage()).toEqual({ computers: 0, devices: 0, trusted: 0 });
 
     // The service's own pages are accepted, with or without the browser's own label.
     const sameOrigin = await call(
@@ -182,7 +182,7 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
       headers: { Authorization: `Bearer ${credential}` },
     });
     expect(asComputer.status).toBe(200);
-    expect(await usage()).toEqual({ computers: 1, devices: 1 });
+    expect(await usage()).toEqual({ computers: 1, devices: 1, trusted: 0 });
   });
 
   it("names the third refusal Better Auth gives a browser sign-in (PROTOCOL.md §3.1)", async () => {
@@ -267,9 +267,9 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
       `/api/auth/device?user_code=${encodeURIComponent(codeBody.user_code)}`,
       { headers: { Cookie: owner.cookie } },
     );
-    expect(blockedGet.status).toBe(405);
+    expect(blockedGet.status).toBe(404);
     expect(((await blockedGet.json()) as { error: { code: string } }).error.code).toBe(
-      "method_not_allowed",
+      "not_found",
     );
     expect(await readDeviceCodeRow()).toEqual({ userId: null, status: "pending" });
 
@@ -672,7 +672,13 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
     ).json()) as { computers: unknown[] };
     expect(listedComputers.computers).toHaveLength(1);
 
-    // Race two concurrent device registrations at free-tier limit (max 1)
+    // Race two concurrent registrations for the last free device slot.
+    for (const name of ["First", "Second"]) {
+      expect((await apiFetch("/v1/devices", {
+        method: "POST", headers: { "Content-Type": "application/json", Cookie: owner.cookie },
+        body: JSON.stringify({ name, public_key: (await generateP256PublicKey()).base64url }),
+      })).status).toBe(201);
+    }
     const devResponses = await Promise.all([
       apiFetch("/v1/devices", {
         method: "POST",
@@ -694,12 +700,12 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
     };
     expect(devErr.error.code).toBe("plan_limit_exceeded");
     expect(devErr.error.details.resource).toBe("device");
-    expect(devErr.error.details.limit).toBe(1);
+    expect(devErr.error.details.limit).toBe(3);
 
     const listedDevices = (await (
       await apiFetch("/v1/devices", { headers: { Cookie: owner.cookie } })
     ).json()) as { devices: unknown[] };
-    expect(listedDevices.devices).toHaveLength(1);
+    expect(listedDevices.devices).toHaveLength(3);
   });
 
   it("lets an account on the unlimited plan link many computers and devices (migration 0004)", async () => {
@@ -735,7 +741,7 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
     }
   });
 
-  it("enforces the free-tier one-device limit, supports list/remove, and isolates accounts", async () => {
+  it("enforces the free-tier three-device limit, supports list/remove, and isolates accounts", async () => {
     const alice = await signUpUser(`dev-alice-${crypto.randomUUID()}@example.com`);
     const bob = await signUpUser(`dev-bob-${crypto.randomUUID()}@example.com`);
     const dk1 = await generateP256PublicKey();
@@ -753,7 +759,13 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
     };
     expect(d1.device.public_key_hash).toBe(dk1.hash);
 
-    // 2nd device hits free-tier limit
+    for (const name of ["Second", "Third"]) {
+      expect((await apiFetch("/v1/devices", {
+        method: "POST", headers: { "Content-Type": "application/json", Cookie: alice.cookie },
+        body: JSON.stringify({ name, public_key: (await generateP256PublicKey()).base64url }),
+      })).status).toBe(201);
+    }
+    // The fourth device hits the free-tier limit.
     const d2Blocked = await apiFetch("/v1/devices", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: alice.cookie },
@@ -770,8 +782,8 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
     expect(d2Err.error.details).toEqual({
       resource: "device",
       plan: "free",
-      limit: 1,
-      current: 1,
+      limit: 3,
+      current: 3,
     });
 
     // Cross-account isolation: Bob cannot see or delete Alice's device

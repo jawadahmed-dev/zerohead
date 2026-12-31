@@ -84,7 +84,6 @@ function installGraph(description: string) {
     '@id': `${siteUrl}/docs/get-started/install#howto`,
     name: 'Install zerohead locally',
     description,
-    totalTime: 'PT3M',
     tool: [
       {
         '@type': 'HowToTool',
@@ -92,14 +91,14 @@ function installGraph(description: string) {
       },
       {
         '@type': 'HowToTool',
-        name: 'At least one supported agent CLI installed and signed in (Claude Code, Antigravity, Codex, OpenCode, Cursor, or Pi)'
+        name: 'An AI tool and your account with its provider'
       }
     ],
     step: app ? [
       ['Download zerohead', `Download the file for your system. ${app.downloads.map(({ heading, needs }) => `${heading}: ${needs}.`).join(' ')}`, '/docs/get-started/install'],
       ['Open it and allow it once', 'Open the file. The first time, Windows asks you to select More info and then Run anyway, and macOS asks you to allow zerohead under System Settings, Privacy & Security.', '/docs/get-started/install#open-it-the-first-time'],
-      ['Let it set itself up', 'The first start installs and starts zerohead for your user, checks for Git and signs you in. No terminal is needed.', '/docs/get-started/install#what-it-does'],
-      ['Connect an agent tool and run your first task', 'Connect your agent tool in Settings, create a company and a bot, and give it something to do.', '/docs/get-started/your-first-task'],
+      ['Set up zerohead here', 'Sign up, or choose Skip sign-up. You need an account only to open zerohead from your phone or another computer. Choose Set up zerohead here.', '/docs/get-started/install#what-it-does'],
+      ['Give your bot a task', 'Choose Open Agent tools, connect your tool and start chatting. Select the plus in the chat and choose Create task.', '/docs/get-started/your-first-task'],
     ].map(([name, text, path], index) => ({ '@type': 'HowToStep', position: index + 1, name, text, url: siteUrl + path })) : [
       {
         '@type': 'HowToStep',
@@ -118,9 +117,9 @@ function installGraph(description: string) {
       {
         '@type': 'HowToStep',
         position: 3,
-        name: 'Pair your browser',
-        text: 'Open the one-time pairing link printed at http://localhost:4747 to pair your local browser, or run zerohead pair anytime for a fresh 10-minute code.',
-        url: `${siteUrl}/docs/get-started/pair-a-browser`
+        name: 'Choose where to use zerohead',
+        text: 'Use zerohead here without an account. For access from another device, run zerohead sign-in and approve this computer there.',
+        url: `${siteUrl}/docs/get-started/sign-in`
       },
       {
         '@type': 'HowToStep',
@@ -160,12 +159,12 @@ export function homeGraph() {
       ? {
           codeRepository: repoUrl,
           license: `${repoUrl}/blob/main/LICENSE`,
-          programmingLanguage: ['Rust', 'TypeScript']
+          programmingLanguage: ['Rust', 'Kotlin', 'TypeScript']
         }
       : {}),
     applicationCategory: 'DeveloperApplication',
     operatingSystem: 'Linux (x86_64), macOS (Apple Silicon), Windows 10/11 (x64)',
-    description: 'Local control plane for running a company of AI agents on your own computer, with org trees, finite runs, git-backed company memory and skills, monthly budgets, approvals, per-task Git worktrees, terminal UI, and optional encrypted remote access.',
+    description: 'Local control plane for running a company of AI agents on your own computer, with org trees, finite runs, git-backed company memory and skills, monthly budgets, approvals, per-task Git worktrees, and an app for Windows, macOS, Linux and Android.',
     isAccessibleForFree: true,
     offers: {
       '@type': 'Offer',
@@ -176,18 +175,19 @@ export function homeGraph() {
     screenshot: `${siteUrl}/today.png`,
     image: `${siteUrl}/og.png`,
     featureList: [
-      'Single local Rust server with embedded web app and keyboard-driven terminal UI (zerohead tui)',
+      'Single local Rust server with an app for Windows, macOS, Linux and Android',
       'Org tree of AI agents with roles, managers, nested teams, subtasks with transactional completion, blockers, and instant task dispatch',
-      'Finite runs with plain-English summaries, raw logs, inline media attachments, and no automatic retry loops',
+      'Tasks in chat with results, follow-up messages, charts, interactive pages and limited retries',
       'Git-backed Markdown company memory and Company Skills with commit history, undo, and run-feedback learning loop',
-      'Decision-only owner Inbox with manager report_up escalation and automatic spend-anomaly alerts',
+      'An Inbox for approvals, questions, reports and spending alerts',
       'Fail-closed monthly dollar budgets, subscription usage windows, automatic fallback model chains, and per-call tool approvals',
-      'Built-in adapters for Claude Code, Antigravity, Codex, OpenCode, Cursor, Pi, Process scripts, and HTTP services',
+      'Built-in adapters for Claude Code, Antigravity, Codex, OpenCode, Cursor, Pi, seven more tools through the Agent Client Protocol, Process scripts, and HTTP services',
       'Scheduled Routines and Composio event Triggers with per-tool enable switches and per-call owner approvals',
       'Per-task Git worktrees with diff review, merge, and pull request actions, plus optional Docker or SSH project sandboxes',
       'Chats with every agent, threads for separate subjects, and access to old conversations',
       'Built-in starter templates and secret-stripped portable company export and paused-first import',
-      'Optional end-to-end encrypted phone access via zerohead Connect and single-owner Telegram, Slack, or WhatsApp Chat bridge'
+      'End-to-end encrypted access from your phone and other computers, and an optional single-owner Telegram, Slack, or WhatsApp Chat bridge',
+      'One locked file with everything, to set up another computer from'
     ],
     publisher: { '@id': `${siteUrl}/#organization` }
   }

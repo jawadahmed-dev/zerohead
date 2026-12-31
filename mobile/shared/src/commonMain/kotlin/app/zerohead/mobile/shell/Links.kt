@@ -9,6 +9,7 @@ import app.zerohead.mobile.data.connectors
 import app.zerohead.mobile.data.projects
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.lib.chatPosition
 import app.zerohead.mobile.lib.safePath
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.rpc.ApiError
@@ -24,12 +25,28 @@ import app.zerohead.mobile.screens.work.RoutineRoute
 /** Where a pressed notification leads. [company] is null when any will do. */
 internal class Link(val section: Section, val route: Any? = null, val company: String? = null)
 
+/** The first parts of a path that [findLink] knows. */
+private val PLACES = setOf("approvals", "tasks", "runs", "agents", "routines", "connectors", "chats", "budgets", "usage", "inbox")
+
+/**
+ * The place a link from outside names, or null for one this app does not have: that opens nothing.
+ * Anybody can write such a link, so only letters, digits, "-" and "_" can be in its IDs.
+ */
+fun placeOf(path: String): String? {
+    if (path.length < 300 && chatPosition(path) != null) return path
+    val parts = path.trim('/').split('/')
+    val known = path.length < 300 && !path.startsWith("//") && parts.size <= 3 && (parts.first() in PLACES || parts == listOf("")) &&
+        parts.drop(1).all { part -> part.isNotEmpty() && part.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' } }
+    return if (known) "/" + parts.joinToString("/") else null
+}
+
 /**
  * The place of [pressed] in this app. A notification names its thing and not the company it is in, so
  * the companies are asked, the one on the screen first. What is gone leads to the Inbox.
  */
 internal suspend fun findLink(computer: Computer, companies: List<String>, pressed: Pressed): Link {
-    val parts = safePath(pressed.path).split('/').filter(String::isNotEmpty)
+    val path = safePath(pressed.path)
+    val parts = path.substringBefore('?').split('/').filter(String::isNotEmpty)
     val id = parts.getOrNull(1)
     val from = listOfNotNull(pressed.company?.takeIf { it in companies }) + companies
 
@@ -55,7 +72,7 @@ internal suspend fun findLink(computer: Computer, companies: List<String>, press
         "connectors" -> find(Section.CONNECTORS) { api, it -> api.connectors.list().find { connector -> connector.id == it }?.let { ConnectorRoute(it.id) } }
         "chats" -> find(Section.TEAM) { api, it ->
             val bot = api.agents.get(it)
-            ChatRoute(parts.getOrNull(2) ?: api.chats.open(it).taskId, bot.name)
+            ChatRoute(parts.getOrNull(2) ?: api.chats.open(it).taskId, bot.name, chatPosition(path))
         }
         "budgets" -> Link(Section.SPENDING, company = pressed.company)
         "usage" -> Link(Section.SPENDING, UsageRoute, pressed.company)

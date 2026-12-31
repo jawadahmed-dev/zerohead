@@ -2456,7 +2456,8 @@ async fn secure_relay_socket(
                             .unwrap()
                             .insert(frame.conn_id, code);
                     }
-                    FrameType::Open | FrameType::Hook | FrameType::HookAck => {}
+                    FrameType::Open | FrameType::Hook | FrameType::HookAck | FrameType::Account => {
+                    }
                 }
             }
         }
@@ -3195,7 +3196,20 @@ async fn relay_caps_concurrent_opens_and_device_id_length() {
     server.abort();
     let _ = server.await;
 
-    // 2. Oversized device_id (> 36 bytes) closes computer socket with 1002.
+    // 2. A device_id that is too long, or that could not be shown to a person or copied into a
+    // command as it is, closes the computer's socket with 1002.
+    for payload in [
+        vec![b'd'; MAX_DEVICE_ID_BYTES + 1],
+        b" laptop".to_vec(),
+        b"--help".to_vec(),
+        b"\x1b[3A".to_vec(),
+        "gerät".as_bytes().to_vec(),
+    ] {
+        relay_refuses_device_id(payload).await;
+    }
+}
+
+async fn relay_refuses_device_id(payload: Vec<u8>) {
     let ws_close_code = Arc::new(std::sync::Mutex::new(None::<u16>));
     let wcc = ws_close_code.clone();
     let app = Router::new()
@@ -3205,12 +3219,13 @@ async fn relay_caps_concurrent_opens_and_device_id_length() {
             "/v1/relay/computer",
             get(move |ws: WebSocketUpgrade| {
                 let wcc = wcc.clone();
+                let payload = payload.clone();
                 async move {
                     ws.on_upgrade(move |mut socket| async move {
                         let open = Frame {
                             kind: FrameType::Open,
                             conn_id: 1,
-                            payload: vec![b'd'; MAX_DEVICE_ID_BYTES + 1],
+                            payload,
                         }
                         .encode()
                         .unwrap();

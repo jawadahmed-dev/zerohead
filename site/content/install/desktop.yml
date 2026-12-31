@@ -9,7 +9,7 @@ app:
         - label: Download for Windows
           short: Windows
           href: /download/desktop/windows
-      verify: zerohead's verification with Microsoft is in process. Until it is done, Windows warns you first, and you can still install it.
+      verify: Microsoft has not checked zerohead, so Windows warns you first. You can still install it.
       steps:
         - Open the file you downloaded. Windows says **Windows protected your PC**.
         - Select **More info**, then **Run anyway**.
@@ -23,7 +23,7 @@ app:
         - label: Download for Mac
           short: Mac
           href: /download/desktop/macos
-      verify: zerohead's verification with Apple is in process. Until it is done, your Mac blocks it at first, and you can allow it yourself.
+      verify: Apple has not checked zerohead, so your Mac blocks it at first. You can allow it yourself.
       steps:
         - Open the file you downloaded and drag zerohead to **Applications**.
         - Open zerohead. Your Mac refuses the first time. Select **Done**.
@@ -49,7 +49,7 @@ app:
         - For the AppImage, allow the file to run as a program in its properties, then open it.
   others: Other systems
   help: What to press when you open it
-  phone: zerohead installs on a computer first. Open this page on your Windows PC, Mac or Linux computer to download it.
+  phone: Your agents need a computer. Open this page on your Windows PC, Mac or Linux computer to download zerohead.
   phoneLink: See how it installs
   phones:
     heading: On your phone
@@ -60,15 +60,16 @@ app:
       steps: Open the file. If your phone asks, allow your browser to install apps. It is not from Google Play, so your phone may warn you first.
     iphone:
       name: iPhone
-      soon: Coming soon
-    text: The phone app connects to zerohead on your computer, so install that first. On an iPhone, use the browser for now.
+      soon: No app. Use Telegram, Slack or WhatsApp there.
+    text: Install zerohead on your computer first. Sign in to the same free account on both devices and approve the phone on your computer.
     link:
-      label: Pair your phone
-      to: /docs/using-zerohead/remote-access#pair-a-device-with-a-code
+      label: Add your phone
+      to: /docs/get-started/sign-in#add-your-next-phone-or-computer
   started:
     heading: How to get started
     steps:
-      - Download zerohead and open it. It sets itself up and signs you in.
+      - Choose Skip sign-up to work on this computer. Sign up for other devices, WhatsApp messages or Composio events.
+      - Select **Set up zerohead here** to run your agents on this computer.
       - Connect the AI tool you use, such as Claude Code or Codex, with your own account.
       - Name your first bot and say what it should help with. It writes first.
     link:
@@ -77,16 +78,16 @@ app:
   more: More options
   terminal: Install with a terminal
   terminalText: For a server, or if you like a terminal better. It is the same zerohead, and you can add the desktop app later.
-  closing: Download zerohead and open it. It sets itself up and signs you in, and every run stays inside your budgets and approvals.
+  closing: Download zerohead and give your first agent a task in its chat.
 start:
   title: Install it.
   commands:
-    - label: Linux (x86_64) and macOS (Apple Silicon — Intel Macs not supported), in a terminal
+    - label: Linux (x86_64) and macOS (Apple Silicon only), in a terminal
       code: curl -fsSL https://zerohead.app/install.sh | sh
       systems: [linux, macos]
     - label: Windows 10/11 (x64), in PowerShell
       code: irm https://zerohead.app/install.ps1 | iex
-      note: "Requires Git for Windows. Agents run with your Windows user's permissions with no built-in sandbox by default (Claude Code has no sandbox on Windows; use a Docker or SSH project sandbox if you need isolation)."
+      note: "Requires Git for Windows. Agents run with your user’s permissions by default. For isolation, choose a Docker or SSH sandbox for the project."
       systems: [windows]
   others: Other systems
   scripts:
@@ -95,7 +96,7 @@ start:
     - label: install.ps1
       href: /install.ps1
   requires: "Requires git (for company memory) and at least one supported agent CLI installed and signed in."
-  text: This installs zerohead for your user, starts it in the background, and prints a link to pair your browser.
+  text: This installs zerohead for your user and starts it in the background. You can use it here without an account.
   link:
     label: Read the install guide
     to: /docs/get-started/install

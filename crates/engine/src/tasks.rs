@@ -7,7 +7,7 @@ use zerohead_core::{
     Actor, AdapterKind, Agent, AgentId, AgentStatus, CompanyId, EffortLevel, Event, RunId,
     SlashInvocation, Task, TaskComment, TaskId, TaskKind, TaskStatus, enum_str, now_ms,
 };
-use zerohead_store::{CompanyDb, NewTask, OwnerUpload, TaskPatch, TaskUpdateOutcome};
+use zerohead_store::{CompanyDb, MadeIn, NewTask, OwnerUpload, TaskPatch, TaskUpdateOutcome};
 
 use crate::{
     Engine, EngineError, Result, agent_config, fallback::overlay_task_overrides, openrouter,
@@ -22,6 +22,45 @@ fn task_error(err: zerohead_store::StoreError) -> EngineError {
 }
 
 impl Engine {
+    /// One more attempt under the calling run, without changing the task's saved defaults.
+    pub fn try_failed_task(
+        &self,
+        context: &crate::RunContext,
+        task: &Task,
+        note: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<()> {
+        let db = self.store().company(&context.company_id)?;
+        let agent = db.get_working_agent(
+            task.assignee_agent_id
+                .as_ref()
+                .ok_or_else(|| EngineError::Conflict("This task has no agent.".into()))?,
+        )?;
+        let (model, effort) = normalize_overrides(model, effort)?;
+        self.validate_overrides(
+            task.kind,
+            Some(&agent),
+            &model.clone().or_else(|| task.model_override.clone()),
+            &effort.clone().or_else(|| task.effort_override.clone()),
+        )?;
+        db.try_failed_task(
+            &context.run_id,
+            task,
+            &agent,
+            note,
+            model.as_deref(),
+            effort.as_deref(),
+        )
+        .map_err(task_error)?;
+        self.publish(
+            &context.company_id,
+            Event::TaskUpdated { task: task.clone() },
+        );
+        self.inner.wake_scheduler.notify_one();
+        Ok(())
+    }
+
     /// Creates a task and wakes its assignee.
     pub fn create_task(&self, company_id: &CompanyId, new: NewTask) -> Result<Task> {
         self.create_task_with_uploads(company_id, new, &[])
@@ -33,7 +72,7 @@ impl Engine {
         new: NewTask,
         run_id: &RunId,
     ) -> Result<Task> {
-        self.create_task_inner(company_id, new, Some(run_id), &[])
+        self.create_task_inner(company_id, new, Some(run_id), &[], None)
     }
 
     pub fn create_task_with_uploads(
@@ -42,7 +81,19 @@ impl Engine {
         new: NewTask,
         uploads: &[OwnerUpload],
     ) -> Result<Task> {
-        self.create_task_inner(company_id, new, None, uploads)
+        self.create_task_inner(company_id, new, None, uploads, None)
+    }
+
+    /// The same where the owner pressed: in a chat of the agent. A press that comes twice gives the
+    /// task that is there.
+    pub fn create_task_in_chat(
+        &self,
+        company_id: &CompanyId,
+        new: NewTask,
+        uploads: &[OwnerUpload],
+        made: &MadeIn<'_>,
+    ) -> Result<Task> {
+        self.create_task_inner(company_id, new, None, uploads, Some(made))
     }
 
     fn create_task_inner(
@@ -51,6 +102,7 @@ impl Engine {
         new: NewTask,
         tool_run: Option<&RunId>,
         uploads: &[OwnerUpload],
+        made: Option<&MadeIn<'_>>,
     ) -> Result<Task> {
         let db = self.inner.store.company(company_id)?;
         check_title(&new.title)?;
@@ -104,16 +156,22 @@ impl Engine {
                 .then(|| new.created_by.clone()),
             ..new
         };
-        let (task, attachments) = match tool_run {
-            Some(run_id) => db
+        let (task, attachments, is_new) = match (tool_run, made) {
+            (Some(run_id), _) => db
                 .create_task_with_tool_activity(new, run_id)
-                .map(|task| (task, Vec::new())),
-            None => db.create_task_with_uploads(new, uploads),
+                .map(|task| (task, Vec::new(), true)),
+            (None, Some(made)) => db.create_task_in_chat(new, uploads, made),
+            (None, None) => db
+                .create_task_with_uploads(new, uploads)
+                .map(|(task, files)| (task, files, true)),
         }
         .map_err(|err| match err {
             zerohead_store::StoreError::Invalid(msg) => EngineError::Invalid(msg),
             other => EngineError::Store(other),
         })?;
+        if !is_new {
+            return Ok(task);
+        }
         self.publish(company_id, Event::TaskCreated { task: task.clone() });
         for attachment in attachments {
             self.publish(
@@ -192,7 +250,10 @@ impl Engine {
         patch: TaskPatch,
         tool_run: Option<(&str, &RunId)>,
     ) -> Result<TaskUpdateOutcome> {
-        if patch.include_subtasks && patch.status != Some(TaskStatus::Done) {
+        let stops = patch.status == Some(TaskStatus::Cancelled)
+            && actor == &Actor::User
+            && tool_run.is_none();
+        if patch.include_subtasks && patch.status != Some(TaskStatus::Done) && !stops {
             return Err(EngineError::Invalid(
                 "include_subtasks can only be used when marking a task done".into(),
             ));
@@ -272,7 +333,7 @@ impl Engine {
                 })?;
         }
 
-        let outcome = match tool_run {
+        let mut outcome = match tool_run {
             Some((tool_name, run_id)) => db
                 .update_task_cascade_with_named_tool_activity(
                     task_id, patch, actor, run_id, tool_name,
@@ -282,6 +343,7 @@ impl Engine {
                 .update_task_cascade_with_side_effects(task_id, patch, actor)
                 .map_err(task_error)?,
         };
+        self.announce_ended(company_id, &db, std::mem::take(&mut outcome.ended));
         if outcome.root_changed {
             self.publish(
                 company_id,

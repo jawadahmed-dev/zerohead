@@ -1,10 +1,13 @@
 use crate::{
-    ComputerKeys, ComputerLink, ConnectConfig, DevicePins, LinkError,
-    crypto::{AccessPassVerifier, Jwk, OpenedHandshake, SecureChannel, parse_jwks_document},
+    ComputerKeys, ComputerLink, ConnectConfig, DeviceHello, DevicePins, LinkError, account,
+    crypto::{
+        AccessPassVerifier, Jwk, OpenedHandshake, PendingSecureChannel, SecureChannel,
+        parse_jwks_document,
+    },
     framing::{CloseFrame, Frame, FrameType, MAX_RELAY_PAYLOAD},
     http::{MAX_HTTP_RESPONSE_BYTES, read_bounded_body},
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use rand::Rng;
 use serde::Deserialize;
 use std::{
@@ -31,6 +34,10 @@ pub(crate) const MAX_CONCURRENT_CONNECTIONS: usize = 16;
 /// Connect issues 36-byte hyphenated lowercase UUIDs for device IDs.
 pub(crate) const MAX_DEVICE_ID_BYTES: usize = 36;
 const MAX_BACKOFF_SECS: u64 = 60;
+/// How long a device that showed a valid pass waits for [`DevicePins::judge`].
+pub const JUDGE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Frames of a device that are kept while it waits for that. The same number a session keeps.
+const WAITING_FRAMES: usize = 32;
 const SHUTDOWN_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long one socket write may take. Long enough for a full-size frame on a
 /// slow link; short enough that a peer which stopped reading is noticed.
@@ -153,6 +160,8 @@ impl Urgency {
 
 pub struct Session {
     pub device_id: String,
+    /// The key the device proved.
+    pub public_key: Vec<u8>,
     pub incoming: mpsc::Receiver<Vec<u8>>,
     pub outgoing: mpsc::Sender<Vec<u8>>,
     closer: SessionCloser,
@@ -172,6 +181,7 @@ impl Session {
         (
             SessionParts {
                 device_id: self.device_id,
+                public_key: self.public_key,
                 incoming: self.incoming,
                 outgoing: self.outgoing,
             },
@@ -183,6 +193,7 @@ impl Session {
 /// A session without its closer (see [`Session::split`]).
 pub struct SessionParts {
     pub device_id: String,
+    pub public_key: Vec<u8>,
     pub incoming: mpsc::Receiver<Vec<u8>>,
     pub outgoing: mpsc::Sender<Vec<u8>>,
 }
@@ -385,9 +396,32 @@ struct MeComputer {
     user_id: String,
 }
 
+/// The newest entry a device has, and the entries it brings.
+type BroughtTrust = (Option<[u8; 32]>, Vec<Vec<u8>>);
+
 #[derive(Deserialize)]
 pub(crate) struct HandshakePayload {
     pub(crate) access_pass: String,
+    #[serde(default)]
+    trust_head: Option<String>,
+    #[serde(default)]
+    trust_entries: Option<Vec<String>>,
+}
+impl HandshakePayload {
+    /// What the device says about its list. `None` when that cannot be read.
+    fn trust(&self) -> Option<BroughtTrust> {
+        let head = match &self.trust_head {
+            Some(head) => Some(account::hash_from_hex(head)?),
+            None => None,
+        };
+        let entries = self
+            .trust_entries
+            .iter()
+            .flatten()
+            .map(|entry| account::from_base64url(entry))
+            .collect::<Option<_>>()?;
+        Some((head, entries))
+    }
 }
 impl Drop for HandshakePayload {
     fn drop(&mut self) {
@@ -404,6 +438,181 @@ struct LiveSession {
 impl Drop for LiveSession {
     fn drop(&mut self) {
         self.bridge_task.abort();
+    }
+}
+
+/// A device with a valid pass that the computer still thinks about.
+struct Candidate {
+    device_id: String,
+    public_key: Vec<u8>,
+    pending: PendingSecureChannel,
+    jti: String,
+}
+
+struct Waiting {
+    candidate: Option<Candidate>,
+    /// What the device sent meanwhile, in order.
+    frames: Vec<Vec<u8>>,
+    task: JoinHandle<()>,
+}
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The devices of one connection to the relay.
+struct Devices<'a> {
+    pins: &'a Arc<dyn DevicePins>,
+    verifier: &'a AccessPassVerifier,
+    sessions: &'a mpsc::Sender<Session>,
+    control: mpsc::UnboundedSender<CloseRequest>,
+    out: mpsc::Sender<Outbound>,
+    live: HashMap<u32, LiveSession>,
+    waiting: HashMap<u32, Waiting>,
+    judged: mpsc::UnboundedSender<(u32, Result<(), &'static str>)>,
+    next_session_id: u64,
+}
+
+/// Why a device socket is closed.
+type Refused = (u16, &'static str);
+
+impl Devices<'_> {
+    /// Asks whether the device may come in (§7.3 step 4, §17.6), without holding up the others.
+    fn judge(
+        &mut self,
+        conn_id: u32,
+        candidate: Candidate,
+        hello: DeviceHello,
+    ) -> Result<(), Refused> {
+        let mut judgement = self.pins.clone().judge(hello);
+        if let Some(verdict) = (&mut judgement).now_or_never() {
+            return self.admit(conn_id, candidate, verdict);
+        }
+        let judged = self.judged.clone();
+        let task = tokio::spawn(async move {
+            let verdict = tokio::time::timeout(JUDGE_TIMEOUT, judgement)
+                .await
+                .unwrap_or(Err("unauthorized"));
+            let _ = judged.send((conn_id, verdict));
+        });
+        self.waiting.insert(
+            conn_id,
+            Waiting {
+                candidate: Some(candidate),
+                frames: Vec::new(),
+                task,
+            },
+        );
+        Ok(())
+    }
+
+    /// A device that waited is answered, and gets what it sent meanwhile.
+    fn answer(&mut self, conn_id: u32, verdict: Result<(), &'static str>) -> Result<(), Refused> {
+        let Some(mut waiting) = self.waiting.remove(&conn_id) else {
+            return Ok(());
+        };
+        let Some(candidate) = waiting.candidate.take() else {
+            return Ok(());
+        };
+        self.admit(conn_id, candidate, verdict)?;
+        for frame in std::mem::take(&mut waiting.frames) {
+            self.receive(conn_id, &frame)?;
+        }
+        Ok(())
+    }
+
+    fn admit(
+        &mut self,
+        conn_id: u32,
+        candidate: Candidate,
+        verdict: Result<(), &'static str>,
+    ) -> Result<(), Refused> {
+        let Candidate {
+            device_id,
+            public_key,
+            pending,
+            jti,
+        } = candidate;
+        verdict.map_err(|reason| (4401, reason))?;
+        // Step 5 (§7.3): Export reply keys; roll back jti and do not pin on error.
+        let secure = pending.finish().map_err(|_| {
+            self.verifier.rollback_jti(&jti);
+            (4400, "decryption_failed")
+        })?;
+        let (incoming_tx, incoming_rx) = mpsc::channel(32);
+        let (outgoing_tx, outgoing_rx) = mpsc::channel::<Vec<u8>>(32);
+        let session_id = self.next_session_id;
+        self.next_session_id = self.next_session_id.wrapping_add(1);
+        let session = Session {
+            device_id: device_id.clone(),
+            public_key: public_key.clone(),
+            incoming: incoming_rx,
+            outgoing: outgoing_tx,
+            closer: SessionCloser {
+                control: self.control.clone(),
+                conn_id,
+                session_id,
+            },
+        };
+        if let Err(undelivered) = self.sessions.try_send(session) {
+            // No session was handed over and nothing was sealed or opened under this context, so
+            // the pass may be presented again (PROTOCOL.md §5.2 rule 14). The device key is not
+            // pinned.
+            self.verifier.rollback_jti(&jti);
+            return Err(match undelivered {
+                mpsc::error::TrySendError::Full(_) => (4008, "too_many_connections"),
+                mpsc::error::TrySendError::Closed(_) => (1000, "normal_closure"),
+            });
+        }
+        if self.pins.get(&device_id).is_none() {
+            self.pins.pin(&device_id, &public_key);
+        }
+        let bridge_task = tokio::spawn(bridge_session(
+            self.out.clone(),
+            conn_id,
+            session_id,
+            outgoing_rx,
+        ));
+        self.live.insert(
+            conn_id,
+            LiveSession {
+                session_id,
+                secure,
+                incoming: incoming_tx,
+                bridge_task,
+            },
+        );
+        Ok(())
+    }
+
+    /// One frame of a device that is in, or waits to be.
+    fn receive(&mut self, conn_id: u32, frame: &[u8]) -> Result<(), Refused> {
+        if let Some(waiting) = self.waiting.get_mut(&conn_id) {
+            if waiting.frames.len() < WAITING_FRAMES {
+                waiting.frames.push(frame.to_vec());
+                return Ok(());
+            }
+            self.waiting.remove(&conn_id);
+            return Err((4009, "rate_limited"));
+        }
+        let Some(session) = self.live.get_mut(&conn_id) else {
+            return Ok(());
+        };
+        let refused = match session.secure.open_device_message(frame) {
+            Ok(plaintext) => match session.incoming.try_send(plaintext) {
+                Ok(()) => return Ok(()),
+                Err(mpsc::error::TrySendError::Full(_)) => (4009, "rate_limited"),
+                Err(mpsc::error::TrySendError::Closed(_)) => (1000, "normal_closure"),
+            },
+            Err(_) => (4400, "decryption_failed"),
+        };
+        self.live.remove(&conn_id);
+        Err(refused)
+    }
+
+    fn has(&self, conn_id: u32) -> bool {
+        self.live.contains_key(&conn_id) || self.waiting.contains_key(&conn_id)
     }
 }
 
@@ -494,7 +703,7 @@ async fn link_loop(
             &cfg,
             &link,
             &keys,
-            &*pins,
+            &pins,
             &sessions_tx,
             &verifier,
             &status,
@@ -536,12 +745,18 @@ async fn link_loop(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::map_entry)]
+/// Connect's own answer, and not one of something between here and there.
+fn needs_approval(body: Option<&[u8]>) -> bool {
+    body.and_then(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+        .is_some_and(|answer| answer["error"]["code"] == "approval_needed")
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn connect_once(
     cfg: &ConnectConfig,
     link: &ComputerLink,
     keys: &ComputerKeys,
-    pins: &dyn DevicePins,
+    pins: &Arc<dyn DevicePins>,
     sessions_tx: &mpsc::Sender<Session>,
     verifier: &AccessPassVerifier,
     status: &Arc<Mutex<LinkStatus>>,
@@ -644,11 +859,10 @@ async fn connect_once(
         return ConnectEnd::Retryable { was_online: false };
     };
     req.headers_mut().insert("authorization", auth_value);
+    let yes = tokio_tungstenite::tungstenite::http::HeaderValue::from_static("1");
+    req.headers_mut().insert("x-zerohead-account", yes.clone());
     if hooks.is_some() {
-        req.headers_mut().insert(
-            "x-zerohead-hooks",
-            tokio_tungstenite::tungstenite::http::HeaderValue::from_static("1"),
-        );
+        req.headers_mut().insert("x-zerohead-hooks", yes);
     }
 
     let Some(connect_res) = cancellable(
@@ -666,6 +880,12 @@ async fn connect_once(
         {
             return ConnectEnd::Unlinked;
         }
+        // The account has a new list, and a device of it has to let this computer in again.
+        Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response)))
+            if response.status() == 403 && needs_approval(response.body().as_deref()) =>
+        {
+            return ConnectEnd::Unlinked;
+        }
         Ok(Err(_)) | Err(_) => return ConnectEnd::Retryable { was_online: false },
     };
 
@@ -673,12 +893,22 @@ async fn connect_once(
     let write_timeout = cfg.ws_write_timeout;
     set_status(status, LinkStatus::Online);
     let (out_tx, mut out_rx) = mpsc::channel::<Outbound>(64);
-    let mut live: HashMap<u32, LiveSession> = HashMap::new();
     // Device sockets whose handshake has not arrived yet, with when they opened.
     let mut expect_open: HashMap<u32, (String, Instant)> = HashMap::new();
-    let mut next_session_id = 1u64;
     let mut pacer = Pacer::new(cfg.outbound_window);
     let (control_tx, mut control_rx) = mpsc::unbounded_channel::<CloseRequest>();
+    let (judged_tx, mut judged_rx) = mpsc::unbounded_channel();
+    let mut devices = Devices {
+        pins,
+        verifier,
+        sessions: sessions_tx,
+        control: control_tx,
+        out: out_tx,
+        live: HashMap::new(),
+        waiting: HashMap::new(),
+        judged: judged_tx,
+        next_session_id: 1,
+    };
     let mut sweep = tokio::time::interval(cfg.handshake_sweep);
     sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // The computer pings the relay, and a link that hears nothing at all for the silence limit
@@ -710,7 +940,7 @@ async fn connect_once(
                 stop,
                 write_timeout,
                 &mut pacer,
-                &mut live,
+                &mut devices.live,
                 request,
             )
             .await
@@ -735,7 +965,7 @@ async fn connect_once(
                 }
             }
             Some(request) = control_rx.recv() => {
-                if apply_close(&mut sink, stop, write_timeout, &mut pacer, &mut live, request).await.is_err() {
+                if apply_close(&mut sink, stop, write_timeout, &mut pacer, &mut devices.live, request).await.is_err() {
                     return ConnectEnd::Retryable { was_online: true };
                 }
             }
@@ -774,6 +1004,13 @@ async fn connect_once(
                     return ConnectEnd::Retryable { was_online: true };
                 }
             }
+            Some((conn_id, verdict)) = judged_rx.recv() => {
+                if let Err((code, reason)) = devices.answer(conn_id, verdict)
+                    && send_close(&mut sink, stop, write_timeout, &mut pacer, conn_id, code, reason).await.is_err()
+                {
+                    return ConnectEnd::Retryable { was_online: true };
+                }
+            }
             Some(id) = next_ack(hooks), if pacer.data_allowed() => {
                 if send_hook_ack(&mut sink, stop, write_timeout, &mut pacer, id).await.is_err() {
                     return ConnectEnd::Retryable { was_online: true };
@@ -784,14 +1021,14 @@ async fn connect_once(
                 // now (a session's own `1000` close comes only after its closer has spoken):
                 // apply it first, so the item is dropped as stale and the code is not lost.
                 while let Ok(request) = control_rx.try_recv() {
-                    if apply_close(&mut sink, stop, write_timeout, &mut pacer, &mut live, request).await.is_err() {
+                    if apply_close(&mut sink, stop, write_timeout, &mut pacer, &mut devices.live, request).await.is_err() {
                         return ConnectEnd::Retryable { was_online: true };
                     }
                 }
                 if let Some(command) = outbound {
                     match command {
                         Outbound::Data { conn_id, session_id, payload } => {
-                            if let Some(session) = live.get_mut(&conn_id)
+                            if let Some(session) = devices.live.get_mut(&conn_id)
                                 && session.session_id == session_id
                             {
                                 match session.secure.seal_computer_message(&payload) {
@@ -802,7 +1039,7 @@ async fn connect_once(
                                             payload: encrypted,
                                         };
                                         let Ok(encoded) = frame.encode() else {
-                                            live.remove(&conn_id);
+                                            devices.live.remove(&conn_id);
                                             if send_close(&mut sink, stop, write_timeout, &mut pacer, conn_id, 4400, "decryption_failed").await.is_err() {
                                                 return ConnectEnd::Retryable { was_online: true };
                                             }
@@ -816,7 +1053,7 @@ async fn connect_once(
                                         }
                                     }
                                     Err(_) => {
-                                        live.remove(&conn_id);
+                                        devices.live.remove(&conn_id);
                                         if send_close(&mut sink, stop, write_timeout, &mut pacer, conn_id, 4400, "decryption_failed").await.is_err() {
                                             return ConnectEnd::Retryable { was_online: true };
                                         }
@@ -825,8 +1062,8 @@ async fn connect_once(
                             }
                         }
                         Outbound::Close { conn_id, session_id, close } => {
-                            if live.get(&conn_id).is_some_and(|s| s.session_id == session_id) {
-                                live.remove(&conn_id);
+                            if devices.live.get(&conn_id).is_some_and(|s| s.session_id == session_id) {
+                                devices.live.remove(&conn_id);
                                 if send_close(&mut sink, stop, write_timeout, &mut pacer, conn_id, close.code, &close.reason).await.is_err() {
                                     return ConnectEnd::Retryable { was_online: true };
                                 }
@@ -909,17 +1146,25 @@ async fn connect_once(
                                     }
                                 }
                             }
+                            FrameType::Account => pins.account_changed(),
                             FrameType::HookAck => {
                                 // Only the computer sends these.
                                 let _ = close_ws(&mut sink, stop, write_timeout, &mut pacer, 1002, "protocol_error").await;
                                 return ConnectEnd::Retryable { was_online: true };
                             }
                             FrameType::Open => {
-                                if live.contains_key(&frame.conn_id) || expect_open.contains_key(&frame.conn_id) {
+                                if devices.has(frame.conn_id) || expect_open.contains_key(&frame.conn_id) {
                                     let _ = close_ws(&mut sink, stop, write_timeout, &mut pacer, 1002, "protocol_error").await;
                                     return ConnectEnd::Retryable { was_online: true };
                                 }
-                                if frame.payload.is_empty() || frame.payload.len() > MAX_DEVICE_ID_BYTES {
+                                // It is shown to people and stands in commands they copy, where one
+                                // that begins with `-` would be an option.
+                                let plain = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'-';
+                                if frame.payload.is_empty()
+                                    || frame.payload.len() > MAX_DEVICE_ID_BYTES
+                                    || frame.payload.starts_with(b"-")
+                                    || !frame.payload.iter().all(plain)
+                                {
                                     let _ = close_ws(&mut sink, stop, write_timeout, &mut pacer, 1002, "protocol_error").await;
                                     return ConnectEnd::Retryable { was_online: true };
                                 }
@@ -937,7 +1182,7 @@ async fn connect_once(
                                     }
                                     continue;
                                 }
-                                if live.len() + expect_open.len() >= MAX_CONCURRENT_CONNECTIONS {
+                                if devices.live.len() + devices.waiting.len() + expect_open.len() >= MAX_CONCURRENT_CONNECTIONS {
                                     if send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, 4008, "too_many_connections").await.is_err() {
                                         return ConnectEnd::Retryable { was_online: true };
                                     }
@@ -946,11 +1191,12 @@ async fn connect_once(
                                 expect_open.insert(frame.conn_id, (device_id, Instant::now()));
                             }
                             FrameType::Close => {
-                                live.remove(&frame.conn_id);
+                                devices.live.remove(&frame.conn_id);
+                                devices.waiting.remove(&frame.conn_id);
                                 expect_open.remove(&frame.conn_id);
                             }
                             FrameType::Data => {
-                                if !live.contains_key(&frame.conn_id) {
+                                if !devices.has(frame.conn_id) {
                                     let Some((device_id, _)) = expect_open.remove(&frame.conn_id) else {
                                         // Ignore stale or unsolicited DATA frames for unknown/already-closed conn_id
                                         // rather than tearing down the entire computer socket and all live devices.
@@ -979,6 +1225,12 @@ async fn connect_once(
                                                 }
                                                 continue;
                                             }
+                                            let Some((trust_head, trust_entries)) = payload.trust() else {
+                                                if send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, 4401, "unauthorized").await.is_err() {
+                                                    return ConnectEnd::Retryable { was_online: true };
+                                                }
+                                                continue;
+                                            };
                                             let bindings = crate::AccessPassBindings {
                                                 expected_issuer: cfg.base_url.as_str().trim_end_matches('/'),
                                                 expected_computer_id: &link.computer_id,
@@ -1033,77 +1285,18 @@ async fn connect_once(
                                             };
                                             drop(payload);
 
-                                            // Step 4 (§7.3): Local device-key consistency check before exporter.
-                                            let existing_pin = pins.get(&device_id);
-                                            if existing_pin.as_ref().is_some_and(|pinned| pinned != &public_key) {
-                                                if send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, 4401, "unauthorized").await.is_err() {
-                                                    return ConnectEnd::Retryable { was_online: true };
-                                                }
-                                                continue;
-                                            }
-
-                                            // Step 5 (§7.3): Export reply keys; roll back jti and do not pin on error.
-                                            let secure = match pending.finish() {
-                                                Ok(secure) => secure,
-                                                Err(_) => {
-                                                    verifier.rollback_jti(&jti);
-                                                    if send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, 4400, "decryption_failed").await.is_err() {
-                                                        return ConnectEnd::Retryable { was_online: true };
-                                                    }
-                                                    continue;
-                                                }
-                                            };
-
-                                            let (incoming_tx, incoming_rx) = mpsc::channel(32);
-                                            let (outgoing_tx, outgoing_rx) = mpsc::channel::<Vec<u8>>(32);
-                                            let session_id = next_session_id;
-                                            next_session_id = next_session_id.wrapping_add(1);
-                                            let session = crate::Session {
+                                            // Steps 4 and 5 (§7.3), or §17.6 instead of step 4.
+                                            let hello = DeviceHello {
                                                 device_id: device_id.clone(),
-                                                incoming: incoming_rx,
-                                                outgoing: outgoing_tx,
-                                                closer: SessionCloser {
-                                                    control: control_tx.clone(),
-                                                    conn_id: frame.conn_id,
-                                                    session_id,
-                                                },
+                                                public_key: public_key.clone(),
+                                                trust_head,
+                                                trust_entries,
                                             };
-                                            match sessions_tx.try_send(session) {
-                                                Ok(()) => {
-                                                    if existing_pin.is_none() {
-                                                        pins.pin(&device_id, &public_key);
-                                                    }
-                                                    let bridge = out_tx.clone();
-                                                    let conn_id = frame.conn_id;
-                                                    let bridge_task = tokio::spawn(bridge_session(
-                                                        bridge,
-                                                        conn_id,
-                                                        session_id,
-                                                        outgoing_rx,
-                                                    ));
-                                                    live.insert(
-                                                        frame.conn_id,
-                                                        LiveSession {
-                                                            session_id,
-                                                            secure,
-                                                            incoming: incoming_tx,
-                                                            bridge_task,
-                                                        },
-                                                    );
-                                                }
-                                                Err(undelivered) => {
-                                                    // No session was handed over and nothing was sealed or
-                                                    // opened under this context, so the pass may be presented
-                                                    // again (PROTOCOL.md §5.2 rule 14). The device key is not pinned.
-                                                    verifier.rollback_jti(&jti);
-                                                    let (code, reason) = match undelivered {
-                                                        mpsc::error::TrySendError::Full(_) => (4008, "too_many_connections"),
-                                                        mpsc::error::TrySendError::Closed(_) => (1000, "normal_closure"),
-                                                    };
-                                                    if send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, code, reason).await.is_err() {
-                                                        return ConnectEnd::Retryable { was_online: true };
-                                                    }
-                                                }
+                                            let candidate = Candidate { device_id, public_key, pending, jti };
+                                            if let Err((code, reason)) = devices.judge(frame.conn_id, candidate, hello)
+                                                && send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, code, reason).await.is_err()
+                                            {
+                                                return ConnectEnd::Retryable { was_online: true };
                                             }
                                         }
                                         Err(_) => {
@@ -1112,32 +1305,10 @@ async fn connect_once(
                                             }
                                         }
                                     }
-                                } else if let Some(session) = live.get_mut(&frame.conn_id) {
-                                    match session.secure.open_device_message(&frame.payload) {
-                                        Ok(plaintext) => {
-                                            match session.incoming.try_send(plaintext) {
-                                                Ok(()) => {}
-                                                Err(mpsc::error::TrySendError::Full(_)) => {
-                                                    live.remove(&frame.conn_id);
-                                                    if send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, 4009, "rate_limited").await.is_err() {
-                                                        return ConnectEnd::Retryable { was_online: true };
-                                                    }
-                                                }
-                                                Err(mpsc::error::TrySendError::Closed(_)) => {
-                                                    live.remove(&frame.conn_id);
-                                                    if send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, 1000, "normal_closure").await.is_err() {
-                                                        return ConnectEnd::Retryable { was_online: true };
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Err(_) => {
-                                            live.remove(&frame.conn_id);
-                                            if send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, 4400, "decryption_failed").await.is_err() {
-                                                return ConnectEnd::Retryable { was_online: true };
-                                            }
-                                        }
-                                    }
+                                } else if let Err((code, reason)) = devices.receive(frame.conn_id, &frame.payload)
+                                    && send_close(&mut sink, stop, write_timeout, &mut pacer, frame.conn_id, code, reason).await.is_err()
+                                {
+                                    return ConnectEnd::Retryable { was_online: true };
                                 }
                             }
                         }

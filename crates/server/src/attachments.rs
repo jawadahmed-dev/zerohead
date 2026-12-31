@@ -1,8 +1,5 @@
 //! Agent media attachments (`plan/44`, API level 44):
 //! - Magic-byte validation, symlink/path hardening, atomic copy + SHA-256
-//! - Standalone Chat `zerohead-attach` block extraction
-//! - Local authenticated HTTP delivery (`POST /api/attachments/session` + `GET /api/attachments/...`
-//!   with HTTP `Range` support and strict security headers)
 //! - Encrypted `/ws` RPC handlers (`attachments.list`, `attachments.read`, `attachments.delete`,
 //!   `standalone_chat.attachments`)
 
@@ -15,32 +12,19 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
 
-use axum::body::Body;
-use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::header::{
-    ACCEPT_RANGES, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH,
-    CONTENT_RANGE, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, ORIGIN, RANGE, REFERRER_POLICY,
-    SET_COOKIE,
-};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
-use ct_codecs::{Base64, Base64UrlSafeNoPadding, Decoder, Encoder};
-use serde::Deserialize;
+use ct_codecs::{Base64, Decoder, Encoder};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
-use tokio_util::io::ReaderStream;
 use zerohead_core::{
     Attachment, AttachmentId, AttachmentKind, AttachmentsDeleteParams, AttachmentsDeleteResult,
     AttachmentsListCompanyParams, AttachmentsListCompanyResult, AttachmentsListParams,
     AttachmentsListResult, AttachmentsReadParams, AttachmentsReadResult,
     AttachmentsUploadAbortParams, AttachmentsUploadAbortResult, AttachmentsUploadChunkParams,
     AttachmentsUploadChunkResult, AttachmentsUploadFinishParams, AttachmentsUploadFinishResult,
-    AttachmentsUploadStartParams, AttachmentsUploadStartResult, CompanyId, DeviceId, Event,
-    InstallEvent, MAX_ATTACHMENT_CAPTION_CHARS, MAX_ATTACHMENT_CHUNK_BYTES,
-    MAX_ATTACHMENT_TITLE_CHARS, MAX_ATTACHMENT_URL_BYTES, MAX_AUDIO_ATTACHMENT_BYTES,
-    MAX_DOCUMENT_ATTACHMENT_BYTES, MAX_IMAGE_ATTACHMENT_BYTES, MAX_VIDEO_ATTACHMENT_BYTES,
-    MediaLibraryItem, MediaSourceKind, RpcError, StandaloneChatAttachmentsParams,
-    StandaloneChatAttachmentsResult, StandaloneChatId, TaskKind, now_ms,
+    AttachmentsUploadStartParams, AttachmentsUploadStartResult, CompanyId, Event, InstallEvent,
+    MAX_ATTACHMENT_CAPTION_CHARS, MAX_ATTACHMENT_CHUNK_BYTES, MAX_ATTACHMENT_TITLE_CHARS,
+    MAX_ATTACHMENT_URL_BYTES, MAX_AUDIO_ATTACHMENT_BYTES, MAX_DOCUMENT_ATTACHMENT_BYTES,
+    MAX_IMAGE_ATTACHMENT_BYTES, MAX_VIDEO_ATTACHMENT_BYTES, MediaLibraryItem, MediaSourceKind,
+    RpcError, StandaloneChatAttachmentsParams, StandaloneChatAttachmentsResult, TaskKind,
 };
 use zerohead_store::{MediaLibraryQuery, OwnerUpload, StoredAttachment};
 
@@ -48,10 +32,6 @@ use crate::AppState;
 use crate::composio::blocking;
 use crate::rpc::{Failure, Outcome};
 
-/// Media session cookie name (`zh_media`).
-pub const MEDIA_COOKIE_NAME: &str = "zh_media";
-/// Media session cookie lifetime in seconds (15 minutes).
-const MEDIA_COOKIE_MAX_AGE_SECS: i64 = 900;
 /// Owner uploads kept in memory at once. A 17th start is refused until one finishes or expires.
 const MAX_ACTIVE_UPLOADS: usize = 16;
 /// An upload that receives no chunk for this long is deleted, including its staging file.
@@ -92,29 +72,8 @@ pub enum PathPolicy<'a> {
         allowed_in_data_dir: Vec<PathBuf>,
         run_cwd: Option<&'a Path>,
     },
-    /// Standalone Chat: strictly confined to `<data dir>/chats/<chat-id>/`.
+    /// Page cards can only read from the run folder.
     Confined { root_dir: &'a Path },
-}
-
-/// One parsed entry from a Standalone Chat `zerohead-attach` block.
-#[derive(Debug, Clone, Deserialize)]
-pub struct RawAttachItem {
-    pub kind: String,
-    #[serde(default)]
-    pub path: Option<String>,
-    #[serde(default)]
-    pub url: Option<String>,
-    #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub caption: Option<String>,
-}
-
-/// Generates a 32-byte random key at server boot for HMAC-signing `zh_media` cookies.
-pub fn new_media_cookie_key() -> [u8; 32] {
-    let mut key = [0u8; 32];
-    getrandom::fill(&mut key).expect("OS RNG unavailable for media cookie key");
-    key
 }
 
 /// Media needs at most 64 bytes. Documents require the entire file.
@@ -420,21 +379,11 @@ pub(crate) fn check_directories(path: &Path, depth: usize) -> std::io::Result<()
         check_directories(parent, depth - 1)?;
     }
     match path.symlink_metadata() {
-        Ok(meta) if meta.is_dir() && !is_reparse_point(&meta) => Ok(()),
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
         _ => Err(std::io::Error::other("unsafe attachment directory")),
     }
-}
-
-fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x0400 != 0
-    }
-    #[cfg(not(windows))]
-    meta.is_symlink()
 }
 
 fn media_folder(kind: AttachmentKind) -> &'static str {
@@ -470,7 +419,7 @@ pub(crate) fn stored_path(dir: &Path, kind: AttachmentKind, name: &str) -> Optio
     let path = dir.join(name);
     check_directories(path.parent()?, if leaf == name { 3 } else { 4 }).ok()?;
     match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() && !is_reparse_point(&meta) => Some(path),
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => Some(path),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(path),
         _ => None,
     }
@@ -501,7 +450,7 @@ pub fn ingest_media_file(
     }
 
     // Open with O_NOFOLLOW | O_NONBLOCK on Unix to prevent symlink swap races and FIFO hangs.
-    let mut file = open_regular_nofollow(&resolved)?;
+    let mut file = open_checked(&resolved)?;
     let meta = file
         .metadata()
         .map_err(|_| "could not inspect file".to_owned())?;
@@ -698,8 +647,154 @@ pub fn ingest_media_bytes(
     })
 }
 
-fn resolve_and_check_path(raw_path: &str, policy: &PathPolicy<'_>) -> Result<PathBuf, String> {
+fn local_path(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    if matches!(bytes, [b'/' | b'\\', b'/' | b'\\', ..]) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        if path.has_root() && !path.is_absolute() {
+            return false;
+        }
+        if let Some(Component::Prefix(prefix)) = path.components().next()
+            && (!matches!(prefix.kind(), std::path::Prefix::Disk(_)) || !path.has_root())
+        {
+            return false;
+        }
+        if path
+            .components()
+            .any(|c| matches!(c, Component::Normal(s) if s.as_encoded_bytes().contains(&b':')))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+// Company attachments may be anywhere outside the denied folders. On Windows inspect
+// each directory link before descent: only the owner's chosen root may name a share.
+// Pages and old chats additionally confine every link to that root on all systems.
+fn checked_parent(input: &Path, root: Option<&Path>, confined: bool) -> Result<PathBuf, String> {
+    let outside = "A directory link must stay inside the run folder.";
+    let missing = "file directory does not exist";
+    let parent = input.parent().ok_or("path must have a parent directory")?;
+    #[cfg(not(windows))]
+    if !confined {
+        let dir = if parent.is_absolute() {
+            parent.to_owned()
+        } else {
+            root.ok_or("relative path requires an active run working directory")?
+                .join(parent)
+        };
+        return dir.canonicalize().map_err(|_| missing.into());
+    }
+    let canonical = root
+        .map(std::fs::canonicalize)
+        .transpose()
+        .map_err(|_| missing)?;
+    let mut base = PathBuf::new();
+    let relative = if !parent.is_absolute() {
+        base = canonical
+            .clone()
+            .ok_or("relative path requires an active run working directory")?;
+        parent
+    } else if let Some((dir, real)) = root.zip(canonical.as_deref())
+        && let Some(rest) = parent
+            .strip_prefix(dir)
+            .ok()
+            .or_else(|| parent.strip_prefix(real).ok())
+    {
+        base = real.to_owned();
+        rest
+    } else if confined {
+        return Err(outside.into());
+    } else {
+        // An absolute company attachment may be outside the project. Do not use
+        // canonicalize on an agent's full path: it would follow intermediate links.
+        parent
+    };
+    let mut pending = relative
+        .components()
+        .map(|c| c.as_os_str().to_owned())
+        .collect::<std::collections::VecDeque<_>>();
+    let mut links = 0;
+    while let Some(piece) = pending.pop_front() {
+        if piece == "." {
+            continue;
+        }
+        if piece == ".." {
+            if confined && canonical.as_ref() == Some(&base) {
+                return Err(outside.into());
+            }
+            if !base.pop() {
+                return Err(outside.into());
+            }
+            continue;
+        }
+        if base.as_os_str().is_empty() || !base.has_root() {
+            base.push(&piece);
+            continue;
+        }
+        if !matches!(
+            Path::new(&piece).components().next(),
+            Some(Component::Normal(_))
+        ) {
+            return Err(outside.into());
+        }
+        let next = base.join(&piece);
+        let meta = next.symlink_metadata().map_err(|_| missing)?;
+        // OneDrive placeholders are reparse points too, but do not redirect names.
+        if !meta.file_type().is_symlink() {
+            if !meta.is_dir() {
+                return Err(missing.into());
+            }
+            base = next;
+            continue;
+        }
+        links += 1;
+        if links > 32 {
+            return Err(outside.into());
+        }
+        let dest = std::fs::read_link(&next).map_err(|_| outside)?;
+        let dest = if confined && dest.is_absolute() {
+            let real = canonical.as_deref().ok_or(outside)?;
+            let rest = dest
+                .strip_prefix(real)
+                .ok()
+                .or_else(|| root.and_then(|r| dest.strip_prefix(r).ok()))
+                .ok_or(outside)?;
+            base = real.to_owned();
+            rest
+        } else {
+            if !local_path(&dest) {
+                return Err("Expected a link to a local folder.".into());
+            }
+            // Start an absolute local target from its drive and inspect its links too.
+            if dest.is_absolute() {
+                base.clear();
+            }
+            &dest
+        };
+        for part in dest.components().rev() {
+            pending.push_front(part.as_os_str().to_owned());
+        }
+    }
+    let resolved = base.canonicalize().map_err(|_| missing)?;
+    if confined && !canonical.is_some_and(|r| resolved.starts_with(r)) {
+        return Err(outside.into());
+    }
+    Ok(resolved)
+}
+
+pub(crate) fn resolve_and_check_path(
+    raw_path: &str,
+    policy: &PathPolicy<'_>,
+) -> Result<PathBuf, String> {
     let input = Path::new(raw_path);
+    if raw_path.is_empty() || raw_path.contains('\0') || !local_path(input) {
+        return Err("Expected a local file in the run folder.".into());
+    }
     match policy {
         PathPolicy::Confined { root_dir } => {
             if input
@@ -708,22 +803,8 @@ fn resolve_and_check_path(raw_path: &str, policy: &PathPolicy<'_>) -> Result<Pat
             {
                 return Err("path traversal (`..`) is not allowed".to_owned());
             }
-            let candidate = if input.is_absolute() {
-                input.to_path_buf()
-            } else {
-                root_dir.join(input)
-            };
-            let canonical_root = std::fs::canonicalize(root_dir)
-                .map_err(|_| "chat workspace directory does not exist".to_owned())?;
-            let parent = candidate
-                .parent()
-                .ok_or_else(|| "path must be inside the chat workspace".to_owned())?;
-            let canonical_parent = std::fs::canonicalize(parent)
-                .map_err(|_| "file directory does not exist".to_owned())?;
-            if !canonical_parent.starts_with(&canonical_root) {
-                return Err("path must stay inside the chat workspace".to_owned());
-            }
-            let file_name = candidate
+            let canonical_parent = checked_parent(input, Some(root_dir), true)?;
+            let file_name = input
                 .file_name()
                 .ok_or_else(|| "path must refer to a file".to_owned())?;
             Ok(canonical_parent.join(file_name))
@@ -733,18 +814,7 @@ fn resolve_and_check_path(raw_path: &str, policy: &PathPolicy<'_>) -> Result<Pat
             allowed_in_data_dir,
             run_cwd,
         } => {
-            let candidate = if input.is_absolute() {
-                input.to_path_buf()
-            } else if let Some(cwd) = run_cwd {
-                cwd.join(input)
-            } else {
-                return Err("relative path requires an active run working directory".to_owned());
-            };
-            let parent = candidate
-                .parent()
-                .ok_or_else(|| "path must have a parent directory".to_owned())?;
-            let canonical_parent = std::fs::canonicalize(parent)
-                .map_err(|_| "file directory does not exist".to_owned())?;
+            let canonical_parent = checked_parent(input, *run_cwd, false)?;
 
             // Explicit sensitive-directory deny-list.
             for denied in sensitive_denied_dirs() {
@@ -772,7 +842,7 @@ fn resolve_and_check_path(raw_path: &str, policy: &PathPolicy<'_>) -> Result<Pat
                 }
             }
 
-            let file_name = candidate
+            let file_name = input
                 .file_name()
                 .ok_or_else(|| "path must refer to a file".to_owned())?;
             Ok(canonical_parent.join(file_name))
@@ -801,6 +871,36 @@ fn sensitive_denied_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+pub(crate) fn open_checked(path: &Path) -> Result<File, String> {
+    let changed = "The file changed while it was opening.";
+    let meta = path.symlink_metadata().map_err(|_| changed)?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err(changed.into());
+    }
+    #[cfg(windows)]
+    let before = open_regular_nofollow(path)?;
+    let file = open_regular_nofollow(path)?;
+    let opened = zerohead_runner::platform::opened_path(&file)
+        .map_err(|_| "Cannot verify the opened file.")?;
+    #[cfg(unix)]
+    let same = {
+        use std::os::unix::fs::MetadataExt;
+        let after = file.metadata().map_err(|_| changed)?;
+        (after.dev(), after.ino()) == (meta.dev(), meta.ino())
+    };
+    #[cfg(windows)]
+    let same = {
+        use zerohead_runner::platform::file_identity;
+        file_identity(&before).map_err(|_| changed)? == file_identity(&file).map_err(|_| changed)?
+    };
+    #[cfg(not(any(windows, unix)))]
+    let same = false;
+    if !same || opened.parent() != path.parent() || !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("The file changed while it was opening.".into());
+    }
+    Ok(file)
+}
+
 fn open_regular_nofollow(path: &Path) -> Result<File, String> {
     let mut opts = OpenOptions::new();
     opts.read(true);
@@ -820,19 +920,17 @@ fn open_regular_nofollow(path: &Path) -> Result<File, String> {
         .map_err(|e| format!("could not open file: {e}"))?;
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
         let meta = file
             .metadata()
             .map_err(|e| format!("could not inspect file: {e}"))?;
-        // FILE_ATTRIBUTE_REPARSE_POINT (0x0400) rejects symlinks and junctions on Windows.
-        if meta.file_attributes() & 0x0400 != 0 {
+        if meta.file_type().is_symlink() {
             return Err("symlinks cannot be attached".to_owned());
         }
     }
     Ok(file)
 }
 
-fn create_private_file(path: &Path) -> Result<File, String> {
+pub(crate) fn create_private_file(path: &Path) -> Result<File, String> {
     let mut opts = OpenOptions::new();
     opts.read(true).write(true).create_new(true);
     #[cfg(unix)]
@@ -853,74 +951,6 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-/// Extracts and strips all fenced ```` ```zerohead-attach ```` blocks from a standalone chat reply.
-pub fn extract_standalone_attach_blocks(content: &str) -> (String, Vec<RawAttachItem>) {
-    let mut kept_lines: Vec<&str> = Vec::new();
-    let mut items: Vec<RawAttachItem> = Vec::new();
-    let mut in_block = false;
-    let mut block_buf = String::new();
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if !in_block {
-            if let Some(rest) = trimmed.strip_prefix("```")
-                && rest.trim().eq_ignore_ascii_case("zerohead-attach")
-            {
-                in_block = true;
-                block_buf.clear();
-                continue;
-            }
-            kept_lines.push(line);
-        } else if trimmed == "```" {
-            in_block = false;
-            parse_attach_block(&block_buf, &mut items);
-            block_buf.clear();
-        } else {
-            if !block_buf.is_empty() {
-                block_buf.push('\n');
-            }
-            block_buf.push_str(line);
-        }
-    }
-
-    // If an unclosed fence was encountered, keep its text rather than silently dropping it.
-    if in_block {
-        kept_lines.push("```zerohead-attach");
-        for l in block_buf.lines() {
-            kept_lines.push(l);
-        }
-    }
-
-    let cleaned = kept_lines.join("\n").trim().to_owned();
-    (cleaned, items)
-}
-
-fn parse_attach_block(block: &str, out: &mut Vec<RawAttachItem>) {
-    let trimmed = block.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    if trimmed.starts_with('[')
-        && let Ok(arr) = serde_json::from_str::<Vec<RawAttachItem>>(trimmed)
-    {
-        out.extend(arr);
-        return;
-    }
-    if let Ok(one) = serde_json::from_str::<RawAttachItem>(trimmed) {
-        out.push(one);
-        return;
-    }
-    for line in trimmed.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Ok(one) = serde_json::from_str::<RawAttachItem>(line) {
-            out.push(one);
-        }
-    }
-}
-
 /// Attaches the local filesystem path onto a `StoredAttachment` when appropriate (local sessions).
 pub fn hydrate_attachment(
     mut stored: StoredAttachment,
@@ -936,441 +966,6 @@ pub fn hydrate_attachment(
 }
 
 // ---------------------------------------------------------------------------
-// HMAC-SHA256 media session cookie (`zh_media`) & local HTTP delivery
-// ---------------------------------------------------------------------------
-
-fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> [u8; 32] {
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for i in 0..32 {
-        ipad[i] ^= key[i];
-        opad[i] ^= key[i];
-    }
-    let mut inner = Sha256::new();
-    inner.update(ipad);
-    inner.update(message);
-    let inner_hash = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(opad);
-    outer.update(inner_hash);
-    let out = outer.finalize();
-    let mut mac = [0u8; 32];
-    mac.copy_from_slice(&out);
-    mac
-}
-
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= std::hint::black_box(x ^ y);
-    }
-    std::hint::black_box(diff) == 0
-}
-
-fn mint_media_cookie(key: &[u8; 32], device_id: &DeviceId, now_secs: i64) -> String {
-    let exp = now_secs + MEDIA_COOKIE_MAX_AGE_SECS;
-    let payload = format!("{}.{exp}", device_id.as_str());
-    let mac = hmac_sha256(key, payload.as_bytes());
-    let mac_b64 = Base64UrlSafeNoPadding::encode_to_string(mac).unwrap_or_default();
-    let full = format!("{payload}.{mac_b64}");
-    Base64UrlSafeNoPadding::encode_to_string(full.as_bytes()).unwrap_or_default()
-}
-
-fn verify_media_cookie(key: &[u8; 32], raw_cookie: &str, now_secs: i64) -> Option<DeviceId> {
-    let decoded_bytes = Base64UrlSafeNoPadding::decode_to_vec(raw_cookie, None).ok()?;
-    let decoded = String::from_utf8(decoded_bytes).ok()?;
-    let mut parts = decoded.splitn(3, '.');
-    let device_id = parts.next()?;
-    let exp_str = parts.next()?;
-    let mac_b64 = parts.next()?;
-    if device_id.is_empty() {
-        return None;
-    }
-    let exp: i64 = exp_str.parse().ok()?;
-    if exp <= now_secs {
-        return None;
-    }
-    let provided_mac = Base64UrlSafeNoPadding::decode_to_vec(mac_b64, None).ok()?;
-    let payload = format!("{device_id}.{exp_str}");
-    let expected_mac = hmac_sha256(key, payload.as_bytes());
-    if !ct_eq(&provided_mac, &expected_mac) {
-        return None;
-    }
-    Some(DeviceId::from(device_id))
-}
-
-fn extract_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    for val in headers.get_all(COOKIE) {
-        let Ok(s) = val.to_str() else { continue };
-        for part in s.split(';') {
-            let part = part.trim();
-            if let Some((k, v)) = part.split_once('=')
-                && k.trim() == name
-            {
-                return Some(v.trim());
-            }
-        }
-    }
-    None
-}
-
-/// `POST /api/attachments/session`: validates `Authorization: Bearer <device_token>` and sets
-/// the scoped `HttpOnly` `zh_media` cookie.
-pub(crate) async fn post_session(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let token = headers
-        .get(AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let Some(token) = token else {
-        return crate::http::error(RpcError::unauthenticated("device token required"));
-    };
-    let store = state.store.clone();
-    let device = match tokio::task::spawn_blocking(move || store.device_for_token(&token)).await {
-        Ok(Ok(Some(device))) => device,
-        Ok(Ok(None)) => {
-            return crate::http::error(RpcError::unauthenticated("invalid device token"));
-        }
-        Ok(Err(err)) => return crate::http::error(RpcError::internal(err.to_string())),
-        Err(err) => return crate::http::error(RpcError::internal(err.to_string())),
-    };
-
-    let now_secs = now_ms() / 1000;
-    let cookie_val = mint_media_cookie(&state.media_cookie_key, &device.id, now_secs);
-    let is_https = headers
-        .get(ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|o| {
-            o.len() >= 8
-                && o.get(..8)
-                    .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-        })
-        || headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|p| {
-                p.split(',')
-                    .next()
-                    .is_some_and(|first| first.trim().eq_ignore_ascii_case("https"))
-            });
-    let secure_attr = if is_https { "; Secure" } else { "" };
-    let set_cookie = format!(
-        "{MEDIA_COOKIE_NAME}={cookie_val}; HttpOnly; SameSite=Strict{secure_attr}; Path=/api/attachments/; Max-Age={MEDIA_COOKIE_MAX_AGE_SECS}"
-    );
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    if let Ok(val) = HeaderValue::from_str(&set_cookie) {
-        response.headers_mut().insert(SET_COOKIE, val);
-    }
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub(crate) struct MediaQuery {
-    #[serde(default)]
-    download: Option<String>,
-}
-
-/// `GET /api/attachments/company/{company_id}/{attachment_id}`
-pub(crate) async fn get_company_attachment(
-    State(state): State<AppState>,
-    AxumPath((company_id, attachment_id)): AxumPath<(String, String)>,
-    Query(query): Query<MediaQuery>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(status) = authenticate_media_request(&state, &headers).await {
-        return status.into_response();
-    }
-    let company_id = CompanyId::from(company_id);
-    let attachment_id = AttachmentId::from(attachment_id);
-    let store = state.store.clone();
-    let lookup = tokio::task::spawn_blocking(move || {
-        let db = store.company(&company_id)?;
-        let stored = db.get_attachment(&attachment_id)?;
-        let dir = store.company_attachments_dir(&company_id);
-        Ok::<_, zerohead_store::StoreError>((stored, dir))
-    })
-    .await;
-
-    let (stored, dir) = match lookup {
-        Ok(Ok((Some(stored), dir))) => (stored, dir),
-        Ok(Ok((None, _))) => return StatusCode::NOT_FOUND.into_response(),
-        Ok(Err(zerohead_store::StoreError::NotFound(_))) => {
-            return StatusCode::NOT_FOUND.into_response();
-        }
-        Ok(Err(err)) => return crate::http::error(RpcError::internal(err.to_string())),
-        Err(err) => return crate::http::error(RpcError::internal(err.to_string())),
-    };
-
-    serve_stored_media(
-        stored,
-        dir,
-        &headers,
-        query.download.as_deref() == Some("1"),
-    )
-    .await
-}
-
-/// `GET /api/attachments/chat/{chat_id}/{attachment_id}`
-pub(crate) async fn get_chat_attachment(
-    State(state): State<AppState>,
-    AxumPath((chat_id, attachment_id)): AxumPath<(String, String)>,
-    Query(query): Query<MediaQuery>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(status) = authenticate_media_request(&state, &headers).await {
-        return status.into_response();
-    }
-    let chat_id = StandaloneChatId::from(chat_id);
-    let attachment_id = AttachmentId::from(attachment_id);
-    let store = state.store.clone();
-    let lookup = tokio::task::spawn_blocking(move || {
-        let stored = store.get_standalone_chat_attachment(&chat_id, &attachment_id)?;
-        let dir = store.standalone_chat_attachments_dir(&chat_id)?;
-        Ok::<_, zerohead_store::StoreError>((stored, dir))
-    })
-    .await;
-
-    let (stored, dir) = match lookup {
-        Ok(Ok((Some(stored), dir))) => (stored, dir),
-        Ok(Ok((None, _))) => return StatusCode::NOT_FOUND.into_response(),
-        Ok(Err(zerohead_store::StoreError::NotFound(_)))
-        | Ok(Err(zerohead_store::StoreError::Invalid(_))) => {
-            return StatusCode::NOT_FOUND.into_response();
-        }
-        Ok(Err(err)) => return crate::http::error(RpcError::internal(err.to_string())),
-        Err(err) => return crate::http::error(RpcError::internal(err.to_string())),
-    };
-
-    serve_stored_media(
-        stored,
-        dir,
-        &headers,
-        query.download.as_deref() == Some("1"),
-    )
-    .await
-}
-
-async fn authenticate_media_request(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<(), StatusCode> {
-    let Some(raw) = extract_cookie(headers, MEDIA_COOKIE_NAME) else {
-        return Err(StatusCode::UNAUTHORIZED);
-    };
-    let now_secs = now_ms() / 1000;
-    let Some(device_id) = verify_media_cookie(&state.media_cookie_key, raw, now_secs) else {
-        return Err(StatusCode::UNAUTHORIZED);
-    };
-    let store = state.store.clone();
-    let exists = tokio::task::spawn_blocking(move || store.device_exists(&device_id)).await;
-    match exists {
-        Ok(Ok(true)) => Ok(()),
-        Ok(Ok(false)) => Err(StatusCode::UNAUTHORIZED),
-        _ => Err(StatusCode::INTERNAL_SERVER_ERROR),
-    }
-}
-
-async fn serve_stored_media(
-    stored: StoredAttachment,
-    dir: PathBuf,
-    headers: &HeaderMap,
-    force_download: bool,
-) -> Response {
-    if stored.attachment.kind == AttachmentKind::Link {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let (Some(file_name), Some(mime_type)) = (stored.file_name, stored.attachment.mime_type) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Some(file_path) = stored_path(&dir, stored.attachment.kind, &file_name) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let range_header = headers
-        .get(RANGE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-
-    let mut file = match open_regular_nofollow(&file_path) {
-        Ok(f) => tokio::fs::File::from_std(f),
-        Err(_) => return StatusCode::NOT_FOUND.into_response(),
-    };
-    let total = match file.metadata().await {
-        Ok(m) => m.len(),
-        Err(_) => return StatusCode::NOT_FOUND.into_response(),
-    };
-    if total == 0 {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-
-    let disposition_name = build_download_filename(&stored.attachment.title, &file_name);
-    let disposition = if force_download || stored.attachment.kind == AttachmentKind::Document {
-        format!("attachment; filename=\"{disposition_name}\"")
-    } else {
-        format!("inline; filename=\"{disposition_name}\"")
-    };
-
-    let mut resp = if let Some(range_str) = range_header {
-        let Some((start, end)) = parse_single_byte_range(&range_str, total) else {
-            let mut r = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-            if let Ok(v) = HeaderValue::from_str(&format!("bytes */{total}")) {
-                r.headers_mut().insert(CONTENT_RANGE, v);
-            }
-            r.headers_mut().insert(
-                HeaderName::from_static("x-content-type-options"),
-                HeaderValue::from_static("nosniff"),
-            );
-            r.headers_mut().insert(
-                HeaderName::from_static("cross-origin-resource-policy"),
-                HeaderValue::from_static("same-origin"),
-            );
-            return r;
-        };
-        if file.seek(SeekFrom::Start(start)).await.is_err() {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-        let len = end - start + 1;
-        let stream = ReaderStream::new(file.take(len));
-        let mut r = Response::new(Body::from_stream(stream));
-        *r.status_mut() = StatusCode::PARTIAL_CONTENT;
-        if let Ok(v) = HeaderValue::from_str(&len.to_string()) {
-            r.headers_mut().insert(CONTENT_LENGTH, v);
-        }
-        if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {
-            r.headers_mut().insert(CONTENT_RANGE, v);
-        }
-        r
-    } else {
-        let stream = ReaderStream::new(file);
-        let mut r = Response::new(Body::from_stream(stream));
-        *r.status_mut() = StatusCode::OK;
-        if let Ok(v) = HeaderValue::from_str(&total.to_string()) {
-            r.headers_mut().insert(CONTENT_LENGTH, v);
-        }
-        r
-    };
-
-    let h = resp.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(&mime_type) {
-        h.insert(CONTENT_TYPE, v);
-    }
-    h.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    h.insert(
-        CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; sandbox"),
-    );
-    h.insert(
-        HeaderName::from_static("x-content-type-options"),
-        HeaderValue::from_static("nosniff"),
-    );
-    h.insert(
-        HeaderName::from_static("cross-origin-resource-policy"),
-        HeaderValue::from_static("same-origin"),
-    );
-    h.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    h.insert(
-        CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=3600"),
-    );
-    if let Ok(v) = HeaderValue::from_str(&disposition) {
-        h.insert(CONTENT_DISPOSITION, v);
-    }
-    resp
-}
-
-/// Parses a single HTTP `Range: bytes=start-end` header against `total` bytes.
-fn parse_single_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
-    if total == 0 {
-        return None;
-    }
-    let trimmed = header.trim();
-    if trimmed.len() < 6
-        || !trimmed
-            .get(..6)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bytes="))
-    {
-        return None;
-    }
-    let spec = &trimmed[6..];
-    if spec.contains(',') {
-        return None;
-    }
-    let (start_s, end_s) = spec.split_once('-')?;
-    let start_s = start_s.trim();
-    let end_s = end_s.trim();
-    if start_s.is_empty() {
-        // Suffix range: bytes=-N
-        let suffix: u64 = end_s.parse().ok()?;
-        if suffix == 0 {
-            return None;
-        }
-        let start = total.saturating_sub(suffix);
-        return Some((start, total - 1));
-    }
-    let start: u64 = start_s.parse().ok()?;
-    if start >= total {
-        return None;
-    }
-    let end = if end_s.is_empty() {
-        total - 1
-    } else {
-        let parsed_end: u64 = end_s.parse().ok()?;
-        if parsed_end < start {
-            return None;
-        }
-        parsed_end.min(total - 1)
-    };
-    Some((start, end))
-}
-
-fn build_download_filename(title: &str, stored_file_name: &str) -> String {
-    let ext = Path::new(stored_file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("bin");
-    let trimmed_title = title.trim();
-    let suffix = format!(".{ext}");
-    let stripped = if trimmed_title.len() > suffix.len()
-        && trimmed_title
-            .get(trimmed_title.len() - suffix.len()..)
-            .is_some_and(|tail| tail.eq_ignore_ascii_case(&suffix))
-    {
-        &trimmed_title[..trimmed_title.len() - suffix.len()]
-    } else {
-        trimmed_title
-    };
-    let stem: String = stripped
-        .chars()
-        .filter(|&c| !is_bidi_control(c))
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(80)
-        .collect();
-    let stem = if stem.is_empty() {
-        "attachment".to_owned()
-    } else {
-        stem
-    };
-    format!("{stem}.{ext}")
-}
-
-// ---------------------------------------------------------------------------
 // Chunked owner uploads
 // ---------------------------------------------------------------------------
 
@@ -1383,14 +978,8 @@ struct UploadInner {
     sessions: HashMap<String, UploadSession>,
 }
 
-#[derive(PartialEq, Eq)]
-enum UploadTarget {
-    Company(CompanyId),
-    Chat(StandaloneChatId),
-}
-
 struct PendingUpload {
-    target: UploadTarget,
+    target: CompanyId,
     task_id: Option<zerohead_core::TaskId>,
     comment_id: Option<zerohead_core::CommentId>,
     kind: AttachmentKind,
@@ -1401,7 +990,7 @@ struct PendingUpload {
 }
 
 struct UploadSession {
-    target: UploadTarget,
+    target: CompanyId,
     task_id: Option<zerohead_core::TaskId>,
     comment_id: Option<zerohead_core::CommentId>,
     kind: AttachmentKind,
@@ -1631,15 +1220,14 @@ impl AttachmentUploadManager {
         }
         let mut inner = self.lock();
         sweep_expired(&mut inner);
-        Self::validate_staged(&inner, &UploadTarget::Company(company.clone()), ids)?;
+        Self::validate_staged(&inner, company, ids)?;
         ids.iter()
             .map(|id| upload_metadata(&inner.sessions[id]))
             .collect()
     }
 
-    fn validate_staged(inner: &UploadInner, target: &UploadTarget, ids: &[String]) -> Outcome<()> {
+    fn validate_staged(inner: &UploadInner, target: &CompanyId, ids: &[String]) -> Outcome<()> {
         let mut seen = std::collections::HashSet::new();
-        let mut bytes = 0;
         for id in ids {
             if !seen.insert(id) {
                 return Err(RpcError::invalid("staged upload IDs must be unique").into());
@@ -1650,21 +1238,11 @@ impl AttachmentUploadManager {
                 .filter(|session| &session.target == target && session.task_id.is_none())
                 .ok_or_else(|| RpcError::invalid("staged upload not found for this target"))?;
             validate_complete_upload(session)?;
-            bytes += session.total_bytes;
-            if matches!(target, UploadTarget::Chat(_))
-                && (ids.len() > zerohead_core::MAX_ATTACHMENTS_PER_RUN
-                    || bytes > zerohead_core::MAX_MEDIA_BYTES_PER_RUN)
-            {
-                return Err(RpcError::invalid(
-                    "Too many attachments or bytes for one chat message.",
-                )
-                .into());
-            }
         }
         Ok(())
     }
 
-    fn take_staged(&self, target: &UploadTarget, ids: &[String]) -> Outcome<Vec<UploadSession>> {
+    fn take_staged(&self, target: &CompanyId, ids: &[String]) -> Outcome<Vec<UploadSession>> {
         let mut inner = self.lock();
         sweep_expired(&mut inner);
         Self::validate_staged(&inner, target, ids)?;
@@ -1720,7 +1298,7 @@ impl UploadPath {
         let parent = source.parent().expect("staging directory");
         check_upload_parent(parent)?;
         let meta = source.symlink_metadata()?;
-        if !meta.is_file() || is_reparse_point(&meta) || meta.len() != upload.bytes {
+        if !meta.is_file() || meta.file_type().is_symlink() || meta.len() != upload.bytes {
             return Err(zerohead_store::StoreError::Invalid(
                 "invalid staged file".into(),
             ));
@@ -1981,40 +1559,49 @@ pub(crate) async fn rpc_read(
         };
         let path = stored_path(&dir, stored.attachment.kind, &file_name)
             .ok_or_else(|| RpcError::not_found("attachment file missing"))?;
-        let mut file = open_regular_nofollow(&path)
-            .map_err(|_| Failure::from(RpcError::not_found("attachment file not found on disk")))?;
-        let total_bytes = file
-            .metadata()
-            .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?
-            .len();
-        if offset > total_bytes {
-            return Err(Failure::from(RpcError::invalid(
-                "offset exceeds attachment size",
-            )));
-        }
-        file.seek(SeekFrom::Start(offset))
-            .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
-        let to_read = (total_bytes - offset).min(limit as u64) as usize;
-        let mut buf = vec![0u8; to_read];
-        if to_read > 0 {
-            file.read_exact(&mut buf)
-                .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
-        }
-        let bytes_read = buf.len() as u64;
-        let done = offset + bytes_read >= total_bytes;
-        let data_base64 = Base64::encode_to_string(&buf)
-            .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
-        Ok(AttachmentsReadResult {
-            data_base64,
-            mime_type,
-            offset,
-            bytes_read,
-            total_bytes,
-            done,
-        })
+        let file = open_regular_nofollow(&path)
+            .map_err(|_| RpcError::not_found("attachment file not found on disk"))?;
+        read_chunk(file, mime_type, offset, limit)
     })
     .await?;
     Ok(serde_json::to_value(result).unwrap())
+}
+
+pub(crate) fn read_chunk(
+    mut file: File,
+    mime_type: String,
+    offset: u64,
+    limit: usize,
+) -> Outcome<AttachmentsReadResult> {
+    let total_bytes = file
+        .metadata()
+        .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?
+        .len();
+    if offset > total_bytes {
+        return Err(Failure::from(RpcError::invalid(
+            "offset exceeds attachment size",
+        )));
+    }
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
+    let to_read = (total_bytes - offset).min(limit as u64) as usize;
+    let mut buf = vec![0u8; to_read];
+    if to_read > 0 {
+        file.read_exact(&mut buf)
+            .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
+    }
+    let bytes_read = buf.len() as u64;
+    let done = offset + bytes_read >= total_bytes;
+    let data_base64 = Base64::encode_to_string(&buf)
+        .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
+    Ok(AttachmentsReadResult {
+        data_base64,
+        mime_type,
+        offset,
+        bytes_read,
+        total_bytes,
+        done,
+    })
 }
 
 pub(crate) async fn rpc_delete(
@@ -2083,9 +1670,9 @@ pub(crate) async fn rpc_delete(
                 },
             );
         } else if let Some(chat_id) = chat_id {
-            state
-                .standalone_chat
-                .emit(InstallEvent::StandaloneChatAttachmentDeleted {
+            let _ = state
+                .install_events
+                .send(InstallEvent::StandaloneChatAttachmentDeleted {
                     chat_id,
                     attachment_id: params.attachment_id,
                 });
@@ -2101,7 +1688,7 @@ pub(crate) async fn rpc_upload_start(
     params: AttachmentsUploadStartParams,
 ) -> Outcome<serde_json::Value> {
     if params.chat_id.is_some() && params.company_id.is_none() {
-        state.standalone_chat.require_writer()?;
+        return Err(crate::standalone_chat::read_only().into());
     }
     if params.kind == AttachmentKind::Link {
         return Err(Failure::from(RpcError::invalid(
@@ -2147,19 +1734,7 @@ pub(crate) async fn rpc_upload_start(
                     return Err(RpcError::invalid("comment_id requires a task_id").into());
                 }
                 let dir = uploads_dir(&store, &company_id);
-                (UploadTarget::Company(company_id), dir)
-            }
-            (None, Some(chat_id)) => {
-                if params.kind == AttachmentKind::Document {
-                    return Err(RpcError::invalid("Old chats cannot accept documents.").into());
-                }
-                if params.task_id.is_some() || params.comment_id.is_some() {
-                    return Err(
-                        RpcError::invalid("Chat uploads cannot target a task or comment.").into(),
-                    );
-                }
-                store.get_standalone_chat_summary(&chat_id)?;
-                (UploadTarget::Chat(chat_id), chat_uploads_dir(&store))
+                (company_id, dir)
             }
             _ => {
                 return Err(
@@ -2273,10 +1848,7 @@ fn finish_upload(
     remote: bool,
 ) -> Outcome<FinishedUpload> {
     let session = uploads.take_direct(upload_id)?;
-    let UploadTarget::Company(company_id) = &session.target else {
-        return Err(RpcError::invalid("Chat uploads must be sent with a message.").into());
-    };
-    let company_id = company_id.clone();
+    let company_id = session.target.clone();
     let task_id = session
         .task_id
         .clone()
@@ -2370,32 +1942,15 @@ impl StagedUploads {
         company_id: &CompanyId,
         ids: Option<Vec<String>>,
     ) -> Outcome<Self> {
-        let mut batch = Self::prepare_for(state, UploadTarget::Company(company_id.clone()), ids)?;
-        batch.place(&state.store.company_attachments_dir(company_id))?;
-        Ok(batch)
-    }
-
-    pub(crate) fn prepare_chat(
-        state: &AppState,
-        chat_id: StandaloneChatId,
-        ids: Vec<String>,
-    ) -> Outcome<Self> {
-        Self::prepare_for(state, UploadTarget::Chat(chat_id), Some(ids))
-    }
-
-    fn prepare_for(
-        state: &AppState,
-        target: UploadTarget,
-        ids: Option<Vec<String>>,
-    ) -> Outcome<Self> {
         let mut batch = Self::default();
         if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
-            for session in state.uploads.take_staged(&target, &ids)? {
+            for session in state.uploads.take_staged(company_id, &ids)? {
                 let (upload, path) = prepare_upload(session)?;
                 batch.uploads.push(upload);
                 batch.paths.push(path);
             }
         }
+        batch.place(&state.store.company_attachments_dir(company_id))?;
         Ok(batch)
     }
 
@@ -2528,6 +2083,211 @@ fn parse_media_cursor(cursor: &str) -> Result<(i64, &str), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review2_local_files_only_before_any_lookup() {
+        let root = tempfile::tempdir().unwrap();
+        for policy in [
+            PathPolicy::Confined {
+                root_dir: root.path(),
+            },
+            PathPolicy::Company {
+                data_dir: root.path(),
+                run_cwd: Some(root.path()),
+                allowed_in_data_dir: vec![root.path().to_owned()],
+            },
+        ] {
+            for name in [
+                r"\\host\file",
+                r"//host/file",
+                r"/\host\file",
+                r"\/host/file",
+                r"\\?\UNC\host\file",
+                r"\\.\device",
+                r"\\?\C:\file",
+            ] {
+                assert!(
+                    resolve_and_check_path(name, &policy)
+                        .unwrap_err()
+                        .contains("local file")
+                );
+            }
+            std::fs::write(root.path().join("local"), "data").unwrap();
+            let checked = resolve_and_check_path("local", &policy).unwrap();
+            let file = open_checked(&checked).unwrap();
+            assert_eq!(
+                zerohead_runner::platform::opened_path(&file).unwrap(),
+                checked
+            );
+        }
+    }
+
+    fn company<'a>(data: &'a Path, run: &'a Path) -> PathPolicy<'a> {
+        PathPolicy::Company {
+            data_dir: data,
+            run_cwd: Some(run),
+            allowed_in_data_dir: vec![],
+        }
+    }
+
+    #[test]
+    fn review3_company_attachments_follow_local_links_but_pages_and_old_chats_stay_inside() {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as link;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir as link;
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde";
+        std::fs::write(downloads.path().join("file.png"), png).unwrap();
+        let path = run.path();
+        let inside = path.join("inside");
+        std::fs::create_dir(&inside).unwrap();
+        std::fs::write(inside.join("file"), "test").unwrap();
+        link(&inside, path.join("direct")).unwrap();
+        link("direct", path.join("indirect")).unwrap();
+        link(downloads.path(), path.join("outside")).unwrap();
+        link(data.path(), path.join("denied")).unwrap();
+        link("../outside", inside.join("nested")).unwrap();
+        for policy in [
+            company(data.path(), path),
+            PathPolicy::Confined { root_dir: path },
+        ] {
+            for good in ["direct/file", "indirect/file"] {
+                let checked = resolve_and_check_path(good, &policy).unwrap();
+                assert_eq!(checked, inside.canonicalize().unwrap().join("file"));
+                assert!(open_checked(&checked).is_ok());
+            }
+        }
+        let company = company(data.path(), path);
+        let confined = PathPolicy::Confined { root_dir: path };
+        let absolute = path.join("outside/file.png");
+        for file in [
+            "outside/file.png",
+            "indirect/nested/file.png",
+            absolute.to_str().unwrap(),
+        ] {
+            let saved = ingest_media_file(AttachmentKind::Image, file, &company, data.path(), 1024)
+                .unwrap();
+            assert_eq!(
+                std::fs::read(data.path().join(saved.file_name)).unwrap(),
+                png
+            );
+            assert!(
+                resolve_and_check_path(file, &confined)
+                    .unwrap_err()
+                    .contains("inside the run folder")
+            );
+        }
+        assert!(
+            resolve_and_check_path("denied/file.png", &company)
+                .unwrap_err()
+                .contains("internal zerohead")
+        );
+    }
+
+    // PAGE3-B1: Windows and macOS find `Chart.png` under the name `chart.png` too. The check of the
+    // opened file compares the letters of two names, so such a file is refused as "changed".
+    #[test]
+    fn review3_a_file_named_in_other_letters_is_still_the_same_file() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        std::fs::write(run.path().join("Chart.png"), "data").unwrap();
+        if !run.path().join("chart.png").exists() {
+            return; // Linux: another name is another file.
+        }
+        let checked = resolve_and_check_path("chart.png", &company(data.path(), run.path()));
+        let opened = open_checked(&checked.unwrap());
+        assert!(opened.is_ok(), "{:?}", opened.err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn review3_a_local_junction_works_for_company_files_only() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        std::fs::write(downloads.path().join("file"), "sample").unwrap();
+        let made = std::process::Command::new("cmd.exe")
+            .args(["/c", "mklink", "/J"])
+            .arg(run.path().join("downloads"))
+            .arg(downloads.path())
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let file =
+            resolve_and_check_path("downloads/file", &company(data.path(), run.path())).unwrap();
+        assert_eq!(file, downloads.path().canonicalize().unwrap().join("file"));
+        assert!(open_checked(&file).is_ok());
+        assert!(
+            resolve_and_check_path(
+                "downloads/file",
+                &PathPolicy::Confined {
+                    root_dir: run.path()
+                }
+            )
+            .is_err()
+        );
+    }
+
+    // PAGE3-2: the words of the path are checked, and not where a link in the run folder leads. The
+    // share here is this computer's own (`\\127.0.0.1\C$`), and the file in it is the test's.
+    #[cfg(windows)]
+    #[test]
+    fn review3_a_link_to_a_network_folder_is_not_followed() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("a.png"), "data").unwrap();
+        let other = zerohead_runner::platform::canonicalize(other.path()).unwrap();
+        let (drive, rest) = other.to_str().unwrap().split_once(":\\").unwrap();
+        let share = format!(r"\\127.0.0.1\{drive}$\{rest}");
+        std::os::windows::fs::symlink_dir(&share, run.path().join("shared")).unwrap();
+        let found = resolve_and_check_path(r"shared\a.png", &company(data.path(), run.path()));
+        println!("{share}: {found:?}");
+        assert!(found.is_err(), "looked up on another computer: {found:?}");
+    }
+
+    // Other ways to write another computer's folder, or a folder of another drive. All refused.
+    #[cfg(windows)]
+    #[test]
+    fn review3_no_other_spelling_leads_to_a_network_folder() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        std::fs::write(run.path().join("a.png"), "data").unwrap();
+        let real = zerohead_runner::platform::canonicalize(run.path()).unwrap();
+        let (drive, rest) = real.to_str().unwrap().split_once(":\\").unwrap();
+        for path in [
+            format!(r"\??\UNC\127.0.0.1\{drive}$\{rest}\a.png"),
+            format!(r"\Device\Mup\127.0.0.1\{drive}$\{rest}\a.png"),
+            format!(r"/??/UNC/127.0.0.1/{drive}$/{rest}/a.png"),
+            format!(r".\\127.0.0.1\{drive}$\{rest}\a.png"),
+            format!("file://127.0.0.1/{drive}$/{rest}/a.png"),
+            format!(r"\\127.0.0.1\{drive}$\{rest}\a.png"),
+            format!("{drive}:a.png"),
+        ] {
+            let found = resolve_and_check_path(&path, &company(data.path(), run.path()));
+            println!("{path}: {found:?}");
+            assert!(found.is_err(), "{path}: {found:?}");
+        }
+    }
+
+    // PAGE3-B2: the project of an agent can itself be in a network folder (a company's file server,
+    // or `\\wsl.localhost`). Its own files could be attached before, and now none can.
+    #[cfg(windows)]
+    #[test]
+    fn review3_a_project_in_a_network_folder_can_still_show_its_files() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        std::fs::write(run.path().join("a.png"), "data").unwrap();
+        let real = zerohead_runner::platform::canonicalize(run.path()).unwrap();
+        let (drive, rest) = real.to_str().unwrap().split_once(":\\").unwrap();
+        let share = PathBuf::from(format!(r"\\127.0.0.1\{drive}$\{rest}"));
+        assert!(share.join("a.png").exists(), "this system has no share");
+        let found = resolve_and_check_path("a.png", &company(data.path(), &share));
+        assert!(found.is_ok(), "{found:?}");
+    }
 
     #[test]
     fn audio_signatures_are_bounded_and_reject_spoofs() {
@@ -2675,7 +2435,7 @@ mod tests {
     }
 
     #[test]
-    fn sanitizers_strip_bidi_controls_and_filename_avoids_doubled_ext() {
+    fn sanitizers_strip_bidi_controls() {
         assert_eq!(
             sanitize_title(Some("chart\u{202E}gnp.exe"), "fallback"),
             "chartgnp.exe"
@@ -2683,61 +2443,6 @@ mod tests {
         assert_eq!(
             sanitize_caption(Some("hello\u{2066}world\u{2069}\u{200F}")),
             Some("helloworld".to_owned())
-        );
-        assert_eq!(
-            build_download_filename("chart.png", "id123.png"),
-            "chart.png"
-        );
-        assert_eq!(
-            build_download_filename("CHART.PNG", "id123.png"),
-            "CHART.png"
-        );
-        assert_eq!(
-            build_download_filename("Q4 Revenue", "id123.png"),
-            "Q4 Revenue.png"
-        );
-    }
-
-    #[test]
-    fn extract_standalone_attach_blocks_strips_fences_and_parses_items() {
-        let input = "Here is the chart.\n\n```zerohead-attach\n{\"kind\":\"image\",\"path\":\"chart.png\",\"title\":\"Revenue\"}\n{\"kind\":\"link\",\"url\":\"https://example.com\",\"title\":\"Docs\"}\n```\n";
-        let (cleaned, items) = extract_standalone_attach_blocks(input);
-        assert_eq!(cleaned, "Here is the chart.");
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].kind, "image");
-        assert_eq!(items[0].path.as_deref(), Some("chart.png"));
-        assert_eq!(items[1].kind, "link");
-        assert_eq!(items[1].url.as_deref(), Some("https://example.com"));
-    }
-
-    #[test]
-    fn byte_range_parser_handles_standard_and_invalid_ranges() {
-        assert_eq!(parse_single_byte_range("bytes=0-9", 100), Some((0, 9)));
-        assert_eq!(parse_single_byte_range("BYTES=0-9", 100), Some((0, 9)));
-        assert_eq!(parse_single_byte_range("bytes=50-", 100), Some((50, 99)));
-        assert_eq!(parse_single_byte_range("bytes=-10", 100), Some((90, 99)));
-        assert_eq!(parse_single_byte_range("bytes=0-500", 100), Some((0, 99)));
-        assert_eq!(parse_single_byte_range("bytes=100-110", 100), None);
-        assert_eq!(parse_single_byte_range("bytes=50-40", 100), None);
-        assert_eq!(parse_single_byte_range("bytes=0-1, 2-3", 100), None);
-    }
-
-    #[test]
-    fn media_cookie_round_trips_and_rejects_tampering_or_expiry() {
-        let key = new_media_cookie_key();
-        let device = DeviceId::from("dev-1");
-        let cookie = mint_media_cookie(&key, &device, 1_000);
-        assert_eq!(
-            verify_media_cookie(&key, &cookie, 1_100),
-            Some(device.clone())
-        );
-        assert_eq!(
-            verify_media_cookie(&key, &cookie, 1_000 + MEDIA_COOKIE_MAX_AGE_SECS),
-            None
-        );
-        assert_eq!(
-            verify_media_cookie(&key, &format!("{cookie}x"), 1_100),
-            None
         );
     }
 
@@ -2817,7 +2522,7 @@ mod tests {
     ) -> Result<(String, u32), String> {
         manager.begin(
             PendingUpload {
-                target: UploadTarget::Company(CompanyId::from("c")),
+                target: CompanyId::from("c"),
                 task_id: Some(zerohead_core::TaskId::from("t")),
                 comment_id: None,
                 kind,

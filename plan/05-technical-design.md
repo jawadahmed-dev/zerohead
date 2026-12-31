@@ -1,5 +1,7 @@
 # 05 — Technical Design (First Build)
 
+> The browser client, pairing and browser notifications describe the first build. See [plan 61](61-three-apps-and-sign-in.md) for the current apps.
+
 The contract every contributor builds against: directory ownership, shared formats, the client protocol, the agent adapter interface, the engine's rules and the storage schema. `plan/03` and `plan/04` say *what* to build; this file says *how the pieces fit*.
 
 If you need to deviate, change this file in the same commit and say why in `plan/06-build-log.md`.
@@ -17,14 +19,16 @@ crates/
   engine/           zerohead-engine      wakeups, scheduler, task checkout, run lifecycle, budgets, approvals
   server/           zerohead-server      HTTP + WebSocket API, agent tool endpoint (MCP), pairing, static web app
   link/             zerohead-link        zerohead Connect client: relay socket and end-to-end encryption
+  client/           zerohead-client      a program beside the server: signing in with the access file after the server proved that it wrote it (`plan/61-build-plan.md` §2), and the `/ws` request and event client
   update/           zerohead-update      finding a signed release, verifying its statement (Ed25519, built-in keys), downloading and checking the program (`plan/10`). A library: no database, no server methods, no swap of any program (the `zerohead update` command in `cli` does the swap)
   cli/              zerohead             the binary: serve, pair, tui, status, update, service, harness, connect
   fake-agent/       zerohead-fake-agent  test-only fake agent CLI, and a library that finds its built binary
+contract/           what the server and the apps agree on: generated TypeScript types, event fixtures, method kinds, API levels, shared word tables
 web/                React PWA (pnpm)
 connect/            Connect service: accounts and relay (TypeScript, Cloudflare Workers)
 ```
 
-Dependency direction: `core` ← `store` ← `engine` ← `server` ← `cli`. `runner` depends on `core`. `memory` depends on nothing in the workspace. `engine` uses `store`, `runner` and `memory`; `server` also uses `memory` for its error mapping and `connectors` for the gateway to outside servers. `connectors` depends on nothing in the workspace. `link` depends on nothing in the workspace; `server` and `cli` use it. `update` depends on nothing in the workspace (`cli` and `server` will use it, `plan/10` M3–M5). `connect` (TypeScript) is outside the Cargo workspace. `fake-agent` depends on nothing in the workspace and is only a dev-dependency.
+Dependency direction: `core` ← `store` ← `engine` ← `server` ← `cli`. `runner` depends on `core`. `memory` depends on nothing in the workspace. `engine` uses `store`, `runner` and `memory`; `server` also uses `memory` for its error mapping and `connectors` for the gateway to outside servers. `connectors` depends on nothing in the workspace. `link` depends on nothing in the workspace; `server` and `cli` use it. `client` uses `core` and `store` (and `runner` on Windows, for the key file's access list); `cli` and the terminal UI use it. `update` depends on nothing in the workspace (`cli` and `server` will use it, `plan/10` M3–M5). `connect` (TypeScript) is outside the Cargo workspace. `fake-agent` depends on nothing in the workspace and is only a dev-dependency.
 
 ## 2. Conventions
 
@@ -41,7 +45,7 @@ Dependency direction: `core` ← `store` ← `engine` ← `server` ← `cli`. `r
 | Paths | Never built by string concatenation. Use `Path`/`PathBuf`. |
 | Dependencies | Permissive licences only (MIT, Apache-2.0, BSD, ISC, Zlib). One other is accepted: `webpki-roots` (CDLA-Permissive-2.0, the Mozilla CA list), which the Web Push sender's TLS uses through `ureq`. |
 | Naming | The product is `zerohead`. The reference system's name appears nowhere, in code or in documents. |
-| TypeScript types | Generated from `core` with `ts-rs` into `web/src/api/generated/` by `cargo test -p zerohead-core`, and committed. `i64` and `u64` become `number`. CI fails if they are stale. `.cargo/config.toml` holds the settings. |
+| TypeScript types | Generated from `core` with `ts-rs` into `contract/generated/` by `cargo test -p zerohead-core`, and committed. `i64` and `u64` become `number`. CI fails if they are stale. `.cargo/config.toml` holds the settings. |
 | Secrets | Device tokens and pairing codes are made in `store` and stored only as SHA-256 hashes. A run's tool token lives in memory only. |
 | Web | pnpm, React 19, Vite, Tailwind v4, TypeScript strict, vitest. |
 

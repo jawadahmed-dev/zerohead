@@ -266,6 +266,7 @@ fn validate_docker_env_key(key: &str) -> Result<(), RunnerError> {
 /// external diff drivers, or uploadpack filters from untrusted repositories.
 fn hardened_git(dir: &Path) -> StdCommand {
     let mut cmd = StdCommand::new("git");
+    crate::git::isolate(&mut cmd);
     cmd.current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
@@ -287,7 +288,9 @@ fn hardened_git(dir: &Path) -> StdCommand {
 /// before host `git` inspects or fetches from the isolated clone.
 fn scrub_untrusted_clone_git_dir(clone_dir: &Path) -> Result<(), RunnerError> {
     let git_dir = clone_dir.join(".git");
-    if !git_dir.is_dir() {
+    if !git_dir.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        || git_dir.join("commondir").exists()
+    {
         return Err(RunnerError::Refused(
             "isolated container clone is missing its .git directory".into(),
         ));
@@ -297,6 +300,11 @@ fn scrub_untrusted_clone_git_dir(clone_dir: &Path) -> Result<(), RunnerError> {
         let _ = std::fs::remove_dir_all(&hooks_dir);
     }
     let config_path = git_dir.join("config");
+    for path in [&config_path, &git_dir.join("config.worktree")] {
+        if path.symlink_metadata().is_ok() {
+            std::fs::remove_file(path).map_err(|e| RunnerError::Refused(e.to_string()))?;
+        }
+    }
     let minimal_config = "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tfsmonitor = false\n\thooksPath = /dev/null\n";
     std::fs::write(&config_path, minimal_config).map_err(|e| {
         RunnerError::Refused(format!("could not scrub isolated clone .git/config: {e}"))
@@ -409,11 +417,9 @@ impl EnvironmentDriver for DockerDriver {
                 if clone_plain.exists() {
                     let _ = std::fs::remove_dir_all(&clone_plain);
                 }
-                let output = StdCommand::new("git")
-                    .env("GIT_TERMINAL_PROMPT", "0")
-                    .env("LC_ALL", "C")
-                    .env("GIT_CONFIG_NOSYSTEM", "1")
-                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                crate::git::check(&host_for_clone, Path::new("git"), false)
+                    .map_err(|e| RunnerError::Refused(e.to_string()))?;
+                let output = hardened_git(&host_for_clone)
                     .args([
                         "-c",
                         "core.fsmonitor=false",
@@ -522,6 +528,8 @@ impl EnvironmentDriver for DockerDriver {
 
             // Scrub container-writable .git/hooks and .git/config before host git touches it.
             scrub_untrusted_clone_git_dir(&clone_plain)?;
+            crate::git::check(&host_plain, Path::new("git"), false)
+                .map_err(|e| RunnerError::Refused(e.to_string()))?;
 
             // 1. Fetch commits from the isolated container clone back onto the host task branch
             // using a unique per-run temp ref.
@@ -565,7 +573,14 @@ impl EnvironmentDriver for DockerDriver {
 
             // 2. Capture both staged (--cached) and unstaged tracked edits relative to HEAD.
             let diff = hardened_git(&clone_plain)
-                .args(["diff", "--no-ext-diff", "--binary", "HEAD"])
+                .args([
+                    "diff",
+                    "--ignore-submodules=all",
+                    "--no-textconv",
+                    "--no-ext-diff",
+                    "--binary",
+                    "HEAD",
+                ])
                 .output()
                 .map_err(|source| RunnerError::Spawn {
                     command: "git".into(),

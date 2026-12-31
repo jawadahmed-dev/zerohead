@@ -43,10 +43,7 @@ async fn filled_42_27_baseline_opens_twice_without_data_loss_or_runs() {
         read_user_version(&home.company_db_path()) >= 43,
         "opening baseline must migrate company.sqlite past 42"
     );
-    assert_eq!(
-        read_user_version(&home.instance_db_path()),
-        BASELINE_INSTANCE_VERSION
-    );
+    assert!(read_user_version(&home.instance_db_path()) >= BASELINE_INSTANCE_VERSION);
     // Run one explicit scheduler pass while held (runs_per_hour = 0) to prove no wakeup
     // starts a run or gets dropped/duplicated on open.
     server.engine().tick().await.expect("first held tick");
@@ -117,8 +114,6 @@ const EXPECTED_CHANGES: &[(&str, &[&str])] = &[
         "wakeups '019c0000-0000-7000-8000-00000000400",
         &["status", "updated_at"],
     ),
-    // This test signs in as the laptop.
-    ("devices ", &["last_seen_at", "updated_at"]),
     // A usage window that ended long ago.
     (
         "usage_limit_state 'codex'",

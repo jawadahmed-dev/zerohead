@@ -1,12 +1,15 @@
 //! Domain types shared by every zerohead crate: IDs, enums, records, the client protocol and
 //! the run event stream. No IO.
 //!
-//! TypeScript types for the web app are generated from this crate by `cargo test -p
-//! zerohead-core` into `web/src/api/generated/`.
+//! TypeScript types for the apps' contract tests are generated from this crate by `cargo test -p
+//! zerohead-core` into `contract/generated/`.
 
+pub mod account;
+pub mod agent_tools;
 pub mod app_sign_in;
 pub mod assistants;
 pub mod attachments;
+pub mod backup;
 pub mod bot_chats;
 pub mod bot_files;
 pub mod browser;
@@ -49,9 +52,12 @@ pub mod ui_blocks;
 pub mod update;
 pub mod worktrees;
 
+pub use account::*;
+pub use agent_tools::*;
 pub use app_sign_in::*;
 pub use assistants::*;
 pub use attachments::*;
+pub use backup::*;
 pub use bot_chats::*;
 pub use bot_files::*;
 pub use browser::*;
@@ -69,10 +75,10 @@ pub use governance::*;
 // `CatalogModelSource`, so the run-level `model::ModelSource` does not clash with it (`plan/49`).
 pub use handoffs::*;
 pub use harness::{
-    EffortLevel, HarnessCheck, HarnessConnection, HarnessInfo, HarnessInstall, HarnessInstallRun,
-    HarnessModels, HarnessModelsParams, HarnessModelsResult, HarnessSignIn, HarnessSignInState,
-    HarnessState, InstallState, ModelOption, ModelSource as CatalogModelSource,
-    OpenRouterModelsParams, OpenRouterModelsResult, SignIn,
+    EffortLevel, HarnessCheck, HarnessConnection, HarnessDetails, HarnessInfo, HarnessInstall,
+    HarnessInstallRun, HarnessModels, HarnessModelsParams, HarnessModelsResult, HarnessSignIn,
+    HarnessSignInState, HarnessState, InstallState, ModelOption, ModelSource as CatalogModelSource,
+    OpenRouterModelsParams, OpenRouterModelsResult, SignIn, ToolAbilities,
 };
 pub use ids::*;
 pub use inbox::*;

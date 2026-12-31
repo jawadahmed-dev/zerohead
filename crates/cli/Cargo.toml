@@ -11,10 +11,7 @@ description = "A control plane for autonomous AI companies"
 workspace = true
 
 [features]
-# The built web app inside the program, for release builds (see zerohead-server).
-embedded-web = ["zerohead-server/embedded-web"]
-# `zerohead update` replaces the program. Turned on only by `scripts/release-linux.sh`, next to
-# `embedded-web`: a build from source says to use git and cargo instead (`plan/10` §4). The code
+# `zerohead update` replaces the program in release builds (`plan/10` §4). The code
 # is always compiled (so the tests and clippy cover it); this switch says whether the program may
 # use it.
 updater = []
@@ -36,7 +33,11 @@ test-openrouter = ["zerohead-server/test-openrouter"]
 test-app-sign-in = ["zerohead-server/test-app-sign-in"]
 
 [dependencies]
+zerohead-backup.workspace = true
+rpassword = "7"
+rusqlite.workspace = true
 zerohead-browser.workspace = true
+zerohead-client.workspace = true
 zerohead-connectors.workspace = true
 zerohead-core.workspace = true
 zerohead-engine.workspace = true
@@ -44,9 +45,10 @@ zerohead-link.workspace = true
 zerohead-runner.workspace = true
 zerohead-server.workspace = true
 zerohead-store.workspace = true
-zerohead-tui.workspace = true
+zerohead-trust.workspace = true
 zerohead-update.workspace = true
 anyhow.workspace = true
+cap-std = "3"
 clap.workspace = true
 etcetera.workspace = true
 tokio.workspace = true
@@ -54,19 +56,26 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 semver = "1"
+serde.workspace = true
 serde_json.workspace = true
+unicode-width = "0.2"
+getrandom.workspace = true
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 ureq.workspace = true
+
+# macOS only: where a folder is mounted (`delete_data`). Already in the tree through cap-std.
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 zerohead-store = { workspace = true, features = ["test-support"] }
-zerohead-server = { workspace = true, features = ["test-trackers"] }
+zerohead-server = { workspace = true, features = ["test-trackers", "test-chat", "test-devices"] }
 axum.workspace = true
 # The server's test helpers (`crates/server/tests/common`), used by `tests/agent.rs`.
 async-trait.workspace = true
 futures-util.workspace = true
 tokio-tungstenite.workspace = true
 tempfile.workspace = true
-rusqlite.workspace = true
 # The stand-in download server and release key of `crates/update/tests/common`, used by the
 # update command's tests (`src/main.rs`, `update_common`).
 base64 = "0.22"

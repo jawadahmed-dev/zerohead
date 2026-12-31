@@ -3,14 +3,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use zerohead_core::{Company, CompanyId, Device, DeviceId, now_ms};
 
 use crate::company::CompanyDb;
 use crate::db::{self, get_id};
-use crate::{Result, StoreError, secret};
+use crate::secret;
+use crate::{Result, StoreError};
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/instance/0001_init.sql"),
@@ -40,6 +40,9 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/instance/0025_standalone_chat_ui_blocks.sql"),
     include_str!("../migrations/instance/0026_operator_settings.sql"),
     include_str!("../migrations/instance/0027_standalone_chat_audio_attachments.sql"),
+    include_str!("../migrations/instance/0028_account.sql"),
+    include_str!("../migrations/instance/0029_harness_details.sql"),
+    include_str!("../migrations/instance/0030_chat_kept_hooks.sql"),
 ];
 
 /// All of zerohead's data under one data directory.
@@ -52,9 +55,47 @@ pub struct Store {
 }
 
 impl Store {
+    pub const RESTORE_HOLD: &'static str = ".restore-hold";
+
+    pub fn restore_marked(&self) -> bool {
+        !matches!(self.root.join(Self::RESTORE_HOLD).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+    }
+
+    /// A second choice of file is possible only while the original restore is untouched.
+    /// A later account hold must never make a running installation replaceable again.
+    pub fn can_restore(&self) -> Result<bool> {
+        self.can_restore_in(&self.conn())
+    }
+
+    fn can_restore_in(&self, db: &Connection) -> Result<bool> {
+        if !db.query_row("SELECT EXISTS(SELECT 1 FROM companies)", [], |r| {
+            r.get::<_, bool>(0)
+        })? {
+            return Ok(true);
+        }
+        Ok(self.root.join(Self::RESTORE_HOLD).is_file()
+            && db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_holds WHERE reason='restored')
+             AND EXISTS(SELECT 1 FROM settings WHERE key='restore_checklist')
+             AND NOT EXISTS(SELECT 1 FROM settings WHERE key='restore_started')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?)
+    }
+
+    fn check_pending(root: &Path) -> Result<()> {
+        if root.join(".restore-ready").try_exists()? {
+            return Err(StoreError::Conflict(
+                "Restart zerohead to finish restoring your data.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Opens the data directory, creating it and `instance.sqlite` if needed.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
+        Self::check_pending(&root)?;
         std::fs::create_dir_all(root.join("companies"))?;
         #[cfg(any(test, feature = "test-support"))]
         db::start_from_copy(&root.join("instance.sqlite"), MIGRATIONS)?;
@@ -74,6 +115,7 @@ impl Store {
     /// databases are never opened this way, so reading a company through it is an error.
     pub fn open_read_only(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
+        Self::check_pending(&root)?;
         let path = root.join("instance.sqlite");
         let instance = if path.is_file() {
             db::open_read_only(&path, MIGRATIONS)?
@@ -167,16 +209,70 @@ impl Store {
                 return Err(err.into());
             }
         };
-        if let Err(err) = self.conn().execute(
-            "INSERT INTO companies (id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-            params![company.id.as_str(), company.name, now],
-        ) {
+        let register = || -> Result<()> {
+            let mut conn = self.conn();
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if self.root.join(".restore-ready").try_exists()? {
+                return Err(StoreError::Conflict(
+                    "Restart zerohead to finish restoring first.".into(),
+                ));
+            }
+            tx.execute(
+                "INSERT INTO companies (id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+                params![company.id.as_str(), company.name, now],
+            )?;
+            tx.commit()?;
+            Ok(())
+        };
+        if let Err(err) = register() {
             drop(company_db);
             let _ = std::fs::remove_dir_all(&final_dir);
-            return Err(StoreError::from(err).into());
+            return Err(err.into());
         }
         self.cache().insert(company.id.clone(), company_db);
         Ok(company)
+    }
+
+    /// Publish the marker under the same lock as registration of a new company. Holding the
+    /// SQLite write lock also serialises registrations by other commands on this computer.
+    pub fn publish_restore(&self, dir: &Path) -> Result<bool> {
+        self.writable()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !self.can_restore_in(&tx)? {
+            return Ok(false);
+        }
+        std::fs::rename(dir, self.root.join(".restore-ready"))?;
+        Ok(true)
+    }
+
+    /// The account package only advances the local epoch when it has checked and stored the
+    /// signed host entry. Without an account we can only record the owner's confirmation.
+    pub fn start_restored(&self, next: u32) -> Result<bool> {
+        self.writable()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::check_pending(&self.root)?;
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM account)", [], |r| {
+            r.get::<_, bool>(0)
+        })? {
+            let approved: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM account WHERE state='attached')
+                 AND EXISTS(SELECT 1 FROM trust_entries)
+                 AND EXISTS(SELECT 1 FROM server_identity WHERE epoch>=?1)
+                 AND NOT EXISTS(SELECT 1 FROM agent_holds WHERE reason IN ('elsewhere','removed','closed'))",
+                [next], |r| r.get(0),
+            )?;
+            if !approved {
+                return Ok(false);
+            }
+        } else {
+            tx.execute("UPDATE server_identity SET epoch=max(epoch,?1)", [next])?;
+        }
+        tx.execute("INSERT OR IGNORE INTO settings(key,value,created_at,updated_at) VALUES ('restore_started','yes',?1,?1)",[now_ms()])?;
+        tx.execute("DELETE FROM agent_holds WHERE reason='restored'", [])?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn list_companies(&self) -> Result<Vec<Company>> {
@@ -242,71 +338,9 @@ impl Store {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    // Pairing codes and devices. Only hashes of codes and tokens are stored.
-
-    /// A new one-time pairing code, valid for `valid_for`.
-    pub fn create_pairing_code(&self, valid_for: Duration) -> Result<String> {
-        let code = secret::new_pairing_code();
-        let now = now_ms();
-        self.conn().execute(
-            "INSERT INTO pairing_codes (code_hash, expires_at, created_at) VALUES (?1, ?2, ?3)",
-            params![
-                secret::hash_pairing_code(&code),
-                now + valid_for.as_millis() as i64,
-                now
-            ],
-        )?;
-        Ok(code)
-    }
-
-    /// Uses a pairing code up. `false` if it is unknown, already used or expired.
-    pub fn redeem_pairing_code(&self, code: &str) -> Result<bool> {
-        let redeemed = self.conn().execute(
-            "UPDATE pairing_codes SET used_at = ?2
-             WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2",
-            params![secret::hash_pairing_code(code), now_ms()],
-        )?;
-        Ok(redeemed == 1)
-    }
-
-    /// Redeems a code and creates its device atomically. A storage failure cannot consume a
-    /// code without also creating the corresponding device.
-    pub fn pair_device(&self, code: &str, name: &str) -> Result<Option<(Device, String)>> {
-        let token = secret::new_token();
-        let now = now_ms();
-        let device = Device {
-            id: DeviceId::new(),
-            name: name.to_owned(),
-            created_at: now,
-            last_seen_at: None,
-            connect_device_id: None,
-        };
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let redeemed = tx.execute(
-            "UPDATE pairing_codes SET used_at = ?2
-             WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2",
-            params![secret::hash_pairing_code(code), now],
-        )?;
-        if redeemed != 1 {
-            return Ok(None);
-        }
-        tx.execute(
-            "INSERT INTO devices (id, name, token_hash, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![
-                device.id.as_str(),
-                device.name,
-                secret::hash_token(&token),
-                now
-            ],
-        )?;
-        tx.commit()?;
-        Ok(Some((device, token)))
-    }
-
     /// Adds a device and returns it with its token. The token is not stored and cannot be read
     /// back.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn add_device(&self, name: &str) -> Result<(Device, String)> {
         let token = secret::new_token();
         let device = Device {
@@ -329,7 +363,21 @@ impl Store {
         Ok((device, token))
     }
 
+    /// The installed app's old local identity, for the one-way updater bridge.
+    /// Reading the version does not change any saved device or trust state.
+    pub fn old_update_device(&self, token: &str) -> Result<Option<Device>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT * FROM devices WHERE token_hash = ?1 AND connect_device_id IS NULL",
+                [secret::hash_token(token)],
+                device_from_row,
+            )
+            .optional()?)
+    }
+
     /// The device holding this token, marking it as seen now.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn device_for_token(&self, token: &str) -> Result<Option<Device>> {
         let token_hash = secret::hash_token(token);
         let conn = self.conn();
@@ -343,6 +391,25 @@ impl Store {
             device_from_row,
         );
         Ok(device.optional()?)
+    }
+
+    /// The entry in the device list of everything that signs in with this server's access file. One
+    /// for all of them, made again if it was revoked.
+    pub fn local_access_device(&self) -> Result<Device> {
+        let now = now_ms();
+        let conn = self.conn();
+        // No hash of a token looks like this, so it signs nobody in by itself.
+        conn.execute(
+            "INSERT INTO devices (id, name, token_hash, last_seen_at, created_at, updated_at)
+             VALUES (?1, 'zerohead on this computer', 'access:local', ?2, ?2, ?2)
+             ON CONFLICT (token_hash) DO UPDATE SET last_seen_at = ?2, updated_at = ?2",
+            params![DeviceId::new().as_str(), now],
+        )?;
+        Ok(conn.query_row(
+            "SELECT * FROM devices WHERE token_hash = 'access:local'",
+            [],
+            device_from_row,
+        )?)
     }
 
     pub fn device_exists(&self, id: &DeviceId) -> Result<bool> {
@@ -582,45 +649,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pairing_code_works_once_and_not_after_it_expires() {
-        let (_dir, store) = store();
-        let fresh = store.create_pairing_code(Duration::from_secs(600)).unwrap();
-        let stale = store.create_pairing_code(Duration::ZERO).unwrap();
-        assert!(
-            !store.redeem_pairing_code("AAAA-AAAA").unwrap(),
-            "unknown code"
-        );
-        assert!(!store.redeem_pairing_code(&stale).unwrap(), "expired code");
-        assert!(store.redeem_pairing_code(&fresh.to_lowercase()).unwrap());
-        assert!(
-            !store.redeem_pairing_code(&fresh).unwrap(),
-            "a code works only once"
-        );
-    }
-
-    #[test]
-    fn pairing_rolls_back_code_redemption_when_device_creation_fails() {
-        let (_dir, store) = store();
-        let code = store.create_pairing_code(Duration::from_secs(600)).unwrap();
-        store
-            .conn()
-            .execute_batch(
-                "CREATE TRIGGER fail_device_insert BEFORE INSERT ON devices
-             BEGIN SELECT RAISE(FAIL, 'injected device insert failure'); END;",
-            )
-            .unwrap();
-        assert!(store.pair_device(&code, "Laptop").is_err());
-        store
-            .conn()
-            .execute_batch("DROP TRIGGER fail_device_insert;")
-            .unwrap();
-        assert!(
-            store.redeem_pairing_code(&code).unwrap(),
-            "the transaction rolled back code redemption"
-        );
-    }
-
-    #[test]
     fn devices_are_found_by_token_until_deleted() {
         let (_dir, store) = store();
         let (device, token) = store.add_device("Laptop").unwrap();
@@ -637,20 +665,15 @@ mod tests {
     }
 
     #[test]
-    fn tokens_and_codes_are_not_stored_in_the_clear() {
+    fn tokens_are_not_stored_in_the_clear() {
         let (_dir, store) = store();
         let (_, token) = store.add_device("Laptop").unwrap();
-        let code = store.create_pairing_code(Duration::from_secs(600)).unwrap();
         let conn = store.conn();
         let token_hash: String = conn
             .query_row("SELECT token_hash FROM devices", [], |row| row.get(0))
             .unwrap();
-        let code_hash: String = conn
-            .query_row("SELECT code_hash FROM pairing_codes", [], |row| row.get(0))
-            .unwrap();
         assert_eq!(token_hash, secret::hash_token(&token));
         assert_ne!(token_hash, token);
-        assert_ne!(code_hash, code);
     }
 
     #[test]

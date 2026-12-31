@@ -1,4 +1,5 @@
-//! Governed cards emitted by company runs and non-mutating standalone chat turns.
+//! Governed cards emitted by company runs.
+pub(crate) mod page;
 mod proposals;
 mod validation;
 pub(crate) use validation::validate;
@@ -49,6 +50,7 @@ pub(crate) fn present(
     ctx: &RunContext,
     task: &Task,
     mut args: Present,
+    id: UiBlockId,
 ) -> Outcome<UiBlockId> {
     validation::validate(&mut args.block)?;
     let chat = task.kind == TaskKind::Chat;
@@ -58,7 +60,7 @@ pub(crate) fn present(
         );
     }
     let mut b = UiBlockRecord {
-        id: UiBlockId::new(),
+        id,
         company_id: ctx.company_id.clone(),
         run_id: ctx.run_id.clone(),
         agent_id: ctx.agent_id.clone(),
@@ -75,7 +77,12 @@ pub(crate) fn present(
         created_at: now_ms(),
         resolved_at: None,
     };
-    let hashes = prepare(db, &mut b, proposals::Origin::Agent)?;
+    let hashes = prepare(
+        db,
+        &mut b,
+        proposals::Origin::Agent,
+        zerohead_engine::time_zone::name(&state.engine.time_zone()),
+    )?;
     if let Some(flag) = db.insert_ui_block(&mut b, &hashes, args.wait_for_owner)? {
         state.engine.publish(
             &ctx.company_id,
@@ -157,6 +164,9 @@ pub(crate) fn resolve(
 ) -> Outcome<UiBlocksResolveResult> {
     let db = state.store.company(&p.company_id)?;
     let (mut b, hashes) = db.ui_block(&p.block_id)?;
+    if b.kind == UiBlockKind::Page {
+        return Err(RpcError::invalid("A page cannot take an answer.").into());
+    }
     if b.status == UiBlockStatus::Active {
         let (resolution, message) = match p.action {
             UiBlockAction::Dismiss => (
@@ -203,115 +213,22 @@ pub(crate) fn resolve(
     })
 }
 
-/// Consume only whole, closed fences. Invalid or excess cards remain verbatim.
-pub(crate) fn extract(
-    text: &str,
-    chat: &StandaloneChatId,
-    turn: &StandaloneChatMessageId,
-) -> (String, Vec<StandaloneChatUiBlockRecord>) {
-    let mut lines = text.split_inclusive('\n');
-    let mut out = String::new();
-    let mut blocks = Vec::new();
-    while let Some(line) = lines.next() {
-        if line.trim() != "```zerohead-ui" || blocks.len() >= MAX_UI_BLOCKS {
-            out.push_str(line);
-            continue;
-        }
-        let mut body = String::new();
-        let end = lines.by_ref().find(|line| {
-            if line.trim() == "```" {
-                true
-            } else {
-                body.push_str(line);
-                false
-            }
-        });
-        if end.is_some()
-            && body.trim().len() <= UI_BLOCK_BYTES
-            && let Ok(mut payload) = serde_json::from_str::<UiBlockPayload>(&body)
-            && matches!(
-                payload,
-                UiBlockPayload::DecisionCard { .. }
-                    | UiBlockPayload::MetricTable { .. }
-                    | UiBlockPayload::ChecklistCard { .. }
-            )
-            && validation::validate(&mut payload).is_ok()
-        {
-            blocks.push(StandaloneChatUiBlockRecord {
-                id: UiBlockId::new(),
-                chat_id: chat.clone(),
-                turn_id: turn.clone(),
-                kind: payload.kind(),
-                status: UiBlockStatus::Active,
-                payload,
-                resolution: None,
-                created_at: now_ms(),
-                resolved_at: None,
-            });
-        } else {
-            out.push_str(line);
-            out.push_str(&body);
-            out.push_str(end.unwrap_or_default());
-        }
-    }
-    (out, blocks)
-}
-
-pub(crate) async fn resolve_chat(
-    state: &AppState,
-    p: StandaloneChatResolveUiBlockParams,
-) -> Outcome<StandaloneChatUiBlockRecord> {
-    use StandaloneChatUiBlockAction::*;
-    let store = state.store.clone();
-    let (b, reply, changed) = crate::composio::blocking(move || {
-        let mut b = store.standalone_ui_block(&p.chat_id, &p.block_id)?;
-        if b.status != UiBlockStatus::Active {
-            return Ok((b, None, false));
-        }
-        let mut reply = None;
-        match p.action {
-            ToggleCheck => {
-                let (Some(i), Some(checked)) = (p.item_index, p.checked) else {
-                    return Err(RpcError::invalid("Expected item_index and checked.").into());
-                };
-                b = store.toggle_standalone_check(&p.chat_id, &p.block_id, i, checked)?;
-            }
-            Dismiss => {
-                b.resolved_at = Some(now_ms());
-                b.status = UiBlockStatus::Dismissed;
-                b.resolution = Some(UiBlockResolution::Dismiss);
-                store.dismiss_standalone_ui_block(&b)?;
-            }
-            Submit => {
-                let (resolution, text) = validation::answer(&b.payload, p.answers)?;
-                b.resolved_at = Some(now_ms());
-                b.status = UiBlockStatus::Resolved;
-                b.resolution = Some(resolution);
-                reply = Some(text);
-            }
-        }
-        Ok((b, reply, true))
-    })
-    .await?;
-    if let Some(text) = reply {
-        crate::standalone_chat::answer_card(state, b.clone(), text).await?;
-    }
-    if changed {
-        state
-            .standalone_chat
-            .emit(InstallEvent::StandaloneChatUiBlockUpdated {
-                chat_id: b.chat_id.clone(),
-                block: Box::new(b.clone()),
-            });
-    }
-    Ok(b)
-}
-
 fn prepare(
     db: &CompanyDb,
     b: &mut UiBlockRecord,
     origin: proposals::Origin,
+    owner_zone: &str,
 ) -> Outcome<proposals::Hashes> {
+    // A change in Settings between showing a plan and applying it must not move a routine.
+    if let UiBlockPayload::ActionProposal { operations, .. } = &mut b.payload {
+        for op in operations {
+            if let ProposedAction::CreateRoutine { time_zone, .. } = op {
+                let zone =
+                    zerohead_engine::time_zone::named(time_zone.as_deref().unwrap_or(owner_zone))?;
+                *time_zone = Some(zerohead_engine::time_zone::name(&zone).to_owned());
+            }
+        }
+    }
     let (hashes, notes) = proposals::snapshot(db, b, origin)?;
     if hashes.values().any(String::is_empty) {
         return Err(RpcError::invalid("Unknown company reference.").into());
@@ -336,6 +253,7 @@ impl Plan {
         company: &CompanyId,
         turn: &RunId,
         mut payload: UiBlockPayload,
+        owner_zone: &str,
     ) -> Outcome<Self> {
         validation::validate(&mut payload)?;
         match &payload {
@@ -361,7 +279,7 @@ impl Plan {
             created_at: now_ms(),
             resolved_at: None,
         };
-        let hashes = prepare(db, &mut block, proposals::Origin::Operator)?;
+        let hashes = prepare(db, &mut block, proposals::Origin::Operator, owner_zone)?;
         Ok(Self { block, hashes })
     }
 

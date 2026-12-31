@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.accountWords
 import app.zerohead.mobile.icons.Lucide
@@ -89,17 +88,11 @@ fun ForgetSheet(account: Account, paired: Boolean, onClose: () -> Unit) {
         if (paired) "Forget this computer?" else "Sign out?",
         when {
             offline ->
-                "The service could not be told. You can still remove everything from this phone, and then remove the phone on the computer in Settings → Phone and other devices."
-            paired -> "This phone can then no longer reach it. To come back you need a new code from the computer."
+                "The service could not be told. You can still remove everything from this phone, and then remove the phone on the computer in Settings → Account and devices."
+            paired -> "This phone will lose access. To come back, update zerohead on your computer and sign in on both devices."
             else -> "This phone is removed from your account and forgets your computers."
         },
         if (offline) "Remove from this phone" else if (paired) "Forget it" else "Sign out",
         onClose, calm = true, work = work,
     ) { account.forget(anyway = offline) }
-}
-
-/** What the service said, as `accountErrorMessage` of the web has it. */
-internal fun Throwable.signInWords(): String = when ((this as? ServiceError)?.code) {
-    "INVALID_EMAIL_OR_PASSWORD" -> "The email or the password is wrong."
-    else -> accountWords()
 }

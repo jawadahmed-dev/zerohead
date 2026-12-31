@@ -10,9 +10,6 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Puts the built web app (web/dist, or ZEROHEAD_EMBED_WEB_DIR) inside the program. Only release
-# builds turn it on (scripts/release-linux.sh); tests and `cargo run` serve a folder.
-embedded-web = []
 # Test-only override for the Composio base URL (E2E browser tests). Never enabled in releases.
 test-composio = ["zerohead-connectors/test-support"]
 # Only for tests: `Server::point_openrouter_at` sends OpenRouter key checks to a stand-in on
@@ -20,16 +17,17 @@ test-composio = ["zerohead-connectors/test-support"]
 test-openrouter = ["zerohead-connectors/test-support"]
 # Only for tests: overrides chat platform API base URLs to loopback stand-ins.
 test-chat = []
-# Per-server opt-in for exercising the pre-76 writer until X2.
-test-old-chat = []
 # Only for tests: the apps zerohead signs in to are at a stand-in on loopback. Never in a release:
 # `scripts/check-release-features.sh` refuses it.
 test-app-sign-in = ["zerohead-connectors/test-support"]
 test-trackers = ["zerohead-engine/test-trackers"]
 # Let integration tests advance the browser reaper's clock with Tokio.
 test-clock = ["tokio/test-util"]
+# Integration fixtures only. They cannot sign in with a pre-upgrade device token.
+test-devices = ["zerohead-store/test-support"]
 
 [dependencies]
+zerohead-backup.workspace = true
 zerohead-trackers.workspace = true
 zerohead-browser.workspace = true
 zerohead-connectors.workspace = true
@@ -38,6 +36,7 @@ zerohead-engine.workspace = true
 zerohead-memory.workspace = true
 zerohead-runner.workspace = true
 zerohead-store.workspace = true
+zerohead-trust.workspace = true
 zerohead-update.workspace = true
 zerohead-link.workspace = true
 axum.workspace = true
@@ -46,14 +45,12 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs"] }
-tokio-util = { workspace = true, features = ["io"] }
-tower-http.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 ct-codecs = "1"
 etcetera.workspace = true
 flate2.workspace = true
 getrandom.workspace = true
-sad-web-push = { version = "=0.11.1", default-features = false }
 p256 = { version = "0.14", features = ["ecdh"], default-features = false }
 tar.workspace = true
 ureq = { workspace = true, features = ["rustls"] }
@@ -70,15 +67,13 @@ libc = "0.2"
 
 [dev-dependencies]
 zerohead-store = { workspace = true, features = ["test-support"] }
-zerohead-server = { path = ".", features = ["test-clock", "test-composio", "test-openrouter", "test-chat", "test-old-chat", "test-trackers", "test-app-sign-in"] }
+zerohead-server = { path = ".", features = ["test-devices", "test-clock", "test-composio", "test-openrouter", "test-chat", "test-trackers", "test-app-sign-in"] }
 zerohead-connectors = { workspace = true, features = ["test-support"] }
 zerohead-link = { workspace = true, features = ["test-support"] }
 tracing-subscriber.workspace = true
 zerohead-fake-agent.workspace = true
 zerohead-runner = { workspace = true, features = ["test-guard"] }
 async-trait.workspace = true
-http-body.workspace = true
-http-body-util.workspace = true
 tempfile.workspace = true
 rusqlite.workspace = true
 tokio-tungstenite.workspace = true

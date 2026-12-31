@@ -1,6 +1,6 @@
 package app.zerohead.mobile.lib
 
-/* A Markdown text as one plain line, for a list: `plainLine` and `stripInlineMarkdown` of `web/src/lib/inbox.ts`. */
+/* Markdown as one plain line for a list. */
 
 private val headMarks = Regex("""^#{1,6}\s+""")
 private val tailMarks = Regex("""\s+#+\s*$""")

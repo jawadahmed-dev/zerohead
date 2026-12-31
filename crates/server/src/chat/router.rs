@@ -283,10 +283,8 @@ pub(crate) fn format_inbox_outbound(
                         "High-risk action: open zerohead to approve, or reply `DELETE {target_name}`."
                     ));
                 } else {
-                    action_footer = Some(
-                        "High-risk action: open zerohead on your computer or web app to approve or reject."
-                            .into(),
-                    );
+                    action_footer =
+                        Some("High-risk action: open zerohead to approve or reject.".into());
                 }
             } else if bridge.config.confirm_approvals {
                 let code = approval
@@ -408,6 +406,11 @@ fn needs_zerohead(approval: &Approval) -> bool {
         // Allow once, Always allow and No are three answers, and the whole brief has to be read.
         || approval.kind == zerohead_core::ASK_BOT_KIND
         || (approval.handoff.is_some() && approval.external.is_some())
+        // Every word of what a tool wants to do has to be read, and a message has room for some.
+        || approval
+            .external
+            .as_ref()
+            .is_some_and(|call| call.connector_id.as_str() == zerohead_store::TOOL_ACTION)
         || approval
             .hire
             .as_ref()
@@ -1176,7 +1179,7 @@ pub(crate) fn handle_reply_to_delivery(
         match block.kind {
             zerohead_core::UiBlockKind::ActionProposal => {
                 return Ok(plain_reply(
-                    "Action proposals must be reviewed and applied in the zerohead web app.".into(),
+                    "Review and apply this proposal in the zerohead app.".into(),
                     Some(reply_msg_id.to_owned()),
                 ));
             }
@@ -1296,9 +1299,7 @@ pub(crate) fn handle_reply_to_delivery(
         if is_delete {
             if !bridge.config.confirm_delete_by_reply {
                 return Ok(OutboundReply {
-                    text:
-                        "Agent deletion must be approved in zerohead on your computer or web app."
-                            .into(),
+                    text: "Open zerohead to approve deleting this agent.".into(),
                     buttons: vec![],
                     reply_to_message_id: Some(reply_msg_id.to_owned()),
                     link_task: None,
@@ -1307,8 +1308,7 @@ pub(crate) fn handle_reply_to_delivery(
             }
             let Some(target_name) = approval_target_agent_name(&ap) else {
                 return Ok(OutboundReply {
-                    text: "This agent deletion cannot be confirmed by reply — open zerohead on your computer or web app."
-                        .into(),
+                    text: "Open zerohead to approve deleting this agent.".into(),
                     buttons: vec![],
                     reply_to_message_id: Some(reply_msg_id.to_owned()),
                     link_task: None,
@@ -1677,6 +1677,7 @@ fn build_status_summary(state: &AppState) -> Result<String, String> {
                             | AdapterKind::Cursor
                             | AdapterKind::Pi
                             | AdapterKind::Antigravity
+                            | AdapterKind::Acp(_)
                     )
                     && !connected_harnesses.contains(&a.adapter)
             })
@@ -1834,7 +1835,7 @@ fn format_saved_note_reply(
             format!("Note saved ({} {noun}).", confident_names.len())
         };
         if !ambiguous_queries.is_empty() {
-            reply_text.push_str("\nConfirm people in web app.");
+            reply_text.push_str("\nConfirm people in zerohead.");
         }
         return reply_text;
     }
@@ -1845,7 +1846,7 @@ fn format_saved_note_reply(
     }
     if !ambiguous_queries.is_empty() {
         reply_text.push_str(&format!(
-            "\nConfirm in web app: {}",
+            "\nConfirm in zerohead: {}",
             ambiguous_queries.join(", ")
         ));
     }
@@ -2841,13 +2842,11 @@ mod tests {
             home: dir.path().to_path_buf(),
             bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port: 0,
-            web_dir: None,
             allowed_hosts: Vec::new(),
             engine: zerohead_engine::EngineConfig::default(),
             max_runs_override: None,
             runs_per_hour_override: None,
             run_timeout_override: None,
-            push: None,
             connect_url: None,
             harness: crate::harness::HarnessOptions::default(),
             update: crate::update::UpdateOptions::default(),
@@ -3017,7 +3016,7 @@ mod tests {
         assert!(
             unassigned
                 .text
-                .starts_with("Created task #2 using skill Triage."),
+                .starts_with("Created task #3 using skill Triage."),
             "{}",
             unassigned.text
         );
@@ -3074,13 +3073,11 @@ mod tests {
             home: dir.path().to_path_buf(),
             bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port: 0,
-            web_dir: None,
             allowed_hosts: Vec::new(),
             engine: zerohead_engine::EngineConfig::default(),
             max_runs_override: None,
             runs_per_hour_override: None,
             run_timeout_override: None,
-            push: None,
             connect_url: None,
             harness: crate::harness::HarnessOptions::default(),
             update: crate::update::UpdateOptions::default(),

@@ -1946,13 +1946,14 @@ async fn prompt_quotes_untrusted_memory_headings_and_the_last_run_after_instruct
     let how_idx = echoed.find("## How to work").unwrap();
     let mem_idx = echoed.find("## Company memory").unwrap();
     let last_idx = echoed.find("## Last run on this task").unwrap();
+    let time_idx = echoed.find("## The owner's time").unwrap();
     assert!(
-        how_idx < mem_idx && mem_idx < last_idx,
+        how_idx < mem_idx && mem_idx < last_idx && last_idx < time_idx,
         "zerohead instructions must come before memory and the last run:\n{echoed}"
     );
     for (header, text) in [
         ("## Company memory", &echoed[mem_idx..last_idx]),
-        ("## Last run on this task", &echoed[last_idx..]),
+        ("## Last run on this task", &echoed[last_idx..time_idx]),
     ] {
         for line in text.lines().skip(1) {
             assert!(

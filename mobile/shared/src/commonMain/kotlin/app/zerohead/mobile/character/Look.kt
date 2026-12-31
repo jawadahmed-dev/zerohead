@@ -2,7 +2,7 @@ package app.zerohead.mobile.character
 
 import app.zerohead.mobile.model.BotLook
 
-/* A port of `web/src/components/character`, file by file: look, moods, props and draw. */
+/* See design/character for the website's version of these characters. */
 
 /** Every body a bot can have, in the order the choice shows them. [id] is the computer's name for it. */
 enum class Shape(val label: String, internal val eyes: Float, internal val hatY: Float, internal vararg val paths: String) {

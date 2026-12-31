@@ -160,6 +160,12 @@ for (const section of search) {
   } catch (error) { problems.push(`search.json: ${section.id}: ${error.message}`) }
 }
 
+// The manual site job has Chrome. Keep the normal link check independent of a browser.
+if (process.env.GITHUB_WORKFLOW === 'Branch tests') {
+  const { checkPictures } = await import('./pictures.mjs')
+  await checkPictures(root, routes, files)
+}
+
 if (problems.length) {
   console.error(problems.join('\n'))
   process.exitCode = 1

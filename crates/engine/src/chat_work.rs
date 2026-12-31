@@ -113,6 +113,7 @@ impl Engine {
         let db = self.inner.store.company(&context.company_id)?;
         let main = db.threads_from(&context.run_id)?;
         let threads = db.thread_views(&main, archived, LISTED)?;
+        let zone = self.time_zone();
         Ok(threads
             .into_iter()
             .map(|thread| {
@@ -129,7 +130,7 @@ impl Engine {
                         .running
                         .as_ref()
                         .and_then(|run| self.step_of_run(run)),
-                    last_active: Self::time_in_words(thread.last_at),
+                    last_active: crate::time_zone::time_in_words(&zone, thread.last_at),
                     cost: thread_cost(&thread),
                     thread: thread.number,
                     result_waits_for_owner: thread.held,
@@ -324,7 +325,7 @@ impl Engine {
     }
 
     /// Tells the apps which conversations changed with something else, such as the end of a run.
-    pub(crate) fn announce_changed_chats(&self, company_id: &CompanyId, db: &CompanyDb) {
+    pub fn announce_changed_chats(&self, company_id: &CompanyId, db: &CompanyDb) {
         match db.take_changed_chats() {
             Ok(chats) => {
                 for chat in chats {
@@ -342,6 +343,21 @@ impl Engine {
     pub(crate) fn sweep_work(&self, company_id: &CompanyId, db: &CompanyDb, now: i64) {
         if let Err(error) = db.sweep_work(now) {
             tracing::error!(company = %company_id, %error, "could not look after the work of chats");
+        }
+        if let Err(error) = db.sweep_task_entries(now) {
+            tracing::error!(company = %company_id, %error, "could not tell how tasks went in the chats");
+        }
+    }
+
+    /// Tells the apps that the card or the result of this task changed.
+    pub(crate) fn announce_cards_of(&self, company_id: &CompanyId, db: &CompanyDb, task: &TaskId) {
+        match db.chats_showing(task) {
+            Ok(chats) => {
+                for chat in chats {
+                    self.announce_chat(company_id, &chat);
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not announce the card of a task"),
         }
     }
 
@@ -385,6 +401,7 @@ impl Engine {
             }
             Err(error) => tracing::warn!(%error, "could not say what the work of a chat does"),
         }
+        self.announce_cards_of(&context.company_id, db, task);
     }
 }
 

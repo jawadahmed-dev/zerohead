@@ -1,5 +1,7 @@
 # 18: Email about zerohead, only for those who ask
 
+> The old screens are historical. The apps have the email choice and Connect serves the confirmation page. See [plan 61](61-removal.md).
+
 A Connect account can ask for news about zerohead by email. Nobody is emailed who did not ask, and asking needs a confirmation from the address itself.
 
 > **Status: Decided by the owner 2026-12-08 and built the same day** (milestones 1–8; §10 has what was decided while building). API level 15 (`marketing_opt_in` on `connect.account`); Connect migration `0006_marketing.sql`; `connect/PROTOCOL.md` §13 (revision 4). It is dormant until the owner sets the four Resend settings (`connect/README.md`, "Turning it on"). Only a stand-in has answered as Resend.
@@ -59,7 +61,7 @@ From `https://resend.com/docs` (the pages named below, fetched as Markdown) and 
 
 ## 6. The protocol and the computer
 
-- `POST /api/auth/sign-up/email` takes `marketing_opt_in` (optional, a boolean). `GET /v1/me/marketing`, `PUT /v1/me/marketing` (`{opt_in}`) and `POST /v1/me/marketing/resend` are for the session's own account; a paired device's credential gets `401`, as on every account route. `POST /v1/marketing/confirm` takes a link's token. `connect/PROTOCOL.md` §13.
+- `POST /api/auth/sign-up/email` takes `marketing_opt_in` (optional, a boolean). `GET /v1/me/marketing`, `PUT /v1/me/marketing` (`{opt_in}`) and `POST /v1/me/marketing/resend` are for the session's own account, and since plan 61 also for a device in its list; the credential of a device paired with a code gets `401`. `POST /v1/marketing/confirm` takes a link's token. `connect/PROTOCOL.md` §13.
 - `ConnectAccountParams` gains `marketing_opt_in` (optional). The server passes it to `sign_up_with_password`, which sends the field only when it is `true`. An older computer sends nothing, which is "not opted in". **API level 15**: the app and the terminal UI show the box and send the field only at level 15.
 - The password rules are unchanged.
 

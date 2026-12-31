@@ -179,7 +179,8 @@ class RpcClient(
             if (_state.value is ConnectionState.Waiting) retryNow()
             return
         }
-        val answered = withTimeoutOrNull(4.seconds) { runCatching { exchange(now, "devices.list", null, changes = false) }.isSuccess }
+        // A no is an answer too: while everything is saved to a file, the computer refuses all other requests.
+        val answered = withTimeoutOrNull(4.seconds) { runCatching { exchange(now, "devices.list", null, changes = false) }.let { it.isSuccess || it.exceptionOrNull() is ApiError } }
         if (answered != true) now.end(ChannelClosed(ChannelClosed.DROPPED, "unresponsive"))
     }
 
@@ -193,15 +194,15 @@ class RpcClient(
     }
 
     /**
-     * One request. It waits for a connection first, and then for its answer, up to [timeout] each.
+     * One request. It waits for a connection first, up to [timeout], and then for its answer, up to [patience].
      * [changes] says whether the computer does something for it, which decides what a lost answer means.
      */
-    suspend fun call(method: String, params: JsonObject? = null, changes: Boolean, timeout: Duration = 20.seconds): JsonElement {
+    suspend fun call(method: String, params: JsonObject? = null, changes: Boolean, timeout: Duration = 20.seconds, patience: Duration = timeout): JsonElement {
         (_state.value as? ConnectionState.Blocked)?.let { throw LostError(it.problem.title, mayBeSaved = false) }
         val now = withTimeoutOrNull(timeout) { live.first { it != null } }
             ?: throw LostError("The computer could not be reached. Nothing was sent.", mayBeSaved = false)
         var sent = false
-        return withTimeoutOrNull(timeout) { exchange(now, method, params, changes) { sent = true } }
+        return withTimeoutOrNull(patience) { exchange(now, method, params, changes) { sent = true } }
             ?: throw lost(changes && sent, "The computer did not answer in time.")
     }
 
@@ -323,7 +324,7 @@ class RpcClient(
     private class Stop(val problem: Problem) : Exception()
 
     companion object {
-        /** The app's own level, which a computer can ask for. The same number as the web app's. */
+        /** The app's own level, which a computer can ask for. */
         const val APP_LEVEL = 1
 
         /**
