@@ -24,7 +24,7 @@ Success means the owner hands real work to agents and trusts the result. They de
 
 ## Positioning
 
-- **Setup is easy.** Download the app, sign in to an AI tool you already use, and name a bot. Say this with the control over spending, and say that Windows and Mac warn the first time. Do not say "no terminal" while zerohead cannot install most AI tools on Windows (`install_windows` in `crates/runner/src/harness.rs`).
+- **Setup is easy.** Download the app, sign in to an AI tool you already use, and name a bot. Say this with the control over spending, and say that Windows and Mac warn the first time. Do not say "no terminal" for every tool: some have no installer on Windows (`install_windows` in `crates/runner/src/harness.rs`).
 - **It runs on the owner's computer.** One Rust server, and an app for Windows, macOS, Linux and Android. Every company lives in its own SQLite file and git repository in the owner's data folder. Agents use the owner's own command-line tools and subscriptions.
 - **It cannot run away with the owner's money.** Nothing retries by itself. A run whose budget cannot be checked does not start. Reports and notifications never wake an agent; only the owner's decision on an approval does, once, and an app event the owner set a trigger to turn into a task, one open task at a time and within the trigger's caps. A bot that asks another bot for work starts work too, only where the owner lets it, at most three bots deep and within the twelve runs of the message or task it began with. Usage with an unknown price is never counted as free.
 - **Company memory is alive.** Markdown pages in git that agents read and write through tools. Every change is a commit the owner can undo, and changes by agents the owner trusts less wait for approval.
