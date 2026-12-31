@@ -72,6 +72,7 @@ fun Menu(
     maxWidth: Dp = 340.dp,
     /** Where the mouse opened it, in that box. */
     at: IntOffset? = null,
+    pad: Dp = 6.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -81,7 +82,7 @@ fun Menu(
         Column(
             Modifier.arrowKeys().width(IntrinsicSize.Max).widthIn(min = minWidth, max = maxWidth).heightIn(max = 640.dp).clip(CardShape)
                 .background(colors.raised).border(1.dp, if (LocalInTicket.current) colors.fieldLine else colors.line, CardShape)
-                .verticalScroll(rememberScrollState()).padding(6.dp).semantics { paneTitle = title },
+                .verticalScroll(rememberScrollState()).padding(pad).semantics { paneTitle = title },
             content = content,
         )
     }

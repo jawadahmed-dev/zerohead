@@ -204,13 +204,14 @@ def measure(app, screen, name):
 
 
 def open_chat(app, screen):
-    """Presses the first teammate in the sidebar, which stands at the same place in both apps."""
+    """Presses the first teammate in the sidebar, which stands higher in the new app."""
     from pynput.mouse import Button, Controller
     mouse = Controller()
     x, y = screen.all["left"] + app.corner[0] + 130, screen.all["top"] + app.corner[1]
+    down = 199 if app.name == "new" else 308
     # Twice, because the first press may only bring the window forward.
     for _ in range(2):
-        mouse.position = (x, y + 308)
+        mouse.position = (x, y + down)
         time.sleep(0.4)
         mouse.click(Button.left)
         time.sleep(2)
@@ -276,11 +277,11 @@ def smooth_once(app, screen, name, flags):
             time.sleep(0.05)
 
     # The window may only have come forward with the first press.
-    go(135)
+    go(84)
     time.sleep(8)
     marks = []
     for turn in ("first", "second"):
-        for what, act in (("open a chat", lambda: go(308)), ("scroll the long chat", scroll), ("type", write), ("open a dialog", dialog), ("open Tasks", lambda: go(175)), ("back to Today", lambda: go(135))):
+        for what, act in (("open a chat", lambda: go(199)), ("scroll the long chat", scroll), ("type", write), ("open a dialog", dialog), ("open Tasks", lambda: go(112)), ("back to Today", lambda: go(84))):
             begin = time.time() * 1000
             act()
             time.sleep(2.5)
@@ -288,7 +289,7 @@ def smooth_once(app, screen, name, flags):
             if name.endswith("-0"):
                 screen.save(screen.grab(), f"{name}-{turn}-{what}")
     # Long work: through hundreds of messages with Markdown that were never drawn.
-    go(308)
+    go(199)
     time.sleep(3)
     begin = time.time() * 1000
     mouse.position = (left + 560, top + 420)

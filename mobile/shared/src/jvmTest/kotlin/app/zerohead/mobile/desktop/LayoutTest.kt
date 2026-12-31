@@ -159,15 +159,51 @@ class LayoutTest {
             press("Tasks")
             press("Compare the prices of three suppliers")
             see("And with shipping?")
-            press("Switch computer, now This computer")
-            press("Ubuntu")
-            see("Night shift")
+            press("Switch company or computer, now Acme Robotics on This computer")
+            see("Linux on this computer")
+            picture("desk-switcher")
+            check("the switcher")
+            press("Night shift on Ubuntu")
+            see("Switch company or computer, now Night shift on Ubuntu")
             assertEquals("wsl/Ubuntu", at.platform.settings.get("zerohead.computer"))
             assertFalse(has("And with shipping?"))
             // Each is as it was left.
-            press("Switch computer, now Ubuntu")
-            press("This computer")
+            press("Switch company or computer, now Night shift on Ubuntu")
+            press("Acme Robotics on This computer")
             see("And with shipping?")
+        }
+    }
+
+    /** One press changes both, and each company says which computer it is on. */
+    @Test
+    fun aCompanyOnAnotherComputerIsOnePressAway() {
+        val other = TableComputer(app.zerohead.mobile.screens.ANSWERS + ("companies.list" to """{"companies":[{"id":"c1","name":"Night shift"},{"id":"c2","name":"Bakery"}]}"""))
+        openDesk(more = listOf(Place("wsl/Ubuntu", "Ubuntu") { other.again() }), chosen = mapOf("zerohead.computer" to "here")) {
+            see("need you")
+            press("Switch company or computer, now Acme Robotics on This computer")
+            press("Bakery on Ubuntu")
+            see("Switch company or computer, now Bakery on Ubuntu")
+            // It was wanted once. The next choice there stays.
+            press("Switch company or computer, now Bakery on Ubuntu")
+            press("Night shift")
+            see("Switch company or computer, now Night shift on Ubuntu")
+        }
+    }
+
+    @Test
+    fun aComputerThatIsOffKeepsItsCompaniesInTheList() {
+        fun off(id: String, name: String) = Place(id, name, "Linux") { throw app.zerohead.mobile.connect.ChannelClosed(4002) }
+        val known = """{"attic":[{"id":"c9","name":"Attic Books"}],"gone":[{"id":"c8","name":"Old Shop"}]}"""
+        openDesk(more = listOf(off("attic", "Attic PC"), off("cellar", "Cellar PC")), chosen = mapOf("zerohead.computer" to "here", "zerohead.known_companies" to known)) { at ->
+            see("need you")
+            press("Switch company or computer, now Acme Robotics on This computer")
+            waitFor("both to be off") { count("Offline") == 2 || labels().count { "Offline" in it } == 2 }
+            assertTrue(presses("Attic Books on Attic PC"))
+            assertTrue(presses("Open Cellar PC"), "one that was never seen can still be opened")
+            picture("desk-switcher-off")
+            val kept = at.platform.settings.get("zerohead.known_companies").orEmpty()
+            assertTrue("Acme Robotics" in kept && "Attic Books" in kept, kept)
+            assertFalse("Old Shop" in kept, kept)
         }
     }
 

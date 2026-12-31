@@ -84,7 +84,7 @@ internal fun openDesk(
     val desk = Desk(Keys(mac = false), files, platform.settings, system = system, computer = local, waiting = waiting)
     val state = DesktopState(GivenPlaces(Place("here", "This computer") { computer.again() }, *more.toTypedArray()), platform.settings)
     runDesktopComposeUiTest(width, height) {
-        val window = TestPhone(this, computer, 1f, width, finger = 28)
+        val window = TestPhone(this, computer, 1f, width, finger = 26)
         setContent {
             window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
             DesktopBackground(desk, state, gate)

@@ -46,13 +46,15 @@ fun Screen(
     state: LazyListState = rememberLazyListState(),
     dock: (@Composable ColumnScope.() -> Unit)? = null,
     wide: Wide = Wide.WORDS,
+    /** Over the first thing, on a phone. */
+    top: Dp = 20.dp,
     content: LazyListScope.() -> Unit,
 ) {
     if (Zh.desk) return DeskScreen(onBack, backTo, state, dock, wide, content)
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(), state,
-            PaddingValues(Sides, if (onBack != null) 6.dp else 20.dp, Sides, if (dock != null) 14.dp else 32.dp),
+            PaddingValues(Sides, if (onBack != null) 6.dp else top, Sides, if (dock != null) 14.dp else 32.dp),
         ) {
             if (onBack != null) item(key = "back") { BackLink(backTo, onBack) }
             content()

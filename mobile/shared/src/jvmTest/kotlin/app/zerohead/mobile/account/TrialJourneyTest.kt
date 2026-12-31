@@ -43,7 +43,7 @@ class TrialJourneyTest {
             val state = DesktopState(LocalFinder(), own.settings)
             val gate = SignedIn(platform, state)
             runDesktopComposeUiTest(1100, 800) {
-                val phone = TestPhone(this, TableComputer(emptyMap()), 1f, 1100, finger = 28)
+                val phone = TestPhone(this, TableComputer(emptyMap()), 1f, 1100, finger = 26)
                 setContent {
                     DesktopBackground(desk, state, gate)
                     CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }

@@ -37,6 +37,7 @@ import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.SettingsStore
 import app.zerohead.mobile.platform.rememberStill
 import app.zerohead.mobile.screens.data.DataLayer
+import app.zerohead.mobile.data.WantedCompany
 import app.zerohead.mobile.screens.data.RemoveEntry
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.shell.Shell
@@ -134,7 +135,10 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
         turn++
     }
 
-    fun show(place: Place) {
+    internal val wanted = WantedCompany()
+
+    fun show(place: Place, company: String? = null) {
+        wanted.of(place.id, company)
         chosen = place.id
         settings.set(CHOSEN, place.id)
     }
@@ -169,7 +173,9 @@ internal class Places(
     val localOnly: Boolean,
     /** Sets up the one that is shown again. Null where this app cannot. */
     val repair: (suspend () -> Unit)?,
-    val show: (Place) -> Unit,
+    val wanted: WantedCompany,
+    /** At one of its companies, when that was pressed. */
+    val show: (Place, company: String?) -> Unit,
 )
 
 /**
@@ -221,7 +227,7 @@ private fun Opened(platform: Platform, appearance: Appearance, state: DesktopSta
             // The computer may have slept, and then the connection is dead without knowing it.
             val typing = LocalWindowInfo.current.isWindowFocused
             LaunchedEffect(phone, typing) { if (typing) phone.computer.rpc.checkAlive() }
-            CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, gate.owner == null, gate.repair(now), state::show)) { Shell(phone) }
+            CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, gate.owner == null, gate.repair(now), state.wanted, state::show)) { Shell(phone) }
         }
     }
 }
@@ -250,6 +256,6 @@ internal fun OtherPlaces() {
     if (others.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Or open another computer", style = Zh.type.small, color = Zh.colors.textMuted)
-        Actions { for (place in others) Button(place.name, kind = ButtonKind.GHOST, icon = Lucide.Monitor) { places.show(place) } }
+        Actions { for (place in others) Button(place.name, kind = ButtonKind.GHOST, icon = Lucide.Monitor) { places.show(place, null) } }
     }
 }

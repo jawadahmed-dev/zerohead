@@ -37,6 +37,7 @@ import androidx.navigation.compose.rememberNavController
 import app.zerohead.mobile.account.ACCOUNT_PATH
 import app.zerohead.mobile.character.LocalCast
 import app.zerohead.mobile.data.CompanyChanges
+import app.zerohead.mobile.data.KnownCompanies
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Live
 import app.zerohead.mobile.data.rememberLevels
@@ -44,6 +45,7 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.telemetry
 import app.zerohead.mobile.desktop.DesktopCompany
 import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.parts.Button
@@ -131,7 +133,19 @@ fun Shell(phone: Phone) {
             val _ = runCatching { phone.account.sealApart() }
         }
     }
-    val company = all?.let { list -> list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
+    // Pressed in the switcher while another computer was open.
+    val places = LocalPlaces.current
+    val wanted = places?.wanted ?: phone.account.wanted
+    val asksFor = wanted.at?.takeIf { it.computer == phone.stage.computer.id }?.company
+    LaunchedEffect(asksFor, all != null) {
+        if (asksFor == null || all == null) return@LaunchedEffect
+        if (all.any { it.id == asksFor }) chosen = asksFor
+        wanted.at = null
+    }
+    // A phone that was paired with a code has no list of computers. In a window no computer has a sign-in of its own.
+    val listed = places != null || !phone.stage.signIn.paired
+    LaunchedEffect(all, listed) { if (all != null && listed) KnownCompanies(phone.platform.settings).keep(phone.stage.computer.id, all) }
+    val company = all?.let { list -> list.firstOrNull { it.id == asksFor } ?: list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
     if (company != null && !startingFirst) {
         // Another company is another shell: no screen, list or draft of the one before stays.
         key(company.id) {

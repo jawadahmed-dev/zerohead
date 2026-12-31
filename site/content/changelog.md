@@ -1,11 +1,22 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.43.1, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.44.0, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to switch to notify-only or turn checks off, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.44.0 — 2026-12-31
+
+### Changed
+
+- **One menu for companies and computers.** The name at the top shows each computer with its companies under it, on the desktop and on the phone. One press opens a company, also on another computer. Companies on a computer that is off stay in the list.
+- **More fits on the screen.** The sidebar, that menu and the team list on the phone stand closer together.
+
+### Fixed
+
+- Dragging a teammate in the sidebar quickly takes the one you pressed, not the next one.
 
 ## 0.43.1 — 2026-12-31
 

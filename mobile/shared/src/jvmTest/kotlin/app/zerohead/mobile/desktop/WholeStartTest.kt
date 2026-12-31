@@ -35,7 +35,7 @@ class WholeStartTest {
                 val state = DesktopState(LocalFinder(data, Os.LINUX, Programs.Real), platform.settings)
                 val gate = SignedIn(platform, state)
                 runDesktopComposeUiTest(1280, 800) {
-                    val window = TestPhone(this, computer, 1f, 1280, finger = 28)
+                    val window = TestPhone(this, computer, 1f, 1280, finger = 26)
                     setContent {
                         window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
                         DesktopBackground(desk, state, gate)

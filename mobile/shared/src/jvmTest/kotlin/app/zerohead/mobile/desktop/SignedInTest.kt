@@ -149,7 +149,7 @@ class SignedInTest {
         val state = DesktopState(found, platform.settings)
         val gate = SignedIn(platform, state, setUp, onSetUp, patience = 10.seconds, make = { with, _ -> account(with, opens = false) })
         runDesktopComposeUiTest(drawn.width, drawn.height) {
-            val window = TestPhone(this, table, 1f, drawn.width, finger = 28).also { it.look = drawn.toString() }
+            val window = TestPhone(this, table, 1f, drawn.width, finger = 26).also { it.look = drawn.toString() }
             setContent {
                 window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
                 DesktopBackground(desk, state, gate)
@@ -259,7 +259,7 @@ class SignedInTest {
                 yes(phone, Decision(mayApprove = true))
                 press("Add this computer")
                 see("Order the parts")
-                press("Switch computer, now This computer")
+                press("Switch company or computer, now Acme Robotics on This computer")
                 see("Office PC")
                 save("switch-computer", width = 256, height = 356)
                 press("Account and devices")
@@ -417,7 +417,7 @@ class SignedInTest {
             openAda()
             type("Message Ada", "Half a thought")
             for (key in listOf(false, true)) {
-                press("Switch computer, now This computer")
+                press("Switch company or computer, now Acme Robotics on This computer")
                 press(USE_ELSEWHERE)
                 see("Back")
                 if (key) escape() else press("Back")
@@ -488,7 +488,7 @@ class SignedInTest {
         val platform = desktop()
         opens(platform, found, table = pc.table) { window ->
             press("Skip sign-up")
-            press("Switch computer, now This computer")
+            press("Switch company or computer, now Acme Robotics on This computer")
             press(USE_ELSEWHERE)
             signIn()
             press("Go on")
@@ -569,7 +569,7 @@ class SignedInTest {
             // It is this computer, so it does not stand in the switcher a second time.
             waitFor("one place") { window.gate.others.isEmpty() }
 
-            press("Switch computer, now This computer")
+            press("Switch company or computer, now Acme Robotics on This computer")
             press("Account and devices")
             see("Devices, 1 of 3")
             see("It is in your account as Laptop.")
@@ -767,7 +767,7 @@ class SignedInTest {
             yes(phone)
             see("Order the parts")
             waitFor("it to be in") { pc.state == "attached" }
-            press("Switch computer, now This computer")
+            press("Switch company or computer, now Acme Robotics on This computer")
             see("Office PC")
             picture("desk-switch")
         }
@@ -1013,25 +1013,25 @@ class SignedInTest {
             press("Not now")
             see("Order the parts")
             press("Tasks")
-            press("Switch computer, now This computer")
-            press("Office PC")
+            press("Switch company or computer, now Acme Robotics on This computer")
+            press("Acme Robotics on Office PC")
             see("Order the parts")
             assertEquals("Office PC", window.state.now(window.state.local + window.gate.others)?.name)
             // Only for the one that is here: another computer cannot be set up from this one.
             assertNull(window.gate.repair(window.gate.others.single()))
-            press("Switch computer, now Office PC")
+            press("Switch company or computer, now Acme Robotics on Office PC")
             press("Account and devices")
             see("Devices, 3 of 3")
             press("Back")
-            press("Switch computer, now Office PC")
-            press("This computer")
+            press("Switch company or computer, now Acme Robotics on Office PC")
+            press("Acme Robotics on This computer")
             see("Compare the prices of three suppliers")
-            press("Switch computer, now This computer")
-            press("Office PC")
+            press("Switch company or computer, now Acme Robotics on This computer")
+            press("Acme Robotics on Office PC")
         }
         opens(platform, here, table = pc.table) {
             see("Order the parts")
-            assertTrue(presses("Switch computer, now Office PC"))
+            assertTrue(presses("Switch company or computer, now Acme Robotics on Office PC"))
         }
     }
 
@@ -1122,7 +1122,7 @@ class SignedInTest {
             assertNull(pc.accepted)
             assertEquals("none", pc.state)
             assertTrue(service.list!!.hosts.isEmpty())
-            press("Switch computer, now This computer")
+            press("Switch company or computer, now Acme Robotics on This computer")
             press("Account and devices")
             see("It is not in your account, so only this app can open it.")
             press("Add it…")
@@ -1208,7 +1208,7 @@ class SignedInTest {
                 pc.state = "attached"
             }
             pc.table.event("account.changed")
-            press("Switch computer, now This computer")
+            press("Switch company or computer, now Acme Robotics on This computer")
             press("Account and devices")
             see("It counts as a device of its own")
             waitFor("this computer to go along") { window.gate.owner!!.account.member!!.state.value.mine.isNotEmpty() }
@@ -1231,7 +1231,7 @@ class SignedInTest {
             pc.fromBefore = listOf("old-1" to "Old browser")
             pc.commandsMayApprove = true
             pc.table.event("account.changed")
-            press("Switch computer, now This computer")
+            press("Switch company or computer, now Acme Robotics on This computer")
             press("Account and devices")
             see("Every program on this computer can let devices into your account")
             see("Old browser")
@@ -1324,7 +1324,7 @@ class SignedInTest {
         opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
             see("Add this computer to your account?")
             press("Not now")
-            press("Switch computer, now This computer")
+            press("Switch company or computer, now Acme Robotics on This computer")
             press("Account and devices")
             see("It asks for your approval password.")
             press("Change it")
@@ -1469,7 +1469,7 @@ class SignedInTest {
             waitFor("the list to have it") { service.list!!.hosts.isNotEmpty() }
             waitFor("zerohead to have been told") { "account.attach" in pc.changes }
             see("Order the parts")
-            press("Switch computer, now This computer")
+            press("Switch company or computer, now Acme Robotics on This computer")
             press("Account and devices")
             see("Devices, 2 of 3")
             assertEquals("attached", pc.state, "the list has it, the zerohead took it as: ${pc.changes}, and the page says that it is told later: ${has("Your account has it, and it is told as soon as it answers.")}")

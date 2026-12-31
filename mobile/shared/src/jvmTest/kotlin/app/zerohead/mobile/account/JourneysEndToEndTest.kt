@@ -164,7 +164,7 @@ class JourneysEndToEndTest {
                 val gate = SignedIn(platform, state, CarriedServer(pc.packed.resolve("zerohead"), Os.LINUX, installs) { error("nobody opens $it") }, onSetUp = { AppRecord.write(pc.home, AppPlace(1, "appimage", pc.image.toString())) })
                 window = Window(pc, gate, state)
                 runDesktopComposeUiTest(1100, 800) {
-                    val phone = TestPhone(this, TableComputer(emptyMap()), 1f, 1100, finger = 28)
+                    val phone = TestPhone(this, TableComputer(emptyMap()), 1f, 1100, finger = 26)
                     setContent {
                         phone.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
                         val here = rememberCoroutineScope()
@@ -483,7 +483,7 @@ class JourneysEndToEndTest {
             writes(at, "Are you still there?")
             // It is back, and the person adds the computer.
             meanwhile("Connect to come back") { ask("service", "down" to false) }
-            press("Switch computer, now This computer")
+            press("Switch company or computer, now Acme on This computer")
             soon("Account and devices")
             soon("Add it…")
             soon("Add this computer")
@@ -578,7 +578,7 @@ class JourneysEndToEndTest {
                 assertIs<ConnectionState.Connected>(phone.account.settled())
                 assertEquals("none", pc.server.state())
             }
-            soon("Switch computer, now This computer")
+            soon("Switch company or computer, now Acme on This computer")
             soon("Use on other devices")
             signsIn()
             typesDigits()

@@ -4,14 +4,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -21,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,33 +30,18 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
-import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.Field
-import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Input
 import app.zerohead.mobile.parts.MainButton
-import app.zerohead.mobile.parts.Menu
-import app.zerohead.mobile.parts.MenuItem
-import app.zerohead.mobile.parts.MenuLabel
-import app.zerohead.mobile.parts.MenuLine
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Sheet
-import app.zerohead.mobile.parts.Text
-import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
-import app.zerohead.mobile.screens.start.NewCompanyRoute
 import app.zerohead.mobile.theme.Zh
 
 /** Words in the bars stay in their row. Everything under them grows as far as the owner set it. */
@@ -101,7 +83,7 @@ fun Mark(running: Boolean, modifier: Modifier = Modifier) {
 @Composable
 internal fun TopOfApp(here: Here) = TopSurface {
     BarScale {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
             CompanyButton(here, Modifier.weight(1f))
             val ink = Zh.colors.textSecondary
             IconButton(Lucide.Search, "Search workspace", color = ink, size = 20.dp) { here.go(SearchRoute) }
@@ -114,49 +96,6 @@ internal fun TopOfApp(here: Here) = TopSurface {
 /** "AR" for "Acme Robotics", "A" for "Acme". */
 internal fun companyInitials(name: String): String =
     name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1) }.uppercase().ifEmpty { "?" }
-
-@Composable
-fun CompanyButton(here: Here, modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(false) }
-    var renaming by rememberSaveable { mutableStateOf(false) }
-    val colors = Zh.colors
-    Box(modifier, Alignment.CenterStart) {
-        Row(
-            Modifier.press { open = true }.semantics(mergeDescendants = true) { contentDescription = "Switch company, now ${here.company.name}" }
-                .heightIn(min = Finger).padding(horizontal = 6.dp),
-            Arrangement.spacedBy(8.dp),
-            Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(26.dp).background(colors.action, corner(8.dp)), Alignment.Center) {
-                Text(companyInitials(here.company.name), Modifier.semantics { hideFromAccessibility() }, Zh.type.small.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight(700)), colors.actionText)
-            }
-            Text(
-                here.company.name, Modifier.weight(1f, fill = false).semantics { hideFromAccessibility() },
-                Zh.type.cardTitle, maxLines = 1,
-            )
-            Icon(Lucide.ChevronsUpDown, size = 14.dp, color = colors.textMuted)
-        }
-        if (open) {
-            Menu("Companies", { open = false }, end = false, minWidth = 220.dp) {
-                CompanyItems(here, { renaming = true }) { open = false }
-            }
-        }
-    }
-    if (renaming) RenameCompany(here) { renaming = false }
-}
-
-/** The companies of the computer and what can be done with this one, for a [Menu]. */
-@Composable
-fun ColumnScope.CompanyItems(here: Here, onRename: () -> Unit, onClose: () -> Unit) {
-    MenuLabel("Companies")
-    for (company in here.companies) {
-        val on = company.id == here.company.id
-        MenuItem(company.name, { onClose(); if (!on) here.choose(company.id) }, current = on, check = true)
-    }
-    MenuLine()
-    MenuItem("Rename company", { onClose(); onRename() }, Lucide.Pencil)
-    MenuItem("New company", { onClose(); here.go(NewCompanyRoute) }, Lucide.Plus)
-}
 
 @Composable
 fun RenameCompany(here: Here, onClose: () -> Unit) {
