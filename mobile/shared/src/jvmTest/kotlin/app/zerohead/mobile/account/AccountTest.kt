@@ -1435,6 +1435,21 @@ class AccountTest {
         assertEquals(1, office.hellos.size)
     }
 
+    /** The computer passes on that the service said something. Nobody waits for the look of every minute. */
+    @Test
+    fun aRequestIsSeenAsSoonAsTheComputerSaysSo() = world {
+        val (_, phone) = first()
+        val office = computers.add(phone.member!!, "Office PC", ANSWERS + ("connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90")))
+        phone.openComputer(office.id)
+        phone.settled()
+        val (_, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.joiner().until(JoinStep.WAITING)
+        assertNull(phone.approver!!.state.value)
+        office.opened.last().event("account.changed")
+        phone.request(RequestStep.ASKED)
+    }
+
     /** A list that the service begins with devices of its own and [key], the person's public recovery key. */
     private suspend fun World.ownList(key: Hex, devices: Int, later: Boolean = false, with: DeviceRecord? = null): Pair<TrustList, List<String>> {
         suspend fun record(name: String) = Crypto.signingKey(CryptographyRandom.nextBytes(32).also { it[0] = 1 }).let { it to DeviceRecord(it.publicKey.toHex(), Crypto.ephemeralKey().publicKey.toHex(), name, "android") }

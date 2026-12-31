@@ -741,6 +741,24 @@ async fn an_outage_and_a_claim_without_a_signature_change_nothing() {
     a.server.stop().await;
 }
 
+/// A device that asks to be let in is in no list, so the list has nothing new when the service tells
+/// the computer. The app beside it has to hear it all the same, or it only asks a minute later.
+#[tokio::test]
+async fn a_request_that_is_in_no_list_is_told_to_the_open_app_at_once() {
+    let mut a = Account::new().await;
+    a.catches_up().await;
+    // A new connection gets nothing of what happened while the computer came into the account.
+    let mut app = local(&a.server).await;
+    while !app.no_event_within(Duration::from_millis(300)).await {
+        app.event().await;
+    }
+    a.service.tell_account();
+    tokio::time::timeout(PATIENCE, app.event_named("account.changed"))
+        .await
+        .expect("the app was told");
+    a.server.stop().await;
+}
+
 /// The service answers `401` to everything this computer asks, as after a removal it made up.
 #[tokio::test]
 async fn a_plain_401_makes_the_server_forget_nothing() {

@@ -1331,7 +1331,7 @@ Without a list `restart` answers `409 no_list`, except if the account has had a 
 The service tells an account's devices that something changed, never what: a new entry, a request, a restart or a deletion that waits. The app then asks.
 
 - To a phone with an address of §8.3: `data: { "account": "1" }`, with high priority for a request.
-- To a computer that opened its socket with `X-Zerohead-Account: 1`: a frame of the type `0x06` `ACCOUNT` with `conn_id` 1 and no payload. The computer reads the list and tells its own open apps (`account.changed`).
+- To a computer that opened its socket with `X-Zerohead-Account: 1`: a frame of the type `0x06` `ACCOUNT` with `conn_id` 1 and no payload. The computer tells its open apps at once (`account.changed`), also when the list has nothing new, because a request is in no list. It then reads the list. An app that hears it asks `GET /v1/account/changes` at once.
 - An open app also asks `GET /v1/account/changes` (device credential) every 60 seconds: `{ "head", "approval": <id or null>, "restart": <bool>, "deletion": <bool> }`.
 - By email, to a confirmed address, with fixed words and no name anyone typed: a device was added, a recovery code was used, a restart or a deletion was asked for.
 
