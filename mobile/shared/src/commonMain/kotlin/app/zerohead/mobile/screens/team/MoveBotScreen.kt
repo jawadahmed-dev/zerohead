@@ -3,8 +3,6 @@ package app.zerohead.mobile.screens.team
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -110,7 +108,6 @@ private fun MoveBotSheet(
     val harness = currentReview?.tool ?: connected.firstOrNull()?.harness
     val canImport = currentReview != null && harness != null && connected.any { it.harness == harness } && tools.error == null &&
         currentReview.extra?.done != false && chosen.isNotEmpty() && chosen.all { it.bot.problem == null && it.reading.done && currentReview.nameProblem(it) == null }
-    val atTop = remember { BringIntoViewRequester() }
     val field = remember { FocusRequester() }
     fun dismiss() {
         if (currentBatch?.finished == true) api.computer.kept.remove(savedKey)
@@ -126,6 +123,7 @@ private fun MoveBotSheet(
     Sheet(
         title,
         { if (showMessage) showMessage = false else dismiss() }, large = true, busy = work.busy,
+        readingStep = title,
         error = work.error ?: currentBatch?.problem,
         out = {
             val label = when {
@@ -190,11 +188,9 @@ private fun MoveBotSheet(
         },
     ) {
         KeepScreenPrivate()
-        Column(Modifier.bringIntoViewRequester(atTop), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val desk = Zh.desk
-            LaunchedEffect(currentReview, currentBatch, showMessage) {
-                if (currentReview != null || currentBatch != null || showMessage) atTop.bringIntoView() else if (desk) field.requestFocus()
-            }
+            if (currentReview == null && currentBatch == null && !showMessage && desk) LaunchedEffect(Unit) { field.requestFocus() }
             when {
                 showMessage -> Exact(moveMessage)
                 currentBatch != null -> MoveResult(currentBatch)

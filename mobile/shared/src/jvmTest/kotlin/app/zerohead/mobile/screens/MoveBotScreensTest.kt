@@ -46,6 +46,7 @@ class MoveBotScreensTest {
         type("Bot replies", reply)
         press("Review replies")
         see("Review your bots")
+        assertTrue(top("Review your bots") > 100, "the review opens with its title in view")
     }
 
     private fun TestPhone.noneRan() {
@@ -61,6 +62,16 @@ class MoveBotScreensTest {
         press(MOVE_BOT)
         see("Read the message")
         see("Review replies")
+    }
+
+    @Test fun photocopyEntry() {
+        for (look in TestLook.entries) openApp(answers, look, chosen = mapOf("zerohead.design" to "photocopy")) {
+            teamOnPhone()
+            press(MOVE_BOT)
+            see("Review replies")
+            picture("move-bot-phone-photocopy-${look.file}")
+            check("Move from Grok Bot in Photocopy ${look.file}")
+        }
     }
 
     @Test fun phoneReviewCanRenameAnExistingNameAndLeaveAnotherBotOut() = openApp(answers) {

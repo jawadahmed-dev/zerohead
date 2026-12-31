@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,6 +141,8 @@ fun Sheet(
     main: (@Composable () -> Unit)? = null,
     /** On a computer: keys that do something in this dialog alone. */
     keys: Map<Shortcut, () -> Unit> = emptyMap(),
+    /** Start at the title when this changes, such as when a form gives way to its review. */
+    readingStep: Any? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val overlay = Zh.colors.overlay
@@ -160,7 +163,7 @@ fun Sheet(
                 val panel = if (onboarding) Modifier.fillMaxSize() else Modifier.heightIn(max = if (typing) maxHeight else maxHeight * 0.72f)
                 PlainPanel(title, lead, close, busy, error, out, decides, onboarding,
                     Modifier.align(if (Zh.desk) Alignment.Center else Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).widthIn(max = 560.dp).then(panel),
-                    { StillSeen { content() } },
+                    content = { StillSeen { content() } },
                 )
                 return@BoxWithConstraints
             }
@@ -173,6 +176,7 @@ fun Sheet(
                 Ticket(
                     title, lead, tone, large, sky, scrolls = true, out, more, error, decides,
                     Modifier.widthIn(max = if (large) 560.dp else 430.dp).heightIn(max = 720.dp).pointerInput(Unit) { detectTapGestures {} },
+                    readingStep = readingStep,
                     { StillSeen { content() } },
                 )
             }
@@ -229,7 +233,7 @@ fun TicketPage(
     error: String? = null,
     main: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
-) = Ticket(title, lead, SheetTone.BIG, false, Sky.FULL, scrolls = false, out, null, error, main, modifier.widthIn(max = 430.dp), content)
+) = Ticket(title, lead, SheetTone.BIG, false, Sky.FULL, scrolls = false, out, null, error, main, modifier.widthIn(max = 430.dp), content = content)
 
 private enum class Sky { FULL, LOW, NONE }
 
@@ -246,6 +250,7 @@ private fun Ticket(
     error: String?,
     main: (@Composable () -> Unit)?,
     modifier: Modifier,
+    readingStep: Any? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val behind = Zh.colors.ticketSky(tone == SheetTone.CALM)
@@ -267,7 +272,10 @@ private fun Ticket(
                 if (sky != Sky.NONE) Picture(behind, tone, large, sky == Sky.LOW, rises = scrolls)
                 val body = Modifier.fillMaxWidth().then(
                     // The last lines fade into the tear while there is more to scroll to.
-                    if (scrolls) Modifier.weight(1f, fill = false).fadeOut().verticalScroll(rememberScrollState()) else Modifier,
+                    if (scrolls) {
+                        val scroll = key(readingStep) { rememberScrollState() }
+                        Modifier.weight(1f, fill = false).fadeOut().verticalScroll(scroll)
+                    } else Modifier,
                 )
                 Column(body.padding(start = Pad, end = Pad, top = 16.dp, bottom = 22.dp)) {
                     Text(title, Modifier.semantics { heading() }, if (title.length > LONG_TITLE_CHARS) Zh.type.ticketTitleLong else Zh.type.ticketTitle)
