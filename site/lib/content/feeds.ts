@@ -108,6 +108,7 @@ ${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one
 ## Using zerohead
 
 - [Companies and agents](${site}/docs/using-zerohead/companies-and-agents): Companies, org trees, projects, and per-agent settings.
+- [Move from Grok Bot](${site}/docs/using-zerohead/move-from-grok-bot): Bring a bot's instructions, skills, routines and notes over, paused.
 - [Company graph](${site}/docs/using-zerohead/company-graph): A read-only map of teams, agents, projects and tasks with their real links.
 - [Interactive cards and saved views](${site}/docs/using-zerohead/agentic-gui) covers charts, interactive pages, decisions, reviewed changes and live views.
 - [Command bar and Operator](${site}/docs/using-zerohead/operator) explains local search, optional inspection and costs.
