@@ -51,13 +51,16 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.swing.Swing
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonNull
@@ -1079,7 +1082,7 @@ class AccountScreensTest {
                     waitFor("the other computer to be told") { attic.opened.any { it.params("push.subscribe").isNotEmpty() } }
                     does {
                         val inbox = checkNotNull(phone.notifications)
-                        eventually("both to have their own") { inbox.sharing().isEmpty() }
+                        withTimeout(10.seconds) { while (inbox.sharing().isNotEmpty()) delay(10.milliseconds) }
                         val auth = attic.opened.flatMap { it.params("push.subscribe") }.last().getValue("subscription").jsonObject.getValue("keys").jsonObject.word("auth")!!
                         val notice = checkNotNull(inbox.open(sealWebPush("""{"notification":{"title":"Question","body":"Which colour?","navigate":"/tasks/t2"}}""", notifications.key.loadOrCreate().publicKey, auth.fromBase64Url())))
                         assertEquals(attic.id to "Attic PC", notice.computer to notice.from)
