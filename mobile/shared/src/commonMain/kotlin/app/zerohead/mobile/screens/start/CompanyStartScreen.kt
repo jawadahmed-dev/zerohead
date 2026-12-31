@@ -6,14 +6,17 @@ import app.zerohead.mobile.data.*
 import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.THIS_SYSTEM
+import app.zerohead.mobile.lib.MOVE_BOT
 import app.zerohead.mobile.lib.firstTool
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.settings.ToolSignIn
+import app.zerohead.mobile.screens.team.MoveBotRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Zh
+import app.zerohead.mobile.rpc.LostError
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -27,14 +30,20 @@ internal fun NewCompanyScreen(here: Here) {
 }
 
 @Composable
-fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, created: (Company, ChatRoute?) -> Unit) {
+fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, created: (Company, Any?) -> Unit) {
     val computer = phone.computer
     val paired = phone.stage.signIn.paired
     var leaving by remember { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
     Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired || phone.account.member != null) null else ({ leaving = true })) {
         if (mode == null) FirstBot(computer, tools, starting, created, { mode = it })
-        else {
+        else if (mode == "move") {
+            Card {
+                Say(MOVE_BOT, "Create a company for the bots you want to move.")
+                CompanyStart(computer, "blank", disk = false, beforeCreate = starting, movingBots = true) { created(it, MoveBotRoute) }
+            }
+            PlainButton("Start with a bot") { mode = null }
+        } else {
             Card {
                 Say("Create your first company", "Start blank, pick a starter template, or import a portable bundle.")
                 CompanyStart(computer, mode ?: "blank", Zh.desk && phone.stage.computer.id == THIS_SYSTEM) { created(it, null) }
@@ -109,6 +118,7 @@ private fun FirstBot(computer: Computer, openTools: () -> Unit, starting: () -> 
     if (saved != null) PlainButton("Go on without a bot", enabled = !work.busy) { created(saved, null) }
     else Actions {
         PlainButton("Only a company", enabled = !work.busy && tried == null) { other("blank") }
+        PlainButton(MOVE_BOT, enabled = !work.busy && tried == null) { other("move") }
         PlainButton("Use a template", enabled = !work.busy && tried == null) { other("template") }
         PlainButton("Import a company", enabled = !work.busy && tried == null) { other("import") }
     }
@@ -120,12 +130,20 @@ private val importAdapters = mapOf(
 )
 
 @Composable
-private fun CompanyStart(computer: Computer, initial: String, /** This app sees the disk of the computer. */ disk: Boolean, created: (Company) -> Unit) {
+private fun CompanyStart(
+    computer: Computer,
+    initial: String,
+    /** This app sees the disk of the computer. */ disk: Boolean,
+    beforeCreate: () -> Unit = {},
+    movingBots: Boolean = false,
+    created: (Company) -> Unit,
+) {
     val files = LocalDesk.current?.files?.takeIf { it.asks && disk }
     val asking = rememberWork()
     val api = computer.start
     var tab by rememberSaveable { mutableStateOf(initial) }
     var name by rememberSaveable { mutableStateOf("") }
+    var waitingForCompany by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var archive by remember { mutableStateOf<CompanyBundle?>(null) }
     var mapping by remember { mutableStateOf(CompanyMapping()) }
@@ -158,7 +176,7 @@ private fun CompanyStart(computer: Computer, initial: String, /** This app sees 
     LaunchedEffect(preview?.value) {
         preview?.value?.preview?.name?.let { if (name.isBlank()) name = it }
     }
-    Filters(listOf(Filter("blank", "Blank"), Filter("template", "Template"), Filter("import", "Import")), tab, { next ->
+    if (!movingBots) Filters(listOf(Filter("blank", "Blank"), Filter("template", "Template"), Filter("import", "Import")), tab, { next ->
         if (!work.busy && tab != next) {
             tab = next
             selected = null
@@ -169,7 +187,7 @@ private fun CompanyStart(computer: Computer, initial: String, /** This app sees 
         }
     })
     when (tab) {
-        "blank" -> Field("Company name") { Input(name, { name = it }, "Company name", placeholder = "Acme Labs", enabled = !work.busy) }
+        "blank" -> Field("Company name") { Input(name, { name = it }, "Company name", placeholder = "Acme Labs", enabled = !work.busy && waitingForCompany == null) }
         "template" -> {
             Label("Starter templates")
             Loaded(templates, "Loading starter templates…") { available ->
@@ -224,13 +242,23 @@ private fun CompanyStart(computer: Computer, initial: String, /** This app sees 
     val action = when (tab) {
         "template" -> "Create from template"
         "import" -> "Import company"
-        else -> "Create company"
+        else -> if (waitingForCompany == null) "Create company" else "Check for the company"
     }
     MainButton(action, enabled = !work.busy && (tab == "blank" || preview?.value != null && preview.error == null)) {
         work.run {
             val createdCompany = if (tab == "blank") {
                 require(name.isNotBlank()) { "Enter a name for your company." }
-                api.create(name.trim())
+                beforeCreate()
+                val pending = waitingForCompany
+                if (pending != null) {
+                    computer.companies().singleOrNull { it.name == pending }
+                        ?: error("The computer hasn’t confirmed the company. It won’t be made again from here.")
+                } else try {
+                    api.create(name.trim())
+                } catch (lost: LostError) {
+                    if (movingBots && lost.mayBeSaved) waitingForCompany = name.trim()
+                    throw lost
+                }
             } else api.import(requireNotNull(source), mapping, name, introduce)
             created(createdCompany)
         }

@@ -65,6 +65,7 @@ import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.RowActs
 import app.zerohead.mobile.desktop.throughRows
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.MOVE_BOT
 import app.zerohead.mobile.lib.OutlineBox
 import app.zerohead.mobile.lib.OutlineRow
 import app.zerohead.mobile.lib.adapterLabel
@@ -278,6 +279,7 @@ internal fun DeskTeam(here: Here) = Room { width ->
                     heading?.sub ?: "Loading your team.",
                 ) {
                     PlainButton("New team") { sheet = "" }
+                    PlainButton(MOVE_BOT) { here.go(MoveBotRoute) }
                     MainButton("New agent") { here.go(NewAgentRoute) }
                 }
             }

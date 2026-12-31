@@ -39,6 +39,7 @@ import app.zerohead.mobile.screens.start.NewCompanyRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
+import app.zerohead.mobile.screens.team.MoveBotRoute
 import app.zerohead.mobile.screens.team.NewAgentRoute
 import app.zerohead.mobile.screens.team.TeamRoute
 import app.zerohead.mobile.screens.work.MediaRoute
@@ -123,10 +124,11 @@ private val PARTS = mapOf(
     "team" to Part(
         listOf("screens/team"),
         listOf(
-            Opening(Section.TEAM, TeamRoute), Opening(Section.TEAM, NewAgentRoute),
+            Opening(Section.TEAM, TeamRoute), Opening(Section.TEAM, NewAgentRoute), Opening(Section.TEAM, MoveBotRoute),
         ),
         listOf(
             Shown(Opening(Section.TEAM, NewAgentRoute)) { type("Name", "Jo"); escape() },
+            Shown(Opening(Section.TEAM, MoveBotRoute)) { press("Read the message") },
         ),
     ),
     "agent" to Part(
@@ -381,6 +383,7 @@ class KeyboardTest {
         /** The words on a dialog whose title is made elsewhere. */
         val TITLES = mapOf(
             "NewAgentScreen.kt: heading[activeStep]" to "What should it do\\?",
+            "MoveBotScreen.kt: title" to "Move from Grok Bot",
             "AgentLines.kt: field.label" to "Name",
             "DeskTeam.kt: title" to "Move Bo to Design\\?",
             "BotFiles.kt: title" to ".*memory\\.md.*",

@@ -23,6 +23,7 @@ import androidx.core.content.FileProvider
 import app.zerohead.mobile.lib.MAX_MEDIA_BYTES
 import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
 import app.zerohead.mobile.lib.MAX_RECORDING_BYTES
+import app.zerohead.mobile.lib.MOVE_REPLY_BYTES
 import app.zerohead.mobile.lib.PhoneFile
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -35,7 +36,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 @Composable
-internal actual fun rememberPhonePicker(onFile: (Result<PhoneFile>) -> Unit): PhonePicker? {
+internal actual fun rememberPhonePicker(onTexts: ((Result<List<PhoneFile>>) -> Unit)?, onFile: (Result<PhoneFile>) -> Unit): PhonePicker? {
     val context = LocalContext.current
     val current = rememberUpdatedState(onFile)
     val scope = rememberCoroutineScope()
@@ -55,16 +56,31 @@ internal actual fun rememberPhonePicker(onFile: (Result<PhoneFile>) -> Unit): Ph
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MEDIA_SELECTION_LIMIT), receive)
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), receive)
+    val texts = if (onTexts == null) null else {
+        val give = rememberUpdatedState(onTexts)
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        var left = MOVE_REPLY_BYTES
+                        uris.map { context.readFile(it, left).also { file -> left -= file.bytes.size + 1 } }
+                    }
+                }
+                give.value(result)
+            }
+        }
+    }
     return PhonePicker(
         photos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
         documents = { includeDocuments ->
             val types = arrayOf("image/*", "video/*", "audio/*")
             documents.launch(if (includeDocuments) types + app.zerohead.mobile.lib.documentTypes.keys else types)
         },
+        texts = { texts?.launch(arrayOf("text/plain", "text/markdown", "text/x-markdown")) },
     )
 }
 
-private fun Context.readFile(uri: Uri): PhoneFile {
+private fun Context.readFile(uri: Uri, limit: Int = MAX_MEDIA_BYTES): PhoneFile {
     val resolver = contentResolver
     val (name, size) = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
         ?.use { cursor ->
@@ -73,8 +89,8 @@ private fun Context.readFile(uri: Uri): PhoneFile {
                 name to if (cursor.isNull(1)) 0L else cursor.getLong(1)
             } else null
         } ?: ("Attachment" to 0L)
-    require(size <= MAX_MEDIA_BYTES) { "Files must be 50 MiB or smaller." }
-    val bytes = resolver.openInputStream(uri)?.use { it.readBounded(MAX_MEDIA_BYTES) } ?: error("The file could not be read.")
+    require(size <= limit) { "This file is too large." }
+    val bytes = resolver.openInputStream(uri)?.use { it.readBounded(limit) } ?: error("The file could not be read.")
     return PhoneFile(name, resolver.getType(uri).orEmpty(), bytes)
 }
 

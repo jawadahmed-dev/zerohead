@@ -228,7 +228,7 @@ fun rememberFiles(here: Here, key: String, /** They stay in the draft of this na
 /** With [task] it is a plus that also offers to create a task. */
 @Composable
 fun AddFilesButton(files: Files, enabled: Boolean = true, task: (() -> Unit)? = null) {
-    val found = rememberPhonePicker(files::select)
+    val found = rememberPhonePicker(onFile = files::select)
     val documents = rememberLevels(files.computer).hasDocumentAttachments
     var open by remember(files) { mutableStateOf(false) }
     if (task != null) return Box {

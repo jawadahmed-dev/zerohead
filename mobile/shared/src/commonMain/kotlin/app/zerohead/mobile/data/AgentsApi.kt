@@ -17,6 +17,8 @@ class AgentsApi internal constructor(private val company: CompanyApi) {
     /** Those that can work. Archived and deleted ones are not in it. */
     suspend fun list(): List<Agent> = company.read("agents.list").field("agents")
 
+    internal suspend fun archived(): List<Agent> = company.read("agents.list") { put("archived", true) }.field("agents")
+
     suspend fun get(agent: String): Agent = company.read("agents.get") { put("agent_id", agent) }.field("agent")
 
     suspend fun create(fields: JsonObject): Agent = company.change("agents.create") {
