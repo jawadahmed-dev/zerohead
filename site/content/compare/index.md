@@ -1,16 +1,23 @@
 ---
 title: Compare
-description: Honest architectural comparisons between zerohead, cloud-hosted agent platforms, and ad-hoc terminal tabs or cron scripts.
+description: How zerohead compares with Grok Bot, OpenBot and MausBot, with cloud platforms, and with doing it all in a terminal.
 seo:
-  title: Architectural comparisons · zerohead
+  title: Compare zerohead with other AI agent apps · zerohead
 ---
 
-Different setups fit different teams and workloads. These pages compare zerohead's local control-plane architecture with the two most common alternatives — cloud-hosted agent platforms and raw terminal tabs or cron scripts — including where those alternatives are the better fit.
+Each page says when the other choice is the better one. Prices and features of other products carry the date we read them.
 
-## Comparisons
+## Other apps
 
-- **[Local control plane vs. cloud-hosted agent platforms](/compare/local-control-plane-vs-cloud-agent-platforms)** — Tradeoffs around data residency, credentials, existing CLI subscriptions, uptime, sandboxing, and multi-user collaboration.
-- **[Zerohead vs. raw terminal tabs and cron scripts](/compare/zerohead-vs-terminal-tabs-and-cron-scripts)** — When plain interactive terminals and shell cron jobs are simpler and enough, and when durable tasks, Git worktrees, shared memory, and spend limits pay off.
+- [Grok Bot alternatives](/compare/grok-bot-alternatives) helps you pick between three apps you can run yourself.
+- [zerohead and Grok Bot](/compare/zerohead-vs-grok-bot) is about whose computer the bots work on, who picks the AI and what it costs.
+- [zerohead and OpenBot](/compare/zerohead-vs-openbot) covers use at work, spending limits and phones.
+- [zerohead and MausBot](/compare/zerohead-vs-mausbot) covers approvals, limits and the cloud.
+
+## Other ways to work
+
+- [On your computer or in the cloud](/compare/local-control-plane-vs-cloud-agent-platforms) looks at where your data, sign-ins and agents live.
+- [Terminal tabs and scripts](/compare/zerohead-vs-terminal-tabs-and-cron-scripts) says when a terminal is enough.
 
 ## Related guides
 

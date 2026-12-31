@@ -14,6 +14,11 @@ stage:
   headline: Open it, and see what needs you.
   copy: This is a sample company. Answer Dee and Cy, or look around.
 chapters:
+  - id: setup
+    headline: No terminal. You press buttons and sign in.
+    link:
+      label: See every step
+      to: /docs/get-started/install
   - id: teams
     headline: Tell one. The team gets on with it.
     copy: Your lead splits the work, hands it to the right teammate and comes back with one answer. You see who does what, and you can stop any of it.
@@ -44,6 +49,13 @@ chapters:
     link:
       label: Use it from your phone
       to: /docs/get-started/sign-in#add-your-next-phone-or-computer
+setup:
+  - title: Download it and open it
+    copy: Choose Skip sign-up and you can start on this computer. Windows and Mac warn you the first time, and we show you what to press.
+  - title: Sign in to the AI you use
+    copy: Pick Claude Code, Codex or another tool. If it is missing, zerohead can install most of them for you. Then sign in with the account you already have.
+  - title: Name your first bot
+    copy: Say what it should help with, in your own words. It writes first, and you answer like in any chat.
 limits:
   - title: Review requests in your Inbox
     copy: Choose which actions in connected apps need your approval. Read the request before you decide.
@@ -54,6 +66,8 @@ limits:
 faq:
   title: Common questions
   items:
+    - question: Is it hard to set up?
+      answer: No. You download the app, sign in to an AI tool you already use and name your first bot. You type no commands. Windows and Mac show a warning the first time, because Microsoft and Apple have not checked zerohead, and the install guide shows what to press.
     - question: Do I need an account?
       answer: No. On one computer, choose Skip sign-up. A free account connects up to three devices and lets you receive WhatsApp messages and Composio events. Your computer keeps your companies and runs your agents.
     - question: Where are my files, memory and passwords kept?
@@ -78,6 +92,14 @@ guides:
     - label: All use cases
       to: /use-cases
   comparisons:
+    - label: Grok Bot alternatives
+      to: /compare/grok-bot-alternatives
+    - label: zerohead and Grok Bot
+      to: /compare/zerohead-vs-grok-bot
+    - label: zerohead and OpenBot
+      to: /compare/zerohead-vs-openbot
+    - label: zerohead and MausBot
+      to: /compare/zerohead-vs-mausbot
     - label: On your computer or in the cloud
       to: /compare/local-control-plane-vs-cloud-agent-platforms
     - label: zerohead or terminal tabs and scripts

@@ -54,14 +54,15 @@ export function WeekPicture() {
   </ul>
 }
 
-const spent = [['Ada', '$18.40 of $45', 'w-[41%]'], ['Bo', '$12.60 of $35', 'w-[36%]'], ['Dee', '$3.50 of $15', 'w-[23%]']]
+const spent = [['Ada', '$18.40 of $45', 'w-[41%]'], ['Bo', '$12.60 of $35', 'w-[36%]'], ['Dee', '$14.70 of $15', 'w-[98%]']]
 
 export const limitPictures = [
   <Picture key="words" className="" says="A request to approve shows the whole email to Marta.">
     <p className="paper"><small>To marta@example.com</small>Hi Marta, sorry about the bent corner.</p>
   </Picture>,
-  <Picture key="spent" className="picture-spent" says="Ada, Bo and Dee each have a monthly limit and show how much of it is spent.">
+  <Picture key="spent" className="picture-spent" says="Ada, Bo and Dee each have a monthly limit and show how much of it is spent. Dee has almost reached hers, so her next run waits.">
     {spent.map(([who, amount, width]) => <div key={who}><p>{who} <b>{amount}</b></p><div className="meter"><i className={width} /></div></div>)}
+    <p>Dee <b>Held, budget used up</b></p>
   </Picture>,
   <Picture key="failed" className="" says="Bo could not open the order page, and you can let him try again.">
     <div className="sample-line"><Character who="Bo" mood="failed" small /><span><b>Order page</b><small>The site did not open.</small></span><span className="btn small">Try again</span></div>

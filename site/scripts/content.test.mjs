@@ -136,7 +136,7 @@ test('emits seven ordered sections and uses a custom canonical site in every fee
     for (const feed of [conciseFeed, fullFeed, sitemap]) assert.ok(feed(manifest).includes(site + path))
   }
   const complete = fullFeed(manifest)
-  assert.deepEqual([...complete.matchAll(/^## (\d)\. (?:Product Summary|Installation Overview|Documentation|Use Cases|Architectural Comparisons|Changelog|Privacy Policy)/gm)].map(match => match[1]), '1234567'.split(''))
+  assert.deepEqual([...complete.matchAll(/^## (\d)\. (?:Product Summary|Installation Overview|Documentation|Use Cases|Comparisons|Changelog|Privacy Policy)/gm)].map(match => match[1]), '1234567'.split(''))
   assert.ok(complete.indexOf('### Company memory') < complete.indexOf('### OpenRouter'))
   assert.ok(complete.indexOf('### Solo founders') < complete.indexOf('### Budget-safe agent runs'))
   assert.match(complete, /\n$/)

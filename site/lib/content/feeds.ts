@@ -83,9 +83,13 @@ ${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one
 - [Phone and Telegram approvals](${site}/use-cases/phone-and-telegram-approvals): Decide approvals, answer questions, and create quick tasks from your phone with the zerohead app or a single-owner Chat bridge.
 - [Budget-safe agent runs](${site}/use-cases/budget-safe-agent-runs): Bound subscription usage and API spend with finite runs, fail-closed monthly budgets, per-call approvals, and fallback models.
 
-## Architectural comparisons
+## Comparisons
 
-- [Comparisons overview](${site}/compare): Honest architectural tradeoffs for local agent orchestration.
+- [Comparisons overview](${site}/compare): How zerohead compares with other AI agent apps and other ways to work.
+- [Grok Bot alternatives](${site}/compare/grok-bot-alternatives): Three free apps that run a team of AI bots on your own computer, and which one to pick.
+- [zerohead and Grok Bot](${site}/compare/zerohead-vs-grok-bot): Whose computer the bots work on, who picks the AI, price and limits.
+- [zerohead and OpenBot](${site}/compare/zerohead-vs-openbot): Use at work, spending limits, phones and sharing.
+- [zerohead and MausBot](${site}/compare/zerohead-vs-mausbot): Approvals, spending limits, cloud and license.
 - [Local control plane vs. cloud-hosted agent platforms](${site}/compare/local-control-plane-vs-cloud-agent-platforms): Tradeoffs between running agents locally with zerohead and delegating to a cloud-hosted agent platform.
 - [Zerohead vs. raw terminal tabs and cron scripts](${site}/compare/zerohead-vs-terminal-tabs-and-cron-scripts): When ad-hoc terminal sessions and shell cron jobs are enough, and when a local control plane pays off.
 
@@ -233,7 +237,7 @@ export function fullFeed({ siteUrl: site, repoUrl: repo, version: appVersion, in
     installLines.join('\n'),
     ['## 3. Documentation', ...docs.filter(doc => repo || !doc.path.startsWith('/docs/contributing/')).map(format)].join('\n\n'),
     ['## 4. Use Cases', ...guidePages(guides[0].index, home.guides.useCases).map(format)].join('\n\n'),
-    ['## 5. Architectural Comparisons', ...guidePages(guides[1].index, home.guides.comparisons).map(format)].join('\n\n'),
+    ['## 5. Comparisons', ...guidePages(guides[1].index, home.guides.comparisons).map(format)].join('\n\n'),
     ['## 6. Changelog', format(pages.get('/changelog')!)].join('\n\n'),
     ['## 7. Privacy Policy', format(pages.get('/privacy')!)].join('\n\n'),
   ]

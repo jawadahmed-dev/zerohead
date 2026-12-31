@@ -79,6 +79,11 @@ export default function Home() {
         <p className="under-title">{home.stage.copy}</p>
         <HomeSample />
       </section>
+      {chapter('setup', <ol className="limits">
+        {home.setup.map((step, index) => <li key={step.title} className="card">
+          <h3>{index + 1}. {step.title}</h3><p>{step.copy}</p>
+        </li>)}
+      </ol>, 'full')}
       {chapter('teams', <TeamPicture />, 'left')}
       {chapter('week', <WeekPicture />, 'full')}
       {chapter('limits', <ul className="limits">
