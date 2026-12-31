@@ -295,7 +295,7 @@ The Ctrl/Cmd+K bar, the model picker and menus are not dialogs and keep their ow
 
 ### Navigation
 
-The name at the top is the company with its computer under it, on a phone too. It opens one list: each computer with its companies under it, one tick, then what can be done. A computer that is off keeps its companies there, in the quietest text colour.
+The name at the top is the company with its computer under it, on a phone too. It opens one list: each computer with its companies under it, one tick, then what can be done. A computer that is off keeps its companies there, a little paler, and says **Offline**.
 
 The sidebar is dense: 28 px for a place, 34 px for a teammate with a 25 px character, 26 px for a line of that list. On a phone a teammate takes 46 px, and a line of that list 40 px, the one exception from the 44 px of everything else that is pressed.
 

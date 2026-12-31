@@ -208,7 +208,7 @@ private fun Line(text: String, icon: ImageVector? = null, on: Boolean = false, s
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, size = 16.dp, color = colors.textMuted)
-        Text(text, Modifier.weight(1f), lineStyle().copy(fontWeight = FontWeight(if (on) 600 else 400)), if (on) colors.text else if (quiet) colors.textMuted else colors.textSecondary)
+        Text(text, Modifier.weight(1f), lineStyle().copy(fontWeight = FontWeight(if (on) 600 else 400)), if (on) colors.text else if (quiet) colors.textMuted.copy(alpha = 0.8f) else colors.textSecondary)
         if (on) Icon(Lucide.Check, size = 15.dp, color = colors.text)
     }
 }

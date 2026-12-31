@@ -134,14 +134,17 @@ fun Shell(phone: Phone) {
         }
     }
     // Pressed in the switcher while another computer was open.
-    val wanted = LocalPlaces.current?.wanted ?: phone.account.wanted
+    val places = LocalPlaces.current
+    val wanted = places?.wanted ?: phone.account.wanted
     val asksFor = wanted.at?.takeIf { it.computer == phone.stage.computer.id }?.company
     LaunchedEffect(asksFor, all != null) {
         if (asksFor == null || all == null) return@LaunchedEffect
         if (all.any { it.id == asksFor }) chosen = asksFor
         wanted.at = null
     }
-    LaunchedEffect(all) { if (all != null && !phone.stage.signIn.paired) KnownCompanies(phone.platform.settings).keep(phone.stage.computer.id, all) }
+    // A phone that was paired with a code has no list of computers. In a window no computer has a sign-in of its own.
+    val listed = places != null || !phone.stage.signIn.paired
+    LaunchedEffect(all, listed) { if (all != null && listed) KnownCompanies(phone.platform.settings).keep(phone.stage.computer.id, all) }
     val company = all?.let { list -> list.firstOrNull { it.id == asksFor } ?: list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
     if (company != null && !startingFirst) {
         // Another company is another shell: no screen, list or draft of the one before stays.
