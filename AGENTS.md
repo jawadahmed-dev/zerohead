@@ -204,7 +204,7 @@ admission counts toward the rolling install limit, including cancellation.
   nowhere in this repository: not in code, identifiers, headers or environment
   variables, and not in documents. Use zerohead equivalents in code, and write
   "the reference system" in documents.
-- **License:** MIT (`LICENSE`). The repository is public (`jawadahmedtaj/zerohead`, since 2026-12-07; it was `Adoms-io/zerohead`, which redirects),
+- **License:** MIT (`LICENSE`). The repository is public (`jawadahmed-dev/zerohead`; it was `jawadahmedtaj/zerohead`, which redirects: never create a repository there again),
   so don't commit secrets, personal data, or anything that can't be released under MIT.
 - **Spending safety:** a bug must never make agents run in a loop, because each run
   costs money. Agent changes to routines, triggers and check-ins go through `automation_change`

@@ -27,7 +27,7 @@ export async function audit(dir, { installer, repoUrl }, contentDir = process.en
     ...strings(parseYAML(source)),
     ...other.flat().filter(value => !active.has(value)),
   ].filter(value => value.length > 20 && !value.startsWith('/') && !value.includes('{repo}'))
-  if (!repoUrl) banned.push('Free and open source', 'git clone', 'https://github.com/jawadahmedtaj/zerohead')
+  if (!repoUrl) banned.push('Free and open source', 'git clone', 'https://github.com/jawadahmed-dev/zerohead')
   else banned.push('not public yet')
   if (!installer.ready) banned.push('/install.sh', 'curl -fsSL')
   if (!installer.macos_windows) banned.push('/install.ps1', 'irm https://zerohead.app')
