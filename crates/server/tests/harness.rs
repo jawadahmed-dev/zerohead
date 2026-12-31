@@ -91,11 +91,15 @@ async fn nothing_is_connected_after_an_update_and_an_unconnected_harness_starts_
     assert!(rows[6..].iter().all(|row| row["state"] != "connected"));
     for row in &rows[..6] {
         assert_ne!(row["state"], "connected", "{row}");
+        // OpenCode and Pi have no installer zerohead can run on Windows: the maker's line is shown.
+        let on_windows =
+            cfg!(windows) && !["opencode", "pi"].contains(&row["harness"].as_str().unwrap());
         assert!(
             row["install"]["command"]
                 .as_str()
                 .unwrap()
-                .starts_with("curl ")
+                .starts_with(if on_windows { "irm " } else { "curl " }),
+            "{row}"
         );
         assert!(
             row["install"]["vendor_url"]

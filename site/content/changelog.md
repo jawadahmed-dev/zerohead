@@ -1,11 +1,23 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.42.0, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.43.0, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to switch to notify-only or turn checks off, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.43.0 — 2026-12-31
+
+### Added
+
+- **Move from Grok Bot.** Ask your bots there to write down their setup, paste the replies into zerohead and look through everything before it is saved. Instructions, skills, notes and matching routines come over. Agents and routines start paused. You find it under **Team**, and on the first screen of a new zerohead.
+- **Install AI tools on Windows from the app.** Claude Code, Codex, Cursor and Antigravity now have the **Install** button there too. It runs the maker's own installer, and you see the exact line first.
+- **Phone notifications name the computer** they come from when your account has more than one.
+
+### Fixed
+
+- Pressing a phone notification opens the computer it came from, and the old chat no longer shows while the right one loads.
 
 ## 0.42.0 — 2026-12-31
 
