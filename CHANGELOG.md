@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-31
+
+### Added
+
+- **Move from Grok Bot.** Ask your bots there to write down their setup, paste the replies into zerohead and look through everything before it is saved. Instructions, skills, notes and matching routines come over. Agents and routines start paused. You find it under **Team**, and on the first screen of a new zerohead.
+- **Install AI tools on Windows from the app.** Claude Code, Codex, Cursor and Antigravity now have the **Install** button there too. It runs the maker's own installer, and you see the exact line first.
+- **Phone notifications name the computer** they come from when your account has more than one.
+
+### Fixed
+
+- Pressing a phone notification opens the computer it came from, and the old chat no longer shows while the right one loads.
+
 ## [0.42.0] - 2026-12-31
 
 **What to know before you update**
