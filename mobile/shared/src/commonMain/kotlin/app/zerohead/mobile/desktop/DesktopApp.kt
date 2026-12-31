@@ -186,6 +186,7 @@ internal class Places(
 fun DesktopBackground(desk: Desk, state: DesktopState, gate: AccountGate = NoAccountYet) {
     LaunchedEffect(state, state.turn) { state.look() }
     gate.Background(desk)
+    RestartInAPause(desk)
     // The one that is shown, or else the first: all of them at once could say the same thing twice.
     (state.local.firstOrNull { it.id == state.chosenId } ?: state.local.firstOrNull())?.let { place ->
         ListenToNotices(place, desk, { state.local.filter { it.here && it.id != place.id } }) { state.show(it) }

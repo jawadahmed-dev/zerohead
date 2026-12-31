@@ -40,12 +40,18 @@ fn main() {
                 assert!(!required, "Install libwebkit2gtk-4.1-dev");
                 return;
             };
-            build.includes(lib.include_paths).file("native/linux.c");
+            build
+                .includes(lib.include_paths)
+                .file("native/linux.c")
+                .file("native/loader_linux.c");
         }
         "macos" => {
             println!("cargo:rustc-link-lib=framework=Cocoa");
             println!("cargo:rustc-link-lib=framework=WebKit");
-            build.flag("-fobjc-arc").file("native/mac.m");
+            build
+                .flag("-fobjc-arc")
+                .file("native/mac.m")
+                .file("native/loader_mac.m");
         }
         "windows" => {
             let Some(sdk) = env::var_os("WEBVIEW2_SDK") else {
@@ -66,6 +72,9 @@ fn main() {
                 "advapi32",
                 "shell32",
                 "oleaut32",
+                "gdi32",
+                "gdiplus",
+                "dwmapi",
             ] {
                 println!("cargo:rustc-link-lib={lib}");
             }
@@ -74,7 +83,8 @@ fn main() {
                 .include(native.join("include"))
                 .flag("/std:c++17")
                 .flag("/EHsc")
-                .file("native/windows.cpp");
+                .file("native/windows.cpp")
+                .file("native/loader_windows.cpp");
         }
         _ => {
             assert!(!required);

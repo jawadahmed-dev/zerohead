@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The desktop app updates by itself.** Once a new version is fetched and tried, the app closes in a pause, shows a small "Updating zerohead" window and opens again. It waits while you type, record or have a dialog open.
+
+### Fixed
+
+- Closing the app while it tried a new version counted as a failed try, so the app stayed on the old version for hours and did not say so. It now goes on at the next start, and Settings says when the app is getting its update.
+
 ## [0.44.0] - 2026-12-31
 
 ### Changed

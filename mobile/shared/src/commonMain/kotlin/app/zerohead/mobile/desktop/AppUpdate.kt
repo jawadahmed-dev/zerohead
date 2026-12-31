@@ -2,12 +2,23 @@ package app.zerohead.mobile.desktop
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import app.zerohead.mobile.platform.SettingsStore
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.seconds
 
 sealed interface AppUpdate {
     data class Package(val version: String, val download: () -> Unit, val later: () -> Unit) : AppUpdate
-    data class Ready(val restart: () -> Unit) : AppUpdate
+
+    /** It is fetched and tried beside the app, which goes on meanwhile. */
+    data class Preparing(val version: String) : AppUpdate
+
+    /** It was tried beside this one and closes the app for a moment. [quiet] says that nobody is using the app right now. */
+    data class Ready(val quiet: () -> Boolean = { false }, val restart: () -> Unit) : AppUpdate
+
+    /** It did not open here. It is tried again, and after [UpdateAttempts.MOST] times it is [Why.FAILED]. */
+    data class Again(val version: String) : AppUpdate
     data class Service(val version: String) : AppUpdate
 
     /** The app cannot put it in place itself. */
@@ -160,6 +171,18 @@ fun compareVersions(one: String, two: String): Int {
     val left = versionNumbers(one).orEmpty()
     val right = versionNumbers(two).orEmpty()
     return left.zip(right).firstOrNull { it.first != it.second }?.let { it.first.compareTo(it.second) } ?: left.size.compareTo(right.size)
+}
+
+/** Puts a new app in place by itself, in a pause and only when nothing is lost by it. */
+@Composable
+internal fun RestartInAPause(desk: Desk) {
+    val update = desk.system.appUpdate as? AppUpdate.Ready ?: return
+    LaunchedEffect(update) {
+        while (true) {
+            if (desk.canRestart && update.quiet()) update.restart()
+            delay(1.seconds)
+        }
+    }
 }
 
 /** Recheck at the press too, even if the button hasn't redrawn since a recording began. */

@@ -119,3 +119,35 @@ with socketserver.TCPServer(('127.0.0.1', 0), Denied) as http, socketserver.UDPS
     assert not seen, seen
 if os.name == 'nt':
     print('Remote sockets sampled during WebView2 startup and capture (process and port):', sorted(connections))
+
+
+# The window that stands in for the app while an update is put in place. It goes when the new app is there.
+from PIL import ImageGrab
+with tempfile.TemporaryDirectory() as folder:
+    mark = Path(folder) / 'app-update.loader'
+    mark.touch()
+    with subprocess.Popen([program, '--updating', mark]) as p:
+        ended = threading.Timer(30, p.kill)
+        ended.start()
+        try:
+            share = 0
+            until = time.monotonic() + 20
+            while share < .4 and time.monotonic() < until:
+                time.sleep(.5)
+                screen = ImageGrab.grab().convert('RGB')
+                x, y = screen.width // 2, screen.height // 2
+                middle = screen.crop((x - 100, y - 100, x + 100, y + 100))
+                near = sum(all(abs(a - b) < 14 for a, b in zip(pixel, (0x15, 0x14, 0x13))) for pixel in middle.getdata())
+                share = near / 40000
+            time.sleep(1)
+            screen = ImageGrab.grab().convert('RGB')
+            screen.save(out / 'loader.png')
+            assert share >= .4, f'the loader is not on the screen: {share}'
+            assert p.poll() is None, 'the loader did not stay'
+            mark.unlink()
+            assert p.wait(timeout=3) == 0
+        finally:
+            ended.cancel()
+            if p.poll() is None:
+                p.kill()
+print('The loader came and went')

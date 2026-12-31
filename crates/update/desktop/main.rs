@@ -1,7 +1,7 @@
 //! Invoked from outside the app directory. The version of the service is a ceiling,
 //! never evidence of a valid release. No service or database access in this process.
 use semver::Version;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -10,6 +10,10 @@ use zerohead_update::{Outcome, Updater, desktop};
 /// Beside this helper: the folders it made, and the version that could not be put in place at the end.
 const FOLDERS: &str = "app-update.folders";
 const FAILED: &str = "app-update.failed";
+/// There while the loader is to be seen. The app takes it away once it is drawn (`AppUpdates.kt`).
+const LOADER: &str = "app-update.loader";
+/// What the app copies beside itself, each with its version in front.
+const COPIES: [&str; 2] = ["-zerohead-app-update", "-zerohead-page"];
 
 /// An earlier helper can still be fetching, or waiting for its app to quit. The installer
 /// knows exit 6. Never time out a move itself, only the wait to start.
@@ -100,17 +104,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for entry in std::fs::read_dir(&home)?.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let suffix = if cfg!(windows) {
-                "-zerohead-app-update.exe"
-            } else {
-                "-zerohead-app-update"
-            };
-            if let Some(version) = name.strip_suffix(suffix)
+            let copy = name
+                .strip_suffix(std::env::consts::EXE_SUFFIX)
+                .and_then(|name| COPIES.iter().find_map(|copy| name.strip_suffix(copy)));
+            if let Some(version) = copy
                 && (all || version != env!("CARGO_PKG_VERSION"))
                 && Version::parse(version).is_ok()
             {
                 let _ = std::fs::remove_file(entry.path());
             }
+        }
+        if all {
+            let _ = std::fs::remove_file(home.join(LOADER));
         }
         return Ok(());
     }
@@ -176,16 +181,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!("ready {version}");
     io::stdout().flush()?;
-    // EOF comes after all the JVM shutdown hooks, including the draft writer.
-    let mut answer = String::new();
-    io::stdin().take(16).read_to_string(&mut answer)?;
-    if answer == "remove\n" {
-        drop(staged);
-        remove_downloads(&home, &app)?;
-        return Ok(());
-    }
-    if answer != "quit\n" && answer != "restart\n" {
-        return Ok(());
+    let answer = answer(BufReader::new(io::stdin().take(32)), || show_loader(&home))?;
+    match answer {
+        Answer::Remove => {
+            drop(staged);
+            remove_downloads(&home, &app)?;
+            return Ok(());
+        }
+        Answer::Nothing => return Ok(()),
+        Answer::Quit | Answer::Restart | Answer::Hidden => {}
     }
     #[cfg(windows)]
     let result = arrange_repair(staged.directory()).and_then(|()| staged.replace());
@@ -213,7 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .status();
         }
     }
-    if answer == "restart\n" {
+    if matches!(answer, Answer::Restart | Answer::Hidden) {
         // On failure this starts the restored copy. Do not pass the helper's pipe on.
         let mut command = Command::new(desktop::launcher(&app));
         // The app hands this folder on to what it opens, and it must not be one that is moved.
@@ -221,14 +225,74 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(home) = std::env::var_os("USERPROFILE") {
             command.current_dir(home);
         }
+        // It was in the tray, and an update is no reason to bring its window up.
+        if answer == Answer::Hidden {
+            command.arg("--hidden");
+        }
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::null());
+        if let Err(error) = command.spawn() {
+            let _ = std::fs::remove_file(home.join(LOADER));
+            return Err(error.into());
+        }
     }
     result?;
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Answer {
+    Quit,
+    Restart,
+    Hidden,
+    Remove,
+    Nothing,
+}
+
+/// What the app says, which holds only once it has closed: EOF comes after all the JVM shutdown hooks,
+/// including the draft writer. A restart is said before that, so `loader` is there when the window goes.
+fn answer(mut app: impl BufRead, loader: impl FnOnce()) -> io::Result<Answer> {
+    let mut said = String::new();
+    app.read_line(&mut said)?;
+    if said == "restart\n" {
+        loader();
+    }
+    app.read_to_string(&mut said)?;
+    // A line that was cut off is no answer.
+    Ok(match said.rsplit_terminator('\n').next() {
+        _ if !said.ends_with('\n') => Answer::Nothing,
+        Some("quit") => Answer::Quit,
+        Some("restart") => Answer::Restart,
+        Some("hidden") => Answer::Hidden,
+        Some("remove") => Answer::Remove,
+        _ => Answer::Nothing,
+    })
+}
+
+/// The small window between the old app and the new one. An update never waits for it or fails with it.
+fn show_loader(home: &Path) {
+    let program = home.join(format!(
+        "{}-zerohead-page{}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::EXE_SUFFIX
+    ));
+    let mark = home.join(LOADER);
+    if !program.is_file() || std::fs::write(&mark, "").is_err() {
+        return;
+    }
+    let started = Command::new(program)
+        .arg("--updating")
+        .arg(&mark)
+        .current_dir(home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if started.is_err() {
+        let _ = std::fs::remove_file(mark);
+    }
 }
 
 fn remove_downloads(home: &Path, app: &Path) -> io::Result<()> {
@@ -368,4 +432,43 @@ fn arrange_repair(dir: &Path) -> io::Result<()> {
         return Err(io::Error::other("could not arrange recovery"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn the_loader_comes_only_with_a_restart_that_was_seen() {
+        for (said, meant, loads) in [
+            ("quit\n", Answer::Quit, false),
+            ("restart\n", Answer::Restart, true),
+            ("hidden\n", Answer::Hidden, false),
+            ("remove\n", Answer::Remove, false),
+            // zerohead is removed while the app goes: nothing may be put in place then.
+            ("restart\nremove\n", Answer::Remove, true),
+            ("", Answer::Nothing, false),
+            ("quit", Answer::Nothing, false),
+            ("rubbish\n", Answer::Nothing, false),
+        ] {
+            let loaded = Cell::new(false);
+            let answer = answer(said.as_bytes(), || loaded.set(true)).unwrap();
+            assert_eq!((answer, loaded.get()), (meant, loads), "{said:?}");
+        }
+    }
+
+    /// The app is still open when it says so, and closes only after this.
+    #[test]
+    fn the_loader_does_not_wait_for_the_app_to_close() {
+        let (app, mut end) = io::pipe().unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        let helper =
+            std::thread::spawn(move || answer(BufReader::new(app), || tell.send(()).unwrap()));
+        end.write_all(b"restart\n").unwrap();
+        told.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(!helper.is_finished());
+        drop(end);
+        assert_eq!(helper.join().unwrap().unwrap(), Answer::Restart);
+    }
 }

@@ -1,21 +1,58 @@
 //! One bounded request. The app keeps stdin open for the lifetime of the request. A
 //! supervisor owns the profile and the deadline even when native code hangs or crashes.
+//!
+//! With `--updating <file>` it is the small window that stands in for the app while an update is put in
+//! place. The updater (`crates/update/desktop/main.rs`) starts a copy of it from outside of the app.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![allow(unsafe_code)]
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::io::{self, BufRead, Read, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LIMIT: u64 = 16 * 1024 * 1024;
 
 fn main() {
-    if std::env::args_os().nth(1).as_deref() == Some("--draw".as_ref()) {
+    let mut words = std::env::args_os().skip(1);
+    let first = words.next();
+    if first.as_deref() == Some("--updating".as_ref()) {
+        if let Some(mark) = words.next() {
+            updating(PathBuf::from(mark));
+        }
+    } else if first.as_deref() == Some("--draw".as_ref()) {
         let _ = draw();
     } else if let Some(bytes) = supervise() {
         let _ = io::stdout().write_all(&bytes);
+    }
+}
+
+/// Shown until the new app takes `mark` away, which it does once it is drawn. An app that never gets there
+/// must not leave this on the screen.
+fn updating(mark: PathBuf) {
+    std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(60);
+        while mark.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // At once, while the other thread still draws.
+        #[cfg(unix)]
+        // SAFETY: nothing of this process has to be written or cleaned up.
+        unsafe {
+            libc::_exit(0);
+        }
+        #[cfg(not(unix))]
+        std::process::exit(0);
+    });
+    #[cfg(system_view)]
+    {
+        let icon = include_bytes!("../../../mobile/desktopApp/icons/128x128@2x.png");
+        // SAFETY: the picture is static, and the native side only reads it.
+        unsafe {
+            loader(icon.as_ptr(), icon.len() as i32);
+        }
     }
 }
 
@@ -84,6 +121,7 @@ fn supervise() -> Option<Vec<u8>> {
 
 #[cfg(system_view)]
 unsafe extern "C" {
+    fn loader(png: *const u8, length: i32);
     fn snapshot(html: *const std::ffi::c_char, width: i32, pixels: i32);
     #[cfg(windows)]
     fn watch(child: *mut std::ffi::c_void) -> *mut std::ffi::c_void;

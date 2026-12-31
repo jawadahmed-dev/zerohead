@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.window.FrameWindowScope
@@ -90,6 +91,7 @@ fun main(args: Array<String>) {
         if (removes) over = true else desk.quitOrAsk({ shown = true; called++ }) { over = true }
     }
     system.leave = { leave() }
+    system.shown = { shown }
     // At login the window stays away, unless there is no icon to open it with.
     shown = "--hidden" !in args || !system.stays
     fun ask() = desk.askToRemove {
@@ -141,6 +143,10 @@ fun main(args: Array<String>) {
                 DesktopWindow.show(window) { window.windowHandle }
                 if (trial) Files.writeString(folder.resolve("window.pid"), ProcessHandle.current().pid().toString())
                 window.watchDrawing { desk.slow = it }
+            }
+            LaunchedEffect(Unit) {
+                repeat(2) { withFrameNanos {} }
+                AppUpdates.opened(folder)
             }
             LaunchedEffect(place) { snapshotFlow { Triple(place.placement, place.position, place.size) }.collect { keepPlace(platform.settings, place) } }
             LaunchedEffect(called) { if (called > 0) window.toTheFront() }
