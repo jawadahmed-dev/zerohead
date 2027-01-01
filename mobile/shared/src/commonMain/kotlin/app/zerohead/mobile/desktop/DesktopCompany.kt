@@ -190,9 +190,9 @@ private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable 
     val at by nav.currentBackStackEntryAsState()
     val open = at?.destination?.hasRoute<NothingRoute>() == false
     val room = maxWidth
+    val part = if (here.sections.now == Section.TODAY) TODAY_PANE else LIST_PANE
     val both = room >= part.least + part.rest
     var whole by rememberSaveable { mutableStateOf(false) }
-    val part = if (here.sections.now == Section.TODAY) TODAY_PANE else LIST_PANE
     val width = rememberWidth(part)
     val first = remember(at) { nav.previousBackStackEntry?.destination?.hasRoute<NothingRoute>() != false }
     val pane = Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) { nav.popBackStack(NothingRoute, inclusive = false) }
