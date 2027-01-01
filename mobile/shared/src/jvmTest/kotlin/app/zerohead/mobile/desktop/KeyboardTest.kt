@@ -156,7 +156,15 @@ private val PARTS = mapOf(
                 "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
             )),
         ),
-        listOf(Shown(Opening(Section.TEAM, ChatRoute("ch1", "Ada"))) { press("Add files or a task"); press("Create task") }),
+        listOf(
+            Shown(Opening(Section.TEAM, ChatRoute("ch1", "Ada"))) { press("Add files or a task"); press("Create task") },
+            // The menu of each task says the same, so the walk goes through it once.
+            Shown(Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON)) { press("More for this task"); press("Mark as done") },
+            Shown(Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON + mapOf(
+                "runs.list task_id=t2" to """{"runs":[]}""", "agents.hold_status" to """{"held":false}""",
+                "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+            ))) { press("More for this task"); press("Stop the work") },
+        ),
     ),
     "memory" to Part(
         listOf("screens/memory", "screens/library"),
