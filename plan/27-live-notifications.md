@@ -76,3 +76,13 @@ The live notification carries agent names, task titles and the live step, all of
 1. The live notification is on for phones and off for desktops.
 2. It closes when work ends, with no "All done" message.
 3. There are no alerts for finished tasks: the live notification's count covers them.
+
+## 10. The card on a phone (2027-01-01)
+
+Asked for by the owner, after the live notification of another assistant.
+
+- The push has a `card` beside the plain words (`crates/server/src/live_card.rs`): the state, a title and a line in fixed words, the character at the front, and the numbers of today. An app that does not know it shows the words, and so does a phone for a computer that sends none. It is left out when the message would be longer than Google takes. No API level depends on it.
+- The bar is made of things zerohead knows: tasks finished today in the owner's time zone, what waits for the owner, and agents at work. The only one at work at a job with steps (`plan/59`) shows those. There is never a percentage.
+- Android 16 draws it with `ProgressStyle` and asks for a live update (`mobile/androidApp/…/LiveStatus.kt`). Older phones show the plain words with the character beside them.
+- The button opens the app. A decision is never made from the notification, because the owner reads every word first.
+- The name of a task and what was written in a chat are not on the card.

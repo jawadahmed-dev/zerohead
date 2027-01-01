@@ -10,12 +10,15 @@ import android.content.Intent
 import android.provider.Settings
 import app.zerohead.mobile.account.ACCOUNT_PATH
 import app.zerohead.mobile.account.accountNotice
+import app.zerohead.mobile.character.portrait
 import app.zerohead.mobile.data.Notifications
+import app.zerohead.mobile.lib.LiveCard
 import app.zerohead.mobile.lib.PushNotice
 import app.zerohead.mobile.lib.unreadableNotice
 import app.zerohead.mobile.platform.AndroidKeys
 import app.zerohead.mobile.platform.PhoneNotifications
 import app.zerohead.mobile.platform.Pressed
+import app.zerohead.mobile.platform.SettingsStore
 import com.google.android.gms.tasks.Task
 import com.google.firebase.installations.FirebaseInstallations
 import com.google.firebase.messaging.FirebaseMessaging
@@ -43,7 +46,7 @@ private const val COMPUTER = "app.zerohead.mobile.COMPUTER"
 private const val REPLACED = 1
 
 /** Firebase Cloud Messaging and Android's own notifications. */
-class AndroidNotifications(private val context: Context) : PhoneNotifications {
+class AndroidNotifications(private val context: Context, private val settings: () -> SettingsStore) : PhoneNotifications {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val next = AtomicInteger((System.currentTimeMillis() / 100 % 1_000_000_000).toInt() + 2)
 
@@ -90,15 +93,34 @@ class AndroidNotifications(private val context: Context) : PhoneNotifications {
         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
 
-    fun show(notice: PushNotice) {
+    /** Null when they cannot be drawn: the words are enough. */
+    private suspend fun faces(card: LiveCard): Faces? {
+        val look = card.look ?: return null
+        val (large, small) = context.faceSides()
+        return try {
+            Faces(portrait(look, card.mood, large, false, settings()), portrait(look, card.mood, small, true, settings()))
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun show(notice: PushNotice) {
         if (notice.close) return manager.cancel(notice.tag, REPLACED)
         if (!allowed) return
         val live = notice.tag != null
         val tag = notice.tag ?: "unreadable".takeIf { notice === unreadableNotice } ?: "account".takeIf { notice.path == ACCOUNT_PATH }
         val id = if (tag == null) next.getAndIncrement() else REPLACED
-        val open = Intent(context, MainActivity::class.java).putExtra(PATH, notice.path).putExtra(COMPANY, notice.company).putExtra(COMPUTER, notice.computer)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val request = if (tag == null) id else tag.hashCode()
+        fun open(path: String?): PendingIntent {
+            val open = Intent(context, MainActivity::class.java).putExtra(PATH, path ?: notice.path).putExtra(COMPANY, notice.company).putExtra(COMPUTER, notice.computer)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            // Android tells two apart by this number, and not by where they lead.
+            val request = if (tag == null) id else (tag + path.orEmpty()).hashCode()
+            return PendingIntent.getActivity(context, request, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+        val card = notice.card
+        val faces = card?.let { faces(it) }
         fun build(title: String, body: String) = Notification.Builder(context, if (live) LIVE else ALERTS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -112,9 +134,10 @@ class AndroidNotifications(private val context: Context) : PhoneNotifications {
                 // The name of the computer, beside the app's own.
                 .setSubText(notice.from)
                 .setStyle(Notification.BigTextStyle().bigText(notice.body))
-                .setContentIntent(PendingIntent.getActivity(context, request, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .setContentIntent(open(null))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(build("zerohead", if (live) "Your agents are at work." else unreadableNotice.body).build())
+                .apply { if (card != null) liveCard(context, card, faces, ::open) }
                 .build(),
         )
     }
@@ -147,13 +170,13 @@ class ZeroheadMessages : FirebaseMessagingService() {
     private fun account() {
         app.notifications?.accountNews?.update { it + 1 }
         val notice = runCatching { runBlocking { withTimeoutOrNull(8_000) { accountNotice(app.platform) } } }.getOrNull()
-        if (notice != null) app.notifications?.show(notice)
+        if (notice != null) runBlocking { app.notifications?.show(notice) }
     }
 
     private fun show(message: String?) {
         // The phone's key storage can fail. That is no reason for the app to stop.
         val notice = runCatching { runBlocking { app.inbox?.open(message) } }.getOrDefault(unreadableNotice)
-        if (notice != null) app.notifications?.show(notice)
+        if (notice != null) runBlocking { app.notifications?.show(notice) }
     }
 
     override fun onRegistered(installationId: String) {

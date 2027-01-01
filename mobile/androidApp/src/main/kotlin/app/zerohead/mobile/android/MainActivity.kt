@@ -17,10 +17,10 @@ import kotlinx.coroutines.SupervisorJob
 
 class ZeroheadApplication : Application() {
     /** One for the process, so the activity can be made again without another connection's key or store. */
-    val platform by lazy { AndroidPlatform(this, BuildConfig.CONNECT_URL, BuildConfig.VERSION_NAME, notifications) }
+    val platform: AndroidPlatform by lazy { AndroidPlatform(this, BuildConfig.CONNECT_URL, BuildConfig.VERSION_NAME, notifications) }
 
     /** Null in a build without the Firebase project's file (mobile/README.md). */
-    val notifications by lazy { if (FirebaseApp.getApps(this).isEmpty()) null else AndroidNotifications(this) }
+    val notifications: AndroidNotifications? by lazy { if (FirebaseApp.getApps(this).isEmpty()) null else AndroidNotifications(this) { platform.settings } }
 
     /** Reads messages when there is no screen. */
     val inbox by lazy { notifications?.let { Notifications(platform, it) { ConnectService(platform) } } }

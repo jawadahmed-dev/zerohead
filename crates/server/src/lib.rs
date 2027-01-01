@@ -23,6 +23,7 @@ mod http;
 mod instance_settings;
 mod lenses;
 mod live;
+mod live_card;
 mod mcp;
 pub mod mcp_bridge;
 mod notices;

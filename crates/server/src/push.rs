@@ -15,6 +15,8 @@ use crate::rpc;
 
 /// A push payload is limited to about 4 KB, so the text in it is kept short.
 const MAX_NOTICE_CHARS: usize = 200;
+/// What fits in `MAX_DATA_CHARS` of `connect/src/push/fcm.ts` once it is encrypted and in base64.
+const MAX_LIVE_BYTES: usize = 2_700;
 /// At most one push for failed or timed-out runs per agent in this long.
 const FAILURE_PUSH_WINDOW_MS: i64 = 60 * 60 * 1000;
 
@@ -278,12 +280,13 @@ pub(crate) fn deliver_live(
     title: &str,
     body: &str,
     navigate: &str,
+    card: Option<&crate::live_card::Card>,
 ) {
     let tag = format!("live:{company_id}");
     let payload = if close {
         json!({ "live": true, "tag": tag, "close": true }).to_string()
     } else {
-        json!({
+        let plain = json!({
             "live": true,
             "tag": tag,
             "silent": true,
@@ -293,10 +296,25 @@ pub(crate) fn deliver_live(
                 "body": short_live(body),
                 "navigate": navigate,
             }
-        })
-        .to_string()
+        });
+        with_card(plain, card)
     };
     deliver_payload(state, &payload, Audience::LiveOnly, None);
+}
+
+/// The card goes along where there is room for it. A message that is too long would reach the phone
+/// without its words.
+fn with_card(plain: serde_json::Value, card: Option<&crate::live_card::Card>) -> String {
+    let words = plain.to_string();
+    let Some(card) = card else { return words };
+    let mut whole = plain;
+    whole["card"] = json!(card);
+    let whole = whole.to_string();
+    if whole.len() > MAX_LIVE_BYTES {
+        words
+    } else {
+        whole
+    }
 }
 
 /// One alert, to every program that listens and every subscription. A failed send is logged and
@@ -437,6 +455,30 @@ pub(crate) fn test(state: &AppState, device: &DeviceId) -> rpc::Outcome<zerohead
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_goes_along_only_where_it_fits() {
+        use crate::live_card::{Card, CardState};
+        let card = Card {
+            state: CardState::Working,
+            title: "Bo is writing".into(),
+            text: String::new(),
+            face: None,
+            done: 3,
+            going: 1,
+            needs: 0,
+            steps: None,
+        };
+        let words = |body: &str| json!({ "notification": { "body": body } });
+        let sent = with_card(words("short"), Some(&card));
+        let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(
+            sent["card"],
+            json!({ "state": "working", "title": "Bo is writing", "done": 3, "going": 1, "needs": 0 })
+        );
+        let long = words(&"語".repeat(880));
+        assert_eq!(with_card(long.clone(), Some(&card)), long.to_string());
+    }
 
     #[test]
     fn run_failures_push_once_an_hour_per_agent_and_the_next_push_counts_the_rest() {

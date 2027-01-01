@@ -10,6 +10,9 @@ private val STEP = mapOf(
     "writing" to Mood.WRITE, "planning" to Mood.WRITE, "running" to Mood.BUILD, "using_app" to Mood.BUILD, "thinking" to Mood.THINK,
 )
 
+/** What one that works acts out. */
+internal fun stepMood(step: String?): Mood = STEP[step ?: "thinking"] ?: Mood.THINK
+
 /** In a thread only its own state counts. */
 fun threadMood(state: String): Mood = when (state) {
     "needs" -> Mood.NEEDS
@@ -38,7 +41,7 @@ fun botMood(bot: BotRow): Mood {
             doing?.kind != "run" -> Mood.BUILD
             doing.asking -> Mood.ASK
             doing.purpose == "summary" -> Mood.READ
-            else -> STEP[doing.step ?: "thinking"] ?: Mood.THINK
+            else -> stepMood(doing.step)
         }
         else -> when {
             bot.preview?.kind == "failure" -> Mood.FAILED
