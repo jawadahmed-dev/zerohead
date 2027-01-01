@@ -2,11 +2,12 @@ package app.zerohead.mobile.screens.approvals
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -19,13 +20,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.desktop.Act
 import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.ListHead
 import app.zerohead.mobile.desktop.Room
 import app.zerohead.mobile.desktop.TwoParts
 import app.zerohead.mobile.desktop.idOf
@@ -41,19 +42,15 @@ import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.lib.trackerWrite
 import app.zerohead.mobile.lib.trackerWriteLine
 import app.zerohead.mobile.model.Approval
-import app.zerohead.mobile.parts.Empty
 import app.zerohead.mobile.parts.Finger
-import app.zerohead.mobile.parts.Label
-import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Loaded
 import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
-import app.zerohead.mobile.parts.Raised
+import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
-import app.zerohead.mobile.parts.Sub
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
-import app.zerohead.mobile.parts.Top
 import app.zerohead.mobile.parts.Wide
 import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.live
@@ -77,57 +74,58 @@ private fun ApprovalList(here: Here, width: Dp) {
         here.api.approvals.all()
     }
     val waiting = here.all.approvals
-    if (desk && beside == null && width >= 900.dp) return Screen(here.onBack, wide = Wide.LIST) {
-        item { Top("Approvals", ABOUT) {} }
-        item {
-            TwoParts(one = {
+    if (desk) return Screen(wide = if (beside == null && width >= TWO) Wide.LIST else Wide.WORDS) {
+        val decided = all.value.orEmpty().filter { it.status != "pending" }
+        item("head") { ListHead("Approvals", ABOUT, Modifier.padding(bottom = 14.dp)) }
+        if (beside == null && width >= TWO) item("two") {
+            TwoParts(first = 1.5f, one = {
                 Loaded(waiting, "Loading approvals…") { pending ->
-                    Label("Waiting for you · ${pending.size}")
-                    if (pending.isEmpty()) NothingWaits(here)
-                    for (approval in pending) key(approval.id) { ApprovalListCard(here, approval) }
+                    PathName(waitingWords(pending.size), pending.size, first = true)
+                    if (pending.isEmpty()) PathStep(last = true) { NothingWaits(here) }
+                    pending.forEachIndexed { at, one -> key(one.id) { Asked(here, one, at, at == pending.lastIndex) { ApprovalListCard(here, one) } } }
                 }
             }) {
-                Label("Decided")
-                Loaded(all, "Loading decisions…") { approvals ->
-                    val decided = approvals.filter { it.status != "pending" }
-                    if (decided.isEmpty()) Note(NONE_DECIDED)
-                    for (approval in decided) key(approval.id) { ApprovalLine(here, approval, false, alone = true) }
+                Text("Decided", Modifier.padding(start = 10.dp, top = 9.dp, bottom = 8.dp).semantics { heading() }, Zh.type.label)
+                Loaded(all, "Loading decisions…") {
+                    if (decided.isEmpty()) Note(NONE_DECIDED, Modifier.padding(start = 10.dp))
+                    for (one in decided) key(one.id) { ApprovalLine(here, one, false, alone = true, face = true) }
                 }
+            }
+        } else {
+            live(waiting, "Loading approvals…") { pending ->
+                item("waiting") { PathName(waitingWords(pending.size), pending.size, first = true) }
+                if (pending.isEmpty() && beside == null) item("none") { PathStep { NothingWaits(here) } }
+                itemsIndexed(pending, key = { _, one -> "pending/${one.id}" }) { at, one ->
+                    Asked(here, one, at, false) { if (beside == null) ApprovalListCard(here, one) else ApprovalLine(here, one, opened == one.id, alone = false) }
+                }
+            }
+            item("decided") { PathName("Decided") }
+            live(all, "Loading decisions…") {
+                if (decided.isEmpty()) item("decided/none") { PathStep(last = true) { Note(NONE_DECIDED, Modifier.padding(start = 10.dp, top = 2.dp)) } }
+                itemsIndexed(decided, key = { _, one -> "decided/${one.id}" }) { at, one -> Asked(here, one, at, at == decided.lastIndex) { ApprovalLine(here, one, opened == one.id, alone = beside == null) } }
             }
         }
     }
     Screen(here.onBack) {
-        if (desk) {
-            item { if (beside == null) Top("Approvals", ABOUT) {} else Text("Approvals", Modifier.semantics { heading() }, Zh.type.label) }
-            live(waiting, "Loading approvals…") { pending ->
-                item { Label("Waiting for you · ${pending.size}") }
-                if (pending.isEmpty()) item { if (beside == null) NothingWaits(here) else Note("Nothing is waiting for you") }
-                items(pending, key = { "pending/${it.id}" }) {
-                    if (beside == null) ApprovalListCard(here, it) else ApprovalLine(here, it, opened == it.id, alone = false)
-                }
-            }
-            item { Label("Decided") }
-            live(all, "Loading decisions…") { approvals ->
-                val decided = approvals.filter { it.status != "pending" }
-                if (decided.isEmpty()) item { Note(NONE_DECIDED) }
-                items(decided, key = { "decided/${it.id}" }) { ApprovalLine(here, it, opened == it.id, alone = beside == null) }
-            }
-            return@Screen
-        }
         item {
-            Text("Approvals", style = Zh.type.cardTitle.copy(fontSize = 18.sp, lineHeight = 25.sp))
-            Sub(ABOUT)
+            Say("Approvals", ABOUT, Modifier.padding(bottom = 18.dp))
         }
         live(waiting, "Loading approvals…") { pending ->
-            item { Label("Waiting for you · ${pending.size}") }
-            if (pending.isEmpty()) item { NothingWaits(here) }
-            items(pending, key = { "pending/${it.id}" }) { ApprovalListCard(here, it) }
+            item("waiting") { PathName(waitingWords(pending.size), pending.size, first = true) }
+            if (pending.isEmpty()) item("none") {
+                PathStep { NothingWaits(here) }
+            }
+            itemsIndexed(pending, key = { _, one -> "pending/${one.id}" }) { at, one ->
+                Asked(here, one, at, false) { ApprovalListCard(here, one) }
+            }
         }
-        item { Label("Decided") }
+        item("decided") { PathName("Decided") }
         live(all, "Loading decisions…") { approvals ->
             val decided = approvals.filter { it.status != "pending" }
-            if (decided.isEmpty()) item { Note(NONE_DECIDED) }
-            items(decided, key = { "decided/${it.id}" }) { ApprovalListCard(here, it) }
+            if (decided.isEmpty()) item("decided/none") { PathStep(last = true) { Note(NONE_DECIDED, Modifier.padding(top = 2.dp)) } }
+            itemsIndexed(decided, key = { _, one -> "decided/${one.id}" }) { at, one ->
+                Asked(here, one, at, at == decided.lastIndex) { ApprovalListCard(here, one) }
+            }
         }
     }
 }
@@ -135,11 +133,21 @@ private fun ApprovalList(here: Here, width: Dp) {
 private const val ABOUT = "Agents ask here before doing something you want to decide yourself."
 private const val NONE_DECIDED = "Nothing decided yet. Approvals you approve or reject are kept here."
 
+private fun waitingWords(count: Int) = if (count == 0) "Nothing is waiting for you" else "Waiting for you"
+
+/** From here on what is decided stands beside the path. */
+private val TWO = 900.dp
+
 @Composable
-private fun NothingWaits(here: Here) =
-    Empty("Nothing is waiting for you", "When an agent asks for a decision, it shows up here and on this device if notifications are on.") {
-        TextLink("Notifications settings") { here.go(SettingsRoute("notifications")) }
-    }
+private fun NothingWaits(here: Here) {
+    Note("When an agent asks for a decision, it shows up here and on this device if notifications are on.")
+    TextLink("Notifications settings") { here.go(SettingsRoute("notifications")) }
+}
+
+/** One request on the path, with who asked standing on it. */
+@Composable
+private fun Asked(here: Here, one: Approval, at: Int, last: Boolean, content: @Composable () -> Unit) =
+    PathStep(at, last = last, node = { PathFace(one.agentId.ifBlank { null }, approvalActor(one, here.all::nameOf), one.status == "pending") }) { content() }
 
 /** What a request came to, or that it waits: over its title. */
 private fun standing(here: Here, approval: Approval, bot: String): String {
@@ -153,7 +161,7 @@ private fun standing(here: Here, approval: Approval, bot: String): String {
 
 /** In a window: one line of a list, which opens the request beside it. */
 @Composable
-private fun ApprovalLine(here: Here, approval: Approval, on: Boolean, alone: Boolean) {
+private fun ApprovalLine(here: Here, approval: Approval, on: Boolean, alone: Boolean, face: Boolean = false) {
     val bot = approvalActor(approval, here.all::nameOf)
     val pending = approval.status == "pending"
     val words = standing(here, approval, bot)
@@ -169,7 +177,7 @@ private fun ApprovalLine(here: Here, approval: Approval, on: Boolean, alone: Boo
             taskId?.let { Act("Open the task", Lucide.ListChecks) { here.go(TaskRoute(it)) } },
             page?.let { Act("Open the decision in memory", Lucide.FileText) { here.go(MemoryPageRoute(it)) } },
         ),
-        on = on, alone = alone, leading = { AgentFace(approval.agentId.ifBlank { null }, bot, size = 30.dp) },
+        on = on, alone = alone, line = false, leading = if (face) ({ AgentFace(approval.agentId.ifBlank { null }, bot, size = 30.dp) }) else null,
     )
 }
 
@@ -182,10 +190,13 @@ private fun ApprovalListCard(here: Here, approval: Approval) {
     val meta = standing(here, approval, bot)
     var expanded by remember(approval.id) { mutableStateOf(false) }
     var answer by remember(approval.id) { mutableStateOf<String?>(null) }
-    Raised(Modifier.padding(bottom = 8.dp)) {
+    val card: @Composable (@Composable ColumnScope.() -> Unit) -> Unit = { content ->
+        Column(if (pending) Modifier.padding(bottom = 16.dp).needs().padding(if (Zh.desk) 18.dp else 14.dp) else Modifier.padding(start = 2.dp, top = 6.dp, bottom = 10.dp), content = content)
+    }
+    card {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Note(meta)
-            Text(approval.title, Modifier.fillMaxWidth().press { here.go(ApprovalRoute(approval.id)) }.heightIn(min = Finger).wrapContentHeight(), Zh.type.strong)
+            Text(approval.title, Modifier.fillMaxWidth().press { here.go(ApprovalRoute(approval.id)) }.heightIn(min = Finger).wrapContentHeight(), if (pending) Zh.type.slip else Zh.type.strong)
             if (pending && approval.ask != null) {
                 ApprovalBody(here, approval, bot, null)
                 if (answer == null) AskAnswers(here, approval, bot) { answer = it; here.all.inbox.refresh() }
@@ -203,6 +214,7 @@ private fun ApprovalListCard(here: Here, approval: Approval) {
             }
             if (!pending) approval.reason?.takeIf(String::isNotBlank)?.let { Note("Reason: $it") }
             val taskId = tracker?.taskId ?: approval.taskId
+            if (Zh.desk && pending && approval.ask == null) OutlineButton("Read it", Modifier.padding(top = 6.dp)) { here.go(ApprovalRoute(approval.id)) }
             taskId?.let { TextLink(task?.let(::taskLabel) ?: "Task ${it.take(8)}") { here.go(TaskRoute(it)) } }
         }
     }

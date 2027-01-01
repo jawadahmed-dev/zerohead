@@ -97,6 +97,9 @@ class Sections internal constructor(private val current: androidx.compose.runtim
     /** [waiting] is opened over the first screen of its section, and over nothing that was there. */
     internal var fresh = false
 
+    /** Who Talk in the bar leads to. The lead, until the owner picks somebody else. */
+    internal var talk by mutableStateOf<String?>(null)
+
     fun open(section: Section, over: Any? = null) {
         fresh = false
         waiting = over
@@ -187,7 +190,8 @@ class Here(
     /** A conversation, in Team, where its way back is the list of everybody. */
     fun openChat(task: String, bot: String, create: Boolean = false) {
         val route = ChatRoute(task, bot, create = create)
-        if (sections.now == Section.TEAM) go(route) else sections.open(Section.TEAM, route)
+        // In a window it opens beside Today.
+        if (sections.now == Section.TEAM || over != null && sections.now == Section.TODAY) go(route) else sections.open(Section.TEAM, route)
     }
 
     /** The chat of the lead, where work begins. With [create] the dialog for a task is open there. */

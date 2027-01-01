@@ -28,6 +28,9 @@ internal fun Near(content: @Composable ColumnScope.() -> Unit) {
     else CompositionLocalProvider(LocalNear provides over) { Column(Modifier.fillMaxWidth().hoverable(source), content = content) }
 }
 
+/** Whether the mouse is over the [Near] that this stands in. */
+internal val nearby: Boolean @Composable get() = LocalNear.current
+
 /** Seen only while the mouse is near, it has the focus or what it opened is [open]. On a phone always. */
 @Composable
 internal fun Modifier.shyly(open: Boolean): Modifier {

@@ -4,17 +4,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.Act
 import app.zerohead.mobile.desktop.HoldRestart
+import app.zerohead.mobile.desktop.PaneHead
 import app.zerohead.mobile.desktop.apart
 import app.zerohead.mobile.desktop.rememberUnsentForm
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 
 @Composable
 internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agent: String?) {
@@ -31,7 +36,16 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
     val rawForm = rememberUnsentForm(here, "raw/${unsentSkill(personal, agent, path)}")
     // What was written here and not saved, from before another page or the end of the app.
     var left by remember(form, rawForm, editing) { mutableStateOf(if (form.waits()) "form" else if (rawForm.waits()) "raw" else "") }
-    Screen(here.onBack, "Skills") {
+    val back = here.onBack
+    val desk = Zh.desk
+    val beside = editing.isEmpty() || !writable
+    Screen(if (desk && beside) null else back, "Skills") {
+        if (desk && beside) item("head") {
+            PaneHead(
+                current?.summary?.name.orEmpty(), back, "Skills", current?.let { AnnotatedString("/${it.summary.slash.ifBlank { it.summary.slug }.trimStart('/')}") },
+                listOf(Act("Delete skill", Lucide.Trash2) { deleting = true }).filter { writable && personal },
+            )
+        }
         live(detail, "Loading skill…", "skill") { skill ->
             item {
                 if (editing == "form" && writable) {
@@ -58,7 +72,7 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
                     }
                     Trouble(work.error)
                 } else {
-                    Say(skill.summary.name, path)
+                    if (!desk) Say(skill.summary.name, path)
                     MemoryReadOnly(here, agent)
                     if (skill.summary.readOnly || skill.summary.scope == "personal_external")
                         Note("This skill is linked from ${skill.summary.sourceName ?: "a folder outside zerohead"} and can only be read here. Change the file on the computer, or make a copy you can edit.")
@@ -85,12 +99,12 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
                     } else if (writable) Actions(Modifier.apart()) {
                         OutlineButton("Edit") { editing = "form" }
                         if (!personal) PlainButton("Raw Markdown") { editing = "raw" }
-                        if (personal) PlainButton("Delete skill") { deleting = true }
+                        if (personal && !desk) PlainButton("Delete skill") { deleting = true }
                     }
                     skill.summary.description.takeIf { it.isNotBlank() }?.let { Text(it) }
                     skill.summary.whenToUse.takeIf { it.isNotBlank() }?.let { Label("When to use"); Text(it) }
-                    Note("/${skill.summary.slash.ifBlank { skill.summary.slug }.trimStart('/')}")
-                    if (skill.body.isNotBlank()) MarkdownText(skill.body)
+                    if (!desk) Note("/${skill.summary.slash.ifBlank { skill.summary.slug }.trimStart('/')}")
+                    if (skill.body.isNotBlank()) MarkdownText(skill.body, Modifier.apart(8.dp), reads = desk)
                     if (skill.frontmatter.triggers.isNotEmpty()) Note(skill.frontmatter.triggers.joinToString(", "))
                     if (skill.frontmatter.requiredConnectors.isNotEmpty()) {
                         Label("Required connectors")
@@ -110,6 +124,7 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
                     }
                     Label("Feedback (${skill.summary.stats.up} positive · ${skill.summary.stats.down} negative)")
                     skill.feedback.forEach { entry -> ListRow(if (entry.rating == "up") "Helpful" else "Needs work", entry.note, { here.go(RunRoute(entry.runId)) }) }
+                    if (desk) Note("Kept as $path", Modifier.padding(top = 14.dp))
                 }
             }
         }

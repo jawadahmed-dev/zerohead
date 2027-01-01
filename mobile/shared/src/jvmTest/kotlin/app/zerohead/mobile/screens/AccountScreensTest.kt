@@ -1088,7 +1088,7 @@ class AccountScreensTest {
                         assertEquals(attic.id to "Attic PC", notice.computer to notice.from)
                         notifications.pressed.value = Pressed(notice.path, notice.company, notice.computer)
                     }
-                    see("Mark as done")
+                    see("Nordic is cheapest")
                     assertEquals(attic.id, open())
                     waitFor("the press to be done") { notifications.pressed.value == null }
                     assertTrue(studio.opened.all { it.params("tasks.get").isEmpty() })

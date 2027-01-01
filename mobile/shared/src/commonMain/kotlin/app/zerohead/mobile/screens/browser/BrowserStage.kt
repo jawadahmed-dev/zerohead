@@ -19,6 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +93,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.decodeToImageBitmap
 
+/** What the stage knows of its picture. */
+@Stable
+internal class StageAbout {
+    var page by mutableStateOf<Size?>(null)
+    var words by mutableStateOf("")
+}
+
 /** What came last, and how. */
 private class Picture(val image: ImageBitmap, val page: Size)
 
@@ -99,7 +108,11 @@ private class Picture(val image: ImageBitmap, val page: Size)
  * click, a drag scrolls, and holding first drags something in the page. Before that one finger moves it too.
  */
 @Composable
-internal fun BrowserStage(here: Here, session: BrowserSession, modifier: Modifier, send: (PageInput) -> Unit, flat: Boolean) {
+internal fun BrowserStage(
+    here: Here, session: BrowserSession, modifier: Modifier, send: (PageInput) -> Unit, flat: Boolean,
+    /** The screen around it says how the picture comes, and gives the page a frame of its shape. */
+    about: StageAbout? = null,
+) {
     var picture by remember(here.api) { mutableStateOf<Picture?>(null) }
     var how by remember(here.api) { mutableStateOf<BrowserWatch?>(null) }
     var problem by remember(here.api) { mutableStateOf<String?>(null) }
@@ -140,7 +153,7 @@ internal fun BrowserStage(here: Here, session: BrowserSession, modifier: Modifie
     }
 
     val view = remember(here.api) { mutableStateOf(PageView()) }
-    picture?.page?.let { page -> LaunchedEffect(page) { view.value = view.value.with(page = page) } }
+    picture?.page?.let { page -> LaunchedEffect(page) { view.value = view.value.with(page = page); about?.page = page } }
     val use by rememberUpdatedState(send)
     val haptics = LocalHapticFeedback.current
     val stage = Zh.colors.hover
@@ -188,10 +201,12 @@ internal fun BrowserStage(here: Here, session: BrowserSession, modifier: Modifie
                 PlainButton("Whole page") { view.value = view.value.copy(zoom = 1f, shift = Offset.Zero) }
             }
         }
-        if (!flat) Note(
+        val watching = listOfNotNull(how?.let { "Up to ${it.fps} pictures a second" }, "${session.watchers} ${if (session.watchers == 1) "viewer" else "viewers"}").joinToString(" · ")
+        if (about != null) SideEffect { about.words = watching }
+        if (!flat && (about == null || session.mine)) Note(
             if (session.mine && desk != null) if (typing) "Your keyboard is in the page. Esc gives it back to the app." else "Press the page to use it with your mouse and keyboard."
             else if (session.mine) "Two fingers zoom. Hold, then move, to drag something."
-            else listOfNotNull(how?.let { "Up to ${it.fps} pictures a second" }, "${session.watchers} ${if (session.watchers == 1) "viewer" else "viewers"}").joinToString(" · "),
+            else watching,
             Modifier.padding(horizontal = Sides, vertical = 6.dp).then(if (session.mine) Modifier else Modifier.navigationBarsPadding()),
         )
     }

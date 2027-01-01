@@ -26,12 +26,14 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
    screen<RunRoute> { RunScreen(here, it.toRoute<RunRoute>().id) }
    ```
 
-   `screen<…>(whole = true)` gives it the whole phone, without the bars. Bars and notices are drawn with each screen (`shell/Page.kt`), so a swipe back moves all of it as one sheet. The places are `Section` in `shell/Here.kt`: Today, Team, Tasks and Library at the bottom, the rest under More.
+   `screen<…>(whole = true)` gives it the whole phone, without the bars. Bars and notices are drawn with each screen (`shell/Page.kt`), so a swipe back moves all of it as one sheet. The places are `Section` in `shell/Here.kt`: Today, Tasks, Team and Library at the bottom, the rest under More.
+
+   On a phone the bar floats over the screen. `Screen` ends its list above it. A screen with a list of its own adds `LocalBarRoom.current` at the bottom. Today lies under the row at the top too (`LocalTopRoom`, `TopCover` in `shell/Around.kt`).
 2. Write the screen in its own file in that folder.
 3. Add what it reads to `model/<Group>.kt` and `data/<Group>Api.kt`, and each new model to `contract/<Group>Contract.kt`.
 4. Add a test to `screens/<Group>Test.kt`.
 
-Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals browser chats connectors home inbox library memory search settings spending start tasks team work`.
+Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals browser chats connectors home inbox library memory more search settings spending start tasks team work`.
 
 A screen looks like this:
 
@@ -58,6 +60,12 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 
 - `Zh.desk` says how something is drawn: a mouse, a keyboard, a wide window, and things to press from 28 dp. `LocalDesk.current` is what only a computer has, and null on a phone. Never copy a screen for it.
 - `Screen(…, wide = Wide.LIST)` gives a list with columns more width than words get.
+- The sidebar and the pane float (`desktop/Float.kt`: `floats()`, `AIR`, and the landscape behind the window). Inside them `Turned` swaps `Zh.colors.page` and `raised`, and dialogs and menus swap them back, so a screen uses the same names everywhere.
+- Lists use `OpenRow` (`desktop/OpenRow.kt`) with `NeedsHead` and `QuietHead` over each group (`parts/Quiet.kt`) and `TitleLine` for the title and its controls (`parts/Top.kt`). `DeskTasks.kt`, `DeskSpending.kt` and `DeskRoutines.kt` are the window's own, and `TaskRows.kt` is shared with the phone.
+- `desktop/Heads.kt`: `ListHead` is a section's title with its search, `PaneHead` the title on the line of the pane's buttons, and `plate()` a notice over every screen. `PathStep`, `PathName`, `PathFace` and `needs()` serve windows too.
+- No `zIndex` on the sidebar: it would come last for a screen reader and the tests.
+- Nothing inside `ListAndDetail` may read `here.sections.now`: a page that is being edited would forget it when its section is left.
+- `here.startBeside` opens a chat in the pane beside Today. The panel of a chat or task stands beside it from 644 px of room, or 860 px with a list there too, and is a page or a dialog below that.
 - A section whose list stays beside what it opens is one line in `listOf` (`desktop/DesktopCompany.kt`). `LocalPane` says whether a screen stands beside its list.
 - A route that is only a `Sheet` stands over the open screen: both functions of `desktop/Over.kt`.
 - Every key is in `Shortcut` (`desktop/Keys.kt`), which is also the list the owner sees with Ctrl+/. Take one with `OnKey(Shortcut.X) { … }`, which gives false to pass it on, or name it on an `IconButton(key = …)`. In a box to write in, `sendOnEnter`, `pasteFiles`, `dropFiles` and `offerKeys` (`desktop/Focus.kt`, `Offers.kt`).
@@ -66,6 +74,17 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 - What the sidebar holds lives longer than a section, and each section has its own `Here`. Never `remember(here)` there what has to last.
 - A link from outside goes through `placeOf` (`shell/Links.kt`). A new place in `findLink` goes into `PLACES` too. A link only shows something.
 - Test with `openDesk { … }` (`jvmTest/…/desktop/DeskHarness.kt`). `key(…)` presses a key and `escape()` is Esc.
+
+## On a phone
+
+Some screens are the phone's own, chosen with `Zh.desk` where the two begin: `PhoneTasks.kt`, `PhoneSpending.kt`, `PhoneTalk.kt`, `PhoneBrowser.kt`. Rules and words stay in `lib/` for both.
+
+- The path: `bend` and `trail` in `parts/Trail.kt`, and for lists `PathStep`, `PathName` and `PathFace` (`screens/approvals/NeedPath.kt`).
+- `Modifier.needs()` is the card of something that needs the owner, and nothing else.
+- `FoldLine` is a folded group or a way to another page, and `wider` gives a pressed row room around its character (`parts/Quiet.kt`).
+- In a chat `TalkHead` lies over `TalkList`, and `HeadRoom` is the room it takes. `Hang` draws work on the dotted line. A window uses the same, and only a task has its own head there. `UnderHead` keeps what gets the focus below the head.
+- More is a page on a phone (`MoreRoute`, `screens/more/`) and a menu in a window. `InLibrary` gives each part of the Library its top, and `screens/team/Tree.kt` has the dotted line of the team.
+- `largeLetters`: with letters that large, times and faces give their width to the words.
 
 ## `Here`
 

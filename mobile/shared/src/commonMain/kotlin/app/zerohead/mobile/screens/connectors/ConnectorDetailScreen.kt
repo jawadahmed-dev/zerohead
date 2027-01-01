@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.PaneHead
 import app.zerohead.mobile.desktop.apart
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
@@ -42,12 +46,20 @@ internal fun ConnectorDetailScreen(here: Here, id: String) {
         here.computer, here.key("composio/tools/$id/${toolkit.version}"), ConnectorChanges::list, ask = canChange,
     ) { api.composioTools(id) } else null
     val discovered = tools?.value?.let { ConnectorToolList(tools = it.tools, skippedTotal = it.skippedTotal, skipped = it.skipped) } ?: tested
-    Screen(here.onBack, "Connectors") {
+    val desk = Zh.desk
+    val back = here.onBack
+    Screen(if (desk) null else back, "Connectors") {
+        if (desk) item("head") {
+            PaneHead(
+                connector?.name.orEmpty(), back, "Connectors", connector?.let { AnnotatedString(it.stateWords()) },
+                listOf(Act("Edit", Lucide.Pencil) { edit = true }, Act("Remove", Lucide.Trash2) { remove = true }).filter { connector != null && canChange },
+            )
+        }
         live(here.all.connectors, "Loading connector…") {
             if (connector == null) item { Note("This connector is unavailable.") }
             else {
                 item {
-                    Say(connector.name, connector.stateWords())
+                    if (!desk) Say(connector.name, connector.stateWords())
                     Actions(Modifier.apart()) {
                         if (app != null) {
                             OutlineButton("Sign in again") { direct = "again" }
@@ -61,8 +73,10 @@ internal fun ConnectorDetailScreen(here: Here, id: String) {
                             OutlineButton(if (connector.enabled) "Turn off" else "Turn on", enabled = !work.busy) {
                                 work.run { api.update(id) { put("enabled", !connector.enabled) }; here.all.connectors.refresh() }
                             }
-                            PlainButton("Edit") { edit = true }
-                            PlainButton("Remove") { remove = true }
+                            if (!desk) {
+                                PlainButton("Edit") { edit = true }
+                                PlainButton("Remove") { remove = true }
+                            }
                         }
                     }
                     if (!canChange) Note(ON_THE_COMPUTER)

@@ -37,8 +37,10 @@ private fun longChat(count: Int): String {
     return """{"has_before":false,"chat":{"task_id":"ch1","agent_id":"a1","title":"Ada","is_main":true,"generation":4,"last_seq":$count,"last_read_seq":$count,"state":"idle","asks":[]},"entries":[$entries]}"""
 }
 
+/** From Team, where a chat has all the room. From Today it opens beside the path. */
 internal fun TestPhone.openAda() {
-    see("need you")
+    waitFor("Today") { has("need you") || has("needs you.") }
+    press("Team")
     press(ui.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes()
         .flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }.first { it.startsWith("Ada, ") })
     see("Message Ada")
@@ -115,6 +117,7 @@ class DeskScreensTest {
             picture("desk-find")
             key(at, Key.Enter)
             see("2 of 2")
+            picture("desk-find-back")
             see("Answer 40")
             see("Back to latest")
             press("Close")
@@ -143,7 +146,7 @@ class DeskScreensTest {
         picture("desk-board")
         check("the board")
         val card = place("Compare the prices of three suppliers")
-        val column = place("To do")
+        val column = place("To do, 0")
         ui.onAllNodes(isRoot()).onFirst().performMouseInput {
             moveTo(card); press(); moveTo(card + Offset(20f, 8f)); moveTo(Offset(column.x, card.y + 30f)); moveTo(Offset(column.x + 4f, card.y + 34f))
         }
@@ -184,11 +187,11 @@ class DeskScreensTest {
             val name = "$design-${look.file}"
             openDesk(WORKING, look, chosen = mapOf("zerohead.design" to design)) {
                 see("working")
-                see("Finished today")
+                see("Earlier today")
                 picture("today-$name")
                 check("Today, $name")
                 press("Tasks")
-                see("Working now")
+                see("Working, 2")
                 picture("tasks-$name")
                 check("Tasks, $name")
             }

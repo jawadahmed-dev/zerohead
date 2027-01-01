@@ -10,11 +10,52 @@ import kotlin.test.assertTrue
 
 class ShellTest {
     @Test
-    fun theMoreMenu() = everyLook("more") {
+    fun moreIsAPageWithWhatIsTrueNow() = everyLook("more", ANSWERS + mapOf(
+        "connectors.list" to """{"connectors":[{"id":"k1","kind":"mcp","name":"Print shop","enabled":true},{"id":"k2","kind":"mcp","name":"Gmail","enabled":false}]}""",
+    )) {
         see("need you")
         press("More")
         see("Graph")
         see("1 setup step left")
+        see("$73.80 this month")
+        see("1 waits for your yes or no")
+        see("One at work now")
+        see("Print shop")
+        assertFalse(has("Gmail"))
+        see("On. Your team works here.")
+    }
+
+    @Test
+    fun moreInPhotocopy() {
+        for (look in TestLook.entries) openApp(look = look, chosen = mapOf("zerohead.design" to "photocopy")) {
+            see("need you")
+            press("More")
+            see("Spending")
+            picture("more-photocopy-${look.file}")
+        }
+    }
+
+    @Test
+    fun backFromAPlaceInMoreLeadsToWhatWasThereBefore() = openApp {
+        val swipe = DirectNavigationEventInput()
+        main { backs!!.addInput(swipe) }
+        fun back() = main { swipe.backStarted(NavigationEvent(progress = 0f)); swipe.backCompleted() }
+        see("need you")
+        press("More")
+        see("The computer")
+        back()
+        gone("The computer")
+        press("More")
+        press("Runs")
+        see("run is going")
+        back()
+        see("need you")
+        gone("The computer")
+        // Pressed on its own page it goes back too.
+        press("More")
+        see("The computer")
+        press("More")
+        gone("The computer")
     }
 
     @Test

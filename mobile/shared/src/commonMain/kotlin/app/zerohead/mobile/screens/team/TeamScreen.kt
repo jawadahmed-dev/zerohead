@@ -1,20 +1,26 @@
 package app.zerohead.mobile.screens.team
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.*
@@ -22,6 +28,7 @@ import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Team
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.home.largeLetters
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
@@ -49,27 +56,6 @@ fun TeamScreen(here: Here) {
     val arrange = rememberArrange(here)
 
     fun moves(agent: Agent): (@Composable () -> Unit)? = if (!arrange.on || view == "flow") null else { -> arrange.Arrows(agent) }
-
-    /** [shift] turns the depth in the tree into the one in the box it stands in. */
-    @Composable
-    fun Box(box: OutlineBox, shift: Int) {
-        val inset = (box.row.depth + shift).coerceAtMost(4) * 18
-        when (val row = box.row) {
-            is OutlineRow.OfAgent -> {
-                val reports = row.manager?.let { manager -> "Reports to ${manager.name}." }
-                val leads = row.reports.takeIf { it.isNotEmpty() }?.let { "Leads ${nameList(it.map(Agent::name))}." }
-                TeamAgentRow(here, row.agent, listOfNotNull(reports, leads), inset, moves = moves(row.agent))
-                if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == row.agent.id }, runningTasks, waitingTasks, inset)
-            }
-            is OutlineRow.OfTeam -> Column(Modifier.padding(start = inset.dp, top = 8.dp, bottom = 8.dp)) {
-                ListRow(row.team.name, teamRowWords(row.members.size, row.underAgent, row.insideTeam),
-                    { sheet = row.team.id }, noteLines = Int.MAX_VALUE,
-                    leading = { Badge(row.team.name.take(1).uppercase()) })
-                if (view == "flow") Handoffs(here, given.filter { it.task.assigneeTeamId == row.team.id }, runningTasks, waitingTasks, 0)
-                box.inside.forEach { key(it.key) { Box(it, -row.depth - 1) } }
-            }
-        }
-    }
     val heading = if (here.all.result != null) teamHeading(roster, here.all.lines) else null
     Screen(here.onBack) {
         item {
@@ -78,43 +64,58 @@ fun TeamScreen(here: Here) {
                 heading?.sub ?: "Loading your team.",
             ) {
                 Actions(Modifier.padding(top = 16.dp)) {
+                    MainButton("New agent") { here.go(NewAgentRoute) }
                     PlainButton("New team") { sheet = "" }
                     PlainButton(MOVE_BOT) { here.go(MoveBotRoute) }
-                    MainButton("New agent") { here.go(NewAgentRoute) }
                 }
             }
         }
         if (here.all.failed && heading == null) item { Failed("Could not load your team.", onRetry = here.all::retry) }
         live(agents, "Loading your team.") {
             if (outline.isNotEmpty() || own.isNotEmpty()) item {
-                Inset(listOf(Option("outline", "Outline"), Option("flow", "Delegation flow")), view, { view = it }, Modifier.padding(top = 16.dp, bottom = 20.dp))
-                if (view == "outline") arrange.Toggle(Modifier.padding(bottom = 8.dp))
+                Actions(Modifier.padding(top = 16.dp, bottom = 10.dp)) {
+                    Inset(listOf(Option("outline", "Outline"), Option("flow", "Delegation flow")), view, { view = it })
+                    if (view == "outline") arrange.Toggle()
+                }
                 arrange.error?.let { Note(it, Modifier.padding(bottom = 8.dp)) }
+                if (view == "flow" && outline.isNotEmpty()) {
+                    val going = given.count { it.task.id in runningTasks }
+                    val waiting = given.count { it.task.id in waitingTasks }
+                    Note(if (given.isEmpty()) "No active delegations right now. Reporting lines and teams are shown below." else listOfNotNull(
+                        "${given.size} active ${if (given.size == 1) "handoff" else "handoffs"}",
+                        "$going running".takeIf { going > 0 }, "$waiting needs you".takeIf { waiting > 0 },
+                    ).joinToString(" · "), Modifier.padding(bottom = 8.dp))
+                }
             }
             if (outline.isNotEmpty()) {
-                item {
-                    Hairline()
-                    if (view == "flow") {
-                        val going = given.count { it.task.id in runningTasks }
-                        val waiting = given.count { it.task.id in waitingTasks }
-                        Note(if (given.isEmpty()) "No active delegations right now. Reporting lines and teams are shown below." else listOfNotNull(
-                            "${given.size} active ${if (given.size == 1) "handoff" else "handoffs"}",
-                            "$going running".takeIf { going > 0 }, "$waiting needs you".takeIf { waiting > 0 },
-                        ).joinToString(" · "), Modifier.padding(vertical = 8.dp))
-                    }
-                    Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Badge("You", strong = true)
-                        Note("The owner. Approvals and budgets end with you.", Modifier.weight(1f))
-                    }
-                    Hairline()
+                item("you") {
+                    YouOnTop()
                 }
-                items(teamBoxes(outline), key = { it.key }) { Box(it, 1) }
+                itemsIndexed(outline, key = { _, row -> row.key }) { at, row ->
+                    when (row) {
+                        is OutlineRow.OfAgent -> {
+                            val reports = row.manager?.let { manager -> "Reports to ${manager.name}." }
+                            val leads = row.reports.takeIf { it.isNotEmpty() }?.let { "Leads ${nameList(it.map(Agent::name))}." }
+                            Column(Modifier.onTree(outline, at, TURN)) {
+                                TeamAgentRow(here, row.agent, listOfNotNull(reports, leads), moves = moves(row.agent))
+                                if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == row.agent.id }, runningTasks, waitingTasks, 24, line = false)
+                            }
+                        }
+                        is OutlineRow.OfTeam -> Column(Modifier.onTree(outline, at, null)) {
+                            Column(Modifier.fillMaxWidth().press { sheet = row.team.id }.heightIn(min = Finger).padding(start = 4.dp, top = 11.dp, bottom = 8.dp)) {
+                                Text(row.team.name, style = Zh.type.label.copy(fontSize = 17.sp))
+                                Note(teamRowWords(row.members.size, row.underAgent, row.insideTeam))
+                            }
+                            if (view == "flow") Handoffs(here, given.filter { it.task.assigneeTeamId == row.team.id }, runningTasks, waitingTasks, 0, line = false)
+                        }
+                    }
+                }
             }
             if (own.isNotEmpty()) {
-                item { Label("On their own"); Hairline() }
+                item { Label("On their own") }
                 items(own, key = { "own/${it.id}" }) { agent ->
-                    TeamAgentRow(here, agent, listOf("Works for you, with its own memory."), 0, moves = moves(agent))
-                    if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == agent.id }, runningTasks, waitingTasks, 0)
+                    TeamAgentRow(here, agent, listOf("Works for you, with its own memory."), moves = moves(agent))
+                    if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == agent.id }, runningTasks, waitingTasks, 24, line = false)
                 }
             }
         }
@@ -124,7 +125,7 @@ fun TeamScreen(here: Here) {
         if (showingArchive) {
             items(archived, key = { "archived/${it.id}" }) { agent ->
                 TeamAgentRow(here, agent,
-                    listOfNotNull(agent.archivedAt?.let { "Deleted for good on ${utcDay(it + ARCHIVE_DAYS)}" }), 0, archived = true)
+                    listOfNotNull(agent.archivedAt?.let { "Deleted for good on ${utcDay(it + ARCHIVE_DAYS)}" }), archived = true)
             }
         }
     }
@@ -136,44 +137,66 @@ fun TeamScreen(here: Here) {
 
 internal const val ARCHIVE_DAYS = 30L * 86_400_000L
 
+/** Where the line of the team begins. */
 @Composable
-private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, inset: Int, archived: Boolean = false, moves: (@Composable () -> Unit)? = null) {
+internal fun YouOnTop() = Box(Modifier.fillMaxWidth().dotted(Zh.colors.fieldLine, lineAt(0), from = 16.dp)) {
+    Knot(Modifier.padding(start = lineAt(0) - 6.5.dp, top = 9.dp), strong = true)
+    Column(Modifier.padding(start = lineAt(0) + 20.dp, top = 4.dp, bottom = 6.dp)) {
+        Text("You", style = Zh.type.label.copy(fontSize = 17.sp))
+        Note("The owner. Approvals and budgets end with you.")
+    }
+}
+
+/** Where the line of the ones at [depth] comes down. The deepest ones share one. */
+@Composable
+private fun lineAt(depth: Int): Dp = 9.dp + (if (largeLetters) 14.dp else 26.dp) * depth.coerceAtMost(4)
+
+/** The lines that go past this row of the tree, the branch to it, and where those under it begin. [face] is where its face stands, or null for a team. */
+@Composable
+internal fun Modifier.onTree(rows: List<OutlineRow>, at: Int, face: Dp?): Modifier {
+    val depth = rows[at].depth
+    val color = Zh.colors.fieldLine
+    fun goesOn(level: Int) = rows.drop(at + 1).firstOrNull { it.depth <= level }?.depth == level
+    val turn = face ?: 23.dp
+    var lines: Modifier = this.fillMaxWidth()
+    for (level in 0..<depth) if (goesOn(level) && lineAt(level) != lineAt(depth)) lines = lines.dotted(color, lineAt(level))
+    lines = lines.dotted(color, lineAt(depth), to = if (goesOn(depth)) null else turn, until = if (face == null) null else lineAt(depth) + 16.dp, turn = turn)
+    if (rows.getOrNull(at + 1)?.let { it.depth > depth } == true && lineAt(depth + 1) != lineAt(depth)) lines = lines.dotted(color, lineAt(depth + 1), from = if (face != null) turn + 30.dp else if (Zh.desk) 56.dp else 46.dp)
+    val here = lineAt(depth)
+    val page = Zh.colors.page
+    if (face == null) lines = lines.drawBehind {
+        val middle = Offset(here.toPx(), turn.toPx())
+        drawCircle(page, 6.5.dp.toPx(), middle)
+        drawCircle(color, 5.25.dp.toPx(), middle, style = Stroke(2.5.dp.toPx()))
+    }
+    return lines.padding(start = here + 18.dp)
+}
+
+@Composable
+private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, archived: Boolean = false, moves: (@Composable () -> Unit)? = null) {
     val line = here.all.lines[agent.id]
     val role = listOfNotNull(agent.title.takeIf(String::isNotBlank)?.let(::asSentence)) + reports
-    Row(branch(inset).fillMaxWidth().press { here.go(AgentRoute(agent.id)) }
-        .heightIn(min = Finger).padding(horizontal = 2.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-        AgentFace(agent.id, agent.name, ring = line?.ring, mood = Mood.SLEEP.takeIf { archived }, size = 34.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(agent.name, style = Zh.type.body.copy(fontWeight = FontWeight(650)))
+    Row(Modifier.fillMaxWidth().press(shape = CardShape) { here.go(AgentRoute(agent.id)) }.heightIn(min = TURN * 2), Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(44.dp, TURN * 2), Alignment.Center) { AgentFace(agent.id, agent.name, ring = line?.ring, mood = Mood.SLEEP.takeIf { archived }, size = 34.dp) }
+        Column(Modifier.weight(1f).padding(top = 11.dp, bottom = 10.dp), Arrangement.spacedBy(1.dp)) {
+            Text(agent.name, style = Zh.type.body.copy(fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight(650)))
             if (role.isNotEmpty()) Note(role.joinToString(" "))
-            if (line != null && line.short.isNotBlank()) Note(line.short, Modifier.padding(top = 3.dp),
-                color = if (line.needsYou) Zh.colors.light else Zh.colors.textSecondary)
+            if (line != null && line.short.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (line.ring == Ring.WORKING) Dot(Tone.ALIVE)
+                Text(line.short, style = Zh.type.body.copy(fontSize = 14.sp, lineHeight = 19.sp), color = if (line.needsYou) Zh.colors.light else Zh.colors.textSecondary)
+            }
         }
-        moves?.invoke()
+        if (moves != null) Row(Modifier.padding(top = 12.dp)) { moves() }
     }
-    Hairline()
 }
 
-internal val OutlineBox.key get() = when (val row = row) {
-    is OutlineRow.OfAgent -> "agent/${row.agent.id}"
-    is OutlineRow.OfTeam -> "team/${row.team.id}"
-}
-
-@Composable
-internal fun branch(inset: Int): Modifier {
-    if (inset == 0) return Modifier
-    val line = Zh.colors.line
-    return Modifier.drawBehind {
-        val left = (inset.dp - 11.dp).toPx()
-        val top = minOf(size.height, 33.dp.toPx())
-        drawLine(line, Offset(left, 0f), Offset(left, top), strokeWidth = 1.dp.toPx())
-        drawLine(line, Offset(left, top), Offset(inset.dp.toPx() - 3.dp.toPx(), top), strokeWidth = 1.dp.toPx())
-    }.padding(start = inset.dp)
+internal val OutlineRow.key get() = when (this) {
+    is OutlineRow.OfAgent -> "agent/${agent.id}"
+    is OutlineRow.OfTeam -> "team/${team.id}"
 }
 
 @Composable
-internal fun Handoffs(here: Here, work: List<Handoff>, running: Set<String>, waiting: Set<String>, inset: Int) {
+internal fun Handoffs(here: Here, work: List<Handoff>, running: Set<String>, waiting: Set<String>, inset: Int, line: Boolean = true) {
     val ordered = work.sortedWith(compareBy<Handoff> {
         when (it.task.id) { in waiting -> 0; in running -> 1; else -> 2 }
     }.thenByDescending { it.task.updatedAt })
@@ -185,7 +208,7 @@ internal fun Handoffs(here: Here, work: List<Handoff>, running: Set<String>, wai
             else -> given.routing?.let { "Routing via $it" } ?: taskStatus(task.status)
         }
         ListRow(task.title, listOf("Task ${task.number}", given.detail, status).filter(String::isNotEmpty).joinToString(" · "), { here.go(TaskRoute(task.id)) },
-            Modifier.padding(start = (inset + 20).dp), noteLines = Int.MAX_VALUE,
+            Modifier.padding(start = (inset + 20).dp), noteLines = Int.MAX_VALUE, line = line,
             noteColor = if (task.id in waiting) Zh.colors.light else if (task.id in running) Zh.colors.water else Zh.colors.textMuted)
     }
 }

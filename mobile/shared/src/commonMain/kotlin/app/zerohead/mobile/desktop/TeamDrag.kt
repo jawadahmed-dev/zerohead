@@ -73,6 +73,9 @@ internal class TeamDrag(here: Here, private val work: Work) {
     /** Each section has its own. This stays, because the rows say where they are only when they are laid out. */
     var here by mutableStateOf(here)
     var sections by mutableStateOf<List<TeamSection>>(emptyList())
+
+    /** They stand first because they need the owner, and not in their team. Nobody is put beside them there. */
+    var apart by mutableStateOf<Set<String>>(emptySet())
     private val teams get() = here.all.teams.value.orEmpty()
     private val order get() = sections.flatMap { part -> part.agents.map { it.id } }
 
@@ -102,7 +105,7 @@ internal class TeamDrag(here: Here, private val work: Work) {
         for (part in sections) {
             val name = part.team?.let { names[it.id] }
             if (name != null && mouse in name.bounds()) return@derivedStateOf Landing(null, true, part.team).takeIf { canJoin(agent, part.team, teams) }
-            for (other in part.agents) {
+            for (other in part.agents.filter { it.id !in apart }) {
                 val place = rows[other.id].bounds().takeIf { mouse in it } ?: continue
                 val near = part.agents.any { it.id == agent.id } || canJoin(agent, part.team, teams)
                 return@derivedStateOf if (other.id == agent.id || !near) null else Landing(other, mouse.y > place.center.y, part.team)

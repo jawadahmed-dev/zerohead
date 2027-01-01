@@ -47,16 +47,16 @@ class WorkScreensTest {
         "run" to { place("Runs"); press("Nia on Write the text of the first page"); see("Two pictures are still missing.") },
         "team" to { see("Spent this month"); press("Team"); see("New agent") },
         "agent" to { see("Spent this month"); press("Team"); see("New agent"); press("Bo"); see("Talk to") },
-        "week" to { press("Tasks"); press("Every week"); see("Look at the shop") },
+        "week" to { press("Tasks"); scroll("Every week, 5"); press("Every week, 5"); scroll("Add something regular"); scroll("Look at the shop") },
         "routines" to { place("Routines"); see("Friday numbers") },
         "routine" to { place("Routines"); press("Morning brief"); see("Tasks it made") },
         "projects" to { place("Projects"); see("Housing drawings") },
         "views" to { place("Views"); see("The week") },
         "view" to { place("Views"); press("The week"); see("Agent spend") },
         "activity" to { place("Activity"); see("created the task") },
-        "budgets" to { place("Spending"); see("Company, this month") },
-        "costs" to { place("Spending"); press("Costs"); see("Priced total") },
-        "usage" to { place("Spending"); press("Usage"); see("Five-hour window") },
+        "budgets" to { place("Spending"); see("Who spent it") },
+        "costs" to { place("Spending"); press("Day by day"); see("By day") },
+        "usage" to { place("Spending"); press("Subscriptions"); see("Five-hour window") },
     )
 
     /**
@@ -120,6 +120,24 @@ class WorkScreensTest {
         see("Spent this month")
         press("Team")
         see("New agent")
+    }
+
+    @Test
+    fun theTeamIsATreeInEveryLook() {
+        for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) openDesk(OFFICE, look, 1440, 900, chosen = mapOf("zerohead.design" to design)) {
+            team()
+            see("On their own, 1")
+            picture("team-tree-$design-${look.file}")
+            check("the team, $design, ${look.file}")
+            press("Delegation flow")
+            see("Draw the poster")
+            picture("team-flow-$design-${look.file}")
+            check("what they gave each other, $design, ${look.file}")
+            press("Ada")
+            see("Recent runs")
+            picture("team-agent-$design-${look.file}")
+            check("an agent, $design, ${look.file}")
+        }
     }
 
     private fun order(from: JsonObject) = from.getValue("agent_ids").jsonArray.map { it.jsonPrimitive.content }

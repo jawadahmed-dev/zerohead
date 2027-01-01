@@ -1,6 +1,5 @@
 package app.zerohead.mobile.screens.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -31,6 +30,7 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.desktop.AppUpdate
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.LocalPlaces
+import app.zerohead.mobile.desktop.plate
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.canApply
 import app.zerohead.mobile.lib.inProgress
@@ -38,7 +38,6 @@ import app.zerohead.mobile.lib.updateModes
 import app.zerohead.mobile.model.UpdateStatus
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Choice
-import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.OutlineButton
@@ -104,7 +103,7 @@ internal fun AppUpdateRow(settings: Boolean) {
     if (update is AppUpdate.Service) return
     // Nothing to do about these, so only who looks for them sees them.
     if (!settings && (update is AppUpdate.Preparing || update is AppUpdate.Again)) return
-    val row = if (settings) Modifier else Modifier.background(Zh.colors.hover).padding(horizontal = 16.dp, vertical = 5.dp)
+    val row = if (settings) Modifier else Modifier.plate().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
     Row(row.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
         when (update) {
             is AppUpdate.Package -> {
@@ -172,8 +171,8 @@ internal fun UpdateLine(computer: Computer, levels: Levels) {
     val behind = (desk.system.appUpdate as? AppUpdate.Service)?.takeIf { LocalPlaces.current?.now?.here == true && status.mode != "auto" }
     val version = status.available ?: behind?.version ?: return
     if ((status.mode != "notify" && behind == null) || status.inProgress() || !status.canUpdate || gone == version) return
-    Column(Modifier.background(Zh.colors.hover).semantics { liveRegion = LiveRegionMode.Polite }) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.plate().semantics { liveRegion = LiveRegionMode.Polite }) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(work.error ?: "zerohead $version is available.", Modifier.weight(1f), Zh.type.small)
             if (status.availableNotes.isNotEmpty()) PlainButton("What’s new", icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
             if (mayUpdate(levels)) QuietButton(if (status.available == null) "Check now" else "Update", enabled = !work.busy) {
@@ -185,7 +184,6 @@ internal fun UpdateLine(computer: Computer, levels: Levels) {
             }
         }
         if (open) Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) { ReleaseNotes(status.availableNotes) }
-        Hairline(Modifier.fillMaxWidth())
     }
     if (asking) UpdateSheet(computer, live, status, work) { asking = false }
 }

@@ -20,18 +20,65 @@ class MobileSpendingScreensTest {
         see("need you")
         press("More")
         press("Spending")
-        see("Company, this month")
+        see("Spending")
+        see("$200.00")
     }
 
-    @Test fun budgets() = everyLook("spending-budgets", answers) { spending() }
-    @Test fun costs() = everyLook("spending-costs", answers) { spending(); press("Costs"); see("Priced total") }
-    @Test fun usage() = everyLook("spending-usage", answers) { spending(); press("Usage"); see("Five-hour window") }
-    @Test fun budgetEditor() = everyLook("spending-company-budget", answers) { spending(); scrollTo("Change budget"); press("Change budget"); see("Monthly limit (dollars)") }
+    /** Two with a price, one of them with a budget, and one whose price nobody knows. */
+    private val month = answers + mapOf(
+        "budgets.list" to """{"budgets":[$companyBudget,{"id":"b2","scope":"agent","agent_id":"a1","limit_e7":600000000,"warn_percent":80,"hard_stop":true,"reservation_e7":5000000}]}""",
+        "costs.summary" to """{"rows":[{"agent_id":"a1","day":"2026-12-27","cost_e7":620000000,"estimated_cost_e7":20000000,"unpriced_input_tokens":0,"unpriced_output_tokens":0},
+            {"agent_id":"a2","day":"2026-12-26","cost_e7":118000000,"estimated_cost_e7":0,"unpriced_input_tokens":0,"unpriced_output_tokens":0},
+            {"agent_id":"a3","day":"2026-12-26","cost_e7":0,"estimated_cost_e7":0,"unpriced_input_tokens":1200,"unpriced_output_tokens":100}]}""",
+        "budgets.incidents" to """{"incidents":[{"id":"x1","budget_scope":"agent","budget_agent_id":"a1","agent_id":"a1","kind":"stop","month":"2026-12","spend_e7":640000000,"limit_e7":600000000,"reservation_e7":5000000,"created_at":$NOW}]}""",
+    )
+
+    @Test fun theMonth() = everyLook("spending-month", month) { spending(); see("$75.80+"); see("No price"); assertFalse(has("$0.00")) }
+
+    @Test
+    fun theMonthPrinted() {
+        for (look in TestLook.entries) openApp(month, look, chosen = mapOf("zerohead.design" to "photocopy")) {
+            spending()
+            picture("spending-month-photocopy-${look.file}")
+            check("spending, photocopy, ${look.file}")
+        }
+    }
+
+    @Test
+    fun whatMayBeSpentStandsUnderIt() = everyLook("spending-budgets", month) {
+        spending()
+        scrollTo("Limit reached. No new run starts until you raise it or the month ends.")
+        scrollTo("Warnings and stops, 1")
+        press("Warnings and stops, 1")
+        scrollTo("Ada's budget")
+    }
+
+    @Test
+    fun aBudgetForOneBot() = openApp(month) {
+        spending()
+        scrollTo("Budget for one agent or team")
+        press("Budget for one agent or team")
+        picture("spending-budget-for")
+        check("who gets a budget")
+        press("Kit")
+        type("Monthly limit (dollars)", "5")
+        press("Set budget")
+        assertEquals("a3", sent("budgets.set").word("agent_id"))
+    }
+
+    /** Usage whose price nobody knows is never nothing. */
+    @Test
+    fun withoutAnyPrice() = everyLook("spending-no-price", answers) { spending(); see("No price"); assertFalse(has("$0.00")) }
+
+    @Test fun costs() = everyLook("spending-costs", month) { spending(); scrollTo("Day by day"); press("Day by day, and last month"); see("By agent"); scrollTo("27 December") }
+    @Test fun usage() = everyLook("spending-usage", answers) { spending(); scrollTo("Subscriptions in full"); press("Subscriptions in full"); see("Five-hour window") }
+    @Test fun budgetEditor() = everyLook("spending-company-budget", answers) { spending(); scrollTo("The whole company"); press("Change budget: The whole company"); see("Monthly limit (dollars)") }
 
     @Test
     fun aFullWindowRequiresConfirmationAndClearsOnce() = openApp(answers) {
         spending()
-        press("Usage")
+        scrollTo("Subscriptions in full")
+        press("Subscriptions in full")
         scrollTo("Clear this limit")
         press("Clear this limit")
         assertFalse(computer.params("usage.clear").isNotEmpty())
@@ -44,8 +91,8 @@ class MobileSpendingScreensTest {
     @Test
     fun companyBudgetUsesExactMoney() = openApp(answers) {
         spending()
-        scrollTo("Change budget")
-        press("Change budget")
+        scrollTo("The whole company")
+        press("Change budget: The whole company")
         type("Monthly limit (dollars)", "24.5000001")
         press("Save budget")
         val patch = sent("budgets.set")

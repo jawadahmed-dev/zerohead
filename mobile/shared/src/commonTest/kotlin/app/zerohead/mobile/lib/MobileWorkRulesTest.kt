@@ -1,6 +1,5 @@
 package app.zerohead.mobile.lib
 
-import app.zerohead.mobile.model.CostRow
 import app.zerohead.mobile.model.Routine
 import app.zerohead.mobile.model.RoutineSchedule
 import app.zerohead.mobile.model.Task
@@ -47,10 +46,7 @@ class MobileWorkRulesTest {
     }
 
     @Test
-    fun unpricedUsageAndResetBoundaries() {
-        assertEquals("—", pricedCell(CostRow(costE7 = 0, unpricedInputTokens = 1)))
-        assertEquals("—", pricedCell(CostRow(costE7 = 0, estimatedCostE7 = 1)))
-        assertEquals("$0.01", pricedCell(CostRow(costE7 = 1)))
+    fun resetBoundaries() {
         assertEquals(3_600_010L, windowHoldEnd(UsageWindow("claude_code", "five_hour", 100.0, observedAt = 10L)))
         assertEquals(691_200_010L, windowHoldEnd(UsageWindow("claude_code", "five_hour", 100.0, 999_999_999L, 10L)))
         assertNull(windowHoldEnd(UsageWindow("claude_code", "five_hour", 99.9, observedAt = 10L)))

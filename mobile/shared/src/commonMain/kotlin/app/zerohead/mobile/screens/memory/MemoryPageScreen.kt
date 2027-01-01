@@ -4,13 +4,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.Act
 import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.PaneHead
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.memoryFolders
 import app.zerohead.mobile.lib.newMemoryPath
@@ -24,6 +28,7 @@ import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun MemoryPageScreen(here: Here, path: String, agent: String?) {
@@ -52,7 +57,70 @@ internal fun MemoryPageScreen(here: Here, path: String, agent: String?) {
         }, { editing = false }, page.value?.revision, page.value?.title, page.value?.content, kept)
         return
     }
-    Screen(here.onBack, "Memory") {
+    if (desk) {
+        val list = rememberLazyListState()
+        val scope = rememberCoroutineScope()
+        val still = Zh.still
+        var earlier by rememberSaveable { mutableStateOf(false) }
+        val pages = if (agent == null) here.all.pages.value.orEmpty() else own.value.orEmpty()
+        val back = here.onBack
+        val open = page.value
+        val acts = listOf(Act("Delete this page", Lucide.Trash2) { deleting = true }).filter { open != null && writable }
+        Screen(state = list, dock = if (open == null) null else ({
+            Row(Modifier.fillMaxWidth().padding(horizontal = LocalSides.current).padding(top = 12.dp, bottom = 20.dp), Arrangement.spacedBy(8.dp)) {
+                if (writable && left.isEmpty()) OutlineButton("Change it") {
+                    initialText = open.content
+                    initialRevision = open.revision
+                    editing = true
+                }
+                PlainButton(if (earlier) "Hide earlier versions" else "Earlier versions") {
+                    earlier = !earlier
+                    if (earlier) scope.launch {
+                        // It is the last thing in the list as soon as it is there.
+                        repeat(2) { withFrameNanos {} }
+                        val last = list.layoutInfo.totalItemsCount - 1
+                        if (still) list.scrollToItem(last) else list.animateScrollToItem(last)
+                    }
+                }
+            }
+        })) {
+            item("head") {
+                PaneHead(open?.title ?: pages.firstOrNull { it.path == path }?.title.orEmpty(), back, "Memory", pageLine(here, path, agent, open), acts)
+                MemoryReadOnly(here, agent)
+            }
+            live(page, "Loading this page.", "page") { entry ->
+                item {
+                    if (path.startsWith("handoffs/")) Note("This handoff page was written by an older zerohead after a run on this task.")
+                    if (writable && proposals.value.orEmpty().any { it.path == path }) Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                        Text("A change waits for your review.", style = Zh.type.button, color = Zh.colors.light)
+                        OutlineButton("Read it") { here.go(MemoryProposalsRoute(agent)) }
+                    }
+                    if (writable && left.isNotEmpty()) Raised(Modifier.padding(vertical = 10.dp)) {
+                        Text("You changed this page and did not save it.")
+                        Actions {
+                            OutlineButton("Go on writing") {
+                                initialText = left
+                                initialRevision = drafts?.get("$kept/from")?.ifEmpty { null } ?: entry.revision
+                                editing = true
+                            }
+                            PlainButton("Discard it") {
+                                drafts?.set(kept, "")
+                                left = ""
+                            }
+                        }
+                    }
+                    val content = withoutMemoryTitle(entry.content, entry.title)
+                    if (content.isBlank()) Note("This page is empty.", Modifier.padding(top = 12.dp))
+                    else MarkdownText(withPageLinks(content), Modifier.padding(top = 10.dp), { link -> pageOf(link, path, pages)?.let { here.go(MemoryPageRoute(it, agent)) } != null }, reads = true)
+                }
+                if (agent == null) item { PageNeighbours(here, path) }
+                if (earlier) item("earlier") {
+                    MemoryHistory(here, agent, path)
+                    Note("Kept as $path", Modifier.padding(top = 14.dp))
+                }
+            }
+        }
+    } else Screen(here.onBack, "Memory") {
         if (editing && writable) item {
             Say(page.value?.title ?: path)
             MemoryEditor(here, agent, path, initialText, initialRevision, {
@@ -69,20 +137,7 @@ internal fun MemoryPageScreen(here: Here, path: String, agent: String?) {
                     Note("A change waits for review.")
                     PlainButton("Read it") { here.go(MemoryProposalsRoute(agent)) }
                 }
-                if (desk && writable && left.isNotEmpty()) Raised(Modifier.padding(vertical = 10.dp)) {
-                    Text("You changed this page and did not save it.")
-                    Actions {
-                        OutlineButton("Go on writing") {
-                            initialText = left
-                            initialRevision = drafts?.get("$kept/from")?.ifEmpty { null } ?: entry.revision
-                            editing = true
-                        }
-                        PlainButton("Discard it") {
-                            drafts?.set(kept, "")
-                            left = ""
-                        }
-                    }
-                } else if (writable) Actions(if (desk) Modifier.padding(top = 10.dp, bottom = 4.dp) else Modifier) {
+                if (writable) Actions {
                     OutlineButton("Edit") {
                         initialText = entry.content
                         initialRevision = entry.revision
@@ -94,13 +149,8 @@ internal fun MemoryPageScreen(here: Here, path: String, agent: String?) {
             item {
                 val content = withoutMemoryTitle(entry.content, entry.title)
                 if (content.isBlank()) Note("This page is empty.")
-                else if (!desk) MarkdownText(content)
-                else {
-                    val pages = if (agent == null) here.all.pages.value.orEmpty() else own.value.orEmpty()
-                    MarkdownText(withPageLinks(content), Modifier.padding(top = 12.dp)) { link -> pageOf(link, path, pages)?.let { here.go(MemoryPageRoute(it, agent)) } != null }
-                }
+                else MarkdownText(content)
             }
-            if (desk && agent == null) item { PageNeighbours(here, path) }
             memoryHistory(here, agent, path)
         }
     }

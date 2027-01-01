@@ -318,7 +318,9 @@ fun Badge(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null
 /** The sun: how many things need the owner (`.needs-disc`). What it stands on says the same in words. */
 @Composable
 fun NeedsDisc(count: Int, modifier: Modifier = Modifier) = Box(
-    modifier.heightIn(min = 22.dp).widthIn(min = 22.dp).background(Zh.colors.needsDisc, androidx.compose.foundation.shape.RoundedCornerShape(11.dp)).padding(horizontal = 6.dp),
+    // It stays round in large letters.
+    with(androidx.compose.ui.platform.LocalDensity.current) { maxOf(22.dp, 22.sp.toDp()) }.let { side -> modifier.heightIn(min = side).widthIn(min = side) }
+        .background(Zh.colors.needsDisc, androidx.compose.foundation.shape.CircleShape).padding(horizontal = 6.dp),
     Alignment.Center,
 ) {
     Text(

@@ -38,6 +38,7 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.toRoute
+import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.Text
@@ -53,6 +54,22 @@ import app.zerohead.mobile.theme.Zh
 internal fun RowActs(name: String, acts: List<Act>, content: @Composable (more: @Composable () -> Unit) -> Unit) {
     if (LocalDesk.current == null || acts.isEmpty()) return content {}
     Near { WithActs("More about $name", acts) { content { MoreButton("More about $name", acts, shy = true) } } }
+}
+
+/** Gives a row the focus again when what stood beside the list is closed and nothing else is there. */
+@Composable
+internal fun rememberWayBack(on: Boolean, alone: Boolean): FocusRequester {
+    val focus = remember { FocusRequester() }
+    var was by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(on, alone) {
+        if (was && !on && alone) {
+            withFrameNanos {}
+            // With the mouse in use nothing takes the focus.
+            val _ = runCatching { focus.requestFocus(FocusDirection.Enter) }
+        }
+        was = on
+    }
+    return focus
 }
 
 /**
@@ -79,20 +96,13 @@ internal fun DeskRow(
     columns: (@Composable RowScope.() -> Unit)? = null,
 ) = RowActs(title.text, acts) { more ->
     val colors = Zh.colors
-    val focus = remember { FocusRequester() }
-    var was by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(on, alone) {
-        if (was && !on && alone) {
-            withFrameNanos {}
-            // With the mouse in use nothing takes the focus.
-            val _ = runCatching { focus.requestFocus(FocusDirection.Enter) }
-        }
-        was = on
-    }
+    val focus = rememberWayBack(on, alone)
+    // An open list has the corner of `OpenRow`.
+    val shape = if (line) ControlShape else CardShape
     Column(modifier.focusRequester(focus).throughRows()) {
         Row(
-            Modifier.fillMaxWidth().background(if (on) colors.current else Color.Transparent, ControlShape)
-                .then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier).semantics { if (on) selected = true }
+            Modifier.fillMaxWidth().background(if (on) colors.current else Color.Transparent, shape)
+                .then(if (onClick != null) Modifier.press(shape = shape, onClick = onClick) else Modifier).semantics { if (on) selected = true }
                 .heightIn(min = 50.dp).padding(horizontal = 10.dp, vertical = 8.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {

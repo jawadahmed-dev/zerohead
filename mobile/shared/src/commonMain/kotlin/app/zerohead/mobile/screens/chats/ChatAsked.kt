@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -26,13 +27,16 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.inbox
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.shyly
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.AskLine
 import app.zerohead.mobile.lib.Hold
@@ -48,10 +52,10 @@ import app.zerohead.mobile.model.BotAsk
 import app.zerohead.mobile.model.HandoffView
 import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.model.WaitRoot
-import app.zerohead.mobile.parts.Card
 import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
+import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.Loaded
@@ -120,13 +124,13 @@ internal fun HoldLine(here: Here, hold: Hold, agent: String, root: WaitRoot?, re
 @Composable
 internal fun HandoffGroup(here: Here, asks: List<BotAsk>, bot: String, refresh: () -> Unit) =
     Parts("$bot asked ${asks.size} bots", asks.count { it.state == "done" }, asks.size) {
-        for (ask in asks) key(ask.id) { HandoffCard(here, ask, bot, refresh, together = true) }
+        for (ask in asks) key(ask.id) { HandoffCard(here, ask, bot, refresh, together = true, last = ask === asks.last()) }
         val wanted = asks.filter { it.reply != "none" && it.state != "refused" }
-        if (wanted.size > 1 && wanted.any { !it.over }) Note("$bot gets the results together and answers once.", Modifier.padding(top = 4.dp))
+        if (wanted.size > 1 && wanted.any { !it.over }) Note("$bot gets the results together and answers once.", Modifier.padding(start = 32.dp, top = 4.dp))
     }
 
 @Composable
-internal fun HandoffCard(here: Here, ask: BotAsk, bot: String, refresh: () -> Unit, together: Boolean = false) {
+internal fun HandoffCard(here: Here, ask: BotAsk, bot: String, refresh: () -> Unit, together: Boolean = false, last: Boolean = true) {
     val desk = LocalDeskChat.current
     val beside = desk?.takeIf { it.fits }
     var open by rememberSaveable(ask.id) { mutableStateOf(false) }
@@ -147,35 +151,34 @@ internal fun HandoffCard(here: Here, ask: BotAsk, bot: String, refresh: () -> Un
     }
     // One that is asked about has all of its words in the question.
     if (!together && ask.state == "asking" && ask.approvalId != null) return AskNeeds(here, ask, bot, refresh)
-    if (together) Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        AgentFace(ask.bot, name, ring = Ring.WORKING.takeIf { ask.state == "working" }, mood = when {
-            ask.state == "working" -> null
-            ask.state == "done" -> Mood.DONE
-            line.tone == Tone.YOU -> Mood.NEEDS
-            else -> Mood.IDLE
-        }, size = 40.dp)
-        Column(
-            Modifier.weight(1f).focusRequester(opener).press { show() }.heightIn(min = 44.dp).semantics(mergeDescendants = true) { contentDescription = "Open ${ask.what}, for $name. ${line.words}" },
-            Arrangement.Center,
-        ) {
-            Text(ask.what, style = Zh.type.button)
-            Note("$name. ${line.words}")
-            line.more?.let { Note(it) }
-        }
-        line.way?.takeIf { it != Way.CONTINUE || ask.wait?.root != null }?.let { WayButton(here, it, ask.bot, ask.wait?.root, "for the work of $name", refresh) }
-        PartMark(ask.state, true)
-        if (line.stop) Box {
-            IconButton(Lucide.Ellipsis, "More for the work of $name") { more = true }
-            if (more) Menu("More for the work of $name", { more = false }) { MenuItem("Stop the work of $name", { more = false; stopping = true }) }
-        }
-    } else Card(pad = 12.dp) {
-        Text("$bot ${line.verb} $name", style = Zh.type.strong)
-        Note(ask.what, color = Zh.colors.text)
-        Said(line)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlainButton("Open", Modifier.focusRequester(opener).semantics { contentDescription = "Open what $bot asked $name" }) { show() }
-            line.way?.takeIf { it != Way.CONTINUE || ask.wait?.root != null }?.let { WayButton(here, it, ask.bot, ask.wait?.root, "for the work of $name", refresh) }
-            if (line.stop) PlainButton("Stop", Modifier.semantics { contentDescription = "Stop the work of $name" }) { stopping = true }
+    val mood = when {
+        ask.state == "working" -> null
+        ask.state == "done" -> Mood.DONE
+        line.tone == Tone.YOU -> Mood.NEEDS
+        else -> Mood.IDLE
+    }
+    Column {
+        if (!together) Text("$bot ${line.verb} $name", Modifier.padding(start = 4.dp, bottom = 2.dp), Zh.type.strong)
+        Hang(if (ask.state == "done") Tone.DONE else line.tone, last) {
+            Row(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.weight(1f).focusRequester(opener).press { show() }.heightIn(min = Finger).padding(vertical = 7.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = "Open ${ask.what}, for $name. ${line.words}" },
+                    Arrangement.spacedBy(10.dp),
+                ) {
+                    AgentFace(ask.bot, name, ring = Ring.WORKING.takeIf { ask.state == "working" }, mood = mood, size = 30.dp)
+                    Column(Modifier.weight(1f).padding(top = 4.dp)) {
+                        Text(ask.what, style = Zh.type.body.copy(fontWeight = FontWeight(500), lineHeight = 21.sp))
+                        Note("$name. ${line.words}", color = if (line.tone == Tone.YOU) Zh.colors.light else Zh.colors.textSecondary)
+                        line.more?.let { Note(it) }
+                    }
+                }
+                if (line.stop) Box(Modifier.shyly(more)) {
+                    IconButton(Lucide.Ellipsis, "More for the work of $name") { more = true }
+                    if (more) Menu("More for the work of $name", { more = false }) { MenuItem("Stop the work of $name", { more = false; stopping = true }) }
+                }
+            }
+            line.way?.takeIf { it != Way.CONTINUE || ask.wait?.root != null }?.let { Box(Modifier.offset(x = (-9).dp)) { WayButton(here, it, ask.bot, ask.wait?.root, "for the work of $name", refresh) } }
         }
     }
     AskNeeds(here, ask, bot, refresh)

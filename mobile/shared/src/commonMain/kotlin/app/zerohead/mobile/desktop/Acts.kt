@@ -2,6 +2,7 @@ package app.zerohead.mobile.desktop
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,8 +60,8 @@ internal fun WithActs(title: String, acts: List<Act>, modifier: Modifier = Modif
 
 /** The same behind a button. [title] is its name, such as "More for Pricing". A [shy] one is only seen near the mouse, in a `Near`. */
 @Composable
-internal fun MoreButton(title: String, acts: List<Act>, modifier: Modifier = Modifier, shy: Boolean = false) {
-    var open by remember { mutableStateOf(false) }
+internal fun MoreButton(title: String, acts: List<Act>, modifier: Modifier = Modifier, shy: Boolean = false, state: MutableState<Boolean> = remember { mutableStateOf(false) }) {
+    var open by state
     Box(modifier) {
         IconButton(Lucide.Ellipsis, title, if (shy) Modifier.shyly(open) else Modifier) { open = true }
         if (open) Menu(title, { open = false }) { Items(acts) { open = false } }

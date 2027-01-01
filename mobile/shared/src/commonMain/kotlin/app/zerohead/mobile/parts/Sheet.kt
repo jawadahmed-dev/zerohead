@@ -71,6 +71,7 @@ import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.platform.OverTheApp
 import app.zerohead.mobile.platform.overTheApp
 import app.zerohead.mobile.theme.Ease
+import app.zerohead.mobile.theme.Turned
 import app.zerohead.mobile.theme.Zh
 
 /** The picture follows the stakes: BIG for a first start, CALM for what stops, deletes or removes. */
@@ -153,32 +154,34 @@ fun Sheet(
     val decides: (@Composable () -> Unit)? = main?.let { { CompositionLocalProvider(LocalMainKey provides mainKey) { it() } } }
     Dialog(close, overTheApp()) {
         OverTheApp()
-        BoxWithConstraints(
-            Modifier.dialogKeys(mainKey, keys).fillMaxSize().background(overlay).pointerInput(busy) { detectTapGestures { close() } }.semantics { paneTitle = title },
-            Alignment.Center,
-        ) {
-            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-            if (tone == SheetTone.PICKER || tone == SheetTone.ONBOARDING) {
-                val onboarding = tone == SheetTone.ONBOARDING
-                val panel = if (onboarding) Modifier.fillMaxSize() else Modifier.heightIn(max = if (typing) maxHeight else maxHeight * 0.72f)
-                PlainPanel(title, lead, close, busy, error, out, decides, onboarding,
-                    Modifier.align(if (Zh.desk) Alignment.Center else Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).widthIn(max = 560.dp).then(panel),
-                    content = { StillSeen { content() } },
-                )
-                return@BoxWithConstraints
-            }
-            val sky = when {
-                typing || maxHeight <= 430.dp -> Sky.NONE
-                maxHeight <= 560.dp -> Sky.LOW
-                else -> Sky.FULL
-            }
-            Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(14.dp), Alignment.Center) {
-                Ticket(
-                    title, lead, tone, large, sky, scrolls = true, out, more, error, decides,
-                    Modifier.widthIn(max = if (large) 560.dp else 430.dp).heightIn(max = 720.dp).pointerInput(Unit) { detectTapGestures {} },
-                    readingStep = readingStep,
-                    { StillSeen { content() } },
-                )
+        Turned(false) {
+            BoxWithConstraints(
+                Modifier.dialogKeys(mainKey, keys).fillMaxSize().background(overlay).pointerInput(busy) { detectTapGestures { close() } }.semantics { paneTitle = title },
+                Alignment.Center,
+            ) {
+                val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                if (tone == SheetTone.PICKER || tone == SheetTone.ONBOARDING) {
+                    val onboarding = tone == SheetTone.ONBOARDING
+                    val panel = if (onboarding) Modifier.fillMaxSize() else Modifier.heightIn(max = if (typing) maxHeight else maxHeight * 0.72f)
+                    PlainPanel(title, lead, close, busy, error, out, decides, onboarding,
+                        Modifier.align(if (Zh.desk) Alignment.Center else Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).widthIn(max = 560.dp).then(panel),
+                        content = { StillSeen { content() } },
+                    )
+                    return@BoxWithConstraints
+                }
+                val sky = when {
+                    typing || maxHeight <= 430.dp -> Sky.NONE
+                    maxHeight <= 560.dp -> Sky.LOW
+                    else -> Sky.FULL
+                }
+                Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(14.dp), Alignment.Center) {
+                    Ticket(
+                        title, lead, tone, large, sky, scrolls = true, out, more, error, decides,
+                        Modifier.widthIn(max = if (large) 560.dp else 430.dp).heightIn(max = 720.dp).pointerInput(Unit) { detectTapGestures {} },
+                        readingStep = readingStep,
+                        { StillSeen { content() } },
+                    )
+                }
             }
         }
     }

@@ -270,6 +270,9 @@ class SettingsDeskTest {
     }
 
     @Test
+    fun theFirstStartFitsTheWindow() = everyWindow("first-start", SETTINGS_DESK + ("companies.list" to """{"companies":[]}""")) { see("Start with one bot") }
+
+    @Test
     fun zeroheadIsUpdatedFromHere() = openDesk(SETTINGS_DESK) { at ->
         see("zerohead 0.36.0 is available.")
         settings()

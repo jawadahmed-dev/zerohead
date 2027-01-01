@@ -65,7 +65,10 @@ class BrowserScreenTest {
     @Test
     fun watching() = everyLook("browser-asked", answers("requested")) {
         open()
-        see("Bo requested human takeover: The shop asks for a code from your phone")
+        see("Bo’s browser")
+        see("On Studio Mac")
+        see("Bo asks you to take over")
+        see("The shop asks for a code from your phone")
         see("Take over")
     }
 
@@ -74,6 +77,77 @@ class BrowserScreenTest {
         open()
         see("You have control")
         see("Type into the page")
+    }
+
+    /** Ada has the browser for her task, and nobody asks for anything. */
+    private val using = answers("none") + mapOf(
+        "browser.sessions" to """{"sessions":[${session("none").replace(Regex("\"takeover_(agent|task|inbox_item)_id\":\"[^\"]*\",|\"takeover_reason\":\"[^\"]*\","), "")}]}""",
+        "bot_chats.list" to ANSWERS.getValue("bot_chats.list").replace("\"step\":\"searching\"", "\"step\":\"browsing\",\"task\":{\"id\":\"t2\",\"title\":\"Compare the prices of three suppliers\",\"kind\":\"work\"}"),
+        "runs.log" to """{"entries":[
+            {"seq":1,"at":${NOW - 200_000},"event":{"type":"tool_call","name":"Read","summary":"prices.md"}},{"seq":2,"at":${NOW - 199_000},"event":{"type":"tool_result","name":"Read","ok":true}},
+            {"seq":3,"at":${NOW - 150_000},"event":{"type":"tool_call","name":"WebSearch","summary":"housing suppliers"}},{"seq":4,"at":${NOW - 149_000},"event":{"type":"tool_result","name":"WebSearch","ok":true}},
+            {"seq":5,"at":${NOW - 60_000},"event":{"type":"tool_call","name":"WebFetch","summary":"https://nordic.example/login"}}]}""",
+        "runs.cancel" to "{}", "bot_chats.looking" to "{}", "bot_chats.live" to """{"seq":0,"text":"","more":false}""",
+    )
+
+    private fun TestPhone.fromTheChat() {
+        press("Team, 1 with something new")
+        pressFirst("Ada")
+        see("Ada is using the browser")
+        press("Watch Ada in the browser")
+        waitFor("the picture is asked for") { computer.params("browser.watch").isNotEmpty() }
+        frame()
+        gone("next browser frame")
+    }
+
+    @Test
+    fun whoUsesItAndForWhat() = everyLook("browser-using", using) {
+        fromTheChat()
+        see("Ada’s browser")
+        see("Compare the prices of three suppliers")
+        see("Working for ")
+        see("Reading the web page nordic.example.")
+        see("Searched the web for housing suppliers.")
+    }
+
+    @Test
+    fun inPhotocopy() {
+        for (look in TestLook.entries) openApp(using, look, chosen = mapOf("zerohead.design" to "photocopy")) {
+            press("Team, 1 with something new")
+            pressFirst("Ada")
+            see("Ada is using the browser")
+            picture("chat-browsing-photocopy-${look.file}")
+            press("Watch Ada in the browser")
+            waitFor("the picture is asked for") { computer.params("browser.watch").isNotEmpty() }
+            frame()
+            gone("next browser frame")
+            picture("browser-using-photocopy-${look.file}")
+        }
+    }
+
+    @Test
+    fun theChatHasTheWayToIt() = everyLook("chat-browsing", using) {
+        press("Team, 1 with something new")
+        pressFirst("Ada")
+        see("Ada is using the browser")
+    }
+
+    @Test
+    fun itsBotIsStoppedAfterAQuestionAndWrittenTo() = openApp(using) {
+        fromTheChat()
+        press("Stop Ada")
+        see("Stop Ada’s run?")
+        assertTrue(computer.params("runs.cancel").isEmpty())
+        press("Stop the run")
+        assertEquals("r1", sent("runs.cancel").word("run_id"))
+        assertTrue(computer.params("browser.stop").isEmpty())
+        gone("Stop Ada’s run?")
+        press("Write to Ada")
+        see("Message Ada")
+        sent("browser.unwatch")
+        // The chat is there once, and not under itself.
+        press("Back")
+        see("New teammate")
     }
 
     @Test
@@ -131,7 +205,7 @@ class BrowserScreenTest {
         type("Note for the agent (optional)", " Signed in ")
         press("Hand back control")
         assertEquals("Signed in", sent("browser.handback").word("note"))
-        see("Managed browser active")
+        see("The browser is open")
         press("More for the browser")
         press("Stop browser")
         see("Open tabs will close.")

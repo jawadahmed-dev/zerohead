@@ -31,8 +31,6 @@ class SpendingDatesTest {
         assertEquals(7_500_000L, total.countedE7)
         assertTrue(total.hasUnpriced)
         assertFalse(totalCosts(rows.take(1)).hasUnpriced)
-        assertEquals("—", pricedCell(CostRow(costE7 = 0, unpricedOutputTokens = 1)))
-        assertEquals("$0.00", pricedCell(CostRow(costE7 = 0)))
     }
 
     @Test

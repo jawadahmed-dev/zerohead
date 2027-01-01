@@ -1,21 +1,23 @@
 package app.zerohead.mobile.screens.tasks
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -30,6 +32,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -38,9 +41,12 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.zerohead.mobile.character.AgentFace
-import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.TaskChanges
@@ -52,6 +58,7 @@ import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.skills
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.LocalPane
 import app.zerohead.mobile.desktop.Near
@@ -66,8 +73,9 @@ import app.zerohead.mobile.lib.AnswerAsks
 import app.zerohead.mobile.lib.Did
 import app.zerohead.mobile.lib.Ended
 import app.zerohead.mobile.lib.Handed
-import app.zerohead.mobile.lib.Noted
 import app.zerohead.mobile.lib.Need
+import app.zerohead.mobile.lib.Noted
+import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.RunStory
 import app.zerohead.mobile.lib.Said
 import app.zerohead.mobile.lib.Shown
@@ -76,6 +84,7 @@ import app.zerohead.mobile.lib.TaskPress
 import app.zerohead.mobile.lib.TaskWait
 import app.zerohead.mobile.lib.actorWords
 import app.zerohead.mobile.lib.adapterLabel
+import app.zerohead.mobile.lib.askedForBy
 import app.zerohead.mobile.lib.chatDay
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.commentHint
@@ -103,12 +112,9 @@ import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.fell
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
-import app.zerohead.mobile.parts.CardShape
-import app.zerohead.mobile.parts.Chevron
 import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
-import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Loaded
 import app.zerohead.mobile.parts.MarkdownText
@@ -129,9 +135,11 @@ import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.Work
+import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.screens.browser.BrowserNow
 import app.zerohead.mobile.screens.browser.rememberBrowser
@@ -139,18 +147,27 @@ import app.zerohead.mobile.screens.chats.ChatApproval
 import app.zerohead.mobile.screens.chats.ChatBubble
 import app.zerohead.mobile.screens.chats.ChatQuestion
 import app.zerohead.mobile.screens.chats.DayLine
+import app.zerohead.mobile.screens.chats.Hang
+import app.zerohead.mobile.screens.chats.HeadRoom
 import app.zerohead.mobile.screens.chats.HoldLine
 import app.zerohead.mobile.screens.chats.LatestLine
 import app.zerohead.mobile.screens.chats.NewLine
 import app.zerohead.mobile.screens.chats.RefusedComesBack
+import app.zerohead.mobile.screens.chats.RequestCard
 import app.zerohead.mobile.screens.chats.SentMessage
 import app.zerohead.mobile.screens.chats.TalkBox
 import app.zerohead.mobile.screens.chats.TalkFrame
+import app.zerohead.mobile.screens.chats.TalkGap
+import app.zerohead.mobile.screens.chats.TalkHead
 import app.zerohead.mobile.screens.chats.TalkList
 import app.zerohead.mobile.screens.chats.WorkingLine
 import app.zerohead.mobile.screens.chats.atNewest
+import app.zerohead.mobile.screens.chats.closer
+import app.zerohead.mobile.screens.chats.overTalk
 import app.zerohead.mobile.screens.chats.rememberDeskChat
 import app.zerohead.mobile.screens.chats.rememberTaskOutbox
+import app.zerohead.mobile.screens.chats.requestTitle
+import app.zerohead.mobile.screens.chats.typingOnPhone
 import app.zerohead.mobile.screens.inbox.InboxAnswer
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.team.route
@@ -375,18 +392,101 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
     var back by remember(id) { mutableStateOf(false) }
     LaunchedEffect(dragged, atBottom) { if (atBottom) back = false else if (dragged) back = true }
     val bare = back && desk == null
+    val typing = desk == null && typingOnPhone
+    val room = remember { HeadRoom() }
+    val canStop = going != null || partRuns.isNotEmpty() || task.open && openParts
+    var menu by remember(id) { mutableStateOf(false) }
+    val moved by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
+    val light = Zh.colors.light
+    val more: @Composable () -> Unit = {
+        if (canStop || task.open) Box {
+            IconButton(Lucide.Ellipsis, "More for this task") { menu = true }
+            if (menu) Menu("More for this task", { menu = false }) {
+                if (task.open) MenuItem("Mark as done", { menu = false; complete() }, Lucide.Check, enabled = !work.busy)
+                if (canStop) MenuItem("Stop the work", { menu = false; stopping = true }, Lucide.Square)
+            }
+        }
+    }
+    val head: (@Composable () -> Unit)? = if (desk != null) null else ({
+        if (!bare) {
+            val state = states(task)
+            val above = partOf(task, all)
+            TalkHead(
+                task.title,
+                rich {
+                    val words = listOfNotNull(state.text, partsWords(handed)).joinToString(" · ")
+                    if (state.tone == Tone.YOU) colored(words, light) else append(words)
+                    if (who != null) append(" · $who")
+                },
+                typing || moved, room, here.onBack,
+                { size -> AgentFace(task.assigneeAgentId, who ?: "Nobody", ring = when (state.tone) { Tone.YOU -> Ring.YOU; Tone.ALIVE -> Ring.WORKING; else -> null }, size = size) },
+                // The way up, through every level.
+                under = if (above.isEmpty()) null else ({
+                    FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                        above.forEachIndexed { level, one ->
+                            val whose = one.assigneeAgentId?.let(here.all::nameOf)?.let { ", for $it" }.orEmpty()
+                            TextLink(if (level == 0) "Part of ${one.title}$whose" else "in ${one.title}$whose") { here.go(TaskRoute(one.id)) }
+                        }
+                    }
+                }),
+            ) {
+                IconButton(Lucide.PanelRight, "Details", color = Zh.colors.textSecondary, size = 19.dp) { details = true }
+                more()
+            }
+        }
+    })
+    // What needs him. In a window it stands under the head, and on a phone at the end of the talk.
+    val needs: @Composable () -> Unit = {
+        if (browser != null) BrowserNow(here, who)
+        if (outOfTime != null) {
+            Note(OUT_OF_TIME)
+            InboxAnswer(here, outOfTime)
+        }
+        if (wants != null) {
+            val title = "What ${answer.by.let { actorWords(it, here.all::nameOf) }} needs from you"
+            val asked = @Composable {
+                wants.question?.let { MarkdownText(it) }
+                wants.asks.forEach { MarkdownText("• $it") }
+            }
+            if (desk == null) NeedsCard(title) { asked() }
+            else RequestCard {
+                Text(title, style = requestTitle)
+                asked()
+            }
+        }
+        for (ask in partAsks) key(ask.id) {
+            val part = all.firstOrNull { it.id == ask.taskId }
+            PartName(here, part)
+            if (ask.kind == "time_limit") { Note(OUT_OF_TIME); InboxAnswer(here, ask) }
+            else ChatQuestion(here, ask, (ask.agentId ?: part?.assigneeAgentId)?.let(here.all::nameOf) ?: "The agent") { here.all.inbox.refresh(); refresh() }
+        }
+        for (request in partRequests) key(request.id) {
+            PartName(here, all.firstOrNull { it.id == request.taskId })
+            ChatApproval(here, request.id, "${here.all.nameOf(request.agentId)} asks you") { here.all.approvals.refresh(); refresh() }
+        }
+        for (ask in questions) ChatQuestion(here, ask, ask.agentId?.let(here.all::nameOf) ?: who ?: "The agent") { here.all.inbox.refresh(); refresh() }
+        for (request in pending) key(request.id) {
+            ChatApproval(here, request.id, "${here.all.nameOf(request.agentId)} asks you") { approvals.refresh(); here.all.approvals.refresh(); refresh() }
+        }
+    }
     TalkFrame(desk, desk?.panel == true, { DetailsPanel({ desk?.turnPanel() }, about) }) { sides ->
         Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(!work.busy, { over = it }, files::select)) {
-            if (!bare) {
+            if (desk != null) Column(Modifier.zIndex(1f).overTalk()) {
                 val state = states(task)
-                TaskHead(here, task, state.tone, listOfNotNull(state.text, partsWords(handed)).joinToString(" · "), who, partOf(task, all)) {
-                    if (going != null || partRuns.isNotEmpty() || task.open && openParts) OutlineButton("Stop", icon = Lucide.Square) { stopping = true }
-                    if (task.open) OutlineButton("Mark as done", enabled = !work.busy, icon = Lucide.Check) { complete() }
-                    val open = desk?.panel == true
-                    OutlineButton(if (open) "Hide details" else "Details", icon = Lucide.PanelRight) { if (desk?.fits == true) desk.turnPanel() else details = true }
+                TaskHead(here, task, state.tone, listOfNotNull(state.text, partsWords(handed)).joinToString(" · "), partOf(task, all), sides) {
+                    more()
+                    IconButton(Lucide.PanelRight, if (desk.panel) "Hide details" else "Details", key = Shortcut.PANEL) { if (desk.fits) desk.turnPanel() else details = true }
+                }
+                if (needsHim) {
+                    val scroll = rememberScrollState()
+                    Box(Modifier.partOfTheRest()) {
+                        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(start = sides, end = sides, top = 6.dp, bottom = 4.dp), Arrangement.spacedBy(10.dp)) { needs() }
+                        Box(Modifier.matchParentSize()) { Bar(scroll) }
+                    }
+                    Text("What happened", Modifier.padding(start = sides, top = 14.dp).semantics { heading() }, Zh.type.label)
                 }
             }
-            TalkList(list, sides, reading, (read ?: newest) < newest, over, { latest() }) {
+            TalkList(list, sides, reading, (read ?: newest) < newest, over, { latest() }, head = head, room = if (desk != null) 10.dp else if (typing) room.low else room.tall) {
                 item("now") {
                     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                         for (message in sent) key(message.key) {
@@ -396,36 +496,19 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                         }
                         when {
                             going != null -> Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                                WorkingLine("${here.all.nameOf(going.agentId)} is working", null)
-                                Note(RunLiveWords(here, going, "Getting ready"), Modifier.padding(start = 16.dp))
+                                WorkingLine("${here.all.nameOf(going.agentId)} is working", { stopping = true })
+                                Note(RunLiveWords(here, going, "Getting ready"), Modifier.padding(start = 19.dp))
                             }
                             runList.any { !it.isOver } -> Note("${here.all.nameOf(runList.first { !it.isOver }.agentId)} starts in a moment.")
                             wait != null -> WaitLine(here, task, wait, assignee?.id, { refresh() }) { editing = true; showDetails() }
-                            assignee?.status == "active" && task.open && handed.any { it.open } -> Note("${assignee.name} goes on by itself when all parts are over.")
+                            assignee?.status == "active" && task.open && handed.any { it.open } -> {
+                                val words = "${assignee.name} goes on by itself when all parts are over."
+                                if (canStop) WorkingLine(words) { stopping = true } else Note(words)
+                            }
                         }
-                        if (browser != null) BrowserNow(here, who)
-                        if (outOfTime != null) {
-                            Note(OUT_OF_TIME)
-                            InboxAnswer(here, outOfTime)
-                        }
-                        if (wants != null) NeedsCard("What ${answer.by.let { actorWords(it, here.all::nameOf) }} needs from you") {
-                            wants.question?.let { MarkdownText(it) }
-                            wants.asks.forEach { MarkdownText("• $it") }
-                        }
-                        for (ask in partAsks) key(ask.id) {
-                            val part = all.firstOrNull { it.id == ask.taskId }
-                            PartName(here, part)
-                            if (ask.kind == "time_limit") { Note(OUT_OF_TIME); InboxAnswer(here, ask) }
-                            else ChatQuestion(here, ask, (ask.agentId ?: part?.assigneeAgentId)?.let(here.all::nameOf) ?: "The agent") { here.all.inbox.refresh(); refresh() }
-                        }
-                        for (request in partRequests) key(request.id) {
-                            PartName(here, all.firstOrNull { it.id == request.taskId })
-                            ChatApproval(here, request.id, "${here.all.nameOf(request.agentId)} asks you") { here.all.approvals.refresh(); refresh() }
-                        }
-                        for (ask in questions) ChatQuestion(here, ask, ask.agentId?.let(here.all::nameOf) ?: who ?: "The agent") { here.all.inbox.refresh(); refresh() }
-                        for (request in pending) key(request.id) {
-                            ChatApproval(here, request.id, "${here.all.nameOf(request.agentId)} asks you") { approvals.refresh(); here.all.approvals.refresh(); refresh() }
-                        }
+                        // The last thing to do with it, so it is in sight.
+                        if (going == null && task.status == "in_review" && !needsHim) OutlineButton("Mark as done", enabled = !work.busy, icon = Lucide.Check) { complete() }
+                        if (desk == null) needs()
                         Trouble(comments.error ?: runs.error)
                     }
                 }
@@ -438,6 +521,7 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                         if (prior == null || chatDay(prior.at, now) != day) DayLine(day)
                         if (prior != null && from != null && prior.at <= from && part.at > from) NewLine()
                         Part(here, task, part, who, wants?.rest.takeIf { part === answer }, story.takeIf { part is Ended && part.run.id == last?.id },
+                            below = parts.getOrNull(index - 1) is Handed,
                             newest = part is Ended && going == null && outOfTime == null && part.run.id == runList.firstOrNull()?.id)
                     }
                 }
@@ -546,24 +630,28 @@ private fun PartName(here: Here, part: Task?) {
 
 /** One part that was handed on: who has it, how it stands now, and its result when there is one. */
 @Composable
-private fun HandedPart(here: Here, part: Task) = Column(Modifier.fillMaxWidth().background(Zh.colors.raised, CardShape)) {
+private fun HandedPart(here: Here, part: Task, last: Boolean) {
     val to = part.assigneeAgentId?.let(here.all::nameOf) ?: here.all.teams.value.orEmpty().firstOrNull { it.id == part.assigneeTeamId }?.name
     val all = here.all.tasks.value.orEmpty()
     val below = all.filter { it.parentTaskId == part.id && it.kind != "chat" }
     val state = rememberTaskStates(here)(part)
     var open by rememberSaveable(part.id) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().press { here.go(TaskRoute(part.id)) }.padding(horizontal = 13.dp, vertical = 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        AgentFace(part.assigneeAgentId, to ?: "Nobody", ring = if (state.tone == Tone.YOU) Ring.YOU else if (state.tone == Tone.ALIVE) Ring.WORKING else null, size = 32.dp)
-        Column(Modifier.weight(1f)) {
-            Note(handedWords(part, to, here.all::nameOf))
-            Text(part.title, style = Zh.type.strong)
-            StateWords(state.tone, listOfNotNull(state.text, partsWords(below)).joinToString(" · "))
+    Hang(if (part.status == "done") Tone.DONE else state.tone, last, gap = TalkGap) {
+        Row(
+            Modifier.fillMaxWidth().press { here.go(TaskRoute(part.id)) }.padding(vertical = 7.dp),
+            Arrangement.spacedBy(10.dp),
+        ) {
+            AgentFace(part.assigneeAgentId, to ?: "Nobody", ring = if (state.tone == Tone.YOU) Ring.YOU else if (state.tone == Tone.ALIVE) Ring.WORKING else null, size = 30.dp)
+            Column(Modifier.weight(1f)) {
+                Note(handedWords(part, to, here.all::nameOf))
+                Text(part.title, style = Zh.type.strong)
+                StateWords(state.tone, listOfNotNull(state.text, partsWords(below)).joinToString(" · "))
+            }
         }
-        Chevron()
-    }
-    if (!part.open || part.status == "in_review") Column(Modifier.padding(start = 4.dp, end = 13.dp, bottom = 6.dp)) {
-        PlainButton("Its result", Modifier.semantics { contentDescription = "The result of ${part.title}" }, icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
-        if (open) Column(Modifier.padding(start = 9.dp)) { PartResult(here, part) }
+        if (!part.open || part.status == "in_review") Column(Modifier.padding(start = 31.dp, end = 13.dp, bottom = 6.dp)) {
+            PlainButton("Its result", Modifier.semantics { contentDescription = "The result of ${part.title}" }, icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
+            if (open) Column(Modifier.padding(start = 9.dp)) { PartResult(here, part) }
+        }
     }
 }
 
@@ -588,40 +676,41 @@ private fun DetailsPanel(close: () -> Unit, content: @Composable () -> Unit) = C
     Screen { item("about") { Column { content() } } }
 }
 
-/** The title, the state in words and what can be done with the task. In a narrow one the buttons have a line of their own. */
+/** At most this much of what is left of the height, so that the talk under it stays in sight. It scrolls then. */
+private fun Modifier.partOfTheRest() = layout { measurable, constraints ->
+    val it = measurable.measure(constraints.copy(maxHeight = constraints.maxHeight * 55 / 100))
+    layout(it.width, it.height) { it.place(0, 0) }
+}
+
+/** In a window: who does it and for whom, its title, and how it stands in words. */
 @Composable
-private fun TaskHead(here: Here, task: Task, tone: Tone, state: String, who: String?, above: List<Task>, actions: @Composable () -> Unit) = Column {
-    BoxWithConstraints(Modifier.fillMaxWidth().background(Zh.colors.page)) {
-        val wide = maxWidth >= 720.dp
+private fun TaskHead(here: Here, task: Task, tone: Tone, state: String, above: List<Task>, sides: Dp, acts: @Composable () -> Unit) =
+    Column(Modifier.fillMaxWidth().padding(start = sides, top = 7.dp, bottom = 6.dp)) {
         val pane = LocalPane.current
-        Column(Modifier.padding(start = 6.dp, end = 6.dp, top = 7.dp, bottom = 7.dp), Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                val back = here.onBack
-                if (back != null && (pane == null || pane.whole || !pane.first)) IconButton(Lucide.ArrowLeft, "Back", onClick = back)
-                else Box(Modifier.padding(start = 8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(task.title, Modifier.semantics { heading() }, Zh.type.strong, maxLines = 2)
-                    Row(Modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
-                        Dot(tone, size = 6.dp)
-                        Text(state, style = Zh.type.small, color = if (tone == Tone.YOU) Zh.colors.light else Zh.colors.textSecondary)
-                        if (who != null) Text("· $who", style = Zh.type.small, color = Zh.colors.textMuted, maxLines = 1)
-                    }
-                    // The way up, through every level.
-                    if (above.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        above.forEachIndexed { level, one ->
-                            val whose = one.assigneeAgentId?.let(here.all::nameOf)?.let { ", for $it" }.orEmpty()
-                            TextLink(if (level == 0) "Part of ${one.title}$whose" else "in ${one.title}$whose") { here.go(TaskRoute(one.id)) }
-                        }
-                    }
-                }
-                if (wide) Actions { actions() }
-                PaneButtons()
+        val team = here.all.teams.value.orEmpty().firstOrNull { it.id == task.assigneeTeamId }?.name
+        val who = task.assigneeAgentId?.let(here.all::nameOf) ?: team?.let { "Given to $it" } ?: "Nobody does it yet"
+        Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val back = here.onBack
+            if (back != null && (pane == null || pane.whole || !pane.first)) IconButton(Lucide.ArrowLeft, "Back", Modifier.offset(x = (-9).dp), onClick = back)
+            Note(askedForBy(task)?.let { "$who, for ${here.all.nameOf(it)}" } ?: who, Modifier.weight(1f), Zh.colors.textSecondary)
+            acts()
+            PaneButtons()
+        }
+        Column(Modifier.padding(end = sides), Arrangement.spacedBy(3.dp)) {
+            Text(task.title, Modifier.semantics { heading() }, Zh.type.label.copy(fontSize = 22.sp, lineHeight = 27.sp), maxLines = 3)
+            Row(Modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+                if (tone == Tone.ALIVE) Dot(tone, size = 6.dp)
+                Text(state, style = if (tone == Tone.YOU) Zh.type.small.copy(fontWeight = FontWeight(600)) else Zh.type.small, color = if (tone == Tone.YOU) Zh.colors.light else Zh.colors.textSecondary)
             }
-            if (!wide) Actions(Modifier.padding(horizontal = 8.dp)) { actions() }
+            // The way up, through every level.
+            if (above.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                above.forEachIndexed { level, one ->
+                    val whose = one.assigneeAgentId?.let(here.all::nameOf)?.let { ", for $it" }.orEmpty()
+                    TextLink(if (level == 0) "Part of ${one.title}$whose" else "in ${one.title}$whose") { here.go(TaskRoute(one.id)) }
+                }
+            }
         }
     }
-    Hairline()
-}
 
 /** Why nobody starts, and what to press. */
 @Composable
@@ -643,14 +732,14 @@ private fun WaitLine(here: Here, task: Task, wait: TaskWait, agent: String?, ref
 
 /** [rest]: the answer without what it asks, which stands under it as a card. */
 @Composable
-private fun Part(here: Here, task: Task, part: TalkPart, who: String?, rest: String?, story: RunStory?, newest: Boolean) = when (part) {
+private fun Part(here: Here, task: Task, part: TalkPart, who: String?, rest: String?, story: RunStory?, newest: Boolean, below: Boolean) = when (part) {
     is Said -> Words(here, task, part, rest)
     is Shown -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(9.dp)) {
         Gallery(here, part.files)
         UiBlocks(here, part.blocks)
     }
     is Noted -> Note(part.text)
-    is Handed -> HandedPart(here, part.task)
+    is Handed -> HandedPart(here, part.task, last = !below)
     is Ended -> EndedRun(here, part.run, story, who, newest)
     is Did -> DidLine(here, task, part)
 }
@@ -660,6 +749,7 @@ private fun Part(here: Here, task: Task, part: TalkPart, who: String?, rest: Str
 private fun Words(here: Here, task: Task, said: Said, rest: String?) = Near {
     val clipboard = LocalClipboardManager.current
     var open by remember { mutableStateOf(false) }
+    val desk = Zh.desk
     val text = rest ?: said.text
     if (text.isBlank() && said.files.isEmpty() && said.blocks.isEmpty()) return@Near
     // Who it is stands at the top already, unless it is somebody else.
@@ -673,18 +763,20 @@ private fun Words(here: Here, task: Task, said: Said, rest: String?) = Near {
         }
     }
     Row(Modifier.fillMaxWidth(), if (said.owner) Arrangement.End else Arrangement.Start, Alignment.CenterVertically) {
-        if (said.owner) more()
-        // An answer can have a table in it, so on a phone it gets all the room.
-        ChatBubble(said.owner, if (said.owner) Modifier.weight(1f, fill = false) else Modifier.fillMaxWidth(if (Zh.desk) 0.94f else 1f)) {
+        val at = clockTime(said.at, here.all.now)
+        if (said.owner) {
+            if (desk) Note(at, Modifier.shyly(open))
+            more()
+        }
+        // An answer can have a table in it, so it gets all the room.
+        ChatBubble(said.owner, if (!said.owner) Modifier.fillMaxWidth() else if (desk) Modifier.weight(1f, fill = false).widthIn(max = 540.dp) else Modifier.weight(1f, fill = false)) {
             if (by != null) Note(if (said.key == "asked") "$by asked for this" else by)
             if (text.isNotBlank()) { if (said.owner && said.key != "asked") Selectable { Text(text) } else MarkdownText(text) }
             if (said.files.isNotEmpty()) Gallery(here, said.files)
-            val at = clockTime(said.at, here.all.now)
-            if (said.owner) Text(at, Modifier.align(Alignment.End), style = Zh.type.small)
-            else Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text(at, style = Zh.type.small)
+            if (!said.owner) Row(if (desk) Modifier.closer() else Modifier.fillMaxWidth(), if (desk) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(at, style = Zh.type.small, color = if (desk) Zh.colors.textMuted else Zh.ink)
                 more()
-            }
+            } else if (!desk) Text(at, Modifier.align(Alignment.End), style = Zh.type.small)
         }
     }
     if (said.blocks.isNotEmpty()) Box(Modifier.padding(top = 9.dp)) { UiBlocks(here, said.blocks) }

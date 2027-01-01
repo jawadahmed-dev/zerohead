@@ -44,7 +44,7 @@ internal fun safeAddress(raw: String): String? = raw.trim().takeIf { address ->
  * fetched, because that would tell its server that it was read.
  */
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier, /** Follows an address that is one of the app's own, and says whether it was. */ onLink: ((String) -> Boolean)? = null) {
+fun MarkdownText(text: String, modifier: Modifier = Modifier, /** Follows an address that is one of the app's own, and says whether it was. */ onLink: ((String) -> Boolean)? = null, /** A page that is read, with titles of its own. */ reads: Boolean = false) {
     val colors = Zh.colors
     val type = Zh.type
     val opens = LocalUriHandler.current
@@ -56,8 +56,8 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, /** Follows an add
             }
         }
     }
-    val body = type.body.copy(fontSize = 14.sp, lineHeight = 22.75.sp, color = colors.text)
-    val head = body.copy(fontWeight = FontWeight(600), lineHeight = 1.35.sp * 20)
+    val body = type.body.copy(fontSize = if (reads) 15.sp else 14.sp, lineHeight = if (reads) 24.sp else 22.75.sp, color = colors.text)
+    val head = (if (reads) type.label.copy(color = colors.text) else body.copy(fontWeight = FontWeight(600))).copy(lineHeight = 1.35.sp * 20)
     val code = type.code.copy(fontSize = 12.sp, lineHeight = 19.5.sp, color = colors.text)
     CompositionLocalProvider(LocalUriHandler provides safely) {
         Selectable(modifier) {

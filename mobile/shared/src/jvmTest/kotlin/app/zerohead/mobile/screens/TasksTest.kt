@@ -6,31 +6,146 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TasksTest {
-    @Test
-    fun taskListInEveryLook() = everyLook("tasks-list") {
-        press("Tasks")
-        see("More filters")
-    }
-
     private val news = """{"id":"r1","title":"Morning news","agent_id":"a1","schedule":{"kind":"daily","at":"09:00"},"time_zone":"UTC","next_due_at":${NOW + 3_600_000}}"""
     private val report = """{"id":"r2","title":"Weekly report","agent_id":"a3","schedule":{"kind":"weekdays","days":["fri"],"at":"16:00"},"time_zone":"UTC","paused":true}"""
+
+    private fun run(id: String, agent: String, task: String, minutes: Int) =
+        """{"id":"$id","agent_id":"$agent","task_id":"$task","status":"running","started_at":${NOW - minutes * 60_000L},"created_at":${NOW - minutes * 60_000L}}"""
+
+    /** Something of everything: two that wait for him, two at work, one that failed, and what comes later. */
+    private val busy = ANSWERS + mapOf(
+        "tasks.list" to """{"tasks":[${taskJson("t1", 1, "Order the parts", "blocked", "a2")},${taskJson("t2", 2, "Compare the prices of three suppliers", "blocked", "a1")},
+            ${taskJson("t4", 4, "Test the reader on a small phone", "in_progress", "a3")},${taskJson("t5", 5, "Write the January newsletter", "in_progress", "a1")},
+            ${taskJson("t6", 6, "Print the labels", "in_progress", "a2")},${taskJson("t7", 7, "Plan the spring fair", "todo", "a3").replace("\"medium\"", "\"high\"")},
+            ${taskJson("t8", 8, "Find a courier", "todo", null)},${taskJson("t10", 10, "Sort the samples", "backlog", "a2")},${taskJson("t9", 9, "Call the printer", "todo", null).replace("\"work\"", "\"personal\"")},
+            ${taskJson("t3", 3, "Name the product", "done", "a1")}]}""",
+        "runs.list" to """{"runs":[${run("r4", "a3", "t4", 12)},${run("r5", "a1", "t5", 31)},
+            {"id":"r6","agent_id":"a2","task_id":"t6","status":"failed","error":"The printer does not answer.","seen_at":null,"started_at":${NOW - 900_000},"finished_at":${NOW - 800_000},"created_at":${NOW - 900_000}}]}""",
+        "runs.log" to """{"entries":[{"seq":1,"at":$NOW,"event":{"type":"tool_call","name":"WebFetch","summary":"https://nordic.example/shipping"}}]}""",
+        "costs.by_task" to """{"rows":[{"task_id":"t3","cost_e7":3200000},{"task_id":"t7","cost_e7":null,"unpriced":true}]}""",
+        "routines.list" to """{"routines":[$news,$report]}""",
+    )
+
+    @Test
+    fun taskListInEveryLook() = everyLook("tasks-list", busy) {
+        press("Tasks")
+        see("View and filters")
+        see("Need you")
+        see("Waiting on you: Send the order to the supplier")
+        see("Working, 2")
+    }
+
+    @Test
+    fun taskListPrintedInBothLights() {
+        for (look in TestLook.entries) openApp(busy, look, chosen = mapOf("zerohead.design" to "photocopy")) {
+            press("Tasks")
+            see("Working, 2")
+            picture("tasks-list-photocopy-${look.file}")
+            check("tasks, photocopy, ${look.file}")
+        }
+    }
+
+    @Test
+    fun laterTasksAreOneLineUntilTheyAreOpened() = everyLook("tasks-opened", busy) {
+        press("Tasks")
+        see("Working, 2")
+        assertFalse(has("Plan the spring fair"))
+        scrollTo("Next, 3")
+        press("Next, 3")
+        scrollTo("Finished, 1")
+        press("Finished, 1")
+        scrollTo("Name the product")
+        scrollTo("Every week, 2")
+        press("Next, 3")
+        gone("Plan the spring fair")
+        press("Next, 3")
+        scrollTo("High priority")
+        scrollTo("Every week, 2")
+    }
+
+    @Test
+    fun whoseTasksAreShownIsChosenBesideTheTitle() = everyLook("tasks-whose", busy) {
+        press("Tasks")
+        press("Whose tasks: Everyone")
+        see("Nobody yet")
+        press("My todos")
+        see("Whose tasks: My todos")
+        see("Call the printer")
+        gone("Order the parts")
+        press("Whose tasks: My todos")
+        press("Bo")
+        see("Order the parts")
+        gone("Call the printer")
+        press("Whose tasks: Bo")
+    }
+
+    @Test
+    fun byAgentInEveryLook() = everyLook("tasks-by-agent", busy) {
+        press("Tasks")
+        press("View and filters")
+        press("By agent")
+        see("Ada, 1")
+    }
+
+    @Test
+    fun groupedByAgentAndAllTogether() = everyLook("tasks-view", busy) {
+        press("Tasks")
+        press("View and filters")
+        press("By agent")
+        see("Ada, 1")
+        see("Waiting on you: Send the order to the supplier")
+        press("View and filters")
+        press("All together")
+        gone("Ada, 1")
+        scrollTo("Plan the spring fair")
+        scrollTo("Tasks", exact = true)
+        press("View and filters")
+        see("By what it needs")
+    }
+
+    @Test
+    fun whatIsSearchedForIsNeverFolded() = everyLook("tasks-search", busy) {
+        press("Tasks")
+        press("View and filters")
+        press("Search and filter")
+        type("Filter by title or number", "name")
+        press("Show 1 task")
+        see("Name the product")
+        see("Only “name”")
+        assertFalse(has("Order the parts"))
+        press("Clear filters")
+        see("Order the parts")
+        press("View and filters")
+        press("Search and filter")
+        see("Any priority")
+    }
+
+    @Test
+    fun aTodoIsTickedInTheList() = openApp(busy + ("tasks.update" to """{"task":${taskJson("t9", 9, "Call the printer", "done", null)}}""")) {
+        press("Tasks")
+        press("Whose tasks: Everyone")
+        press("My todos")
+        press("Mark Call the printer as done")
+        assertEquals("done", sent("tasks.update").word("status"))
+    }
+
     private val regular = ANSWERS + ("routines.list" to """{"routines":[$news,$report]}""")
 
     @Test
     fun byWhatTheyNeed() = openApp(ANSWERS + ("inbox.list" to ANSWERS.getValue("inbox.list").replace("\"t2\"", "\"other\""))) {
         press("Tasks")
         see("Needs you")
-        see("Bo asks: Send the order to the supplier.")
-        scrollTo("Working now")
+        see("Waiting on you: Send the order to the supplier")
+        scrollTo("Working, 1")
         assertFalse(has("Name the product"))
-        press("Finished")
+        press("Finished, 1")
         see("Name the product")
     }
 
     @Test
     fun theWeekInEveryLook() = everyLook("tasks-week", regular) {
         press("Tasks")
-        press("Every week")
+        press("Every week, 2")
         see("Morning news")
         assertFalse(has("Add a todo for yourself"))
     }
@@ -41,7 +156,7 @@ class TasksTest {
         "routines.run_now" to """{"routine":$news,"task":${taskJson("t9", 9, "Morning news", "todo", "a1")}}""",
     )) {
         press("Tasks")
-        press("Every week")
+        press("Every week, 2")
         scrollTo("Paused. Every Fri")
         press("Pause Morning news")
         assertEquals("r1", sent("routines.pause").word("routine_id"))
@@ -56,8 +171,10 @@ class TasksTest {
     @Test
     fun boardInEveryLook() = everyLook("tasks-board") {
         press("Tasks")
+        press("View and filters")
         press("Board")
-        scrollTo("Backlog")
+        see("In progress, 1")
+        check("the board")
     }
 
     @Test
@@ -299,8 +416,8 @@ class TasksTest {
 
     private fun TestPhone.open() {
         press("Tasks")
-        see("More filters")
-        if (!has("Compare the prices of three suppliers")) press("Finished")
+        see("View and filters")
+        if (!has("Compare the prices of three suppliers")) press("Finished, 1")
         press("Compare the prices of three suppliers")
         see("Write to this task")
     }

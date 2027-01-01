@@ -1,5 +1,10 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+
 package app.zerohead.mobile.screens
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.performTouchInput
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -55,6 +60,11 @@ class ChatsTest {
             {"agent_id":"a0","name":"Lea","state":"idle","lead":true,"look":{"shape":"cat","color":"honey"},"unread":0,"threads":[]}]}""",
     )
 
+    private fun TestPhone.rearrange() {
+        press("More about the team")
+        press("Rearrange")
+    }
+
     private fun TestPhone.inOrder(vararg names: String) = waitFor(names.joinToString(" over ")) { names.map(::top).let { it == it.sorted() } }
 
     @Test
@@ -65,12 +75,67 @@ class ChatsTest {
         inOrder("Lea", "Kit", "Design", "Ada", "Supplier prices", "Mo", "Design › Letterpress and paper", "Bo")
     }
 
+    /** A lead with four others: two at work, one that waits for an answer and one that said something. */
+    private val company = QUIET + mapOf(
+        "agents.list" to """{"agents":[${agentJson("a0", "Ada", "Plans the week")},${agentJson("a1", "Bo", "Website", ""","reports_to":"a0"""")},${agentJson("a2", "Cy", "Design", ""","reports_to":"a0"""")},
+            ${agentJson("a3", "Dee", "Answers what customers ask", ""","reports_to":"a0"""")},${agentJson("a4", "Eli", "Research", ""","reports_to":"a3"""")}]}""",
+        "bot_chats.list" to """{"ready":true,"bots":[
+            {"agent_id":"a0","name":"Ada","state":"working","lead":true,"task_id":"ch0","look":{"shape":"bunny","color":"honey"},"doing":{"is":"run","run_id":"r1","step":"writing","task":{"id":"t1","title":"Write the January newsletter","kind":"work"}},"last_at":$NOW,"threads":[]},
+            {"agent_id":"a1","name":"Bo","state":"working","task_id":"ch1","look":{"shape":"bear","color":"coral"},"doing":{"is":"run","run_id":"r2","step":"running","task":{"id":"t2","title":"Test the address form","kind":"work"}},"last_at":$NOW,
+             "threads":[{"task_id":"ch5","title":"The form on old phones","state":"working","last_at":$NOW},{"task_id":"ch6","title":"Colours of the order page","state":"done","last_at":$NOW}]},
+            {"agent_id":"a2","name":"Cy","state":"needs","task_id":"ch2","look":{"shape":"cat","color":"sky"},"doing":{"is":"ask","title":"Fern or Slate for the cover?"},"last_at":$NOW,"threads":[]},
+            {"agent_id":"a3","name":"Dee","state":"idle","task_id":"ch3","look":{"shape":"puff","color":"moss"},"preview":{"kind":"reply","text":"All shipping questions are answered."},"last_at":$NOW,"unread":1,"threads":[]},
+            {"agent_id":"a4","name":"Eli","state":"paused","task_id":"ch4","look":{"shape":"ghost","color":"violet"},"last_at":$NOW,"threads":[]}]}""",
+        "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"i2","kind":"decision","title":"Fern or Slate for the cover?","options":["Fern","Slate"],"agent_id":"a2","created_at":$NOW}]}""",
+    )
+
+    @Test
+    fun theLeadStandsOverTheOthers() = everyLook("team", company) {
+        press("Team, 1 with something new")
+        see("Leads the team")
+        see("Waiting on you: Fern or Slate for the cover?")
+        inOrder("Ada", "Bo", "The form on old phones", "Cy")
+    }
+
+    @Test
+    fun theLeadInPhotocopy() {
+        for (look in TestLook.entries) openApp(company, look, chosen = mapOf("zerohead.design" to "photocopy")) {
+            press("Team, 1 with something new")
+            see("Leads the team")
+            picture("team-photocopy-${look.file}")
+            press("More about the team")
+            press("Teams and settings")
+            see("Delegation flow")
+            picture("team-tree-photocopy-${look.file}")
+        }
+    }
+
+    @Test
+    fun theTreeSaysWhoReportsToWhom() = everyLook("team-tree", company) {
+        press("Team, 1 with something new")
+        press("More about the team")
+        press("Teams and settings")
+        scrollTo("Reports to Dee.")
+    }
+
+    @Test
+    fun theTeamIsSearchedFromItsMenu() = everyLook("team-search", answers) {
+        press("Team, 1 with something new")
+        press("More about the team")
+        press("Search the team and messages")
+        type("Search the team and messages", "nordic")
+        see("Nordic Parts")
+        assertFalse(has("New teammate"))
+        press("Close the search")
+        see("New teammate")
+    }
+
     @Test
     fun theTeamsInPhotocopy() {
         for (look in TestLook.entries) for (arranging in listOf(false, true)) openApp(teams, look, chosen = mapOf("zerohead.design" to "photocopy")) {
             press("Team, 1 with something new")
             see("Design › Letterpress and paper")
-            if (arranging) press("Rearrange")
+            if (arranging) rearrange()
             picture("chats-teams${if (arranging) "-rearrange" else ""}-photocopy-${look.file}")
         }
     }
@@ -78,7 +143,7 @@ class ChatsTest {
     @Test
     fun rearrangingShowsEverybodyInPlace() = everyLook("chats-teams-rearrange", teams) {
         press("Team, 1 with something new")
-        press("Rearrange")
+        rearrange()
         see("The lead and those you pinned always come first here.")
         inOrder("Lea", "Design", "Ada", "Kit", "Mo", "Design › Letterpress and paper", "Bo")
         gone("Supplier prices")
@@ -87,7 +152,7 @@ class ChatsTest {
     @Test
     fun theOwnersOrderIsSentFromTheTeamTab() = openApp(teams) {
         press("Team, 1 with something new")
-        press("Rearrange")
+        rearrange()
         // Only inside its own team, and a row opens nothing.
         for (still in listOf("Move Lea up", "Move Lea down", "Move Ada up", "Move Mo down", "Move Bo up", "Move Bo down")) assertFalse(enabled(still), still)
         assertFalse(presses("Mo"))
@@ -104,13 +169,17 @@ class ChatsTest {
         openApp(teams + ("connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":85"))) {
             press("Team, 1 with something new")
             see("Design › Letterpress and paper")
-            assertFalse(has("Rearrange"))
             // Who spoke last comes first in each team then.
             inOrder("Lea", "Kit", "Design", "Mo", "Ada")
+            press("More about the team")
+            see("Old chats")
+            assertFalse(has("Rearrange"))
         }
         openApp(teams + ("agents.list" to """{"agents":[${agentJson("a1", "Ada", "Writes")}]}""")) {
             press("Team, 1 with something new")
             see("Ada")
+            press("More about the team")
+            see("Old chats")
             assertFalse(has("Rearrange"))
         }
     }
@@ -136,6 +205,8 @@ class ChatsTest {
         press("Ada")
         see("From Lea: Launch")
         see("Bo: Check prices")
+        see("Working")
+        press("More for Check prices")
         see("Stop")
     }
 
@@ -217,6 +288,43 @@ class ChatsTest {
         }
     }
 
+    /** What a bot asks lies over the page with every word of it, and it has the one main button. */
+    @Test
+    fun aRequestIsACardInTheChat() = everyLook("chat-request", answers + mapOf(
+        "bot_chats.list" to ANSWERS.getValue("bot_chats.list").replace("\"state\":\"working\"", "\"state\":\"needs\"").replace("\"doing\":{\"is\":\"run\",\"run_id\":\"r1\",\"step\":\"searching\"}", "\"doing\":{\"is\":\"ask\",\"title\":\"Send the order\"}"),
+        "bot_chats.entries" to """{"entries":[{"seq":3,"kind":"owner","at":${NOW - 90_000},"text":"Order 30 housings, please."},
+            {"seq":4,"kind":"reply","at":${NOW - 60_000},"text":"Nordic has them. The order is written, and two things about it went into threads.","work":[${thread("ch2", "Supplier prices", "done")},${thread("ch3", "Delivery to Norway", "working")}]},
+            {"seq":5,"kind":"request","text":"Send the order","at":$NOW,"approval_id":"p7"}],"chat":{"task_id":"ch1","agent_id":"a1","title":"Ada","is_main":true,"generation":1,"last_seq":5,"last_read_seq":5,"state":"asks"}}""",
+        "approvals.list" to """{"approvals":[{"id":"p7","kind":"external_action","title":"Send the order to Nordic?","details":"","agent_id":"a1","status":"pending","created_at":$NOW,"external":{"connector_id":"k1","connector_name":"Gmail","tool":"send_email","arguments_summary":"cut"}}]}""",
+    )) {
+        press("Team, 1 with something new")
+        pressFirst("Ada")
+        see("Waiting on you: Send the order")
+        see("Please send 30 housings to our workshop.")
+        see("Approve")
+    }
+
+    @Test
+    fun theHeadIsSmallOnceOneScrollsAndGoneWhileReadingBack() = openApp(answers + ("bot_chats.entries" to
+        """{"chat":{"task_id":"ch1","agent_id":"a1","generation":4,"last_seq":40,"last_read_seq":40,"state":"done","asks":[]},"entries":[${(1..40).joinToString(",") { """{"seq":$it,"kind":"reply","at":$NOW,"text":"Message $it"}""" }}]}""")) {
+        press("Team, 1 with something new")
+        pressFirst("Ada")
+        see("Message 40")
+        assertTrue(left("Ada") > 120, "the name stands in the middle")
+        picture("chat-head-large")
+        val list = ui.onNode(hasScrollToNodeAction())
+        list.performTouchInput { down(center); moveBy(Offset(0f, 50f)); moveBy(Offset(0f, 30f)) }
+        ui.waitForIdle()
+        waitFor("the name beside the character") { left("Ada") < 110 }
+        picture("chat-head-small")
+        list.performTouchInput { moveBy(Offset(0f, 400f)); up() }
+        see("Back to latest")
+        gone("More for Ada")
+        picture("chat-head-gone")
+        press("Back to latest")
+        see("More for Ada")
+    }
+
     @Test
     fun sendsAMessageOnce() = openApp(running) {
         press("Team, 1 with something new")
@@ -253,7 +361,7 @@ class ChatsTest {
     @Test
     fun newBot() = everyLook("new-bot", answers) {
         press("Team, 1 with something new")
-        press("Add a teammate")
+        press("New teammate")
         see("What should it do?")
     }
 

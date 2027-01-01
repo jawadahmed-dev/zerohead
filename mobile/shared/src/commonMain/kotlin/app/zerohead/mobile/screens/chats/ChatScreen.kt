@@ -1,17 +1,14 @@
 package app.zerohead.mobile.screens.chats
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -28,6 +25,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.lifecycle.Lifecycle
@@ -39,7 +39,9 @@ import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.field
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.startBeside
 import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.LocalPane
 import app.zerohead.mobile.desktop.OutState
 import app.zerohead.mobile.desktop.Outgoing
 import app.zerohead.mobile.desktop.Quoted
@@ -48,37 +50,41 @@ import app.zerohead.mobile.desktop.dropFiles
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.botLine
+import app.zerohead.mobile.lib.botMood
 import app.zerohead.mobile.lib.chatDay
 import app.zerohead.mobile.lib.drawnEntries
 import app.zerohead.mobile.lib.holdOf
 import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.lib.orderedThreads
+import app.zerohead.mobile.lib.shownState
 import app.zerohead.mobile.lib.stillAtWork
+import app.zerohead.mobile.lib.threadMood
 import app.zerohead.mobile.lib.threadState
 import app.zerohead.mobile.model.BotEntry
 import app.zerohead.mobile.model.BotPage
 import app.zerohead.mobile.model.BotWork
-import app.zerohead.mobile.parts.CardShape
-import app.zerohead.mobile.parts.Hairline
+import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
+import app.zerohead.mobile.parts.PaneButtons
 import app.zerohead.mobile.parts.PlainButton
-import app.zerohead.mobile.parts.RoleTag
 import app.zerohead.mobile.parts.Sides
-import app.zerohead.mobile.parts.Text
+import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
+import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberArriving
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.parts.rich
+import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.tasks.CreateTaskSheet
 import app.zerohead.mobile.screens.tasks.rememberAttempt
 import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
@@ -395,6 +401,111 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
 
     ChatPresence(here, task, visible = dialog.isEmpty() && bringing == null)
     var over by remember { mutableStateOf(false) }
+    val typing = desk == null && typingOnPhone
+    val room = remember { HeadRoom() }
+    val more: @Composable () -> Unit = {
+        if (chat != null) Box {
+            IconButton(Lucide.Ellipsis, "More for $name") { menu = true }
+            if (menu) Menu("More for $name", { menu = false }) {
+                fun choose(action: String) { menu = false; dialog = action }
+                if (desk != null) MenuItem("Find in this chat", { menu = false; desk.find() }, Lucide.Search)
+                if (desk?.fits != true) MenuItem("About $name", { menu = false; here.go(BotPanelRoute(chat.agentId, name, task)) }, Lucide.PanelRight, note = "Files, memory, routines and settings")
+                MenuItem("Results", { choose("results") })
+                if (writable) {
+                    MenuItem("Tool and model", { choose("model") }, note = chat.model.model?.ifBlank { null } ?: "Default model".takeIf { desk != null })
+                    if (chat.reply == null) MenuItem(if (chat.answerOnly) "Turn off Answer only" else "Answer only", {
+                        menu = false
+                        work.run { api.options(task) { put("answer_only", !chat.answerOnly) }; refresh() }
+                    })
+                    if (chat.isMain && row != null) {
+                        MenuItem(if (row.pinned) "Unpin" else "Pin", {
+                            menu = false
+                            work.run { api.settings(row.agentId) { put("pinned", !row.pinned) }; refresh() }
+                        }, note = if (row.pinned) null else "Keeps it at the top of the list")
+                        MenuItem(if (row.muted) "Unmute" else "Mute", {
+                            menu = false
+                            work.run { api.settings(row.agentId) { put("muted", !row.muted) }; refresh() }
+                        }, note = if (row.muted) null else "You still hear when $name needs you")
+                    }
+                    if (chat.isMain) {
+                        MenuItem("New thread", { menu = false; newThread() }, enabled = !work.busy)
+                        MenuItem("New thread from an old chat", { choose("old-thread") })
+                        MenuItem("Start fresh", { choose("fresh") })
+                    } else {
+                        MenuItem("Bring over", { menu = false; bring(task, result = chat.work?.id?.takeIf { chat.work.held }) })
+                        MenuItem("Rename", { choose("rename") })
+                        MenuItem("Archive thread", {
+                            menu = false
+                            work.run {
+                                val result = api.archive(task)
+                                if (result.field<Boolean>("archived")) { refresh(); here.back() }
+                                else { archivedWork = result.field("open"); dialog = "archive" }
+                            }
+                        })
+                    }
+                    if (entries.isNotEmpty()) MenuItem("Delete the messages", { choose("clear") })
+                }
+                if (!chat.isMain && archive) {
+                    if (chat.closed == null) MenuItem("Restore", { menu = false; work.run { api.restore(task); refresh() } })
+                    MenuItem("Delete thread", { choose("delete") })
+                }
+                if (chat.reply != null) MenuItem("Stop $name", { choose("stop") }, Lucide.Square)
+            }
+        }
+    }
+    val answerOnly: @Composable (Dp) -> Unit = { sides ->
+        if (chat?.answerOnly == true) Row(
+            Modifier.fillMaxWidth().padding(horizontal = sides), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Note("Answer only. $name reads its memory and what you send here, and changes nothing.", Modifier.weight(1f))
+            if (writable) PlainButton("Turn off", enabled = !work.busy && chat.reply == null) {
+                work.run { api.options(task) { put("answer_only", false) }; refresh() }
+            }
+        }
+    }
+    // Scrolled at all it is one row. On a phone reading back takes it away.
+    val moved by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
+    val light = Zh.colors.light
+    val finding = desk?.finding == true && chat != null
+    val one = typing || finding || desk?.low == true
+    val pane = LocalPane.current
+    val head: @Composable (Dp) -> Unit = { sides ->
+        if (!reading || desk != null) TalkHead(
+            if (chat?.isMain == false) chat.title else name,
+            rich {
+                val main = chat?.isMain != false
+                val state = if (chat?.isMain == false) threadState(chat.state) else row?.takeIf { shownState(it) in BUSY }?.let { botLine(it, here.all.now) }
+                val needs = if (chat?.isMain == false) chat.state == "needs" || chat.state == "failed" else row?.let(::shownState) in setOf("needs", "held")
+                val about = listOfNotNull("Answer only".takeIf { chat?.answerOnly == true }, if (main) row?.title?.trim()?.ifEmpty { null } else "With $name")
+                append(about.joinToString(" · "))
+                if (state != null) {
+                    if (about.isNotEmpty()) append(" · ")
+                    if (needs) colored(state, light) else append(state)
+                }
+            },
+            one || moved, room,
+            // A main chat has one only in a narrow window, where its list is hidden.
+            if (desk == null) here::back else if (chat?.isMain != false) pane?.close?.takeIf { pane.whole && pane.turn == null } else ({
+                // Also from a link, where the main chat is not under it.
+                val main = row?.taskId
+                if (main == null || here.nav.previousBackStackEntry?.destination?.hasRoute<ChatRoute>() == true) here.back()
+                else here.startBeside(ChatRoute(main, name))
+            }),
+            { size -> chat?.let { AgentFace(it.agentId, name, mood = if (it.isMain) row?.let(::botMood) else threadMood(it.state), ring = if (it.reply != null) Ring.WORKING else null, size = size) } },
+            // Where there is room for the panel it has a button of its own.
+            chat?.takeIf { desk?.fits != true }?.let { "Open $name’s panel" }, { chat?.let { here.go(BotPanelRoute(it.agentId, name, task)) } },
+            backTo = if (desk == null || chat?.isMain != false) "Back" else "Back to $name", backKey = Shortcut.CLOSE.takeIf { desk != null && chat?.isMain == false },
+            under = if (finding) ({ FindBar(here, checkNotNull(chat), checkNotNull(desk), sides) { jump = it } }) else null,
+        ) {
+            if (chat != null) {
+                if (desk == null) IconButton(Lucide.Search, "Find in this chat", color = Zh.colors.textSecondary, size = 19.dp) { dialog = "search" }
+                else IconButton(Lucide.Search, "Find in this chat", key = Shortcut.FIND, onClick = desk::find)
+            }
+            more()
+            if (chat != null && desk?.fits == true) IconButton(Lucide.PanelRight, if (desk.panel) "Close $name’s panel" else "Open $name’s panel", key = Shortcut.PANEL, onClick = desk::turnPanel)
+            if (desk != null) PaneButtons()
+        }
+    }
     if (desk != null) {
         ChatKeys(desk, { latest() }) { (writable && giving != null).also { if (it) newTask() } }
         OlderByItself(list, live != null && jump == null && !filling && paging.error == null && (older ?: page?.hasBefore ?: false)) { loadOlder(OLDER_AT_ONCE) }
@@ -403,100 +514,8 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
     ChatFrame(here, desk, chat?.agentId, name, taskResults) { sides ->
     Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(writable && !sending.busy, { over = it }, files::select)) {
-        if (!reading || desk != null) Column {
-            Row(Modifier.fillMaxWidth().background(Zh.colors.page).padding(start = if (desk != null && chat?.isMain != false) 20.dp else 6.dp, end = 6.dp, top = 7.dp, bottom = 7.dp), Arrangement.spacedBy(if (desk != null) 10.dp else 4.dp), Alignment.CenterVertically) {
-                if (desk == null) IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
-                else if (chat?.isMain == false) IconButton(Lucide.ArrowLeft, "Back to $name", key = Shortcut.CLOSE) {
-                    // Also from a link, where the main chat is not under it.
-                    val main = row?.taskId
-                    if (main == null || here.nav.previousBackStackEntry?.destination?.hasRoute<ChatRoute>() == true) here.back()
-                    else here.sections.start(Section.TEAM, ChatRoute(main, name))
-                }
-                chat?.let { AgentFace(it.agentId, name, ring = if (it.reply != null) Ring.WORKING else null, size = if (desk != null) 46.dp else 32.dp) }
-                Column(Modifier.weight(1f)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                        Text(if (chat?.isMain == false) chat.title else name, style = Zh.type.strong, maxLines = 2)
-                        if (chat?.isMain == true && !row?.title.isNullOrBlank()) RoleTag(row.title)
-                    }
-                    val state = if (chat?.isMain == false) threadState(chat.state) else row?.let { botLine(it, here.all.now) }
-                    val details = listOfNotNull("Answer only".takeIf { chat?.answerOnly == true },
-                        "With $name".takeIf { chat?.isMain == false }, state).joinToString(" · ")
-                    if (details.isNotEmpty()) Text(details, style = Zh.type.small, maxLines = 2, color = Zh.colors.textMuted)
-                }
-                if (desk != null && writable) OutlineButton(chat.model.model?.ifBlank { null } ?: "Default model", Modifier.widthIn(max = 210.dp)) { dialog = "model" }
-                if (writable) IconButton(Lucide.PencilOff, "Answer only", enabled = !work.busy && chat.reply == null,
-                    color = if (chat.answerOnly) Zh.colors.water else Zh.colors.textMuted) {
-                    work.run { api.options(task) { put("answer_only", !chat.answerOnly) }; refresh() }
-                }
-                if (desk != null && chat != null) {
-                    IconButton(Lucide.Search, "Find in this chat", key = Shortcut.FIND, onClick = desk::find)
-                    if (writable && chat.isMain) IconButton(Lucide.MessageSquarePlus, "New thread", enabled = !work.busy) { newThread() }
-                }
-                if (chat != null) Box {
-                    IconButton(Lucide.Ellipsis, "More for $name") { menu = true }
-                    if (menu) Menu("More for $name", { menu = false }) {
-                        fun choose(action: String) { menu = false; dialog = action }
-                        MenuItem("Find in this chat", { if (desk != null) { menu = false; desk.find() } else choose("search") }, Lucide.Search)
-                        MenuItem("Results", { choose("results") })
-                        if (writable) {
-                            MenuItem("Tool and model", { choose("model") }, note = chat.model.model)
-                            if (chat.reply == null) MenuItem(if (chat.answerOnly) "Turn off Answer only" else "Answer only", {
-                                menu = false
-                                work.run { api.options(task) { put("answer_only", !chat.answerOnly) }; refresh() }
-                            })
-                            if (chat.isMain && row != null) {
-                                MenuItem(if (row.pinned) "Unpin" else "Pin", {
-                                    menu = false
-                                    work.run { api.settings(row.agentId) { put("pinned", !row.pinned) }; refresh() }
-                                }, note = if (row.pinned) null else "Keeps it at the top of the list")
-                                MenuItem(if (row.muted) "Unmute" else "Mute", {
-                                    menu = false
-                                    work.run { api.settings(row.agentId) { put("muted", !row.muted) }; refresh() }
-                                }, note = if (row.muted) null else "You still hear when $name needs you")
-                            }
-                            if (chat.isMain) {
-                                MenuItem("New thread", { menu = false; newThread() }, enabled = !work.busy)
-                                MenuItem("New thread from an old chat", { choose("old-thread") })
-                                MenuItem("Start fresh", { choose("fresh") })
-                            } else {
-                                MenuItem("Bring over", { menu = false; bring(task, result = chat.work?.id?.takeIf { chat.work.held }) })
-                                MenuItem("Rename", { choose("rename") })
-                                MenuItem("Archive thread", {
-                                    menu = false
-                                    work.run {
-                                        val result = api.archive(task)
-                                        if (result.field<Boolean>("archived")) { refresh(); here.back() }
-                                        else { archivedWork = result.field("open"); dialog = "archive" }
-                                    }
-                                })
-                            }
-                            if (entries.isNotEmpty()) MenuItem("Delete the messages", { choose("clear") })
-                        }
-                        if (!chat.isMain && archive) {
-                            if (chat.closed == null) MenuItem("Restore", { menu = false; work.run { api.restore(task); refresh() } })
-                            MenuItem("Delete thread", { choose("delete") })
-                        }
-                        if (chat.reply != null) MenuItem("Stop $name", { choose("stop") }, Lucide.Square)
-                    }
-                }
-                chat?.let {
-                    if (desk?.fits == true) IconButton(Lucide.PanelRight, if (desk.panel) "Close $name’s panel" else "Open $name’s panel", key = Shortcut.PANEL, onClick = desk::turnPanel)
-                    else IconButton(Lucide.PanelRight, "Open $name’s panel") { here.go(BotPanelRoute(it.agentId, name, task)) }
-                }
-            }
-            Hairline()
-        }
-        if (desk?.finding == true && chat != null) FindBar(here, chat, desk, sides) { jump = it }
-        if ((!reading || desk != null) && chat?.answerOnly == true) {
-            Row(Modifier.fillMaxWidth().background(Zh.colors.hover).padding(horizontal = sides), verticalAlignment = Alignment.CenterVertically) {
-                Note("Answer only. $name reads its memory and what you send here, and changes nothing.", Modifier.weight(1f))
-                if (writable) PlainButton("Turn off", enabled = !work.busy && chat.reply == null) {
-                    work.run { api.options(task) { put("answer_only", false) }; refresh() }
-                }
-            }
-        }
         val news = (newest ?: 0) > maxOf(through ?: 0, chat?.lastReadSeq ?: 0) || (chat?.unread ?: 0) > 0
-        TalkList(list, sides, reading, news, over, { latest() }, arriving, filling) {
+        TalkList(list, sides, reading, news, over, { latest() }, arriving, filling, head = { head(sides) }, room = if (one) room.low else room.tall) {
             if (page == null || chat == null) {
                 live(livePage, "Loading the chat…") {}
                 return@TalkList
@@ -511,9 +530,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                         }
                     }
                 }
-                if (center == null) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (center == null) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val finished = remember(page.entries) { page.entries.filter { it.kind in setOf("reply", "failure") }.mapNotNull { it.run?.id }.toSet() }
                     ChatLiveWords(here, task, chat.generation, chat.reply?.id, finished)
+                    if (desk == null && writable && row?.doing?.step == "browsing") BrowsingLine(name) { here.go(BrowserRoute(name)) }
                     when {
                         chat.reply != null -> WorkingLine("$name is working on an answer.", if (desk != null) ({ dialog = "stop" }) else null)
                         chat.wait != null -> HoldLine(here, holdOf(chat.wait, name, here.all.now), chat.agentId, chat.wait.root) { refresh() }
@@ -600,6 +620,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             Note(if (archive) "This thread is archived." else "You can read this chat, but not write in it.",
                 Modifier.navigationBarsPadding().padding(horizontal = sides, vertical = Sides))
         } else {
+            answerOnly(sides)
             val label = if (chat?.isMain == false) "Write in this thread" else "Message $name"
             if (chat?.isMain == false && writable && entries.any { it.kind == "reply" }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = sides), verticalAlignment = Alignment.CenterVertically) {
@@ -668,10 +689,21 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
 }
 
+/** What a bot does or waits for at this moment, and not what it said last, which stands right under it. */
+private val BUSY = setOf("working", "needs", "held", "waiting", "paused", "archived")
+
+/** The way to the page that the bot uses now. */
+@Composable
+private fun BrowsingLine(name: String, onWatch: () -> Unit) = Row(Modifier.fillMaxWidth().padding(start = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    Dot(Tone.ALIVE)
+    Note("$name is using the browser", Modifier.weight(1f), Zh.colors.textSecondary)
+    OutlineButton("Watch", Modifier.semantics { contentDescription = "Watch $name in the browser" }, icon = Lucide.Globe, onClick = onWatch)
+}
+
 /** Nobody answers now, and those it asked are still at work. */
 @Composable
 private fun StillWorking(here: Here, bots: List<String>, onStop: () -> Unit) = Row(
-    Modifier.fillMaxWidth().background(Zh.colors.hover, CardShape).padding(start = 10.dp, end = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    Modifier.fillMaxWidth().padding(start = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
 ) {
     for (id in bots.take(3)) AgentFace(id, here.all.nameOf(id), ring = Ring.WORKING, size = 30.dp)
     Note("${nameList(bots.map(here.all::nameOf))} ${if (bots.size == 1) "is" else "are"} still working on this", Modifier.weight(1f), Zh.colors.textSecondary)

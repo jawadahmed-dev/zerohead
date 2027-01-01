@@ -7,13 +7,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -24,7 +26,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -42,7 +43,10 @@ import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.desktop.Act
 import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.ListHead
+import app.zerohead.mobile.desktop.PaneHead
 import app.zerohead.mobile.desktop.Room
+import app.zerohead.mobile.desktop.SearchBox
 import app.zerohead.mobile.desktop.TwoParts
 import app.zerohead.mobile.desktop.idOf
 import app.zerohead.mobile.desktop.rememberDraft
@@ -70,24 +74,23 @@ import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Finger
-import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Input
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.MarkdownText
+import app.zerohead.mobile.parts.Menu
+import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
-import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
-import app.zerohead.mobile.parts.Top
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.Wide
 import app.zerohead.mobile.parts.WriteBox
@@ -99,6 +102,11 @@ import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.screens.approvals.ApprovalBody
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.approvals.AskAnswers
+import app.zerohead.mobile.screens.approvals.AskerFace
+import app.zerohead.mobile.screens.approvals.PathFace
+import app.zerohead.mobile.screens.approvals.PathName
+import app.zerohead.mobile.screens.approvals.PathStep
+import app.zerohead.mobile.screens.approvals.needs
 import app.zerohead.mobile.screens.approvals.rememberExact
 import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.browser.rememberBrowser
@@ -111,6 +119,7 @@ import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.tasks.appendDictation
 import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.shared.DictateButton
+import app.zerohead.mobile.shared.LocalInTaskCard
 import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
@@ -119,7 +128,7 @@ import kotlinx.coroutines.CancellationException
 @Composable
 fun InboxScreen(here: Here) = Room { InboxList(here, it) }
 
-/** [width] is the room of a window. In one, what needs the owner is a card, and the rest is a row that opens beside the list. */
+/** [width] is the room of a window. In one, what needs the owner is a card while nothing stands beside the list, and the rest is a row that opens there. */
 @Composable
 private fun InboxList(here: Here, width: Dp) {
     val desk = Zh.desk
@@ -145,9 +154,9 @@ private fun InboxList(here: Here, width: Dp) {
     fun InboxItem.unread() = readAt == null && doneAt == null
     fun InboxItem.new() = toRead || desk && id == last && !needsYou && doneAt == null
 
-    /** In a window: one line, which opens the whole item beside the list. */
+    /** In a window: one line, which opens the whole item beside the list. With a [face] when it does not stand on the path. */
     @Composable
-    fun Line(item: InboxItem) {
+    fun Line(item: InboxItem, face: Boolean = false) {
         val said = inboxNote(item, item.agentId?.let(here.all::nameOf), here.all.now)
         val kindWord = said.substringBefore(" · ")
         val amber = Zh.colors.light
@@ -164,12 +173,9 @@ private fun InboxList(here: Here, width: Dp) {
                 Act("Mark read", Lucide.Check, enabled = !work.busy) { work.run { here.api.inbox.markRead(item.id); all.refresh() } }.takeIf { item.unread() && item.kind != "run_limit" },
             ),
             on = opened != null && (opened == item.id || opened == item.approvalId), alone = beside == null,
-            leading = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Unread(item.unread(), item.needsYou)
-                    AgentFace(item.agentId, item.agentId?.let(here.all::nameOf) ?: "zerohead", size = 30.dp)
-                }
-            },
+            line = false,
+            leading = if (face) ({ AgentFace(item.agentId, item.agentId?.let(here.all::nameOf) ?: "zerohead", size = 30.dp) }) else null,
+            columns = if (item.unread()) ({ Unread(item.needsYou) }) else null,
         )
     }
 
@@ -190,31 +196,32 @@ private fun InboxList(here: Here, width: Dp) {
             val canMark = (inbox.unreadCount > 0 || available.any { it.unread() }) && !work.busy
             val markAll = { work.run { here.api.inbox.markAllRead(); all.refresh() } }
             if (desk) item {
-                val box: @Composable (Modifier) -> Unit = { Input(search, { search = it }, "Search inbox items", it, placeholder = "Search inbox") }
+                val box = @Composable { SearchBox(search, { search = it }, "Search inbox items", placeholder = "Search inbox") }
                 val kinds = listOf(Option("all", "All kinds")) + (inboxKinds + available.map { it.kind }).distinct().map { Option(it, inboxKind(it)) }
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (beside == null) Top("Inbox", subtitle) { if (!filtering) PlainButton("Mark all read", enabled = canMark, onClick = markAll) }
-                    else Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Inbox", Modifier.weight(1f).semantics { heading() }, Zh.type.label)
-                        IconButton(Lucide.Search, if (filtering) "Search and filter (on)" else "Search and filter") { filters = !filters }
-                        IconButton(Lucide.Check, "Mark all read", enabled = canMark, onClick = markAll)
-                    }
-                    if (beside == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        box(Modifier.weight(1f, fill = false).widthIn(max = 320.dp))
+                val reset = { search = ""; kind = "all" }
+                Column(Modifier.padding(bottom = 14.dp), Arrangement.spacedBy(10.dp)) {
+                    if (beside == null) ListHead("Inbox", subtitle, search = box) {
                         Select("Kind", kinds, kind, { kind = it }, compact = true)
-                        if (filtering) PlainButton("Reset filters") { search = ""; kind = "all" }
-                    } else if (filters || filtering) {
-                        box(Modifier)
-                        Select("Kind", kinds, kind, { kind = it })
-                        if (filtering) Note(subtitle)
-                        PlainButton("Reset filters", enabled = filtering) { search = ""; kind = "all" }
+                        if (filtering) PlainButton("Reset filters", onClick = reset) else PlainButton("Mark all read", enabled = canMark, onClick = markAll)
+                    } else {
+                        ListHead("Inbox", subtitle) {
+                            IconButton(Lucide.Search, if (filtering) "Search and filter (on)" else "Search and filter") { filters = !filters }
+                            IconButton(Lucide.Check, "Mark all read", enabled = canMark, onClick = markAll)
+                        }
+                        if (filters || filtering) {
+                            box()
+                            Actions {
+                                Select("Kind", kinds, kind, { kind = it }, compact = true)
+                                PlainButton("Reset filters", enabled = filtering, onClick = reset)
+                            }
+                        }
                     }
                     Trouble(work.error)
                 }
             } else item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Say("Inbox", subtitle)
-                    Actions {
+                    Actions(Modifier.padding(bottom = 10.dp).offset(x = (-9).dp)) {
                         PlainButton(if (filtering) "Search and filter (on)" else "Search and filter", icon = Lucide.Search) { filters = !filters }
                         if (!filtering) PlainButton("Mark all read", enabled = (inbox.unreadCount > 0 || available.any { it.readAt == null && it.doneAt == null }) && !work.busy) {
                             work.run { here.api.inbox.markAllRead(); all.refresh() }
@@ -233,33 +240,37 @@ private fun InboxList(here: Here, width: Dp) {
             }
             val first = shown.filter { it.needsYou }
             val then = shown.filter { it.new() }
-            if (desk && beside == null && width >= TWO && first.isNotEmpty() && then.isNotEmpty()) item(key = "inbox/two") {
-                TwoParts(one = {
-                    Label("Needs you")
-                    for (item in first) key(item.id) { InboxCard(here, item, byInbox[item.id].orEmpty(), byApproval[item.approvalId], names) }
-                }) {
-                    Label("To read")
-                    for (item in then) key(item.id) { Line(item) }
-                }
-            } else for ((label, entries) in listOf("Needs you" to first, "To read" to then)) {
-                if (entries.isNotEmpty()) item(key = "inbox/$label") { Label(label) }
-                items(entries, { it.id }) { item ->
-                    if (desk && (beside != null || !item.needsYou)) Line(item)
-                    else InboxCard(here, item, byInbox[item.id].orEmpty(), byApproval[item.approvalId], names)
-                }
-            }
             val earlier = shown.filter { !it.needsYou && !it.new() }
-            if (earlier.isNotEmpty()) {
-                item {
-                    PlainButton("Earlier · ${earlier.size}", if (desk) Modifier.padding(top = 16.dp) else Modifier,
-                        icon = if (!desk) null else if (earlierOpen || filtering) Lucide.ChevronDown else Lucide.ChevronRight) { earlierOpen = !earlierOpen }
+            val folded = earlier.isNotEmpty() && !earlierOpen && !filtering
+            @Composable
+            fun Step(item: InboxItem, at: Int, last: Boolean) = PathStep(at, last = last, node = { PathFace(item.agentId, item.agentId?.let(here.all::nameOf) ?: "zerohead", item.needsYou) }) {
+                if (desk && !(item.needsYou && beside == null)) Line(item)
+                else InboxCard(here, item, byInbox[item.id].orEmpty(), byApproval[item.approvalId], names)
+            }
+            // With room for both, what is only to read stands beside the path, as who is at work does on Today.
+            val two = beside == null && width >= TWO && first.isNotEmpty() && then.isNotEmpty()
+            if (two) item("inbox/two") {
+                TwoParts(first = 1.5f, one = {
+                    PathName("Needs you", first.size, first = true)
+                    first.forEachIndexed { at, one -> key(one.id) { Step(one, at, at == first.lastIndex) } }
+                }) {
+                    Text("To read", Modifier.padding(start = 10.dp, top = 9.dp, bottom = 8.dp).semantics { heading() }, Zh.type.label)
+                    for (one in then) key(one.id) { Line(one, face = true) }
                 }
-                if (earlierOpen || filtering) items(earlier, { it.id }) { item ->
-                    if (desk) Line(item) else InboxCard(here, item, byInbox[item.id].orEmpty(), byApproval[item.approvalId], names)
+            } else {
+                if (first.isNotEmpty()) item("inbox/needs") { PathName("Needs you", first.size, first = true) }
+                itemsIndexed(first, { _, one -> one.id }) { at, one -> Step(one, at, then.isEmpty() && earlier.isEmpty() && at == first.lastIndex) }
+                if (then.isNotEmpty()) item("inbox/read") { PathName("To read", first = first.isEmpty()) }
+                itemsIndexed(then, { _, one -> one.id }) { at, one -> Step(one, at, earlier.isEmpty() && at == then.lastIndex) }
+            }
+            if (earlier.isNotEmpty()) item("inbox/earlier") {
+                PathStep(first = two || first.isEmpty() && then.isEmpty(), last = folded) {
+                    PlainButton("Earlier · ${earlier.size}", icon = if (folded) Lucide.ChevronRight else Lucide.ChevronDown) { earlierOpen = !earlierOpen }
                 }
             }
+            if (!folded) itemsIndexed(earlier, { _, one -> one.id }) { at, one -> Step(one, at, at == earlier.lastIndex) }
             if (filtering && shown.isEmpty()) item { Note("No items match your search and kind filters.") }
-            if (!filtering && needs == 0 && toRead == 0) item { Note("Nothing waiting for you right now.") }
+            if (!filtering && needs == 0 && toRead == 0) item { Note("Nothing waiting for you right now.", Modifier.padding(top = 10.dp)) }
         }
     }
 }
@@ -270,12 +281,9 @@ private val TWO = 900.dp
 /** A request opens its own page while it waits, and anything else itself. */
 private fun routeOf(item: InboxItem): Any = item.approvalId?.takeIf { item.needsYou }?.let(::ApprovalRoute) ?: ItemRoute(item.id)
 
-/** Something new is before a row, or the room for it. */
+/** Something new is at the end of its row. */
 @Composable
-private fun Unread(on: Boolean, needsYou: Boolean) = Box(
-    Modifier.size(7.dp).background(if (!on) Color.Transparent else if (needsYou) Zh.colors.light else Zh.colors.textSecondary, CircleShape)
-        .then(if (on) Modifier.semantics { contentDescription = "Unread" } else Modifier),
-)
+private fun Unread(needsYou: Boolean) = Box(Modifier.size(7.dp).background(if (needsYou) Zh.colors.light else Zh.colors.textSecondary, CircleShape).semantics { contentDescription = "Unread" })
 
 /** The computer calls every failed run "Run failed", as its kind says already. The task's name says more. */
 private fun titleOf(here: Here, item: InboxItem, names: Map<String, String>): String =
@@ -298,19 +306,40 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
     val preview = inboxPreview(body, title, item.needsYou)
     val hasDetails = preview.more || blocks.isNotEmpty() || item.runId != null || rawTracker || approval?.handoff != null || item.proposalId != null
     val unread = item.readAt == null && item.doneAt == null
+    // On a phone only what needs him has its buttons in sight.
+    val desk = Zh.desk
+    val buttons = desk || item.needsYou
+    var more by remember { mutableStateOf(false) }
+    val markRead = { work.run { here.api.inbox.markRead(item.id); here.all.inbox.refresh() } }
+    val target = {
+        work.run {
+            if (unread) { here.api.inbox.markRead(item.id); here.all.inbox.refresh() }
+            openInboxTarget(here, item)
+        }
+    }
     val content: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (desk) 5.dp else 3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val said = inboxNote(item, item.agentId?.let(here.all::nameOf), here.all.now)
                 val kind = said.substringBefore(" · ")
                 val amber = Zh.colors.light
                 Text(rich { if (item.needsYou) colored(kind, amber) else append(kind); append(said.removePrefix(kind)) },
                     Modifier.weight(1f), Zh.type.small, Zh.colors.textMuted)
-                if (unread && item.kind != "run_limit") PlainButton("Mark read", enabled = !work.busy) {
-                    work.run { here.api.inbox.markRead(item.id); here.all.inbox.refresh() }
+                val readable = unread && item.kind != "run_limit"
+                val to = targetLabel(here, item)
+                if (buttons) {
+                    if (readable && desk) PlainButton("Mark read", enabled = !work.busy, onClick = markRead)
+                    else if (readable) IconButton(Lucide.Check, "Mark read", enabled = !work.busy, onClick = markRead)
+                } else if (readable || hasDetails || to != null) Box {
+                    IconButton(Lucide.Ellipsis, "More for $title") { more = true }
+                    if (more) Menu("More for $title", { more = false }) {
+                        if (to != null) MenuItem(to, { more = false; target() }, enabled = !work.busy)
+                        if (hasDetails) MenuItem(if (open) "Hide details" else "Details", { more = false; expanded = !open })
+                        if (readable) MenuItem("Mark read", { more = false; markRead() }, Lucide.Check, enabled = !work.busy)
+                    }
                 }
             }
-            Text(title, Modifier.fillMaxWidth().press { here.go(routeOf(item)) }.heightIn(min = Finger).wrapContentHeight(), Zh.type.strong)
+            Text(title, Modifier.fillMaxWidth().press { here.go(routeOf(item)) }.heightIn(min = Finger).wrapContentHeight(), if (item.needsYou) Zh.type.slip else Zh.type.strong)
             when {
                 approval?.ask != null && item.needsYou -> {
                     val bot = approvalActor(approval, here.all::nameOf)
@@ -333,22 +362,16 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
             }
             if (!activeDecision) InboxAnswer(here, item)
             if (open && item.needsYou && item.proposalId != null) InboxProposal(here, item)
-            Actions {
+            if (buttons) Actions(if (desk) Modifier else Modifier.padding(top = 4.dp)) {
                 if (hasDetails) PlainButton(if (open) "Hide details" else "Details") { expanded = !open }
-                InboxTarget(here, item, !work.busy) {
-                    work.run {
-                        if (unread) { here.api.inbox.markRead(item.id); here.all.inbox.refresh() }
-                        openInboxTarget(here, item)
-                    }
-                }
+                InboxTarget(here, item, !work.busy) { target() }
             }
             Trouble(work.error)
         }
     }
-    if (item.needsYou) Raised(Modifier.padding(bottom = 8.dp)) { content() }
-    else {
-        Hairline()
-        content()
+    val sides = if (desk) 18.dp else 14.dp
+    Box(if (item.needsYou) Modifier.padding(bottom = 16.dp).needs().padding(start = sides, end = sides, top = if (desk) 12.dp else 6.dp, bottom = if (desk) 16.dp else 12.dp) else Modifier.padding(start = 2.dp, bottom = 12.dp)) {
+        CompositionLocalProvider(LocalInTaskCard provides item.needsYou) { content() }
     }
 }
 
@@ -555,15 +578,29 @@ fun ItemScreen(here: Here, id: String) {
             }
         }
     }
-    Screen(here.onBack) {
+    val back = here.onBack
+    val desk = Zh.desk
+    Screen(if (desk) null else back) {
         if (item == null) {
+            if (desk) item("head") { PaneHead("", back) }
             live(inbox) { item { Note("This is not in the Inbox any more.") } }
         } else {
             val names = here.all.agentList.associate { it.id to it.name }
             val title = titleOf(here, item, names)
             val body = cleanInboxWords(item.body, names)
             val shown = blocks.value.orEmpty().filter { it.inboxItemId == id }
-            item { Say(title, inboxNote(item, item.agentId?.let(here.all::nameOf), here.all.now)) }
+            item {
+                val name = item.agentId?.let(here.all::nameOf)
+                val said = inboxNote(item, name, here.all.now)
+                if (desk) {
+                    val kind = said.substringBefore(" · ")
+                    val amber = Zh.colors.light
+                    PaneHead(title, back, sub = rich { if (item.needsYou) colored(kind, amber) else append(kind); append(said.removePrefix(kind)) }, leading = { PathFace(item.agentId, name ?: "zerohead", item.needsYou) })
+                } else {
+                    AskerFace(item.agentId, name.orEmpty(), item.needsYou)
+                    Say(title, said)
+                }
+            }
             item {
                 Column(Modifier.padding(top = 12.dp), Arrangement.spacedBy(10.dp)) {
                     if (!isTrackerBody(item, null) && body.isNotBlank() && body != title) MarkdownText(body)

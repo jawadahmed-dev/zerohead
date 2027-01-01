@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -54,30 +55,31 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.Shortcut
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.parts.CardShape
-import app.zerohead.mobile.parts.Hairline
+import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Note
-import app.zerohead.mobile.parts.PlainButton
-import app.zerohead.mobile.parts.Text
+import app.zerohead.mobile.parts.QuietHead
+import app.zerohead.mobile.parts.wider
 import app.zerohead.mobile.theme.Zh
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private val LEAST = 248.dp
 private val MOST = 310.dp
-private val GAP = 16.dp
+private val GAP = 20.dp
+
+/** The fill of a column that takes a card goes so far over it. */
+private val OVER_IT = 8.dp
 
 /** The card in the owner's hand and the columns it can be put in. All places are in the window. */
 @Stable
@@ -103,7 +105,7 @@ private class Hand {
  */
 @Composable
 internal fun DeskBoard(
-    columns: List<String>, tasks: List<Task>, enabled: Boolean, empty: (String) -> String, canAdd: (String) -> Boolean,
+    columns: List<String>, tasks: List<Task>, enabled: Boolean, empty: (String) -> String?, canAdd: (String) -> Boolean,
     modifier: Modifier, onAdd: (String) -> Unit, move: (Task, String) -> Unit, card: @Composable (Task) -> Unit,
 ) {
     val hand = remember { Hand() }
@@ -115,7 +117,7 @@ internal fun DeskBoard(
     BoxWithConstraints(modifier.fillMaxWidth().onGloballyPositioned { board = it.boundsInRoot() }.semantics { paneTitle = "Task board" }) {
         val width = ((maxWidth - GAP * (columns.size - 1)) / columns.size).coerceIn(LEAST, MOST)
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.weight(1f).fillMaxWidth().horizontalScroll(across), Arrangement.spacedBy(GAP)) {
+            Row(Modifier.weight(1f).fillMaxWidth().wider(OVER_IT).horizontalScroll(across).padding(horizontal = OVER_IT), Arrangement.spacedBy(GAP)) {
                 for (status in columns) BoardColumn(
                     status, tasks.filter { it.status == status }, hand, enabled, empty(status), Modifier.width(width),
                     onAdd = if (canAdd(status)) ({ onAdd(status) }) else null,
@@ -142,30 +144,34 @@ internal fun DeskBoard(
 
 @Composable
 private fun BoardColumn(
-    status: String, cards: List<Task>, hand: Hand, enabled: Boolean, empty: String, modifier: Modifier, onAdd: (() -> Unit)?,
+    status: String, tasks: List<Task>, hand: Hand, enabled: Boolean, empty: String?, modifier: Modifier, onAdd: (() -> Unit)?,
     drop: (Task, String) -> Unit, step: (Task, Int) -> Unit, follow: String?, followed: () -> Unit, card: @Composable (Task) -> Unit,
 ) {
     val colors = Zh.colors
     val target = hand.over == status
     val printed = Zh.look.printed
     val list = rememberLazyListState()
+    val cards = if (status == "done" || status == "cancelled") tasks.take(CARDS_OVER) else tasks
     Column(
         modifier.fillMaxHeight().onGloballyPositioned { hand.columns[status] = it.boundsInRoot() }
-            .then(if (target) Modifier.background(colors.hover, CardShape).drawBehind {
+            .then(if (target) Modifier.drawBehind {
                 val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
-                drawRoundRect(colors.fieldLine, cornerRadius = CornerRadius(if (printed) 0f else 12.dp.toPx()), style = Stroke(1.dp.toPx(), pathEffect = dash))
-            } else Modifier).padding(horizontal = 4.dp),
+                val over = (OVER_IT - 1.dp).toPx()
+                val (at, size) = Offset(-over, 0f) to Size(size.width + 2 * over, size.height)
+                val round = CornerRadius(if (printed) 0f else 12.dp.toPx())
+                drawRoundRect(colors.hover, at, size, round)
+                drawRoundRect(colors.fieldLine, at, size, round, Stroke(1.dp.toPx(), pathEffect = dash))
+            } else Modifier),
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp).semantics(mergeDescendants = true) { heading() }, Arrangement.SpaceBetween) {
-            Text(taskStatus(status), style = Zh.type.button)
-            Note("${cards.size}")
+        Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically) {
+            QuietHead("${taskStatus(status)}, ${tasks.size}", Modifier.weight(1f))
+            if (onAdd != null) IconButton(Lucide.Plus, "Add todo in ${taskStatus(status)}", onClick = onAdd)
         }
-        Hairline()
-        if (onAdd != null) PlainButton("+ Add todo", Modifier.padding(top = 4.dp).semantics { contentDescription = "Add todo in ${taskStatus(status)}" }, onClick = onAdd)
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), list) {
-                if (cards.isEmpty()) item("empty") { Note(empty, Modifier.padding(horizontal = 4.dp, vertical = 14.dp)) }
+                if (cards.isEmpty() && empty != null) item("empty") { Note(empty, Modifier.padding(vertical = 8.dp)) }
                 items(cards, key = { it.id }) { task -> BoardCard(task, hand, enabled, drop, step, follow == task.id, followed) { card(task) } }
+                if (cards.size < tasks.size) item("more") { Note("The list has ${tasks.size - cards.size} more.", Modifier.padding(vertical = 10.dp)) }
             }
             Bar(list)
         }
@@ -187,7 +193,7 @@ private fun BoardCard(
         followed()
     }
     Box(
-        Modifier.padding(top = 10.dp).fillMaxWidth().alpha(if (hand.task?.id == task.id) 0.35f else 1f)
+        Modifier.padding(top = 4.dp, bottom = 6.dp).fillMaxWidth().alpha(if (hand.task?.id == task.id) 0.35f else 1f)
             .onGloballyPositioned { place = it.boundsInRoot() }
             .onPreviewKeyEvent {
                 when {
@@ -217,7 +223,7 @@ private fun BoardCard(
                 }
             } else Modifier)
             .focusRequester(focus)
-            .background(Zh.colors.raised, CardShape).border(1.dp, Zh.colors.line, CardShape),
+            .background(Zh.colors.raised, CardShape),
     ) { content() }
 }
 

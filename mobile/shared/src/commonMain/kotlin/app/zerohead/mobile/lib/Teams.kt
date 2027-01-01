@@ -59,22 +59,6 @@ fun teamOutline(all: List<Agent>, allTeams: List<Team>): List<OutlineRow> {
     return rows
 }
 
-/** A row, and for a team everything under it, which moves in with it. */
-class OutlineBox(val row: OutlineRow, val inside: List<OutlineBox>)
-
-fun teamBoxes(rows: List<OutlineRow>): List<OutlineBox> {
-    val boxes = mutableListOf<OutlineBox>()
-    var at = 0
-    while (at < rows.size) {
-        val row = rows[at]
-        var end = at + 1
-        if (row is OutlineRow.OfTeam) while (end < rows.size && rows[end].depth > row.depth) end++
-        boxes += OutlineBox(row, teamBoxes(rows.subList(at + 1, end)))
-        at = end
-    }
-    return boxes
-}
-
 /**
  * All agents in their new order when [agent] goes one place up (-1) or down (1) among those it stands
  * with: its team, or the ones in no team under the same agent. Null when it is first or last there.

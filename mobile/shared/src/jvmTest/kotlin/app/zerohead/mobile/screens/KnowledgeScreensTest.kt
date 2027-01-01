@@ -1,5 +1,6 @@
 package app.zerohead.mobile.screens
 
+import app.zerohead.mobile.desktop.KNOWLEDGE
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -89,6 +90,7 @@ class KnowledgeScreensTest {
     fun memory() = everyLook("knowledge-memory", answers) {
         library("Pages")
         see("One page in memory.")
+        press("Search and filter")
         see("Search memory")
     }
 
@@ -145,10 +147,73 @@ class KnowledgeScreensTest {
         press("Library")
         see("Paper for the notebook")
         see("The launch page")
+        press("Search and filter")
         press("Made by, Made by anyone")
         press("Ada")
         see("Paper for the notebook")
         see("Made by, Ada")
+    }
+
+    private val full = KNOWLEDGE + ("memory.proposals" to """{"proposals":[
+        {"id":"m1","path":"knowledge/suppliers.md","content":"# Paper suppliers\n\nThree of them.","author":{"id":"agent:a2","name":"Bo"},"created_at":$NOW},
+        {"id":"m2","path":"decisions/prices.md","content":"# Prices for the notebook\n\n25 euros.","author":{"id":"agent:a1","name":"Ada"},"created_at":$NOW}]}""")
+
+    @Test
+    fun whatWaitsIsFirstThenPagesThenFiles() = everyLook("library-full", full, height = 1200) {
+        press("Library")
+        see("Bo wrote it")
+        see("1 more waits for your review")
+        see("Prices for the notebook")
+    }
+
+    @Test
+    fun whatWaitsIsReadFromTheLibrary() = openApp(full) {
+        press("Library")
+        press("Read it")
+        see("Waiting for review")
+        press("knowledge/suppliers.md")
+        see("Three of them.")
+        picture("library-review")
+    }
+
+    @Test
+    fun theLibraryInPhotocopy() {
+        for (look in TestLook.entries) openApp(full, look, height = 1000, chosen = mapOf("zerohead.design" to "photocopy")) {
+            press("Library")
+            see("Bo wrote it")
+            waitFor("the pictures") { computer.params("attachments.read").size >= 2 }
+            picture("library-photocopy-${look.file}")
+        }
+    }
+
+    @Test
+    fun aFileOpensWithWhatCanBeDoneWithIt() = everyLook("library-file", full) {
+        press("Library")
+        press("Pictures")
+        see("5 items")
+        press("The cover in cream")
+        see("#41 Launch the notebook")
+        press("Delete attachment")
+        see("Delete attachment?")
+        press("Go back")
+        press("The cover in cream")
+        see("Delete attachment")
+    }
+
+    @Test
+    fun thePagesSayWhatWaits() = everyLook("library-pages-phone", full) {
+        press("Library")
+        press("Pages")
+        see("Five pages in memory.")
+        see("A change waits for your review")
+        scrollTo("See all changes")
+        press("See all changes")
+        see("Round the price to 24 euros")
+        press("Memory")
+        see("See all changes")
+        scrollTo("Library", exact = true)
+        press("Search and filter")
+        see("Search memory")
     }
 
     @Test

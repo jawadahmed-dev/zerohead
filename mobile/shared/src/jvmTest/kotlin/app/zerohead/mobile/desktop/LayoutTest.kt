@@ -18,6 +18,7 @@ import app.zerohead.mobile.screens.word
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.geometry.Offset
 import app.zerohead.mobile.screens.TableComputer
+import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.shell.Section
 import kotlin.test.Test
@@ -116,6 +117,29 @@ class LayoutTest {
         see("Kit")
         press("Team")
         see("Team")
+    }
+
+    @Test
+    fun fromTodayAChatOpensBesideThePath() {
+        for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) openDesk(look = look, width = 1440, height = 900, chosen = mapOf("zerohead.design" to design)) {
+            see("need you")
+            picture("desk-path-$design-${look.file}")
+            check("Today")
+            press(labels().first { it.startsWith("Ada, ") })
+            see("Message Ada")
+            assertTrue(has("need you"), "the path is still there")
+            picture("desk-path-chat-$design-${look.file}")
+            check("Today with a chat")
+            press("Close")
+            gone("Message Ada")
+            // What is open on the right has its buttons there.
+            pressFirst("Look first")
+            see("Open on the right")
+            picture("desk-path-task-$design-${look.file}")
+            check("Today with a task")
+            press("Close")
+            gone("Open on the right")
+        }
     }
 
     @Test
