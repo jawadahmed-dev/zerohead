@@ -70,10 +70,11 @@ pub struct UpdateOptions {
     pub program: Option<PathBuf>,
     /// Why an update cannot be applied here, when it cannot (a folder this user cannot change).
     pub why_not: Option<String>,
-    /// Whether automatic mode goes on from a check that found a release to downloading it,
-    /// waiting up to an hour for a gap and holding (`plan/10` §5). A release build turns it on
-    /// (`crates/cli/src/update.rs`); where the service cannot update this server it still stops at
-    /// "not run by the service". `update.apply` by the owner is not affected.
+    /// Whether automatic mode, and every mode for a release that is forced, goes on from a check
+    /// that found a release to downloading it, waiting up to an hour for a gap and holding
+    /// (`plan/10` §5). A release build turns it on (`crates/cli/src/update.rs`); where the service
+    /// cannot update this server it still stops at "not run by the service". `update.apply` by the
+    /// owner is not affected.
     pub auto_applies: bool,
     /// The service's unit, when this program was started with one (`ZEROHEAD_SERVICE_NAME`): it
     /// applies an update itself only when the manager says this process is that unit's main
@@ -1186,13 +1187,14 @@ pub(crate) async fn supervise(updates: Arc<Updates>, on_trial: bool) {
     }
 }
 
-/// The daily check (`plan/10` §2): in the mode off nothing is asked, and only a release program
-/// asks at all.
+/// The daily check (`plan/10` §2). Only a release program asks at all. In the modes off and notify
+/// it installs only a release that is forced (`Release::is_forced`), and off asks only for that.
 async fn daily_check(updates: Arc<Updates>) {
     let store = updates.store.clone();
     let mode = blocking(move || store.update_state().map(|state| state.effective_mode())).await;
+    let Ok(mode) = mode else { return };
     if updates.options.updater.is_none()
-        || !matches!(mode, Ok(UpdateMode::Notify | UpdateMode::Auto))
+        || (mode == UpdateMode::Off && !updates.options.auto_applies)
     {
         return;
     }
@@ -1200,7 +1202,8 @@ async fn daily_check(updates: Arc<Updates>) {
         // Automatic mode goes on to download, wait for a gap and hold (`auto_applies`); where the
         // service cannot update this server, `begin` says why and nothing is downloaded.
         Ok(Outcome::Available(release))
-            if matches!(mode, Ok(UpdateMode::Auto)) && updates.options.auto_applies =>
+            if updates.options.auto_applies
+                && (mode == UpdateMode::Auto || release.is_forced()) =>
         {
             // A skipped release (rolled back, unusable, or unfinished: the status still offers
             // that one to the owner) is not downloaded by itself.

@@ -203,6 +203,7 @@ enum Command {
         #[arg(long, conflicts_with = "mode")]
         check: bool,
         /// How zerohead updates: off (only when you ask), notify (it tells you) or auto.
+        /// In every mode it updates by itself once it is 5 versions behind.
         #[arg(long, value_parser = update::parse_mode)]
         mode: Option<zerohead_store::UpdateMode>,
         /// The service's name, to say how to stop and start it.

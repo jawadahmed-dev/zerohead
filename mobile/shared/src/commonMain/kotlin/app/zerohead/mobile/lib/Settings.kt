@@ -6,8 +6,8 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
 val updateModes = mapOf(
-    "off" to ("Off" to "Only checks when you press Check now."),
-    "notify" to ("Notify" to "Checks every day and tells you. You press Update."),
+    "off" to ("Off" to "Updates when you ask. Once it is 5 versions behind, it updates by itself."),
+    "notify" to ("Notify" to "Checks every day and tells you. Once it is 5 versions behind, it updates by itself."),
     "auto" to ("Automatic" to "Checks every day and updates by itself, between runs."),
 )
 

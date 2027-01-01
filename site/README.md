@@ -141,7 +141,7 @@ Do Not Track or Global Privacy Control and links from elsewhere are not counted.
 `/stats` and its data `/api/stats` are the owner's: the Cloudflare Access application "zerohead
 download stats" asks for an email code, and the Worker checks Access's token again with
 `ACCESS_TEAM` and `ACCESS_AUD` (`wrangler.jsonc`). A new Access application has a new `ACCESS_AUD`.
-Locally `/api/stats` answers 403.
+Locally `/api/stats` answers 403. The page lists the 10 newest versions. Its totals count all of them.
 
 To try it locally with a stand-in bucket (never the real one: `--local` writes only to the folder
 given):

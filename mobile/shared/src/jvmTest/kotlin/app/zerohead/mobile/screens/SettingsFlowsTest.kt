@@ -29,7 +29,7 @@ class SettingsFlowsTest {
     fun updatesAreOnlyReadOnThePhone() = openApp(SETTINGS_ANSWERS) {
         openSettings()
         scrollTo("Do this on the computer itself.")
-        see("Mode: Notify. Checks every day and tells you. You press Update.")
+        see("Mode: Notify. Checks every day and tells you. Once it is 5 versions behind, it updates by itself.")
         // The new version's notes are there to read, without a button that updates the computer.
         see("What's new in 0.36.0")
         gone("Update now")
