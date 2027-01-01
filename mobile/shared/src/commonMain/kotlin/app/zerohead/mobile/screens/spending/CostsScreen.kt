@@ -25,18 +25,18 @@ import app.zerohead.mobile.theme.Zh
 
 @Composable
 fun CostsScreen(here: Here) {
+    if (!Zh.desk) return PhoneCosts(here)
     var period by rememberSaveable(here.company.id) { mutableStateOf("this_month") }
     val now = here.all.now
     val (from, to) = spendingRange(period, now)
     val byAgent = if (period == "this_month") here.all.costs else
         rememberLive(here.computer, here.key("costs/agent/$from/$to"), SpendingChanges::costs) { here.api.spending.costs(from, to) }
     val byDay = rememberLive(here.computer, here.key("costs/day/$from/$to"), SpendingChanges::costs) { here.api.spending.costs(from, to, "day") }
-    val desk = Zh.desk
-    Screen(spendingBack(here), wide = if (desk) Wide.LIST else Wide.WORDS) {
+    Screen(spendingBack(here), wide = Wide.LIST) {
         item {
             SpendingTabs(here, "costs")
             SpendingHeading("Costs", "What agents spent, by agent and by day. Days and months are UTC.")
-            Inset(listOf(Option("this_month", "This month"), Option("last_month", "Last month"), Option("last_7_days", "Last 7 days")), period, { period = it }, if (desk) Modifier.widthIn(max = 420.dp) else Modifier, raised = true)
+            Inset(listOf(Option("this_month", "This month"), Option("last_month", "Last month"), Option("last_7_days", "Last 7 days")), period, { period = it }, Modifier.widthIn(max = 420.dp), raised = true)
             Note("${utcWords(from)} to ${utcWords(to)} (end not included)", Modifier.padding(top = 4.dp, bottom = 12.dp))
         }
         live(byAgent, "Loading costs…") { agents ->
@@ -46,22 +46,12 @@ fun CostsScreen(here: Here) {
                 } else {
                     val total = totalCosts(agents)
                     item {
-                        if (desk) Card {
+                        Card {
                             Row(horizontalArrangement = Arrangement.spacedBy(44.dp)) {
                                 Total("Priced total", if (total.pricedE7 == 0L && (total.hasUnpriced || total.hasEstimated)) "no priced usage" else money(total.pricedE7))
                                 if (total.hasEstimated) Total("Estimated total", money(total.estimatedE7))
                             }
                             if (total.pricedE7 > 0) Note(ROUNDED_UP)
-                            About(total, agents)
-                        } else Card {
-                            Note("Priced total")
-                            Text(if (total.pricedE7 == 0L && (total.hasUnpriced || total.hasEstimated)) "no priced usage" else money(total.pricedE7),
-                                style = Zh.type.field)
-                            if (total.pricedE7 > 0) Note(ROUNDED_UP)
-                            if (total.hasEstimated) {
-                                Note("Estimated total")
-                                Text(money(total.estimatedE7), style = Zh.type.field)
-                            }
                             About(total, agents)
                         }
                     }
@@ -77,10 +67,7 @@ fun CostsScreen(here: Here) {
                             (row.day ?: "Unknown day") + if (row.source == "operator") " · Operator" else ""
                         }
                     }
-                    if (desk) item { TwoParts(least = 420.dp, gap = 28.dp, one = { agentTable() }) { dayTable() } } else {
-                        item { agentTable() }
-                        item { dayTable() }
-                    }
+                    item { TwoParts(least = 420.dp, gap = 28.dp, one = { agentTable() }) { dayTable() } }
                 }
             }
         }
