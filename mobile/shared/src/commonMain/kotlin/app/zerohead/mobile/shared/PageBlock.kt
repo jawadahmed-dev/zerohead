@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.lib.text
@@ -37,7 +38,8 @@ import kotlin.io.encoding.Base64
 internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
     val title = block.payload.text("title") ?: "Page"
     val about = block.payload.text("about").orEmpty()
-    Label(title)
+    val desktopLook = Zh.desk
+    Label(title, top = if (desktopLook) 26.dp else 0.dp)
     Note(about)
     if (old || !here.levels.hasPageCards || block.companyId != here.company.id) return
     val media = remember(here.computer, here.company.id) { ChatMediaApi(here.api) }

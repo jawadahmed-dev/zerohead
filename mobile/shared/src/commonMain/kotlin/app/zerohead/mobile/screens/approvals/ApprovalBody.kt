@@ -1,6 +1,9 @@
 package app.zerohead.mobile.screens.approvals
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -35,14 +38,18 @@ import app.zerohead.mobile.model.AskRequest
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Fact
 import app.zerohead.mobile.parts.Facts
+import app.zerohead.mobile.parts.InputShape
 import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.Selectable
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.screens.tasks.externalHttpUrl
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.json.JsonObject
 
 /** What kind of request it is, in the app's words: the agent wrote the title. */
@@ -104,7 +111,7 @@ fun ApprovalBody(here: Here, approval: Approval, bot: String, exact: Live<Approv
         approval.kind == "tracker_write" -> TrackerBody(here, approval, lead)
         approval.external?.connectorId == TOOL_ACTION && exact != null -> {
             Facts(lead + Fact("Tool", approval.external.connectorName) + Fact("Counts for", "This one time"))
-            Sent(exact, "This is everything ${approval.external.connectorName} said about it.")
+            Sent(exact, "This is everything ${approval.external.connectorName} said about it.", code = true)
         }
         approval.external != null && exact != null -> {
             Facts(lead + Fact("Goes to", approval.handoff?.destination ?: approval.external.connectorName) +
@@ -142,9 +149,11 @@ private fun understood(approval: Approval): Boolean =
 private fun Small(text: String) = Note(text, Modifier.padding(top = 10.dp))
 
 @Composable
-private fun Part(title: String, text: String) = Column(Modifier.padding(top = 14.dp)) {
+private fun Part(title: String, text: String, /** What a computer reads, where each letter counts. */ code: Boolean = false) = Column(Modifier.padding(top = 14.dp)) {
     Note(title, Modifier.padding(bottom = 6.dp).semantics { heading() })
-    Exact(text)
+    // A letter reads as one. Every word of it is there either way, and can be selected.
+    if (Zh.desk || code) Exact(text)
+    else Box(Modifier.fillMaxWidth().background(Zh.colors.page, InputShape).padding(horizontal = 14.dp, vertical = 11.dp)) { Selectable { Text(text) } }
 }
 
 /** "Proposed" and what it was before, where the computer says both. */
@@ -158,11 +167,11 @@ private fun automation(details: String): List<Fact> {
 }
 
 @Composable
-private fun Sent(exact: Live<ApprovalPayload>, whole: String = "This is exactly what is sent.") {
+private fun Sent(exact: Live<ApprovalPayload>, whole: String = "This is exactly what is sent.", code: Boolean = false) {
     val payload = exact.value
     when {
         payload != null && !payload.more && exact.error == null -> {
-            for (part in payload.parts) Part(part.label ?: "What is sent", part.text)
+            for (part in payload.parts) Part(part.label ?: "What is sent", part.text, code)
             Small(
                 when {
                     payload.missing != null -> payload.missing
@@ -190,7 +199,7 @@ private fun External(approval: Approval, lead: List<Fact>) {
         Small("Only this text is sent, once. What else is said in the thread stays in it.")
     } else {
         Facts(lead + Fact("Connector", external.connectorName) + Fact("Tool", external.tool) + Fact("Counts for", "This one call, once"))
-        Part("Arguments, as the agent gave them (secrets removed, long values cut)", external.argumentsSummary.ifEmpty { "(no arguments)" })
+        Part("Arguments, as the agent gave them (secrets removed, long values cut)", external.argumentsSummary.ifEmpty { "(no arguments)" }, code = true)
         Small("Approving lets this one call run, once, with exactly these arguments. A call with any other arguments needs a new approval.")
     }
 }
@@ -239,7 +248,7 @@ private fun Hire(here: Here, hire: JsonObject, bot: String, lead: List<Fact>) {
 private fun TrackerBody(here: Here, approval: Approval, lead: List<Fact>) {
     val request = trackerWrite(approval)
     if (request == null) {
-        Part("As the computer sent it", approval.details)
+        Part("As the computer sent it", approval.details, code = true)
         return
     }
     val provider = trackerProvider(request.kind)

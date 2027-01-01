@@ -2,11 +2,13 @@ package app.zerohead.mobile.screens.approvals
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -19,7 +21,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.approvals
@@ -49,8 +50,8 @@ import app.zerohead.mobile.parts.Loaded
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Raised
+import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
-import app.zerohead.mobile.parts.Sub
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Top
@@ -115,19 +116,27 @@ private fun ApprovalList(here: Here, width: Dp) {
             return@Screen
         }
         item {
-            Text("Approvals", style = Zh.type.cardTitle.copy(fontSize = 18.sp, lineHeight = 25.sp))
-            Sub(ABOUT)
+            Say("Approvals", ABOUT, Modifier.padding(bottom = 18.dp))
         }
         live(waiting, "Loading approvals…") { pending ->
-            item { Label("Waiting for you · ${pending.size}") }
-            if (pending.isEmpty()) item { NothingWaits(here) }
-            items(pending, key = { "pending/${it.id}" }) { ApprovalListCard(here, it) }
+            item("waiting") { PathName(if (pending.isEmpty()) "Nothing is waiting for you" else "Waiting for you", pending.size, first = true) }
+            if (pending.isEmpty()) item("none") {
+                PathStep {
+                    Note("When an agent asks for a decision, it shows up here and on this device if notifications are on.")
+                    TextLink("Notifications settings") { here.go(SettingsRoute("notifications")) }
+                }
+            }
+            itemsIndexed(pending, key = { _, one -> "pending/${one.id}" }) { at, one ->
+                PathStep(at, node = { PathFace(one.agentId.ifBlank { null }, approvalActor(one, here.all::nameOf), true) }) { ApprovalListCard(here, one) }
+            }
         }
-        item { Label("Decided") }
+        item("decided") { PathName("Decided") }
         live(all, "Loading decisions…") { approvals ->
             val decided = approvals.filter { it.status != "pending" }
-            if (decided.isEmpty()) item { Note(NONE_DECIDED) }
-            items(decided, key = { "decided/${it.id}" }) { ApprovalListCard(here, it) }
+            if (decided.isEmpty()) item("decided/none") { PathStep(last = true) { Note(NONE_DECIDED, Modifier.padding(top = 2.dp)) } }
+            itemsIndexed(decided, key = { _, one -> "decided/${one.id}" }) { at, one ->
+                PathStep(at, last = at == decided.lastIndex, node = { PathFace(one.agentId.ifBlank { null }, approvalActor(one, here.all::nameOf), false) }) { ApprovalListCard(here, one) }
+            }
         }
     }
 }
@@ -182,10 +191,14 @@ private fun ApprovalListCard(here: Here, approval: Approval) {
     val meta = standing(here, approval, bot)
     var expanded by remember(approval.id) { mutableStateOf(false) }
     var answer by remember(approval.id) { mutableStateOf<String?>(null) }
-    Raised(Modifier.padding(bottom = 8.dp)) {
+    val card: @Composable (@Composable ColumnScope.() -> Unit) -> Unit = { content ->
+        if (Zh.desk) Raised(Modifier.padding(bottom = 8.dp), content)
+        else Column(if (pending) Modifier.padding(bottom = 16.dp).needs().padding(14.dp) else Modifier.padding(start = 2.dp, top = 6.dp, bottom = 10.dp), content = content)
+    }
+    card {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Note(meta)
-            Text(approval.title, Modifier.fillMaxWidth().press { here.go(ApprovalRoute(approval.id)) }.heightIn(min = Finger).wrapContentHeight(), Zh.type.strong)
+            Text(approval.title, Modifier.fillMaxWidth().press { here.go(ApprovalRoute(approval.id)) }.heightIn(min = Finger).wrapContentHeight(), if (!Zh.desk && pending) Zh.type.slip else Zh.type.strong)
             if (pending && approval.ask != null) {
                 ApprovalBody(here, approval, bot, null)
                 if (answer == null) AskAnswers(here, approval, bot) { answer = it; here.all.inbox.refresh() }

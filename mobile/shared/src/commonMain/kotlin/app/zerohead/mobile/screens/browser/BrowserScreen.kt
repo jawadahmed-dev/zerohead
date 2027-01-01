@@ -101,11 +101,15 @@ internal fun BrowserScreen(here: Here, bot: String?) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Zh.colors.page).statusBarsPadding()) {
         // A phone on its side has no height for a row of its own.
         val flat = !desk && maxHeight < 480.dp && maxWidth >= 560.dp
+        if (session != null && !desk && !flat) {
+            PhoneBrowser(here, bot, session, work, work.error ?: trouble, send, { work.run { live.value = listOf(here.api.browser.takeOver()) } }, { returning = true }, { stopping = true })
+            return@BoxWithConstraints
+        }
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
                 Column(Modifier.weight(1f)) {
-                    if (session == null) Text("Managed browser", style = Zh.type.strong)
+                    if (session == null) Text(if (desk) "Managed browser" else "The browser", style = Zh.type.strong)
                     else {
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                             Dot(session.tone())
@@ -203,7 +207,7 @@ private fun TurnButtons(send: (PageInput) -> Unit) {
 }
 
 @Composable
-private fun AddressRow(url: String, send: (PageInput) -> Unit) = Row(
+internal fun AddressRow(url: String, send: (PageInput) -> Unit) = Row(
     Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically,
 ) {
     // Another page replaces what stands here, also what he had begun to type.
@@ -216,7 +220,7 @@ private fun AddressRow(url: String, send: (PageInput) -> Unit) = Row(
 
 /** The phone has no keys of its own, so what he writes here goes into the field he pressed in the page. */
 @Composable
-private fun TypeRow(send: (PageInput) -> Unit, flat: Boolean) = Column(
+internal fun TypeRow(send: (PageInput) -> Unit, flat: Boolean) = Column(
     Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
 ) {
     // Not kept anywhere: it may be a password.

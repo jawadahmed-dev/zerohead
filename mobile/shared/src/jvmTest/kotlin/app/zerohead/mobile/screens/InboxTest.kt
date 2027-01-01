@@ -27,6 +27,34 @@ class InboxTest {
     }
 
     @Test
+    fun oneRequestInEveryLook() = everyLook("approval") {
+        press("More")
+        press("Inbox")
+        press("Send the order to the supplier")
+        see("Please send 30 housings to our workshop.")
+        scrollTo("Reject")
+    }
+
+    @Test
+    fun aQuestionInEveryLook() = everyLook("inbox-question") {
+        press("More")
+        press("Inbox")
+        scrollTo("Which colour should the housing be?")
+        press("Which colour should the housing be?")
+        see("Your answer")
+    }
+
+    /** What is only to read has one thing in sight, and the rest in its menu. */
+    @Test
+    fun whatIsToReadKeepsItsButtonsInAMenu() = openApp {
+        inbox()
+        press("More for From a newer computer")
+        picture("inbox-menu")
+        press("Mark read")
+        assertEquals("i4", sent("inbox.mark_read").word("item_id"))
+    }
+
+    @Test
     fun searchAndMarkAll() = openApp(ANSWERS + ("inbox.mark_all_read" to "{}")) {
         press("More")
         press("Inbox")

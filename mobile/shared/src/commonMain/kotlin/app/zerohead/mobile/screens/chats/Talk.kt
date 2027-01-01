@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -86,13 +87,17 @@ internal fun LazyListItemInfo.entrySeq() = (key as? String)?.removePrefix("entry
 @Composable
 internal fun ColumnScope.TalkList(
     list: LazyListState, sides: Dp, reading: Boolean, news: Boolean, over: Boolean, latest: () -> Unit,
-    arriving: Arriving? = null, filling: Boolean = false, content: LazyListScope.() -> Unit,
+    arriving: Arriving? = null, filling: Boolean = false,
+    /** On a phone: what lies over the top of the messages, and the [room] it takes there. */
+    head: (@Composable () -> Unit)? = null, room: Dp = 0.dp,
+    content: LazyListScope.() -> Unit,
 ) =
     Box(Modifier.weight(1f)) {
         PageConversation(list) {
-            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(sides, 12.dp),
-                reverseLayout = true, verticalArrangement = Arrangement.spacedBy(9.dp, if (filling) Alignment.Bottom else Alignment.Top)) { if (arriving == null) content() else arriving.some(this, content) }
+            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(sides, 12.dp + room, sides, 12.dp),
+                reverseLayout = true, verticalArrangement = Arrangement.spacedBy(if (Zh.desk) 9.dp else 16.dp, if (filling) Alignment.Bottom else Alignment.Top)) { if (arriving == null) content() else arriving.some(this, content) }
         }
+        head?.invoke()
         if (Zh.desk) {
             Bar(list, reversed = true)
             if (over) DropHint()
@@ -107,7 +112,8 @@ private fun latestWords(news: Boolean) = if (news) "New messages" else "Back to 
 /** On a phone it stands in the place of the box while he reads back. */
 @Composable
 internal fun LatestLine(sides: Dp, news: Boolean, latest: () -> Unit) = Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = sides)) {
-    PlainButton(latestWords(news), modifier = Modifier.fillMaxWidth(), icon = Lucide.ArrowDown) { latest() }
+    val shape = corner(22.dp)
+    PlainButton(latestWords(news), Modifier.padding(vertical = 8.dp).fillMaxWidth().background(Zh.colors.raised, shape).clip(shape), icon = Lucide.ArrowDown) { latest() }
 }
 
 @Composable
@@ -156,7 +162,10 @@ internal fun TalkBox(
     var at by remember(text) { mutableStateOf(0) }
     val length = text.count { !it.isLowSurrogate() }
     val ready = enabled && canSend && !files.busy && !files.failed && length <= LONGEST && (text.isNotBlank() || wordless && !files.empty)
-    val shape = corner(10.dp)
+    val desk = Zh.desk
+    val shape = corner(if (desk) 10.dp else 27.dp)
+    // On a phone it comes with the first letter, so that an empty box is calm.
+    val sends = desk || text.isNotEmpty() || !files.empty
     val colors = Zh.colors
     Column(Modifier.fillMaxWidth().background(colors.page).navigationBarsPadding().imePadding().padding(start = sides, end = sides, top = if (Zh.desk) 6.dp else 12.dp, bottom = if (Zh.desk) 20.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -195,7 +204,7 @@ internal fun TalkBox(
                 draft.edit { replace(0, this.length, updated); selection = TextRange(caret) }
                 val _ = runCatching { focus.requestFocus() }
             }
-            IconButton(Lucide.ArrowUp, "Send", Modifier.background(colors.action, corner(7.dp)),
+            if (sends) IconButton(Lucide.ArrowUp, "Send", Modifier.background(colors.action, corner(if (desk) 7.dp else 22.dp)),
                 enabled = ready, color = colors.actionText) { send(draft.text.toString()) }
         }
     }
