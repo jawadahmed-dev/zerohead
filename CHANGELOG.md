@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.1] - 2027-01-02
+
+### Fixed
+
+- **On the phone, the box to write in stays while you scroll up** in a chat or a task, and so does the row with the title. **Back to latest** is now a small button over the messages.
+
+The Android app has version 0.4.6.
+
 ## [0.49.0] - 2027-01-01
 
 ### Changed

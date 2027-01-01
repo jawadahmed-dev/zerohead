@@ -1,11 +1,19 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.49.0, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.49.1, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to choose when it installs them, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.49.1 — 2027-01-02
+
+### Fixed
+
+- **On the phone, the box to write in stays while you scroll up** in a chat or a task, and so does the row with the title. **Back to latest** is now a small button over the messages.
+
+The Android app has version 0.4.6.
 
 ## 0.49.0 — 2027-01-01
 
