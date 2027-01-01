@@ -1,11 +1,21 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.48.0, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.49.0, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to choose when it installs them, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.49.0 — 2027-01-01
+
+### Changed
+
+- **The desktop app has a bar at the bottom instead of the sidebar.** It holds Today, Tasks, Team and Library, then your lead and whoever needs you, is working or was active last. **Everybody** opens the whole team with its threads. The bar stands in the middle of the free space.
+- **The chat with your lead stays open at the right**, so a large window is never half empty. A task, a page or another chat opens in the same place, and closing it brings your lead back. Close your lead's chat too if you want the room, and select your lead in the bar to have it back.
+- **In a wide window, Today shows what your team made**, large enough to see, and how many tasks it finished on each of the last seven days.
+- **What you open slides in.** Chats come from the side where the agent stands in the bar, and the bar glides over to make room. If your system asks for less motion, nothing moves.
+- Search, a note, Settings and everything else are at the top right.
 
 ## 0.48.0 — 2027-01-01
 
