@@ -53,10 +53,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
@@ -209,7 +211,7 @@ internal fun FeedScreen(here: Here) {
             item(NOW) {
                 val sentence = result?.let { homeSentence(it, all::nameOf, now) }
                 val needs = result?.needs?.size ?: 0
-                Step(Modifier.padding(vertical = 2.dp), turn = true, node = { NowMark(needs) }) {
+                Step(turn = true, node = { NowMark(needs) }) {
                     Column(Modifier.padding(top = 7.dp, bottom = 10.dp, end = 4.dp)) {
                         Text(sentence?.let { it.before + it.underlined + it.after } ?: "One moment.", Modifier.semantics { heading() }, Zh.type.slip)
                         @Composable
@@ -348,9 +350,11 @@ private fun Step(
             val by = swing * 8.dp.toPx()
             val line = Path().apply { bend(x, by, 0f, size.height) }
             if (turn) {
-                drawPath(Path().apply { moveTo(x, 0f); lineTo(x, 26.dp.toPx()) }, color, style = trail(true))
-                drawPath(Path().apply { moveTo(x, 26.dp.toPx()); lineTo(x, size.height) }, color, style = trail(false))
-            } else drawPath(line, color, style = trail(dotted))
+                // They meet behind the mark.
+                val mark = NowMiddle.toPx()
+                trail(Path().apply { moveTo(x, 0f); lineTo(x, mark) }, color, dotted = true)
+                trail(Path().apply { moveTo(x, mark); lineTo(x, size.height) }, color)
+            } else trail(line, color, dotted)
         }.padding(end = 14.dp),
     ) {
         Box(Modifier.width(Gutter), Alignment.TopCenter) { node?.invoke(this) }
@@ -383,12 +387,18 @@ private fun Onward(list: LazyListState) {
             top += each
             side = -side
         }
-        drawPath(line, color, style = trail(false))
+        trail(line, color)
     }
 }
 
-private fun androidx.compose.ui.unit.Density.trail(dotted: Boolean) =
-    Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = if (dotted) PathEffect.dashPathEffect(floatArrayOf(0.1f, 8.dp.toPx())) else null)
+/** Solid, or [dotted] with a dot at both ends, so that the dots of two pieces meet as one. */
+private fun DrawScope.trail(path: Path, color: Color, dotted: Boolean = false) {
+    val dots = if (!dotted) null else {
+        val long = PathMeasure().apply { setPath(path, false) }.length
+        PathEffect.dashPathEffect(floatArrayOf(0.1f, long / maxOf(1, (long / 8.dp.toPx()).roundToInt()) - 0.1f))
+    }
+    drawPath(path, color, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = dots))
+}
 
 /** The mountains, which the sun comes up behind while something needs the owner, and the day's name. */
 @Composable
@@ -422,24 +432,27 @@ private fun Head(day: String, room: Dp, sun: Boolean) {
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, colors.page), size.height - fade, size.height - 2.dp.toPx()), Offset(0f, size.height - fade), Size(size.width, fade))
             val x = trailX.toPx()
             val end = size.height
-            drawPath(
+            trail(
                 Path().apply {
                     moveTo(size.width * 0.47f, end - 26.dp.toPx())
                     cubicTo(size.width * 0.3f, end - 16.dp.toPx(), x, end - 26.dp.toPx(), x, end)
                 },
-                colors.fieldLine, style = trail(true),
+                colors.fieldLine, dotted = true,
             )
         }
         Text(day, Modifier.padding(start = 20.dp, end = 20.dp, top = room + 4.dp, bottom = 88.dp).semantics { heading() }, Zh.type.say.copy(fontSize = 32.sp))
     }
 }
 
+/** Where the middle of the mark is, from the top of its row. */
+private val NowMiddle = 25.dp
+
 /** The sun on the path with the number of things, or a quiet ring. The sentence beside it says the same. */
 @Composable
-private fun NowMark(needs: Int) = Box(Modifier.padding(top = 2.dp).size(46.dp).background(Zh.colors.page, CircleShape), Alignment.Center) {
+private fun NowMark(needs: Int) = Box(Modifier.height(NowMiddle * 2), Alignment.Center) {
     if (needs > 0) Box(Modifier.size(36.dp).background(Zh.colors.needsDisc, CircleShape), Alignment.Center) {
         Text(if (needs > 99) "99+" else "$needs", style = Zh.type.body.copy(fontSize = if (needs > 99) 13.sp else 17.sp, lineHeight = 20.sp, fontWeight = FontWeight(700)), color = Zh.colors.needsDiscText)
-    } else Box(Modifier.size(20.dp).border(3.dp, Zh.colors.text, CircleShape))
+    } else Box(Modifier.size(20.dp).background(Zh.colors.page, CircleShape).border(3.dp, Zh.colors.text, CircleShape))
 }
 
 @Composable
