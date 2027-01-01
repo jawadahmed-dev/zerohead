@@ -31,7 +31,7 @@ import app.zerohead.mobile.parts.trail
 import app.zerohead.mobile.screens.home.largeLetters
 import app.zerohead.mobile.theme.Zh
 
-/* How the Inbox and Approvals look on a phone: the path of Today, with who asks standing on it. */
+/* How the Inbox and Approvals look: the path of Today, with who asks standing on it. */
 
 private val Gutter: Dp @Composable get() = if (largeLetters) 44.dp else 58.dp
 

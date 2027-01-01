@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.zerohead.mobile.data.forGallery
 import app.zerohead.mobile.data.media
@@ -51,6 +52,7 @@ import app.zerohead.mobile.desktop.Frame
 import app.zerohead.mobile.desktop.HeldFile
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.MoreButton
+import app.zerohead.mobile.desktop.Near
 import app.zerohead.mobile.desktop.OverTheDesk
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.WithActs
@@ -166,19 +168,19 @@ internal fun DeskMediaTile(here: Here, item: MediaItem, open: () -> Unit, delete
     val browser = LocalUriHandler.current
     val acts = rememberActs(here, item, held, work, open.takeIf { address == null }, delete)
     val colors = Zh.colors
-    WithActs(file.title, acts) {
+    Near { WithActs(file.title, acts) {
         Column(Modifier.fillMaxWidth()) {
             Box(
-                Modifier.fillMaxWidth().aspectRatio(4f / 3).clip(CardShape).background(colors.side).dragOut(held)
+                Modifier.fillMaxWidth().aspectRatio(1.1f).clip(CardShape).background(colors.raised).dragOut(held)
                     .press(shape = CardShape, label = "Open") { if (address != null) work.run { browser.openUri(address) } else open() }
                     .semantics { contentDescription = "Open ${if (address != null) "link" else file.kind}: ${file.title}" },
                 Alignment.Center,
             ) {
                 val picture = held.picture
-                if (picture != null) Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                if (picture != null) Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else if (file.kind == "image" && held.problem == null) Spinner(color = colors.textMuted)
-                else Row(Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    Icon(iconOf(file.kind), size = 18.dp, color = colors.textSecondary)
+                else Column(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+                    Icon(iconOf(file.kind), size = 24.dp, color = colors.textSecondary)
                     val words = when {
                         address != null -> hostOf(address)
                         file.kind == "document" -> listOfNotNull(documentLabel(file.mimeType), file.bytes?.let(::attachmentBytes)).joinToString(" · ")
@@ -187,14 +189,14 @@ internal fun DeskMediaTile(here: Here, item: MediaItem, open: () -> Unit, delete
                     if (words != null) Text(words, style = Zh.type.small, color = colors.textSecondary, maxLines = 1)
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(file.title, Modifier.weight(1f), Zh.type.cardTitle, maxLines = 2)
-                MoreButton("More for ${file.title}", acts)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Text(file.title, Modifier.weight(1f).padding(top = 8.dp), Zh.type.button.copy(lineHeight = 18.sp), maxLines = 2)
+                MoreButton("More for ${file.title}", acts, shy = true)
             }
             under()
             Trouble(work.error ?: held.problem)
         }
-    }
+    } }
 }
 
 /** Under a file's name on the pages for files: what it says, where it is from, who gave it and how large it is. */

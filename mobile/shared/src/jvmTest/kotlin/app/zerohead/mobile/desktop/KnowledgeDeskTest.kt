@@ -83,9 +83,56 @@ internal fun TestPhone.place(name: String) {
     press(name)
 }
 
+/** A cover somebody drew: a fern, or hills. */
+private fun cover(paper: Color, ink: Color, hills: Boolean): String {
+    val image = BufferedImage(440, 400, BufferedImage.TYPE_INT_RGB)
+    val pen = image.createGraphics()
+    pen.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+    pen.paint = paper
+    pen.fillRect(0, 0, 440, 400)
+    for (at in 0..8) {
+        pen.paint = if (hills) Color(ink.red - at * 12, ink.green - at * 12, ink.blue - at * 12) else ink
+        if (hills) pen.fillPolygon(intArrayOf(0, 90 + at * 22, 200, 320 - at * 14, 440, 440, 0), intArrayOf(210 + at * 22, 150 + at * 26, 220 + at * 20, 130 + at * 28, 200 + at * 22, 400, 400), 7)
+        else for (side in listOf(-1, 1)) pen.rotate(side * 0.9, 220.0, 80.0 + at * 30).also { pen.fillOval(220 - 9, 80 + at * 30 - 60 - at * 6, 18, 66 + at * 6) }.also { pen.rotate(side * -0.9, 220.0, 80.0 + at * 30) }
+    }
+    pen.dispose()
+    val out = ByteArrayOutputStream()
+    ImageIO.write(image, "png", out)
+    val bytes = out.toByteArray()
+    return """{"data_base64":"${Base64.getEncoder().encodeToString(bytes)}","mime_type":"image/png","offset":0,"bytes_read":${bytes.size},"total_bytes":${bytes.size},"done":true}"""
+}
+
+private const val DAY = 1440L
+private const val LETTERS = "# How we write to customers\\n\\nWrite as you would to somebody who visits the shop.\\n\\n## Start with the answer\\n\\nSay first what happens now. The reason can follow, in one sentence.\\n\\n## When something went wrong\\n\\nSay sorry once. Then say what the customer gets, and when it leaves.\\n\\n## Never\\n\\nNo “unfortunately”, and no promise about a day the post decides.\\n"
+
+/** The library of a small shop, as large as one is after some weeks. */
+private val SHOP = KNOWLEDGE + mapOf(
+    "companies.list" to """{"companies":[{"id":"c1","name":"Fieldnotes"}]}""",
+    "memory.list" to """{"pages":[
+        ${page("decisions/letters.md", "How we write to customers", DAY, "agent:a1", "Ada")},
+        ${page("knowledge/shipping.md", "Shipping times", 90, "agent:a1", "Ada")},
+        ${page("notes/spring.md", "The spring notebook", 4 * DAY, "agent:a3", "Kit")},
+        ${page("people/readers.md", "Who our readers are", 9 * DAY, "user", "You")},
+        ${page("knowledge/printing.md", "How the printer works with us", 12 * DAY, "agent:a2", "Bo")},
+        ${page("notes/fair.md", "What we learned at the book fair", 20 * DAY, "agent:a2", "Bo")},
+        ${page("decisions/paper.md", "Paper for the notebook", 31 * DAY, "user", "You")}]}""",
+    "memory.read" to """{"page":{"path":"decisions/letters.md","title":"How we write to customers","content":"$LETTERS","revision":"r1","changed_at":${now - DAY * 60_000},"changed_by":{"id":"agent:a1","name":"Ada"}}}""",
+    "memory.proposals" to """{"proposals":[{"id":"m1","path":"knowledge/suppliers.md","content":"# Paper suppliers\n\nThree of them.","author":{"id":"agent:a3","name":"Kit"},"created_at":$now}]}""",
+    "attachments.list_company" to """{"total_count":7,"items":[
+        ${file("f1", "Fern cover", "image", "image/png", 48_211)},
+        ${file("f2", "Slate cover", "image", "image/png", 44_100)},
+        ${file("f3", "Price list", "document", "text/csv", 2_140)},
+        ${file("f4", "Walk through the shop", "video", "video/mp4", 8_400_000)},
+        ${file("f5", "The printer’s page", "link", null, 0, ""","url":"https://printer.example/paper"""")},
+        ${file("f6", "Letter to the museum", "document", "application/pdf", 51_002)},
+        ${file("f7", "The desk in the morning", "image", "image/png", 51_002)}]}""",
+    "attachments.read attachment_id=f1" to cover(Color(0x43, 0x58, 0x10), Color(0xf3, 0xf0, 0xec), false),
+    "attachments.read attachment_id=f2" to cover(Color(0x28, 0x24, 0x21), Color(0xd9, 0xcf, 0xc5), true),
+)
+
 class KnowledgeDeskTest {
     @Test
-    fun theLibraryIsTilesAndAPageOpensBesideThem() {
+    fun theLibraryIsRowsAndPicturesAndAPageOpensBesideThem() {
         everyWindow("library", KNOWLEDGE) {
             place("Library")
             see("Paper for the notebook")
@@ -97,6 +144,46 @@ class KnowledgeDeskTest {
             see("Three shops asked")
             scrollLast("This page links to")
         }
+    }
+
+    @Test
+    fun theLibraryOfAShop() {
+        for (look in app.zerohead.mobile.screens.TestLook.entries) for (design in listOf("ashfall", "photocopy")) openDesk(SHOP, look, 1440, 900, chosen = mapOf("zerohead.design" to design)) {
+            val name = "$design-${look.file}"
+            place("Library")
+            see("Kit wrote it. It waits for your review.")
+            waitFor("the pictures") { computer.params("attachments.read").size >= 3 }
+            picture("desk-library-$name")
+            check("the Library, $name")
+            press("How we write to customers")
+            see("Start with the answer")
+            picture("desk-library-page-$name")
+            check("the Library with a page, $name")
+            assertTrue(presses("Shipping times"), "the list is still there")
+        }
+        for (width in listOf(700, 2000)) openDesk(SHOP, width = width, height = 900) {
+            place("Library")
+            see("Kit wrote it. It waits for your review.")
+            picture("desk-library-$width")
+            check("the Library at $width")
+            for (part in listOf("Pages", "All files", "Skills")) {
+                press(part)
+                check("$part at $width")
+            }
+        }
+    }
+
+    /** Each kind draws the row of kinds anew. */
+    @Test
+    fun theKeyboardGoesFromOneKindToTheNext() = openDesk(SHOP) { at ->
+        place("Library")
+        see("Shipping times")
+        fun focused() = ui.onAllNodes(androidx.compose.ui.test.isFocused()).fetchSemanticsNodes().lastOrNull()?.config?.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }?.joinToString { it.text }
+        main { assertTrue(button("Pages").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.RequestFocus].action!!()) }
+        ui.waitForIdle()
+        key(at, Key.Enter)
+        see("Seven pages in memory.")
+        waitFor("the kind to have the keys") { focused() == "Pages" }
     }
 
     @Test
@@ -151,7 +238,7 @@ class KnowledgeDeskTest {
         everyWindow("memory-write", KNOWLEDGE) {
             place("Library")
             press("Prices for the notebook")
-            press("Edit")
+            press("Change it")
             see("Change note")
             type("Markdown content", "# Prices for the notebook\n\nWe sell it for **25 euros**.\n\n- Mara agreed.")
             see("Mara agreed.")
@@ -159,9 +246,9 @@ class KnowledgeDeskTest {
         openDesk(KNOWLEDGE) { at ->
             place("Library")
             press("Prices for the notebook")
-            press("Edit")
+            press("Change it")
             // The list is away while a page is written, and comes back after it.
-            gone("What the shops said, ")
+            gone("Company memory, what everybody knows")
             type("Markdown content", "Twenty-five euros.")
             key(at, Key.S, control = true)
             val write = sent("memory.write")
@@ -175,7 +262,7 @@ class KnowledgeDeskTest {
     fun whatWasNotSavedIsStillThere() = openDesk(KNOWLEDGE) {
         place("Library")
         press("Prices for the notebook")
-        press("Edit")
+        press("Change it")
         type("Markdown content", "Half a sentence")
         press("Tasks")
         press("Library")
@@ -192,7 +279,7 @@ class KnowledgeDeskTest {
     fun aConflictShowsTheOtherVersionBesideTheText() = openDesk(KNOWLEDGE) {
         place("Library")
         press("Prices for the notebook")
-        press("Edit")
+        press("Change it")
         type("Markdown content", "Mine")
         computer.answers["memory.write"] = "{}"
         computer.answers["memory.read"] = """{"page":{"path":"decisions/prices.md","title":"Prices for the notebook","content":"What Ada wrote meanwhile","revision":"r2"}}"""
@@ -210,6 +297,7 @@ class KnowledgeDeskTest {
     fun aChangeShowsWhatItDidAndIsUndone() = openDesk(KNOWLEDGE) {
         place("Library")
         press("Prices for the notebook")
+        press("Earlier versions")
         scrollLast("Round the price")
         press("Show changes") // The one on the last row.
         see("Removed: We sell it for 23.50 euros.")

@@ -152,7 +152,7 @@ private fun Small(text: String) = Note(text, Modifier.padding(top = 10.dp))
 private fun Part(title: String, text: String, /** What a computer reads, where each letter counts. */ code: Boolean = false) = Column(Modifier.padding(top = 14.dp)) {
     Note(title, Modifier.padding(bottom = 6.dp).semantics { heading() })
     // A letter reads as one. Every word of it is there either way, and can be selected.
-    if (Zh.desk || code) Exact(text)
+    if (code) Exact(text)
     else Box(Modifier.fillMaxWidth().background(Zh.colors.page, InputShape).padding(horizontal = 14.dp, vertical = 11.dp)) { Selectable { Text(text) } }
 }
 

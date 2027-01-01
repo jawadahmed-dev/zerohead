@@ -2,13 +2,17 @@ package app.zerohead.mobile.screens.work
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.ListHead
+import app.zerohead.mobile.desktop.SearchBox
 import app.zerohead.mobile.desktop.Tiled
 import app.zerohead.mobile.desktop.tiles
 import app.zerohead.mobile.icons.Lucide
@@ -58,18 +62,19 @@ internal fun MediaScreen(here: Here, only: String = "all", library: InLibrary? =
         days = it
         cutoff = if (it == 0) null else here.all.now - it * 86_400_000L
     }
-    if (Zh.desk) Tiled { columns ->
-        Screen(here.onBack, wide = Wide.LIST) {
+    if (Zh.desk) Tiled(least = 176.dp) { columns ->
+        Screen(if (library == null) here.onBack else null, wide = Wide.LIST) {
             item {
-                Say(titles.getValue(only), count)
-                Actions(Modifier.padding(top = 14.dp)) {
-                    Input(search, { search = it }, "Search media", Modifier.widthIn(max = 340.dp), placeholder = "Search titles, captions, tasks and chats")
+                val find = @Composable { SearchBox(search, { search = it }, "Search media", placeholder = "Search titles and tasks") }
+                if (library != null) library.top(find, null, null) else ListHead(titles.getValue(only), search = find)
+                FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    if (count != null) Text(count, Modifier.padding(end = 6.dp), color = Zh.colors.textSecondary)
+                    if (only == "all") Select("Kind of file", kinds(here).map { Option(it.value, it.label) }, type, { type = it }, compact = true)
                     Select("Source", sources, source, { source = it }, compact = true)
                     Select("Uploader", uploaders, uploader, { uploader = it }, compact = true)
                     Select("Date range", ranges, days, range, compact = true)
                     if (filtered) PlainButton("Clear filters", onClick = clear)
                 }
-                if (only == "all") Filters(kinds(here), type, { type = it })
             }
             live(media, "Loading media…") {
                 val (rows, next) = pagination

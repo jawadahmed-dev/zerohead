@@ -43,21 +43,23 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import app.zerohead.mobile.desktop.DeskNoticesCard
-import app.zerohead.mobile.desktop.LocalPlaces
-import app.zerohead.mobile.desktop.USE_ELSEWHERE
 import app.zerohead.mobile.data.CompanySettingsChanges
 import app.zerohead.mobile.data.SettingsChanges
 import app.zerohead.mobile.data.SpendingChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.settings
 import app.zerohead.mobile.data.usage
+import app.zerohead.mobile.desktop.DeskNoticesCard
+import app.zerohead.mobile.desktop.LocalPlaces
+import app.zerohead.mobile.desktop.SearchBox
+import app.zerohead.mobile.desktop.USE_ELSEWHERE
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.findSettings
 import app.zerohead.mobile.lib.settingsIndex
 import app.zerohead.mobile.lib.windowsLeft
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.screens.account.AccountContent
 import app.zerohead.mobile.screens.data.YourDataCard
 import app.zerohead.mobile.screens.data.hasYourDataCard
@@ -272,7 +274,6 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         SideEffect { rail = room }
         if (!room) draw() else Row(Modifier.fillMaxSize()) {
             Rail(visible, section.takeIf { found == null }, search, { search = it }, back, choose)
-            Box(Modifier.width(1.dp).fillMaxHeight().background(Zh.colors.line))
             Box(Modifier.weight(1f)) { draw() }
         }
     }
@@ -281,17 +282,17 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
 /** The parts of Settings beside what is in them. The search is over all of them. */
 @Composable
 private fun Rail(sections: List<SettingsSection>, now: SettingsSection?, search: String, onSearch: (String) -> Unit, back: (() -> Unit)?, open: (SettingsSection) -> Unit) = Column(
-    Modifier.width(236.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 14.dp, top = 24.dp, bottom = 20.dp), Arrangement.spacedBy(4.dp),
+    Modifier.width(236.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 4.dp, top = 26.dp, bottom = 20.dp), Arrangement.spacedBy(4.dp),
 ) {
     if (back != null) BackLink(onBack = back)
-    Text("Settings", Modifier.padding(start = 8.dp, bottom = 8.dp).semantics { heading() }, Zh.type.ticketTitle)
-    Input(search, onSearch, "Search settings", Modifier.padding(bottom = 10.dp), placeholder = "Search settings")
+    Text("Settings", Modifier.padding(start = 10.dp, bottom = 12.dp).semantics { heading() }, Zh.type.say)
+    SearchBox(search, onSearch, "Search settings", Modifier.padding(bottom = 10.dp))
     Column(Modifier.selectableGroup(), Arrangement.spacedBy(2.dp)) {
         for (section in sections) {
             val on = section == now
             val ink = if (on) Zh.colors.text else Zh.colors.textSecondary
             Row(
-                Modifier.fillMaxWidth().clip(ControlShape).background(if (on) Zh.colors.current else androidx.compose.ui.graphics.Color.Transparent)
+                Modifier.fillMaxWidth().clip(corner(12.dp)).background(if (on) Zh.colors.current else androidx.compose.ui.graphics.Color.Transparent)
                     .pointerHoverIcon(PointerIcon.Hand).selectable(on, role = Role.Tab) { open(section) }.heightIn(min = 38.dp).padding(horizontal = 10.dp, vertical = 6.dp),
                 Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
             ) {

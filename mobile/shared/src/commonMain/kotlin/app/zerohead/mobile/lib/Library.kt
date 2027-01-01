@@ -28,15 +28,3 @@ sealed interface LibraryItem {
         override val maker get() = media.attachment.agentId ?: "owner"
     }
 }
-
-/**
- * Pages and files in one list, newest first, and how many are held back. The computer gives files in
- * parts, so what is older than the last file it gave waits until the next part is there: else a file
- * would come up above it later.
- */
-fun mergeLibrary(pages: List<MemoryPageInfo>, media: List<MediaItem>, moreMedia: Boolean): Pair<List<LibraryItem>, Int> {
-    val all = (pages.map(LibraryItem::Page) + media.map(LibraryItem::File)).sortedWith(compareByDescending<LibraryItem> { it.at }.thenBy { it.key })
-    val last = if (moreMedia) media.lastOrNull()?.attachment?.createdAt else null
-    val items = if (last == null) all else all.filter { it.at >= last }
-    return items to all.size - items.size
-}

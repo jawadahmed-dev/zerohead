@@ -11,17 +11,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.ListHead
+import app.zerohead.mobile.desktop.LocalPlaces
+import app.zerohead.mobile.desktop.SearchBox
 import app.zerohead.mobile.desktop.WithActs
-import app.zerohead.mobile.desktop.apart
+import app.zerohead.mobile.desktop.idOf
+import app.zerohead.mobile.desktop.standsBeside
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.startingRule
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.parts.wider
 import app.zerohead.mobile.screens.settings.SettingsRoute
-import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import kotlin.time.Duration.Companion.seconds
@@ -78,10 +84,14 @@ internal fun ConnectorsScreen(here: Here) {
     val through = listed - other.toSet()
     val accounts = rememberLive(here.computer, here.key("composio/accounts"), ConnectorChanges::list,
         ask = ready.value == true && connectors.any { it.composio != null } && here.levels.hasRemoteSettings) { api.accounts() }
+    val opened = here.standsBeside().idOf<ConnectorRoute> { it.id }
     Screen(here.onBack) {
         item {
-            Say("Connectors", "The apps your bots can use.")
-            Input(query, { query = it }, "Search apps", Modifier.apart(), placeholder = "Search apps")
+            if (Zh.desk) ListHead("Connectors", "The apps your bots can use.", search = { SearchBox(query, { query = it }, "Search apps") })
+            else {
+                Say("Connectors", "The apps your bots can use.")
+                Input(query, { query = it }, "Search apps", placeholder = "Search apps")
+            }
             Trouble(changing.error)
         }
         live(here.all.connectors, "Loading your apps…") {
@@ -96,7 +106,7 @@ internal fun ConnectorsScreen(here: Here) {
                         })
                         add(Act("Remove", Lucide.Trash2) { removing = connector })
                     }
-                }) { AppLine(connector.name, connector.stateWords() + who) { here.go(ConnectorRoute(connector.id)) } }
+                }) { AppLine(connector.name, connector.stateWords() + who, opened == connector.id) { here.go(ConnectorRoute(connector.id)) } }
             }
             item {
                 if (connectors.any { it.composio != null }) accounts.value?.let {
@@ -189,12 +199,14 @@ internal fun rememberConnectorAccess(here: Here) =
     rememberLive(here.computer, here.key("connectors/access"), ConnectorChanges::settings) { here.api.connectors.granular() }
 
 @Composable
-private fun AppLine(title: String, note: String, open: () -> Unit) {
-    ListRow(title, note, open, noteLines = Int.MAX_VALUE, leading = {
+private fun AppLine(title: String, note: String, on: Boolean = false, open: () -> Unit) {
+    val letter = @Composable {
         Box(Modifier.size(34.dp).background(Zh.colors.raised, CircleShape), contentAlignment = Alignment.Center) {
             Text(title.firstOrNull()?.uppercase().orEmpty(), style = Zh.type.small)
         }
-    }, trailing = { Chevron() })
+    }
+    if (Zh.desk) DeskRow(AnnotatedString(title), open, Modifier.wider(10.dp), note = note, noteLines = Int.MAX_VALUE, on = on, alone = false, line = false, leading = letter)
+    else ListRow(title, note, open, noteLines = Int.MAX_VALUE, leading = letter, trailing = { Chevron() })
 }
 
 @Composable

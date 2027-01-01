@@ -25,6 +25,7 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.yourData
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.LocalPlaces
+import app.zerohead.mobile.desktop.plate
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.AgentsHold
@@ -53,7 +54,8 @@ internal fun HoldBanner(computer: Computer, levels: Levels, sections: Sections, 
     val account = LocalDesk.current?.data?.account?.takeIf { it.email != null }
     var ending by remember { mutableStateOf<AgentsHold?>(null) }
     var taking by remember { mutableStateOf<AgentsHold?>(null) }
-    Column(Modifier.background(Zh.colors.hover).semantics { liveRegion = LiveRegionMode.Polite }) {
+    val desk = Zh.desk
+    Column((if (desk) Modifier.plate() else Modifier.background(Zh.colors.hover)).semantics { liveRegion = LiveRegionMode.Polite }) {
         for (hold in all) Beside(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(Modifier.padding(end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Icon(Lucide.PauseCircle, size = 16.dp, color = Zh.colors.textSecondary)
@@ -71,7 +73,7 @@ internal fun HoldBanner(computer: Computer, levels: Levels, sections: Sections, 
                 hold.reason == "export" -> Button("Show") { sections.start(Section.SETTINGS, SettingsRoute("general", "your-data")) }
             }
         }
-        Hairline(Modifier.fillMaxWidth())
+        if (!desk) Hairline(Modifier.fillMaxWidth())
     }
     taking?.let { hold ->
         ConfirmSheet("Run your agents here again?", takeBackWords(hold.detail), "It is off there. Run them here", { taking = null }, out = "Not yet") {
