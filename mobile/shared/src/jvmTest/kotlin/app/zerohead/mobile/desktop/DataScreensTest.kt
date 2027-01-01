@@ -1034,7 +1034,7 @@ class DataScreensTest {
     /** Both questions, with a file that is new and one that is not, and with names that this app does not know. */
     @Test
     fun whatIsReadBeforeEverythingGoes() {
-        val more = """"companies/c1/agents/a1/notes/locked.txt","Previous data: before-restore-2026-12-01-101500 (12000000 bytes)","Workshop site / Compare the prices (/home/jo/task): .env is ignored by Git""""
+        val more = """"companies/c1/agents/a1/notes/locked.txt","Previous data: before-restore-2025-12-01-101500 (12000000 bytes)","Workshop site / Compare the prices (/home/jo/task): .env is ignored by Git""""
         val written = { date: String -> report(date).replace("\"companies/c1/agents/a1/notes/locked.txt\"", more) }
         inEveryLook(DATA) { at, local, show ->
             see("need you")
@@ -1048,7 +1048,7 @@ class DataScreensTest {
             press("Also delete my companies from this computer")
             pressReady("Go on…")
             second()
-            for (words in listOf("/media/usb/office.zerohead", "Acme Robotics/agents/a1/notes/locked.txt", "What was here before you opened a saved file on 1 December, 12 MB", ".env is ignored by Git")) see(words)
+            for (words in listOf("/media/usb/office.zerohead", "Acme Robotics/agents/a1/notes/locked.txt", "What was here before you opened a saved file on 1 December 2025, 12 MB", ".env is ignored by Git")) see(words)
             show("remove-sure-old")
             press("Go back")
             // Another file, and nothing was done since.
