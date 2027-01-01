@@ -2,6 +2,7 @@ package app.zerohead.mobile.screens.approvals
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,12 +53,13 @@ fun ApprovalScreen(here: Here, id: String) {
             val bot = approvalActor(request, here.all::nameOf)
             val task = here.all.task(request.taskId)
             item {
+                if (!Zh.desk) AskerFace(request.agentId, bot, request.status == "pending" && decided == null)
                 Say(request.title, kindLine(request, bot) + ".") {
                     decided?.let { Note(it) }
                 }
             }
             item {
-                Raised(Modifier.padding(top = 16.dp)) {
+                Plate(raised = request.status == "pending" && decided == null) {
                     val exact = rememberExact(here, request)
                     ApprovalBody(here, request, bot, exact)
                     request.agentId.takeIf(String::isNotBlank)?.let { asker -> TextLink("Open $bot") { here.go(AgentRoute(asker)) } }
@@ -101,6 +103,14 @@ fun ApprovalScreen(here: Here, id: String) {
             approval.refresh()
         }
     }
+}
+
+/** On a phone what waits lies over the page, and what is decided is a part of it. */
+@Composable
+private fun Plate(raised: Boolean, content: @Composable ColumnScope.() -> Unit) = when {
+    Zh.desk -> Raised(Modifier.padding(top = 16.dp), content)
+    raised -> Column(Modifier.padding(top = 18.dp).needs().padding(16.dp), Arrangement.spacedBy(10.dp), content = content)
+    else -> Column(Modifier.padding(top = 10.dp), Arrangement.spacedBy(10.dp), content = content)
 }
 
 /** The three answers to whether [bot] may ask another one. Each is sent once for a press. */

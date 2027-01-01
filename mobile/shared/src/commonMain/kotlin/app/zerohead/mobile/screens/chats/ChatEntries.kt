@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -21,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -28,8 +30,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.chats
@@ -41,6 +45,7 @@ import app.zerohead.mobile.desktop.Near
 import app.zerohead.mobile.desktop.rememberDraft
 import app.zerohead.mobile.desktop.shyly
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.adapterLabel
 import app.zerohead.mobile.lib.asksForBrowser
 import app.zerohead.mobile.lib.clockTime
@@ -85,9 +90,11 @@ import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.approvals.ApproveSheet
 import app.zerohead.mobile.screens.approvals.AskAnswers
 import app.zerohead.mobile.screens.approvals.canApprove
+import app.zerohead.mobile.screens.approvals.kindLine
 import app.zerohead.mobile.screens.approvals.rememberExact
 import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.browser.rememberBrowser
+import app.zerohead.mobile.screens.home.largeLetters
 import app.zerohead.mobile.screens.inbox.ItemRoute
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
@@ -116,6 +123,13 @@ private fun EmojiMenu(bot: String, current: String?, onClose: () -> Unit, onReac
     Note("$bot sees it with your next message.")
 }
 
+/** Its buttons are 44 dp high and its words are not, so it may stand a little nearer to what it is about. */
+private fun Modifier.closer() = layout { measurable, constraints ->
+    val it = measurable.measure(constraints)
+    val up = 6.dp.roundToPx()
+    layout(it.width, it.height - 2 * up) { it.place(0, -up) }
+}
+
 /** Entries that only keep their place, and are drawn by nothing. */
 internal val UNSEEN = setOf("taken_back", "folded")
 
@@ -127,7 +141,7 @@ internal fun ChatEntry(
     onBring: () -> Unit, onTakeBack: () -> Unit, onTask: () -> Unit, bringWork: (String, Long?, String?) -> Unit,
 ) = Near {
     if (cards != null && entry.task != null && entry.taskCard != null && (entry.kind == "work" || entry.kind == "result")) {
-        CompositionLocalProvider(LocalInTaskCard provides true) {
+        CompositionLocalProvider(LocalInTaskCard provides Zh.desk) {
             ChatTask(here, cards, chat, entry, entry.task, entry.taskCard, writable, refresh, onReply)
         }
         return@Near
@@ -144,8 +158,10 @@ internal fun ChatEntry(
     val ended = replyEnded(run)
     // A tool that fails gives its reason as its answer too. It is said once, under the reply.
     val text = (whole ?: entry.text)?.takeUnless { ended != null && it.trim() == run?.error?.trim() }
+    val desk = Zh.desk
     val at = clockTime(entry.at, here.all.now)
     val owner = entry.kind == "owner"
+    val whenWords = listOfNotNull("Starred".takeIf { entry.starred }, at, "Not read yet".takeIf { entry.waiting }).joinToString(" · ")
     val message = owner || entry.kind == "reply" || entry.kind == "failure" && run != null && !run.retried
     if (message || entry.kind in setOf("brought", "message", "result")) {
         if (ended == null || !text.isNullOrBlank() || entry.attachments.isNotEmpty()) Row(
@@ -154,7 +170,7 @@ internal fun ChatEntry(
             if (owner) Box(Modifier.shyly(open)) {
                 IconButton(Lucide.Ellipsis, "More for your message") { open = true }
             }
-            ChatBubble(owner, Modifier.weight(1f, fill = false).then(if (owner) Modifier else Modifier.fillMaxWidth(0.88f))) {
+            ChatBubble(owner, Modifier.weight(1f, fill = false).then(if (owner) Modifier else Modifier.fillMaxWidth(if (desk) 0.88f else 1f))) {
                 entry.replyTo?.let { quote ->
                     Text("${if (quote.kind == "owner") "You" else bot}: ${quote.text}",
                         Modifier.fillMaxWidth().heightIn(min = 44.dp).press { onJump(quote.seq) }.padding(vertical = 8.dp), Zh.type.small)
@@ -177,7 +193,8 @@ internal fun ChatEntry(
                     work.run { whole = api.entryText(chat.taskId, entry.seq) }
                 }
                 if (entry.attachments.isNotEmpty()) Gallery(here, entry.attachments)
-                Text(listOfNotNull("Starred".takeIf { entry.starred }, at, "Not read yet".takeIf { entry.waiting }).joinToString(" · "),
+                // On a phone the time of an answer is in the line under it.
+                if (desk || owner || !message) Text(whenWords,
                     Modifier.align(if (owner) Alignment.End else Alignment.Start), style = Zh.type.small)
             }
         }
@@ -198,10 +215,11 @@ internal fun ChatEntry(
             )
         }
         if (!owner && message) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(if (desk) Modifier else Modifier.padding(start = 4.dp).closer(), verticalAlignment = Alignment.CenterVertically) {
+                if (!desk) Note(whenWords)
                 if (run != null) {
                     val seconds = if (run.startedAt != null && run.finishedAt != null) ((run.finishedAt - run.startedAt) / 1000).coerceAtLeast(0) else null
-                    PlainButton("What $bot did" + (seconds?.let { " · $it s" } ?: ""), icon = if (did) Lucide.ChevronDown else Lucide.ChevronRight) { did = !did }
+                    PlainButton("What $bot did" + (seconds?.let { " · $it s" } ?: ""), if (desk) Modifier else Modifier.weight(1f, fill = false), icon = if (did) Lucide.ChevronDown else Lucide.ChevronRight) { did = !did }
                 }
                 if (canReact && entry.kind == "reply" && ended == null) Box {
                     IconButton(Lucide.SmilePlus, "React to this reply") { reacting = true }
@@ -223,7 +241,7 @@ internal fun ChatEntry(
                 run?.let { PlainButton("Open run") { here.go(RunRoute(it.id)) } }
             }
             if (ended != null) {
-                Note(ended, color = Zh.colors.textSecondary)
+                Note(ended, if (desk) Modifier else Modifier.padding(start = 4.dp), color = Zh.colors.textSecondary)
                 if (run?.status != "cancelled" && saysSignedOut(run?.adapter, run?.error)) {
                     PlainButton("Sign in to ${adapterLabel(run?.adapter.orEmpty())}") { here.go(AgentToolsRoute) }
                 }
@@ -280,7 +298,13 @@ internal fun ChatEntry(
 /** Work that has several parts: how much of it is done, in words and as a bar, and a row for each (`.parts`). */
 @Composable
 internal fun Parts(title: String, done: Int, of: Int, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxWidth().background(Zh.colors.raised, CardShape).padding(horizontal = 14.dp, vertical = 12.dp)) {
+    if (!Zh.desk) Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 4.dp, bottom = 2.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(10.dp), Alignment.Bottom) {
+            Text(title, Modifier.weight(1f), Zh.type.strong)
+            Note("$done of $of done", color = Zh.colors.textSecondary)
+        }
+        content()
+    } else Column(Modifier.fillMaxWidth().background(Zh.colors.raised, CardShape).padding(horizontal = 14.dp, vertical = 12.dp)) {
         Column(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp)) {
             Beside {
                 Text(title, style = Zh.type.strong)
@@ -307,16 +331,16 @@ internal fun PartMark(state: String, together: Boolean) = Box(if (together) Modi
 @Composable
 internal fun ChatWork(here: Here, items: List<BotWork>, bot: String, refresh: () -> Unit, bring: (String, Long?, String?) -> Unit) {
     val shown = items.filter { it.thread != null || it.task != null }
-    if (shown.size < 2) return shown.forEach { ChatWorkCard(here, it, bot, false, refresh, bring) }
+    if (shown.size < 2) return shown.forEach { ChatWorkCard(here, it, bot, false, refresh, bring, last = true) }
     val going = shown.any { it.state in setOf("working", "waiting", "needs") }
     val heading = if (shown.any { it.agentId != null }) "Work $bot started" else if (going) "$bot is on ${shown.size} things" else "What $bot did"
     Parts(heading, shown.count { it.state == "done" }, shown.size) {
-        for (item in shown) key(item.id ?: item.thread?.taskId ?: item.task?.id) { ChatWorkCard(here, item, bot, true, refresh, bring) }
+        for (item in shown) key(item.id ?: item.thread?.taskId ?: item.task?.id) { ChatWorkCard(here, item, bot, true, refresh, bring, item === shown.last()) }
     }
 }
 
 @Composable
-private fun ChatWorkCard(here: Here, item: BotWork, bot: String, together: Boolean, refresh: () -> Unit, bring: (String, Long?, String?) -> Unit) {
+private fun ChatWorkCard(here: Here, item: BotWork, bot: String, together: Boolean, refresh: () -> Unit, bring: (String, Long?, String?) -> Unit, last: Boolean) {
     val title = item.thread?.title ?: item.task?.title ?: return
     val work = rememberWork()
     val api = here.api.chats
@@ -332,8 +356,34 @@ private fun ChatWorkCard(here: Here, item: BotWork, bot: String, together: Boole
             bring(item.thread.taskId, null, item.id.takeIf { item.held })
         }
     }
+    val canBring = item.thread != null && item.state == "done" && item.answer != "brought"
     val box = if (together) Modifier else Modifier.background(Zh.colors.raised, CardShape).padding(horizontal = 14.dp, vertical = 6.dp)
-    Column(Modifier.fillMaxWidth().then(box)) {
+    if (!Zh.desk) Hang(workTone(item.state), last) {
+        WorkLine(
+            title, item.agentId, here.all.nameOf(item.agentId), item.state,
+            listOfNotNull(
+                when {
+                    item.answer == "brought" -> "Brought over"
+                    item.answer == "dismissed" -> "Dismissed"
+                    canBring -> "Not brought over yet"
+                    else -> null
+                },
+                money(item.cost).takeIf { item.cost > 0 },
+                "Some cost unknown".takeIf { item.unpriced },
+            ).joinToString(" · "), open,
+        ) {
+            if (canBring || canStop || canDismiss) Box {
+                IconButton(Lucide.Ellipsis, "More for $title") { more = true }
+                if (more) Menu("More for $title", { more = false }) {
+                    if (canBring) MenuItem("Bring over", { more = false; bring(checkNotNull(item.thread).taskId, null, item.id.takeIf { item.held }) }, enabled = !work.busy, note = "Puts its answer into this chat")
+                    if (canStop) MenuItem("Stop", { more = false; dialog = "stop" })
+                    if (canDismiss) MenuItem("Dismiss", { more = false; dialog = "dismiss" }, note = "$bot stops waiting for it")
+                }
+            }
+        }
+        if (item.id != null && item.canRetry) PlainButton("Retry", Modifier.offset(x = (-9).dp), enabled = !work.busy) { work.run { api.retryWork(item.id, retryKey); refresh() } }
+        Trouble(work.error)
+    } else Column(Modifier.fillMaxWidth().then(box)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             val agent = item.agentId
             if (agent != null) AgentFace(agent, here.all.nameOf(agent), size = 30.dp) else PartMark(item.state, together)
@@ -385,6 +435,27 @@ private fun ChatWorkCard(here: Here, item: BotWork, bot: String, together: Boole
     }
 }
 
+/** On a phone: what it is, and its state as a word at the end, which goes under it in large letters. */
+@Composable
+private fun WorkLine(title: String, agent: String?, name: String, state: String, more: String, open: () -> Unit, acts: @Composable () -> Unit) = Row(Modifier.fillMaxWidth()) {
+    val word: @Composable (Modifier) -> Unit = { at ->
+        Text(threadState(state), at, Zh.type.small.copy(lineHeight = 21.sp), when (workTone(state)) { Tone.DONE -> Zh.colors.done; Tone.YOU -> Zh.colors.light; else -> Zh.colors.textSecondary })
+    }
+    Row(
+        Modifier.weight(1f).press(onClick = open).semantics(mergeDescendants = true) { contentDescription = "Open $title" }.heightIn(min = 44.dp).padding(vertical = 7.dp),
+        Arrangement.spacedBy(10.dp),
+    ) {
+        if (agent != null) AgentFace(agent, name, mood = when (state) { "working" -> null; "needs" -> Mood.NEEDS; "failed" -> Mood.FAILED; "done" -> Mood.DONE; else -> Mood.IDLE }, ring = Ring.WORKING.takeIf { state == "working" }, size = 30.dp)
+        Column(Modifier.weight(1f).padding(top = 4.dp)) {
+            Text(if (agent == null) title else "$name: $title", style = Zh.type.body.copy(fontWeight = FontWeight(500), lineHeight = 21.sp))
+            if (largeLetters) word(Modifier)
+            if (more.isNotEmpty()) Note(more)
+        }
+        if (!largeLetters) word(Modifier.padding(top = 4.dp, end = 2.dp))
+    }
+    acts()
+}
+
 @Composable
 internal fun ChatQuestion(here: Here, ask: InboxItem, bot: String, refresh: () -> Unit) {
     val draft = rememberDraft(here, "answer/${ask.id}")
@@ -397,8 +468,8 @@ internal fun ChatQuestion(here: Here, ask: InboxItem, bot: String, refresh: () -
         ChatApproval(here, ask.approvalId, ask.title, refresh)
         return
     }
-    Card(pad = 12.dp) {
-        Text(ask.title, style = Zh.type.strong)
+    RequestCard {
+        Text(ask.title, style = if (Zh.desk) Zh.type.strong else Zh.type.slip)
         if (ask.body.isNotBlank() && ask.body != ask.title) MarkdownText(ask.body)
         when {
             ask.kind in setOf("question", "action_needed") -> {
@@ -446,14 +517,24 @@ internal fun ChatApproval(here: Here, id: String, fallback: String, refresh: () 
     val request = pending ?: read.value
     var show by rememberSaveable(id) { mutableStateOf<Boolean?>(null) }
     var decided by rememberSaveable(id) { mutableStateOf<String?>(null) }
-    Card(pad = 12.dp) {
-        // Who wants to ask whom says more than the title that was made for it.
-        Text(request?.takeIf { it.ask == null }?.title?.ifBlank { null } ?: fallback, style = Zh.type.strong)
+    // Who wants to ask whom says more than the title that was made for it.
+    val title = request?.takeIf { it.ask == null }?.title?.ifBlank { null } ?: fallback
+    val answered = decided ?: request?.takeIf { it.status != "pending" }?.let { if (it.status == "approved") "You approved this." else it.reason ?: "This was not approved." }
+    // Nothing is asked any more, so it is a line of the conversation again.
+    if (!Zh.desk && answered != null) return Column(Modifier.padding(horizontal = 4.dp)) {
+        Text(title, style = Zh.type.strong)
+        Note(answered, color = Zh.colors.textSecondary)
+    }
+    RequestCard {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = if (Zh.desk) Zh.type.strong else Zh.type.slip)
+            if (!Zh.desk && request != null) Note(kindLine(request, here.all.nameOf(request.agentId)), color = Zh.colors.textSecondary)
+        }
         if (request == null) {
             Loaded(read, "Loading…") {}
             PlainButton("Look first") { here.go(ApprovalRoute(id)) }
-        } else if (decided != null || request.status != "pending") {
-            Note(decided ?: if (request.status == "approved") "You approved this." else request.reason ?: "This was not approved.")
+        } else if (answered != null) {
+            Note(answered)
         } else {
             val exact = rememberExact(here, request)
             val bot = here.all.nameOf(request.agentId)
@@ -462,7 +543,9 @@ internal fun ChatApproval(here: Here, id: String, fallback: String, refresh: () 
                 AskAnswers(here, request, bot) { decided = it; refresh() }
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (canApprove(request, exact)) OutlineButton("Approve") { show = true }
+                    // Several can wait in one chat, and a screen has one main button.
+                    val first = !Zh.desk && here.all.approvals.value?.firstOrNull { it.status == "pending" && it.taskId == request.taskId }?.id == id
+                    if (canApprove(request, exact)) { if (first) MainButton("Approve") { show = true } else OutlineButton("Approve") { show = true } }
                     OutlineButton("Reject") { show = false }
                     PlainButton("Look first") { here.go(ApprovalRoute(id)) }
                 }

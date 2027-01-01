@@ -41,6 +41,7 @@ import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -93,7 +94,7 @@ private val INPUTS = setOf("single_choice", "multi_choice", "text", "toggle")
 private fun UiBlock.canChange(here: Here) = status == "active" && companyId == here.company.id
 
 @Composable
-private fun CardTitle(payload: JsonObject, fallback: String) = Label(payload.text("title") ?: fallback, top = if (LocalInTaskCard.current) 0.dp else 26.dp)
+private fun CardTitle(payload: JsonObject, fallback: String) = Label(payload.text("title") ?: fallback, top = if (LocalInTaskCard.current || !Zh.desk) 0.dp else 26.dp)
 
 @Composable
 private fun DecisionBlock(here: Here, block: UiBlock, old: Boolean) {

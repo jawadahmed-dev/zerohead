@@ -1,5 +1,10 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+
 package app.zerohead.mobile.screens
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.performTouchInput
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -136,6 +141,8 @@ class ChatsTest {
         press("Ada")
         see("From Lea: Launch")
         see("Bo: Check prices")
+        see("Working")
+        press("More for Check prices")
         see("Stop")
     }
 
@@ -215,6 +222,43 @@ class ChatsTest {
             assertFalse("emoji" in computer.params("bot_chats.react").last().toString())
             assertTrue(computer.params("bot_chats.send").isEmpty())
         }
+    }
+
+    /** What a bot asks lies over the page with every word of it, and it has the one main button. */
+    @Test
+    fun aRequestIsACardInTheChat() = everyLook("chat-request", answers + mapOf(
+        "bot_chats.list" to ANSWERS.getValue("bot_chats.list").replace("\"state\":\"working\"", "\"state\":\"needs\"").replace("\"doing\":{\"is\":\"run\",\"run_id\":\"r1\",\"step\":\"searching\"}", "\"doing\":{\"is\":\"ask\",\"title\":\"Send the order\"}"),
+        "bot_chats.entries" to """{"entries":[{"seq":3,"kind":"owner","at":${NOW - 90_000},"text":"Order 30 housings, please."},
+            {"seq":4,"kind":"reply","at":${NOW - 60_000},"text":"Nordic has them. The order is written, and two things about it went into threads.","work":[${thread("ch2", "Supplier prices", "done")},${thread("ch3", "Delivery to Norway", "working")}]},
+            {"seq":5,"kind":"request","text":"Send the order","at":$NOW,"approval_id":"p7"}],"chat":{"task_id":"ch1","agent_id":"a1","title":"Ada","is_main":true,"generation":1,"last_seq":5,"last_read_seq":5,"state":"asks"}}""",
+        "approvals.list" to """{"approvals":[{"id":"p7","kind":"external_action","title":"Send the order to Nordic?","details":"","agent_id":"a1","status":"pending","created_at":$NOW,"external":{"connector_id":"k1","connector_name":"Gmail","tool":"send_email","arguments_summary":"cut"}}]}""",
+    )) {
+        press("Team, 1 with something new")
+        pressFirst("Ada")
+        see("Waiting on you: Send the order")
+        see("Please send 30 housings to our workshop.")
+        see("Approve")
+    }
+
+    @Test
+    fun theHeadIsSmallOnceOneScrollsAndGoneWhileReadingBack() = openApp(answers + ("bot_chats.entries" to
+        """{"chat":{"task_id":"ch1","agent_id":"a1","generation":4,"last_seq":40,"last_read_seq":40,"state":"done","asks":[]},"entries":[${(1..40).joinToString(",") { """{"seq":$it,"kind":"reply","at":$NOW,"text":"Message $it"}""" }}]}""")) {
+        press("Team, 1 with something new")
+        pressFirst("Ada")
+        see("Message 40")
+        assertTrue(left("Ada") > 120, "the name stands in the middle")
+        picture("chat-head-large")
+        val list = ui.onNode(hasScrollToNodeAction())
+        list.performTouchInput { down(center); moveBy(Offset(0f, 50f)); moveBy(Offset(0f, 30f)) }
+        ui.waitForIdle()
+        waitFor("the name beside the character") { left("Ada") < 110 }
+        picture("chat-head-small")
+        list.performTouchInput { moveBy(Offset(0f, 400f)); up() }
+        see("Back to latest")
+        gone("More for Ada")
+        picture("chat-head-gone")
+        press("Back to latest")
+        see("More for Ada")
     }
 
     @Test
