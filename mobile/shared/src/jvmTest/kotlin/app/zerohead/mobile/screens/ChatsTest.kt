@@ -76,10 +76,10 @@ class ChatsTest {
             ${agentJson("a3", "Dee", "Answers what customers ask", ""","reports_to":"a0"""")},${agentJson("a4", "Eli", "Research", ""","reports_to":"a3"""")}]}""",
         "bot_chats.list" to """{"ready":true,"bots":[
             {"agent_id":"a0","name":"Ada","state":"working","lead":true,"task_id":"ch0","look":{"shape":"bunny","color":"honey"},"doing":{"is":"run","run_id":"r1","step":"writing","task":{"id":"t1","title":"Write the January newsletter","kind":"work"}},"last_at":$NOW,"threads":[]},
-            {"agent_id":"a1","name":"Bo","state":"working","task_id":"ch1","look":{"shape":"bear","color":"cherry"},"doing":{"is":"run","run_id":"r2","step":"running","task":{"id":"t2","title":"Test the address form","kind":"work"}},"last_at":$NOW,
+            {"agent_id":"a1","name":"Bo","state":"working","task_id":"ch1","look":{"shape":"bear","color":"coral"},"doing":{"is":"run","run_id":"r2","step":"running","task":{"id":"t2","title":"Test the address form","kind":"work"}},"last_at":$NOW,
              "threads":[{"task_id":"ch5","title":"The form on old phones","state":"working","last_at":$NOW},{"task_id":"ch6","title":"Colours of the order page","state":"done","last_at":$NOW}]},
             {"agent_id":"a2","name":"Cy","state":"needs","task_id":"ch2","look":{"shape":"cat","color":"sky"},"doing":{"is":"ask","title":"Fern or Slate for the cover?"},"last_at":$NOW,"threads":[]},
-            {"agent_id":"a3","name":"Dee","state":"idle","task_id":"ch3","look":{"shape":"puff","color":"mint"},"preview":{"kind":"reply","text":"All shipping questions are answered."},"last_at":$NOW,"unread":1,"threads":[]},
+            {"agent_id":"a3","name":"Dee","state":"idle","task_id":"ch3","look":{"shape":"puff","color":"moss"},"preview":{"kind":"reply","text":"All shipping questions are answered."},"last_at":$NOW,"unread":1,"threads":[]},
             {"agent_id":"a4","name":"Eli","state":"paused","task_id":"ch4","look":{"shape":"ghost","color":"violet"},"last_at":$NOW,"threads":[]}]}""",
         "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"i2","kind":"decision","title":"Fern or Slate for the cover?","options":["Fern","Slate"],"agent_id":"a2","created_at":$NOW}]}""",
     )

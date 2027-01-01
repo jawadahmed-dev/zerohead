@@ -190,7 +190,7 @@ class KnowledgeScreensTest {
         see("#41 Launch the notebook")
         press("Delete attachment")
         see("Delete attachment?")
-        press("Cancel")
+        press("Go back")
         press("The cover in cream")
         see("Delete attachment")
     }

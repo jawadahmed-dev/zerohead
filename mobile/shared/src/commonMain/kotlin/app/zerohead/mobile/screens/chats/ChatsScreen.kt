@@ -364,11 +364,11 @@ private fun ThreadLine(thread: BotThread, last: Boolean, hasRunning: Boolean, op
         else -> Zh.colors.textMuted
     }
     val stem = if (hasRunning) Zh.colors.water else Zh.colors.textMuted
-    val x = face + faceRoom / 2
+    val middle = faceRoom / 2
     Box(Modifier.fillMaxWidth().dotted(Zh.colors.fieldLine, trunk)) {
         Row(
             Modifier.padding(start = face).fillMaxWidth().press(onClick = open).heightIn(min = 44.dp).drawBehind {
-                val from = (x - face).toPx()
+                val from = middle.toPx()
                 val end = if (last) center.y else size.height
                 val step = 5.dp.toPx()
                 val radius = 1.dp.toPx()
