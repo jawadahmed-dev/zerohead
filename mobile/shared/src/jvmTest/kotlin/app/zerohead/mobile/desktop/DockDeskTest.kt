@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+
 package app.zerohead.mobile.desktop
 
 import app.zerohead.mobile.screens.ANSWERS
