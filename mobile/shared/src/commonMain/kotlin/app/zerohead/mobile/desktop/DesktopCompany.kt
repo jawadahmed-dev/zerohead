@@ -151,7 +151,7 @@ internal fun DesktopCompany(
                         Box(Modifier.weight(1f)) {
                             val list = listOf(section)
                             if (list == null || company.id.isEmpty()) NavHost(nav, section.root, Modifier.fillMaxSize()) { allScreens(now) }
-                            else ListAndDetail(now, nav, list)
+                            else ListAndDetail(now, nav, if (section == Section.TODAY) TODAY_PANE else LIST_PANE, list)
                         }
                         LaunchedEffect(sections.waiting) {
                             sections.waiting?.let {
@@ -192,11 +192,10 @@ private fun paneSurface(floats: Boolean): Modifier {
 
 /** A list, and beside it what was opened from it. */
 @Composable
-private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable (Here) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+private fun ListAndDetail(here: Here, nav: NavHostController, part: Sized, list: @Composable (Here) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val at by nav.currentBackStackEntryAsState()
     val open = at?.destination?.hasRoute<NothingRoute>() == false
     val room = maxWidth
-    val part = if (here.sections.now == Section.TODAY) TODAY_PANE else LIST_PANE
     val both = room >= part.least + part.rest
     var whole by rememberSaveable { mutableStateOf(false) }
     val width = rememberWidth(part)
