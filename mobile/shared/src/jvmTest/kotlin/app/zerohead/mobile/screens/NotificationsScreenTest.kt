@@ -47,7 +47,7 @@ class NotificationsScreenTest {
         phone.pressed.value = Pressed("/tasks/t2")
         openApp(notifications = phone, service = service) {
             see("Compare the prices of three suppliers")
-            see("Mark as done")
+            see("Nordic is cheapest")
             waitFor("the press to be done") { phone.pressed.value == null }
             phone.pressed.value = Pressed("/approvals/p1")
             see("Please send 30 housings to our workshop.")
@@ -77,7 +77,7 @@ class NotificationsScreenTest {
             computer.answers["tasks.get"] = answer
             phone.pressed.value = Pressed("/tasks/t2")
             see("Compare the prices of three suppliers")
-            see("Mark as done")
+            see("Nordic is cheapest")
             assertTrue(!has("Opening the notification"))
         }
     }

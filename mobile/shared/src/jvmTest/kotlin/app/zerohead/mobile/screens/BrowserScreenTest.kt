@@ -147,7 +147,7 @@ class BrowserScreenTest {
         sent("browser.unwatch")
         // The chat is there once, and not under itself.
         press("Back")
-        see("Add a teammate")
+        see("New teammate")
     }
 
     @Test
