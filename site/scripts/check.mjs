@@ -668,8 +668,8 @@ async function checkDemos() {
   const click = (selector, name) => page.locator(selector).getByRole('button', { name, exact: true }).click()
   const visible = async (selector, text) => assert.ok(await page.locator(selector).getByText(text).first().isVisible(), text)
   const stage = '#stage'
-  const headline = async text => assert.equal(await page.locator(`${stage} .scene h3`).innerText(), text)
-  const show = name => page.locator(`${stage} .sample-side`).getByRole('button', { name }).click()
+  const headline = async text => assert.equal(await page.locator(`${stage} .sample-now h3`).innerText(), text)
+  const show = name => page.locator(`${stage} .sample-dock`).getByRole('button', { name }).click()
   await headline('Two things need you.')
   await click(stage, 'Approve')
   await visible(stage, 'You approved it. Dee sent the reply to Marta.')
@@ -689,9 +689,14 @@ async function checkDemos() {
   await show(/^Dee/)
   await click(stage, 'Reject')
   await visible(stage, 'You rejected it. Nothing was sent to Marta.')
+  await click(stage, 'Close')
+  await visible(`${stage} .sample-chat`, 'On it. I gave Cy the cover')
   await page.setViewportSize({ width: 390, height: 844 })
-  for (const [tab, text] of [['Team', 'Fixing the order page'], ['Tasks', 'Working now'], ['Library', 'What to do with returns'], [/^Today/, 'One thing needs you.']]) {
-    await page.locator(`${stage} .sample-tabs`).getByRole('button', { name: tab }).click()
+  await page.locator(`${stage} .sample-dock`).getByRole('button', { name: 'Talk to Ada' }).click()
+  await visible(`${stage} .sample-chat`, 'On it. I gave Cy the cover')
+  await noSideScroll(page, 'sample chat')
+  for (const [tab, text] of [['Team', 'Fixing the order page'], ['Tasks', 'Working'], ['Library', 'What to do with returns'], [/^Today/, 'One thing needs you.']]) {
+    await page.locator(`${stage} .sample-dock`).getByRole('button', { name: tab }).click()
     await visible(`${stage} .sample-main`, text)
     await noSideScroll(page, `sample ${tab}`)
   }

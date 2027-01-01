@@ -260,7 +260,7 @@ Keep controls and panels flat, one step of surface colour apart. Only what float
 
 ## Shapes
 
-- The corners are tokens: controls, fields, cards, and the largest for the landscape and the first need. Photocopy sets them all to 0, so never write a corner in pixels without `min(var(--rounded-control), …)`.
+- The corners are tokens: controls, fields, cards, the landscape and the first need, and the floating bar (`--rounded-bar`). Photocopy sets them all to 0, so never write a corner in pixels without `min(var(--rounded-control), …)`.
 - **Agents are the only soft things**: their characters have fur and no edge. Status dots are small circles.
 - The mark is two peaks holding a dot.
 
@@ -308,7 +308,7 @@ The places in the bar: icon, word, and the sun with a number when something need
 
 ### The landscape (signature)
 
-The mountains lie at the top of Today, in a window beside what is open, and go away with the page as it is scrolled. Nobody stands in them in the app. On the website the sample team stands on the ground in front of the ridge. The sun rises behind the ridge while something needs the owner and sets when nothing does. With reduced motion it is there or not.
+The mountains lie at the top of Today, in a window beside what is open, and go away with the page as it is scrolled. Nobody stands in them in the app. On the first screen of the website the sample team stands on the ground in front of the ridge. The sun rises behind the ridge while something needs the owner and sets when nothing does. With reduced motion it is there or not.
 
 ### The path (signature)
 

@@ -51,6 +51,7 @@
   --rounded-card: 12px;
   --rounded-input: 10px;
   --rounded-scene: 14px;
+  --rounded-bar: 40px;
   /* The coat of a character (design/character), and of one that needs the owner. */
   --fur: saturate(0.74) brightness(0.95);
   --fur-needs: var(--fur);
@@ -167,6 +168,7 @@
   --rounded-card: 0px;
   --rounded-input: 0px;
   --rounded-scene: 0px;
+  --rounded-bar: 0px;
   --rounded-site-shot: 0px;
   /* Tailwind's own corners. */
   --radius-sm: 0px;
