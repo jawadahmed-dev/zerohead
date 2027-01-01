@@ -4,6 +4,7 @@ package app.zerohead.mobile.desktop
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
@@ -54,7 +55,7 @@ internal val CROWD = WORKING + mapOf(
 /** The sidebar of a team that does not fit into it. */
 class SidebarDeskTest {
     private fun TestPhone.rows(name: String) = ui.onAllNodes(hasContentDescription("$name,", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
-        .fetchSemanticsNodes().filter { it.boundsInRoot.right < SIDEBAR.usual.value }.map { it.boundsInRoot }
+        .fetchSemanticsNodes().filter { node -> node.boundsInRoot.right < SIDEBAR.usual.value && node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.any { it.startsWith("$name,") } }.map { it.boundsInRoot }
 
     private fun TestPhone.y(name: String) = rows(name).single().center.y
 

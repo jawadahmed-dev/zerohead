@@ -53,7 +53,8 @@ internal fun PathStep(
             val from = if (first) 22.dp.toPx() else 0f
             val to = if (last) 22.dp.toPx() else size.height
             val by = (if (at % 2 == 0) 6 else -6).dp.toPx()
-            trail(Path().apply { bend(x, by, from, to) }, color, dotted = last)
+            // One alone has no way to go.
+            if (from < to) trail(Path().apply { bend(x, by, from, to) }, color, dotted = last)
         },
     ) {
         Box(Modifier.width(gutter), Alignment.TopCenter) { node?.invoke() }

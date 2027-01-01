@@ -266,6 +266,7 @@ class KnowledgeDeskTest {
         type("Markdown content", "Half a sentence")
         press("Tasks")
         press("Library")
+        picture("memory-again")
         press("Cancel")
         see("Discard unsaved changes?")
         press("Keep editing")

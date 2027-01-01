@@ -54,12 +54,14 @@ import app.zerohead.mobile.desktop.standsBeside
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.DiffKind
 import app.zerohead.mobile.lib.DiffLine
+import app.zerohead.mobile.lib.LibraryItem
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.diffLines
 import app.zerohead.mobile.lib.memoryFolders
 import app.zerohead.mobile.lib.memoryHeading
 import app.zerohead.mobile.model.MemoryChange
 import app.zerohead.mobile.model.MemoryPage
+import app.zerohead.mobile.model.MemoryPageInfo
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.ConfirmSheet
@@ -93,6 +95,7 @@ import app.zerohead.mobile.screens.library.InLibrary
 import app.zerohead.mobile.screens.library.Part
 import app.zerohead.mobile.screens.library.ReviewCard
 import app.zerohead.mobile.screens.library.WritePage
+import app.zerohead.mobile.screens.library.madeWords
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
@@ -172,7 +175,7 @@ internal fun DeskPages(here: Here, agent: String?, library: InLibrary?) = Room {
 /** Who changed a page last and when, and what it belongs to. */
 @Composable
 internal fun pageLine(here: Here, path: String, agent: String?, page: MemoryPage?): AnnotatedString {
-    val by = page?.changedAt?.let { "${here.authorName(page.changedBy)}, ${agoWords(it, here.all.now)}. " }.orEmpty()
+    val by = page?.changedAt?.let { at -> LibraryItem.Page(MemoryPageInfo(path, page.title, at, page.changedBy)).maker.let { madeWords(here, it, at) } + ". " }.orEmpty()
     val team = path.takeIf { it.startsWith("teams/") }?.split('/')?.getOrNull(1)
     val place = when {
         agent != null -> "In ${here.all.nameOf(agent)}’s own memory."

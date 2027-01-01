@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -99,9 +100,9 @@ internal fun LibraryScreen(here: Here) = Column {
     val part = selected.takeIf { key -> available.any { it.first == key } } ?: "all"
     val library = if (Zh.desk) InLibrary(false, top = { search, acts, end ->
         ListHead("Library", search = search, acts = acts)
-        Kinds(available, part, turned, { turned = false }, end) {
-            turned = true
-            selected = it
+        Kinds(available, part, turned, { turned = false }, end) { key, focused ->
+            turned = focused
+            selected = key
         }
     }) else InLibrary(finding) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -120,19 +121,19 @@ internal fun LibraryScreen(here: Here) = Column {
     }
 }
 
-/** The kinds as one quiet row, which goes on under itself in a narrow list. Each part draws it anew, so the one that was [turned] to takes the focus again. */
+/** The kinds as one quiet row, which goes on under itself in a narrow list. Each part draws it anew, so the one that was [turned] to with the keyboard takes it again. */
 @Composable
-private fun Kinds(all: List<Pair<String, String>>, now: String, turned: Boolean, taken: () -> Unit, end: (@Composable () -> Unit)?, choose: (String) -> Unit) {
+private fun Kinds(all: List<Pair<String, String>>, now: String, turned: Boolean, taken: () -> Unit, end: (@Composable () -> Unit)?, choose: (String, focused: Boolean) -> Unit) {
     val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!turned) return@LaunchedEffect
         withFrameNanos {}
-        // With the mouse in use nothing takes the focus.
         val _ = runCatching { focus.requestFocus() }
         taken()
     }
-    FlowRow(Modifier.padding(top = 10.dp).wider(9.dp).selectableGroup(), Arrangement.spacedBy(2.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
-        for ((key, name) in all) Chip(name, key == now, if (key == now) Modifier.focusRequester(focus) else Modifier) { if (key != now) choose(key) }
+    FlowRow(Modifier.padding(top = 10.dp).onFocusChanged { focused = it.hasFocus }.wider(9.dp).selectableGroup(), Arrangement.spacedBy(2.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
+        for ((key, name) in all) Chip(name, key == now, if (key == now) Modifier.focusRequester(focus) else Modifier) { if (key != now) choose(key, focused) }
         if (end != null) {
             Spacer(Modifier.weight(1f))
             Box(Modifier.padding(horizontal = 9.dp)) { end() }
@@ -252,5 +253,6 @@ private fun Sized(desk: Boolean, content: @Composable (columns: Int, width: Dp) 
     if (!desk) content(fileColumns, 0.dp)
     else Room { room ->
         val width = room - deskSides(room, Wide.LIST) * 2
-        content(columnsIn(width, 128.dp).coerceAtLeast(2), width)
+        // Beside an open page they are a little smaller, so that three fit.
+        content(columnsIn(width, if (width < 520.dp) 112.dp else 132.dp).coerceAtLeast(2), width)
     }

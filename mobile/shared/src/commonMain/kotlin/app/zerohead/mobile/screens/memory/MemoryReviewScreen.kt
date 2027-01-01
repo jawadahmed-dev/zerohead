@@ -191,7 +191,7 @@ private fun Review(here: Here, agent: String?, proposal: MemoryProposal, done: (
     val writable = here.canWriteMemory(agent)
     val desk = Zh.desk
     Reviewing(work.busy, work.error).place({
-        Text(proposal.path)
+        if (desk) Note("Kept as ${proposal.path}") else Text(proposal.path)
         if (!desk) Note(here.authorName(proposal.author))
         Loaded(current, "Loading current page…") { pages ->
             pages.firstOrNull()?.let { Label("Current page"); Exact(it.content) }

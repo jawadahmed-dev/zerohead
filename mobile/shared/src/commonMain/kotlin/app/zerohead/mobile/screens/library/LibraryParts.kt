@@ -118,7 +118,7 @@ internal fun PageRow(title: String, by: String, snippet: String? = null, waits: 
 }
 
 /** Under this the words about a page stand under its name, and not at the end of its line. */
-internal val PAGE_LINE = 460.dp
+internal val PAGE_LINE = 400.dp
 
 /** The same in a window, for a list that is [width] wide. */
 @Composable

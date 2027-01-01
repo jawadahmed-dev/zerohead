@@ -82,7 +82,7 @@ class AnswersDeskTest {
             {"id":"m1","path":"knowledge/suppliers.md","content":"# Paper suppliers\n\nThree of them.","author":{"id":"agent:a2","name":"Bo"},"created_at":${NOW - 60_000}},
             {"id":"m2","path":"decisions/prices.md","content":"# Prices for the notebook\n\n25 euros.","author":{"id":"agent:a1","name":"Ada"},"created_at":$NOW}]}""",
         "memory.read path=knowledge/suppliers.md" to "!!not_found",
-        "memory.review_proposal" to "{}",
+        "memory.approve" to "{}",
     )
 
     @Test
@@ -97,7 +97,7 @@ class AnswersDeskTest {
         assertEquals(1, count("Approve"))
         computer.answers["memory.proposals"] = """{"proposals":[{"id":"m2","path":"decisions/prices.md","content":"# Prices for the notebook\n\n25 euros.","author":{"id":"agent:a1","name":"Ada"},"created_at":$NOW}]}"""
         press("Approve")
-        waitFor("the answer") { computer.params("memory.review_proposal").size == 1 || computer.params("memory.proposals").size > 1 }
+        assertEquals("m1", sent("memory.approve").word("proposal_id"))
         gone("Three of them.")
         // The next one is not open yet, so a second press answers nothing.
         assertFalse(presses("Approve"))
