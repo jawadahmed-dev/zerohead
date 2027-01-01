@@ -1,11 +1,17 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.45.0, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.46.0, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to choose when it installs them, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.46.0 — 2027-01-01
+
+### Changed
+
+- **A zerohead that is 5 versions behind updates by itself**, also when updates are set to **Notify** or **Off**. It waits for a moment between runs, as automatic updates do. For this, **Off** now looks for a new version once a day too.
 
 ## 0.45.0 — 2027-01-01
 
