@@ -30,13 +30,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,14 +50,9 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
@@ -110,16 +103,18 @@ import app.zerohead.mobile.model.MediaItem
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.fell
 import app.zerohead.mobile.model.toRead
-import app.zerohead.mobile.parts.CardShape
+import app.zerohead.mobile.parts.NeedShape
 import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.InputShape
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
+import app.zerohead.mobile.parts.bend
 import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.mountains
 import app.zerohead.mobile.parts.press
+import app.zerohead.mobile.parts.trail
 import app.zerohead.mobile.platform.thumbnail
 import app.zerohead.mobile.resources.Res
 import app.zerohead.mobile.resources.grain
@@ -239,7 +234,7 @@ internal fun FeedScreen(here: Here) {
             needs.forEachIndexed { at, need ->
                 item("need/${need.key}") {
                     Step(moving(), at, { NeedFace(here, need) }) {
-                        Box(Modifier.padding(bottom = 14.dp).fillMaxWidth().background(Zh.colors.raised, CardShape).padding(14.dp)) { NeedCard(here, need, at == 0) { sheet = it } }
+                        Box(Modifier.padding(bottom = 14.dp).fillMaxWidth().background(Zh.colors.raised, NeedShape).padding(14.dp)) { NeedCard(here, need, at == 0) { sheet = it } }
                     }
                 }
             }
@@ -362,14 +357,6 @@ private fun Step(
     }
 }
 
-/** One bend to the side and back. It begins and ends straight, so that every piece fits the next. */
-private fun Path.bend(x: Float, by: Float, top: Float, bottom: Float) {
-    val quarter = (bottom - top) / 4
-    moveTo(x, top)
-    cubicTo(x, top + quarter, x + by, top + quarter, x + by, top + 2 * quarter)
-    cubicTo(x + by, top + 3 * quarter, x, top + 3 * quarter, x, bottom)
-}
-
 /** Under the last row the path goes on to the edge of the phone. */
 @Composable
 private fun Onward(list: LazyListState) {
@@ -389,15 +376,6 @@ private fun Onward(list: LazyListState) {
         }
         trail(line, color)
     }
-}
-
-/** Solid, or [dotted] with a dot at both ends, so that the dots of two pieces meet as one. */
-private fun DrawScope.trail(path: Path, color: Color, dotted: Boolean = false) {
-    val dots = if (!dotted) null else {
-        val long = PathMeasure().apply { setPath(path, false) }.length
-        PathEffect.dashPathEffect(floatArrayOf(0.1f, long / maxOf(1, (long / 8.dp.toPx()).roundToInt()) - 0.1f))
-    }
-    drawPath(path, color, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = dots))
 }
 
 /** The mountains, which the sun comes up behind while something needs the owner, and the day's name. */
