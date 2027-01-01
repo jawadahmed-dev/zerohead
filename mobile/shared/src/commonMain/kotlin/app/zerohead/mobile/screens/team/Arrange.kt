@@ -17,15 +17,19 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.shell.Here
 
 /** The owner puts the agents in another order, one place at a time: on the list of chats and on the page of the teams. */
-internal class Arrange(private val here: Here, private val work: Work, private val open: MutableState<Boolean>, private val can: Boolean) {
+internal class Arrange(private val here: Here, private val work: Work, private val open: MutableState<Boolean>, val can: Boolean) {
     val on: Boolean get() = can && open.value
 
     val error: String? get() = work.error
 
+    fun turn() {
+        open.value = !open.value
+    }
+
     /** **Rearrange**, and **Done** while the arrows are there. Nothing on a computer that keeps no order, or for one agent. */
     @Composable
     fun Toggle(modifier: Modifier = Modifier) {
-        if (can) PlainButton(if (on) "Done" else "Rearrange", modifier) { open.value = !open.value }
+        if (can) PlainButton(if (on) "Done" else "Rearrange", modifier, onClick = ::turn)
     }
 
     @Composable

@@ -20,9 +20,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.MediaChanges
@@ -36,19 +38,25 @@ import app.zerohead.mobile.desktop.tiles
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.LibraryItem
 import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.lib.byMemoryRecency
+import app.zerohead.mobile.lib.memoryFolders
 import app.zerohead.mobile.lib.mergeLibrary
 import app.zerohead.mobile.model.MediaItem
 import app.zerohead.mobile.model.MemoryPageInfo
 import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.ConfirmSheet
+import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.Failed
+import app.zerohead.mobile.parts.Filter
+import app.zerohead.mobile.parts.Filters
+import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Input
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.OutlineButton
-import app.zerohead.mobile.parts.Say
+import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.Tabs
@@ -64,12 +72,14 @@ import app.zerohead.mobile.screens.memory.SkillsScreen
 import app.zerohead.mobile.screens.work.DeskMediaTile
 import app.zerohead.mobile.screens.work.DeskViewer
 import app.zerohead.mobile.screens.work.MediaScreen
-import app.zerohead.mobile.screens.work.MediaTile
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.delay
 
 private const val SHOWN = 48
+
+/** Pages on a phone before **Show all**, so that the files are near. */
+private const val PAGES = 5
 
 private val parts = listOf("all" to "Everything", "pages" to "Pages", "image" to "Pictures", "video" to "Video", "audio" to "Sound", "document" to "Documents", "files" to "All files", "skills" to "Skills")
 
@@ -78,16 +88,115 @@ private val parts = listOf("all" to "Everything", "pages" to "Pages", "image" to
 internal fun LibraryScreen(here: Here) = Column {
     val available = parts.filter { it.first != "document" || here.levels.hasDocumentAttachments }
     var selected by rememberSaveable(here.company.id) { mutableStateOf("all") }
+    var finding by rememberSaveable(here.company.id) { mutableStateOf(false) }
     val part = selected.takeIf { key -> available.any { it.first == key } } ?: "all"
-    Tabs(available.map { Option(it.first, it.second) to null }, part, { selected = it }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp))
+    if (Zh.desk) Tabs(available.map { Option(it.first, it.second) to null }, part, { selected = it }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp))
+    val library = if (Zh.desk) null else InLibrary(finding) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Library", Modifier.padding(start = 4.dp).weight(1f).semantics { heading() }, Zh.type.say.copy(fontSize = 32.sp))
+            val ink = Zh.colors.textSecondary
+            IconButton(Lucide.SlidersHorizontal, "Search and filter", Modifier.background(if (finding) Zh.colors.current else Color.Transparent, ControlShape), color = ink, size = 20.dp) { finding = !finding }
+            if (part == "all" || part == "pages") IconButton(Lucide.Plus, "Write a page", color = ink, size = 22.dp) { here.go(NewMemoryPageRoute()) }
+        }
+        Filters(available.map { Filter(it.first, it.second) }, part, { selected = it }, over = 0.dp)
+    }
     when (part) {
-        "all" -> Everything(here)
-        "pages" -> MemoryScreen(here, null)
-        "skills" -> SkillsScreen(here, false, null)
-        else -> androidx.compose.runtime.key(part) { MediaScreen(here, if (part == "files") "all" else part) }
+        "all" -> if (library != null) PhoneLibrary(here, library) else Everything(here)
+        "pages" -> MemoryScreen(here, null, library)
+        "skills" -> SkillsScreen(here, false, null, library)
+        else -> androidx.compose.runtime.key(part) { MediaScreen(here, if (part == "files") "all" else part, library) }
     }
 }
 
+/** Pages and files on a phone: what waits for the owner, then the pages as rows, then the files as small pictures. */
+@Composable
+private fun PhoneLibrary(here: Here, library: InLibrary) {
+    var search by rememberSaveable { mutableStateOf("") }
+    var maker by rememberSaveable { mutableStateOf("") }
+    var query by remember { mutableStateOf(search.trim()) }
+    var limit by rememberSaveable(query, maker) { mutableIntStateOf(SHOWN) }
+    var allPages by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(search) {
+        delay(250)
+        query = search.trim()
+    }
+    val pages = here.all.pages
+    val found = rememberLive(here.computer, here.key("library/$query"), { MemoryChanges.pages(it, null) }, ask = query.isNotEmpty()) { here.api.memory().search(query) }
+    val filters = MediaFilter("all", "", maker, query, null)
+    val api = here.api.media
+    val media = rememberLive(here.computer, here.key("library/media/$filters"), MediaChanges::list) { api.list(filters) }
+    val first = media.value
+    var later by remember(filters, first) { mutableStateOf(emptyList<MediaItem>()) }
+    var next by remember(filters, first) { mutableStateOf(first?.next) }
+    var open by remember { mutableStateOf<MediaItem?>(null) }
+    var deleting by remember { mutableStateOf<MediaItem?>(null) }
+    val work = rememberWork()
+
+    val narrowed = query.isNotEmpty() || maker.isNotEmpty()
+    val snippets = if (query.isEmpty()) emptyMap() else found.value.orEmpty().associate { hit -> hit.path to hit.snippet.joinToString("") { it.text } }
+    val written = pages.value.orEmpty().filter { page ->
+        (query.isEmpty() || page.path in snippets || page.title.contains(query, ignoreCase = true)) && (maker.isEmpty() || LibraryItem.Page(page).maker == maker)
+    }.byMemoryRecency()
+    val files = first?.items.orEmpty() + later
+    val waiting = here.all.proposals.value.orEmpty().sortedBy { it.createdAt }
+    val problem = pages.error ?: media.error ?: found.error.takeIf { query.isNotEmpty() }
+    val loading = problem == null && (pages.value == null || first == null || (query.isNotEmpty() && found.value == null))
+    val makers = listOf(Option("", "Made by anyone"), Option("owner", "You")) + (here.all.agentList + here.all.archivedAgents).map { Option(it.id, it.name) }
+    val columns = fileColumns
+    Screen(top = 4.dp) {
+        item("head") {
+            library.head()
+            if (library.finding || search.isNotEmpty() || maker.isNotEmpty()) Column(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) {
+                Input(search, { search = it }, "Search everything", placeholder = "Search everything")
+                Select("Made by", makers, maker, { maker = it })
+            }
+            if (!narrowed) ReviewCard(here, null, waiting) { path -> pages.value.orEmpty().any { it.path == path } }
+            if (problem != null) Failed(problem, modifier = Modifier.padding(top = 12.dp)) {
+                pages.refresh()
+                media.refresh()
+                if (query.isNotEmpty()) found.refresh()
+            } else if (loading) Loading("Loading.")
+            else if (written.isEmpty() && files.isEmpty()) Note(nothing(narrowed), Modifier.padding(top = 20.dp))
+        }
+        if (written.isNotEmpty()) {
+            item("pages") { Part("Company memory, what everybody knows") }
+            items(if (narrowed || allPages) written else written.take(PAGES), { "page/${it.path}" }) { page ->
+                val item = LibraryItem.Page(page)
+                PageRow(page.title, madeWords(here, item.maker, item.at).ifEmpty { memoryFolders[page.path.substringBefore('/')].orEmpty() }, snippets[page.path]) { here.go(MemoryPageRoute(page.path)) }
+            }
+            if (!narrowed && written.size > PAGES) item("pages/all") {
+                PlainButton(if (allPages) "Show fewer pages" else "Show all ${written.size} pages", icon = if (allPages) Lucide.ChevronUp else Lucide.ChevronDown) { allPages = !allPages }
+            }
+        }
+        if (files.isNotEmpty()) {
+            item("files") { Part("Files") }
+            fileGrid(here, files.take(limit), columns) { open = it }
+        }
+        if (!loading && (files.size > limit || next != null)) item("more") {
+            OutlineButton(if (work.busy) "Loading…" else "Show more files", Modifier.padding(top = 12.dp), enabled = !work.busy) {
+                val more = next
+                if (more == null || files.size > limit) limit += SHOWN
+                else work.run {
+                    val page = api.list(filters, more)
+                    later = (later + page.items).distinctBy { it.attachment.id }
+                    next = page.next
+                    limit += SHOWN
+                }
+            }
+            Trouble(work.error)
+        }
+    }
+    open?.let { item -> FileSheet(here, item, { open = null }) { open = null; deleting = item } }
+    deleting?.let { entry ->
+        ConfirmSheet("Delete attachment?", entry.attachment.title, "Delete", { deleting = null }, calm = true) {
+            api.delete(entry.attachment.id, entry.attachment.chatId)
+            deleting = null
+            media.refresh()
+        }
+    }
+}
+
+/** The same in a window, in one list. */
 @Composable
 private fun Everything(here: Here) {
     val now = here.all.now
@@ -117,7 +226,6 @@ private fun Everything(here: Here) {
     val (items, held) = mergeLibrary(mine, first?.items.orEmpty() + later, next != null)
     val problem = pages.error ?: media.error ?: found.error.takeIf { query.isNotEmpty() }
     val loading = problem == null && (pages.value == null || first == null || (query.isNotEmpty() && found.value == null))
-    val desk = Zh.desk
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     val again = {
         pages.refresh()
@@ -126,35 +234,18 @@ private fun Everything(here: Here) {
     }
     val everybody = here.all.agentList + here.all.archivedAgents
     val makers = listOf(Option("", "Made by anyone"), Option("owner", "You")) + everybody.map { Option(it.id, it.name) }
-    // Only a window has room for tiles beside each other.
-    val all: @Composable (Int) -> Unit = { columns -> Screen(wide = if (desk) Wide.LIST else Wide.WORDS) {
-        if (desk) item(key = "head") {
+    Tiled { columns -> Screen(wide = Wide.LIST) {
+        item(key = "head") {
             Head(columns, { Input(search, { search = it }, "Search everything", it, placeholder = "Search everything") },
                 { Select("Made by", makers, maker, { maker = it }, compact = true) }, { here.go(NewMemoryPageRoute()) })
             if (problem != null) Failed(problem, modifier = Modifier.padding(top = 16.dp), onRetry = again)
             else if (loading) Loading("Loading.")
             else if (items.isEmpty() && held == 0 && next == null) Note(nothing(query.isNotEmpty() || maker.isNotEmpty()), Modifier.padding(top = 18.dp))
-        } else item(key = "head") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Say("Library")
-                Input(search, { search = it }, "Search everything", placeholder = "Search everything")
-                Select("Made by", makers, maker, { maker = it })
-                MainButton("Write a page", Modifier.fillMaxWidth(), icon = Lucide.Plus) { here.go(NewMemoryPageRoute()) }
-                if (problem != null) Failed(problem, onRetry = again) else if (loading) Loading("Loading.")
-                else if (items.isEmpty() && held == 0 && next == null) {
-                    Note(nothing(query.isNotEmpty() || maker.isNotEmpty()))
-                }
-            }
         }
-        if (desk) tiles(items.take(limit), columns, { it.key }) { item ->
+        tiles(items.take(limit), columns, { it.key }) { item ->
             when (item) {
                 is LibraryItem.Page -> PageTile(here, item.page, snippets[item.page.path]) { MadeBy(here, item.maker, item.at, now) }
                 is LibraryItem.File -> DeskMediaTile(here, item.media, { open = item.media.attachment.id }, { deleting = item.media }) { MadeBy(here, item.maker, item.at, now) }
-            }
-        } else items(items.take(limit), { it.key }) { item ->
-            when (item) {
-                is LibraryItem.Page -> PageTile(here, item.page, snippets[item.page.path]) { MadeBy(here, item.maker, item.at, now) }
-                is LibraryItem.File -> Column(Modifier.padding(top = 10.dp)) { MediaTile(here, item.media) { deleting = item.media } }
             }
         }
         if (!loading && (items.size > limit || held > 0 || next != null)) item(key = "more") {
@@ -171,7 +262,6 @@ private fun Everything(here: Here) {
             Trouble(work.error)
         }
     } }
-    if (desk) Tiled(content = all) else all(1)
     open?.let { id ->
         DeskViewer(here, items.take(limit).filterIsInstance<LibraryItem.File>().map { it.media }.filter { it.attachment.kind != "link" }, id, { open = it }, media::refresh) { open = null }
     }
@@ -215,12 +305,12 @@ private fun Head(columns: Int, search: @Composable (Modifier) -> Unit, maker: @C
 
 @Composable
 private fun PageTile(here: Here, page: MemoryPageInfo, snippet: String?, by: @Composable () -> Unit) = Column(
-    (if (Zh.desk) Modifier else Modifier.padding(top = 10.dp)).fillMaxWidth().clip(CardShape).background(Zh.colors.raised).press(shape = CardShape) { here.go(MemoryPageRoute(page.path)) }
-        .semantics(mergeDescendants = true) {}.then(if (Zh.desk) Modifier.heightIn(min = 132.dp) else Modifier).padding(16.dp),
+    Modifier.fillMaxWidth().clip(CardShape).background(Zh.colors.raised).press(shape = CardShape) { here.go(MemoryPageRoute(page.path)) }
+        .semantics(mergeDescendants = true) {}.heightIn(min = 132.dp).padding(16.dp),
     Arrangement.spacedBy(6.dp),
 ) {
     Text(page.title, style = Zh.type.cardTitle)
-    val under = snippet?.ifBlank { null } ?: app.zerohead.mobile.lib.memoryFolders[page.path.substringBefore('/')]
+    val under = snippet?.ifBlank { null } ?: memoryFolders[page.path.substringBefore('/')]
     if (under != null) Text(under, style = Zh.type.small, color = Zh.colors.textSecondary, maxLines = 3)
     by()
 }
