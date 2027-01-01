@@ -133,7 +133,7 @@ class LayoutTest {
             press("Close")
             gone("Message Ada")
             // What is open on the right has its buttons there.
-            press("Look first")
+            pressFirst("Look first")
             see("Open on the right")
             picture("desk-path-task-$design-${look.file}")
             check("Today with a task")
