@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
@@ -16,12 +17,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -44,10 +50,25 @@ internal val FloatShape: Shape @Composable get() = corner(20.dp)
 
 /** Photocopy has no shadow, so it has a line. */
 @Composable
-internal fun Modifier.floats(): Modifier {
+internal fun Modifier.floats(shade: Boolean = true): Modifier {
     val shape = FloatShape
     return if (Zh.look.printed) background(Zh.colors.raised, shape).border(1.dp, Zh.colors.fieldLine, shape)
-    else shadow(12.dp, shape, clip = false).background(Zh.colors.raised, shape).border(1.dp, Zh.colors.line, shape)
+    else then(if (shade) Modifier.shadow(SHADE, shape, clip = false) else Modifier).background(Zh.colors.raised, shape).border(1.dp, Zh.colors.line, shape)
+}
+
+private val SHADE = 12.dp
+
+/** Only the shadow around something that floats, for where the page beside it is drawn later. */
+@Composable
+internal fun FloatShade(modifier: Modifier) {
+    if (Zh.look.printed) return
+    val shape = FloatShape
+    Box(
+        modifier.drawWithContent {
+            val inside = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithContent)) }
+            clipPath(inside, ClipOp.Difference) { this@drawWithContent.drawContent() }
+        },
+    ) { Box(Modifier.fillMaxSize().shadow(SHADE, shape, clip = false)) }
 }
 
 /** The landscape of Today lies under the sidebar too, so the window draws it and Today says how it stands. */
