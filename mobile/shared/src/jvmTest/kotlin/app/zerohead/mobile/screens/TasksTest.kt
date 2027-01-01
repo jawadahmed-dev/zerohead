@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+
 package app.zerohead.mobile.screens
 
 import androidx.compose.ui.geometry.Offset
