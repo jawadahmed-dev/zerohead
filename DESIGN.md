@@ -217,7 +217,7 @@ The app, the website and the phone apps have two looks, each in light and dark:
 
 They have the same screens, words and layout. Choose a look in Settings → General → Appearance or in the website's top bar. Each app and browser keeps its own choice. A look that is gone (`alpine`) counts as Ashfall.
 
-The app opens on **Today**: a sentence that says the state, the team in the landscape, then what needs the owner. The page has the same colour whatever the agents do. The sun says it.
+The app opens on **Today**: in a window a sentence that says the state, the team in the landscape, then what needs the owner. On a phone it is a path through the days (see "The path"). The page has the same colour whatever the agents do. The sun says it.
 
 When a choice changes, a circle of squares expands from the button across the viewport. Switch instantly for reduced motion or when the browser lacks View Transitions.
 
@@ -242,16 +242,17 @@ Bricolage Grotesque sets the titles of Ashfall and Anton those of Photocopy, eac
 ## Layout
 
 - The app has a 256 px sidebar: the company over its computer, with search and note beside them, then Today, Tasks and Library, then the team, and at the foot what is left of a subscription, the month's spend, More and Settings. Everything else is under More. Screens with lists go up to 1240 px wide.
-- Below 600 px one row at the top has the company, search, note, new task and More, and the bar at the bottom has Today, Team, Tasks and Library. One chat has the whole screen.
+- On a phone one row at the top has the company, search, note and More. The bar at the bottom floats over the page: Today, Tasks, Talk, Team and Library. Talk is the character of the bot the owner talks to, the lead at first, and a long press picks another. One chat has the whole screen.
 - What needs the owner comes first on a screen: the first in full on a card, the others as one line each with their answers.
 - Where a list has several rows, a row has at most one button in sight. The others are under ⋯.
-- On a phone, Chat keeps one row of controls above and below the messages. Reading back hides them and leaves one full-width button that brings them back.
+- On a phone a chat has its bot large in the middle of the top, with its name and what it does. It becomes one row once something is read or typed. Reading back hides the controls and leaves one full-width button that brings them back.
+- On a phone lists stand open on the page without boxes. What needs the owner has the sun and a title. Other groups are a quiet name with a number, and later ones fold to one line.
 - Separate rows with space, and groups with a title. Hairlines are for tables and older screens.
 - The website uses a 1180 px container and a sticky header. Its first screen is the landscape with a sample team, and its words stay clear of the hills at every width (`site/scripts/check.mjs` measures it). Docs use a left tree, a central reading column and an outline on the right.
 
 ## Elevation & Depth
 
-Keep controls and panels flat, one step of surface colour apart. Only what needs the owner, and today in the week, have a soft shadow. Photocopy has no shadow at all. Confine grain and dots to the landscape.
+Keep controls and panels flat, one step of surface colour apart. In a window only what needs the owner, and today in the week, have a soft shadow. On a phone only the floating bar has one, and what needs the owner is flat. Photocopy has no shadow at all. Confine grain and dots to the landscape.
 
 ## Shapes
 
@@ -304,6 +305,15 @@ Sidebar items: icon, word, and the sun with a number when something needs the ow
 ### The landscape (signature)
 
 On Today up to six of the team stand on the ground in front of the ridge, those who need the owner first, each acting out what it does now, with its name and that in words under it. The sun rises behind the ridge while something needs the owner and sets when nothing does. With reduced motion it is there or not.
+
+### The path (signature, on a phone)
+
+Today is one line from top to bottom. It comes out of the mountains dotted, with the routines that are planned, the furthest first. It turns solid at **now**: the sun with the number of things that need the owner, or a quiet ring. Under it those who need the owner stand on the line beside their cards, then those at work, then what was done, day by day, back as far as the owner wants. The line goes on to the edge of the phone. The Inbox, Approvals and Every week use the same line.
+
+- The sun behind the mountains is up while something needs the owner, as in a window.
+- In the bar the sun of Today is that sun: it turns orange and holds the number. There is no badge beside it.
+- A task is told once a day, by its last run. An answer in a chat is told in that chat, and here only when it failed.
+- The line touches the marks and the dots end at them. A piece begins and ends straight, so that every piece fits the next (`parts/Trail.kt`).
 
 ### Scrolling
 

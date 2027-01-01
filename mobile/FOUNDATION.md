@@ -26,7 +26,9 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
    screen<RunRoute> { RunScreen(here, it.toRoute<RunRoute>().id) }
    ```
 
-   `screen<…>(whole = true)` gives it the whole phone, without the bars. Bars and notices are drawn with each screen (`shell/Page.kt`), so a swipe back moves all of it as one sheet. The places are `Section` in `shell/Here.kt`: Today, Team, Tasks and Library at the bottom, the rest under More.
+   `screen<…>(whole = true)` gives it the whole phone, without the bars. Bars and notices are drawn with each screen (`shell/Page.kt`), so a swipe back moves all of it as one sheet. The places are `Section` in `shell/Here.kt`: Today, Tasks, Team and Library at the bottom, the rest under More.
+
+   On a phone the bar floats over the screen. `Screen` ends its list above it. A screen with a list of its own adds `LocalBarRoom.current` at the bottom. Today lies under the row at the top too (`LocalTopRoom`, `TopCover` in `shell/Around.kt`).
 2. Write the screen in its own file in that folder.
 3. Add what it reads to `model/<Group>.kt` and `data/<Group>Api.kt`, and each new model to `contract/<Group>Contract.kt`.
 4. Add a test to `screens/<Group>Test.kt`.
@@ -66,6 +68,16 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 - What the sidebar holds lives longer than a section, and each section has its own `Here`. Never `remember(here)` there what has to last.
 - A link from outside goes through `placeOf` (`shell/Links.kt`). A new place in `findLink` goes into `PLACES` too. A link only shows something.
 - Test with `openDesk { … }` (`jvmTest/…/desktop/DeskHarness.kt`). `key(…)` presses a key and `escape()` is Esc.
+
+## On a phone
+
+Some screens are the phone's own, chosen with `Zh.desk` where the two begin: `FeedScreen.kt` (Today), `PhoneTasks.kt`, `PhoneSpending.kt`, `PhoneTalk.kt`, `PhoneBrowser.kt`. Rules and words stay in `lib/` for both.
+
+- The path: `bend` and `trail` in `parts/Trail.kt`, and for lists `PathStep`, `PathName` and `PathFace` (`screens/approvals/NeedPath.kt`).
+- `Modifier.needs()` is the card of something that needs the owner, and nothing else.
+- `FoldLine` is a folded group or a way to another page, and `wider` gives a pressed row room around its character (`parts/Quiet.kt`).
+- In a chat `TalkHead` lies over `TalkList`, and `HeadRoom` is the room it takes. `Hang` draws work on the dotted line.
+- `largeLetters`: with letters that large, times and faces give their width to the words.
 
 ## `Here`
 
