@@ -161,7 +161,7 @@ internal fun Modifier.onTree(rows: List<OutlineRow>, at: Int, face: Dp?): Modifi
     var lines: Modifier = this.fillMaxWidth()
     for (level in 0..<depth) if (goesOn(level) && lineAt(level) != lineAt(depth)) lines = lines.dotted(color, lineAt(level))
     lines = lines.dotted(color, lineAt(depth), to = if (goesOn(depth)) null else turn, until = if (face == null) null else lineAt(depth) + 16.dp, turn = turn)
-    if (rows.getOrNull(at + 1)?.let { it.depth > depth } == true && lineAt(depth + 1) != lineAt(depth)) lines = lines.dotted(color, lineAt(depth + 1), from = if (face == null) 46.dp else turn + 30.dp)
+    if (rows.getOrNull(at + 1)?.let { it.depth > depth } == true && lineAt(depth + 1) != lineAt(depth)) lines = lines.dotted(color, lineAt(depth + 1), from = if (face != null) turn + 30.dp else if (Zh.desk) 56.dp else 46.dp)
     val here = lineAt(depth)
     val page = Zh.colors.page
     if (face == null) lines = lines.drawBehind {

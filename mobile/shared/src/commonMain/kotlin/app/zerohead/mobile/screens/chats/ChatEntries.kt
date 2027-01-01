@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -119,8 +120,8 @@ private fun EmojiMenu(bot: String, current: String?, onClose: () -> Unit, onReac
     Note("$bot sees it with your next message.")
 }
 
-/** Its buttons are 44 dp high and its words are not, so it may stand a little nearer to what it is about. */
-private fun Modifier.closer() = layout { measurable, constraints ->
+/** Its buttons are high and its words are not, so it may stand a little nearer to what it is about. */
+internal fun Modifier.closer() = layout { measurable, constraints ->
     val it = measurable.measure(constraints)
     val up = 6.dp.roundToPx()
     layout(it.width, it.height - 2 * up) { it.place(0, -up) }
@@ -348,7 +349,7 @@ private fun ChatWorkCard(here: Here, item: BotWork, bot: String, refresh: () -> 
                     if (canStop) MenuItem("Stop", { more = false; dialog = "stop" })
                     if (canDismiss) MenuItem("Dismiss", { more = false; dialog = "dismiss" }, note = "$bot stops waiting for it")
                 }
-            }
+            } else if (Zh.desk) Spacer(Modifier.size(Finger)) // The states stand under each other.
         }
         if (item.id != null && item.canRetry) PlainButton("Retry", Modifier.offset(x = (-9).dp), enabled = !work.busy) { work.run { api.retryWork(item.id, retryKey); refresh() } }
         Trouble(work.error)
@@ -460,7 +461,8 @@ internal fun ChatApproval(here: Here, id: String, fallback: String, refresh: () 
     RequestCard {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = requestTitle)
-            if (request != null) Note(kindLine(request, here.all.nameOf(request.agentId)), color = Zh.colors.textSecondary)
+            val kind = request?.let { kindLine(it, here.all.nameOf(it.agentId)) }
+            if (kind != null && (kind != title || !Zh.desk)) Note(kind, color = Zh.colors.textSecondary)
         }
         if (request == null) {
             Loaded(read, "Loading…") {}

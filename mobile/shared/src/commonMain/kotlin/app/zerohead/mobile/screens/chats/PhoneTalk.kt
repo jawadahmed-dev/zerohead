@@ -127,7 +127,7 @@ internal fun TalkHead(
             val size = lerp(large, Small, p).roundToPx()
             val who = faces.measure(Constraints.fixed(size, size))
             val beside = edge + lead.roundToPx() + Small.roundToPx() + 4.dp.roundToPx()
-            val words = Constraints(maxWidth = between(width - 48.dp.roundToPx(), (width - beside - act.width - edge).coerceAtLeast(0)))
+            val words = Constraints(maxWidth = between((width - 48.dp.roundToPx()).coerceAtLeast(0), (width - beside - act.width - edge).coerceAtLeast(0)))
             val name = titles.measure(words)
             val now = lines.measure(words)
             val row = maxOf(52.dp.roundToPx(), name.height + now.height + 6.dp.roundToPx())

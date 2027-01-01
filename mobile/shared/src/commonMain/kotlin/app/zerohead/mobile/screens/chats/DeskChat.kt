@@ -106,6 +106,9 @@ internal class DeskChat(private val desk: Desk, /** What it is remembered under 
 
     /** There is room for it beside the messages. */
     var fits by mutableStateOf(false)
+
+    /** So low a window that the head over the messages stays one row. */
+    var low by mutableStateOf(false)
     val panel: Boolean get() = wanted && fits
 
     fun turnPanel() {
@@ -146,8 +149,13 @@ internal fun TalkFrame(desk: DeskChat?, open: Boolean, panel: @Composable () -> 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = maxWidth
         val width = rememberWidth(CHAT_PANEL)
-        val fits = room >= CHAT_PANEL.least + CHAT_PANEL.rest
-        LaunchedEffect(fits) { desk.fits = fits }
+        // Beside a list a third column would take the room of the words.
+        val fits = room >= if (LocalPane.current?.whole == false) 860.dp else CHAT_PANEL.least + CHAT_PANEL.rest
+        val low = maxHeight < 640.dp
+        LaunchedEffect(fits, low) {
+            desk.fits = fits
+            desk.low = low
+        }
         val beside = fits && open
         val left = if (beside) room - width.now(room) else room
         Row(Modifier.fillMaxSize()) {

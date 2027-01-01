@@ -41,6 +41,7 @@ import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.desktop.startBeside
 import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.LocalPane
 import app.zerohead.mobile.desktop.OutState
 import app.zerohead.mobile.desktop.Outgoing
 import app.zerohead.mobile.desktop.Quoted
@@ -466,6 +467,8 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     val moved by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
     val light = Zh.colors.light
     val finding = desk?.finding == true && chat != null
+    val one = typing || finding || desk?.low == true
+    val pane = LocalPane.current
     val head: @Composable (Dp) -> Unit = { sides ->
         if (!reading || desk != null) TalkHead(
             if (chat?.isMain == false) chat.title else name,
@@ -480,8 +483,9 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     if (needs) colored(state, light) else append(state)
                 }
             },
-            typing || moved || finding, room,
-            if (desk == null) here::back else if (chat?.isMain != false) null else ({
+            one || moved, room,
+            // A main chat has one only in a narrow window, where its list is hidden.
+            if (desk == null) here::back else if (chat?.isMain != false) pane?.close?.takeIf { pane.whole && pane.turn == null } else ({
                 // Also from a link, where the main chat is not under it.
                 val main = row?.taskId
                 if (main == null || here.nav.previousBackStackEntry?.destination?.hasRoute<ChatRoute>() == true) here.back()
@@ -490,7 +494,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             { size -> chat?.let { AgentFace(it.agentId, name, mood = if (it.isMain) row?.let(::botMood) else threadMood(it.state), ring = if (it.reply != null) Ring.WORKING else null, size = size) } },
             // Where there is room for the panel it has a button of its own.
             chat?.takeIf { desk?.fits != true }?.let { "Open $name’s panel" }, { chat?.let { here.go(BotPanelRoute(it.agentId, name, task)) } },
-            backTo = if (desk == null) "Back" else "Back to $name", backKey = Shortcut.CLOSE.takeIf { desk != null },
+            backTo = if (desk == null || chat?.isMain != false) "Back" else "Back to $name", backKey = Shortcut.CLOSE.takeIf { desk != null && chat?.isMain == false },
             under = if (finding) ({ FindBar(here, checkNotNull(chat), checkNotNull(desk), sides) { jump = it } }) else null,
         ) {
             if (chat != null) {
@@ -511,7 +515,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     ChatFrame(here, desk, chat?.agentId, name, taskResults) { sides ->
     Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(writable && !sending.busy, { over = it }, files::select)) {
         val news = (newest ?: 0) > maxOf(through ?: 0, chat?.lastReadSeq ?: 0) || (chat?.unread ?: 0) > 0
-        TalkList(list, sides, reading, news, over, { latest() }, arriving, filling, head = { head(sides) }, room = if (typing || finding) room.low else room.tall) {
+        TalkList(list, sides, reading, news, over, { latest() }, arriving, filling, head = { head(sides) }, room = if (one) room.low else room.tall) {
             if (page == null || chat == null) {
                 live(livePage, "Loading the chat…") {}
                 return@TalkList

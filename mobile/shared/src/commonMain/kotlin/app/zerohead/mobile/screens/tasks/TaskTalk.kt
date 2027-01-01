@@ -162,6 +162,7 @@ import app.zerohead.mobile.screens.chats.TalkHead
 import app.zerohead.mobile.screens.chats.TalkList
 import app.zerohead.mobile.screens.chats.WorkingLine
 import app.zerohead.mobile.screens.chats.atNewest
+import app.zerohead.mobile.screens.chats.closer
 import app.zerohead.mobile.screens.chats.overTalk
 import app.zerohead.mobile.screens.chats.rememberDeskChat
 import app.zerohead.mobile.screens.chats.rememberTaskOutbox
@@ -480,12 +481,12 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                     val scroll = rememberScrollState()
                     Box(Modifier.partOfTheRest()) {
                         Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(start = sides, end = sides, top = 6.dp, bottom = 4.dp), Arrangement.spacedBy(10.dp)) { needs() }
-                        Bar(scroll)
+                        Box(Modifier.matchParentSize()) { Bar(scroll) }
                     }
                     Text("What happened", Modifier.padding(start = sides, top = 14.dp).semantics { heading() }, Zh.type.label)
                 }
             }
-            TalkList(list, sides, reading, (read ?: newest) < newest, over, { latest() }, head = head, room = if (desk != null) 0.dp else if (typing) room.low else room.tall) {
+            TalkList(list, sides, reading, (read ?: newest) < newest, over, { latest() }, head = head, room = if (desk != null) 10.dp else if (typing) room.low else room.tall) {
                 item("now") {
                     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                         for (message in sent) key(message.key) {
@@ -772,7 +773,7 @@ private fun Words(here: Here, task: Task, said: Said, rest: String?) = Near {
             if (by != null) Note(if (said.key == "asked") "$by asked for this" else by)
             if (text.isNotBlank()) { if (said.owner && said.key != "asked") Selectable { Text(text) } else MarkdownText(text) }
             if (said.files.isNotEmpty()) Gallery(here, said.files)
-            if (!said.owner) Row(Modifier.fillMaxWidth(), if (desk) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            if (!said.owner) Row(if (desk) Modifier.closer() else Modifier.fillMaxWidth(), if (desk) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Text(at, style = Zh.type.small, color = if (desk) Zh.colors.textMuted else Zh.ink)
                 more()
             } else if (!desk) Text(at, Modifier.align(Alignment.End), style = Zh.type.small)

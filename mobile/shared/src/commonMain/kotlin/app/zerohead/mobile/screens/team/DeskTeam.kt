@@ -428,14 +428,15 @@ private fun AgentLine(here: Here, agent: Agent, about: List<String>, width: Dp, 
             ) {
                 Box(Modifier.size(44.dp, FACE * 2), Alignment.Center) { AgentFace(agent.id, agent.name, ring = line?.ring, size = 38.dp) }
                 val role = (listOfNotNull(agent.title.takeIf(String::isNotBlank)?.let(::asSentence)) + about).joinToString(" ")
-                val beside = width >= 720.dp
-                Column(Modifier.weight(if (beside) 1.1f else 1f).padding(top = 9.dp, bottom = 9.dp), Arrangement.spacedBy(1.dp)) {
+                val beside = width >= 860.dp
+                Column(Modifier.weight(1f).padding(top = 9.dp, bottom = 9.dp), Arrangement.spacedBy(1.dp)) {
                     Text(agent.name, style = Zh.type.strong)
                     if (role.isNotEmpty()) Note(role)
                     if (!beside) Doing(line)
                 }
                 if (beside) {
-                    Box(Modifier.weight(1f).padding(top = 11.dp, bottom = 9.dp)) { Doing(line) }
+                    // As wide for everybody, however deep they stand.
+                    Box(Modifier.width((width * 0.24f).coerceAtMost(320.dp)).padding(top = 11.dp, bottom = 9.dp)) { Doing(line) }
                     val spent = totalCosts(here.all.costs.value.orEmpty().filter { it.agentId == agent.id })
                     val budget = here.all.budgets.value?.budgets?.find { it.agentId == agent.id }
                     val money = if (spent.countedE7 == 0L && spent.hasUnpriced) "no price reported" else if (spent.countedE7 == 0L && budget == null) "" else money(spent.countedE7) + budget?.let { " of ${money(it.limitE7)}" }.orEmpty()
