@@ -53,7 +53,7 @@ Success means the owner hands real work to agents and trusts the result. They de
 - The name is **zerohead**, always lower case.
 - Voice: plain sentences, short words, the product's own terms. States are said in words ("Waiting on you", "Held, budget used up"), never as codes. Raw data (logs, JSON, event names) is one click away and never on a main screen.
 - No hype, no claims that are not verified. Unfinished things are labelled as unfinished.
-- The two looks are set in `DESIGN.md`: dark and gritty, and still calm, an app with a sidebar and the team in a landscape, where only what needs the owner stands out.
+- The two looks are set in `DESIGN.md`: dark and gritty, and still calm, an app whose first page is a path out of the mountains, where only what needs the owner stands out.
 - The reference system zerohead was designed after is never named, anywhere in the product or the repository.
 - License: MIT.
 

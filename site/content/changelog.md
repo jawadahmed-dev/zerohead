@@ -1,11 +1,26 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.47.0, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.48.0, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to choose when it installs them, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.48.0 — 2027-01-01
+
+### Changed
+
+- **A new look for the phone and desktop apps.** Shapes are rounder, lists stand open on the page, and your characters act out what they do on every screen. Ashfall, Photocopy, light and dark are all still there.
+- **Today is a path through your days.** It comes out of the mountains. What needs you stands first, then who is at work, then what was done, day by day. Routines due later today are above it.
+- **On the phone, a bar floats at the bottom:** Today, Tasks, your lead, Team and Library. Press the character in the middle to talk to your lead, or hold it to choose somebody else. The sun of Today holds the number of things that need you.
+- **On the desktop, the sidebar and what you open float over the page.** A chat or task opens beside Today and your lists. From eight teammates on, whoever needs you moves to the top of the sidebar.
+- **Chats and tasks are calmer.** The character stands large at the top. In a chat, the model, **Answer only** and **New thread** are under **⋯**. In a task, **Mark as done** and **Stop the work** are there too.
+- **Tasks is one page.** Every week and Finished unfold at the end of the list on the desktop, so the tabs are gone.
+- **Spending, Library, Inbox, Approvals and Team** have the same open rows. Your team is a tree under its lead.
+- To move somebody into a team on the desktop, drop them on the team's name or beside one of its people.
+
+The Android app has version 0.4.5.
 
 ## 0.47.0 — 2027-01-01
 
