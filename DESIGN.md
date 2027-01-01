@@ -159,7 +159,6 @@ spacing:
   md: "16px"
   lg: "24px"
   xl: "44px"
-  sidebar: "256px"
   column: "760px"
 motion:
   fast: "150ms cubic-bezier(0.16, 1, 0.3, 1)"
@@ -241,8 +240,9 @@ Bricolage Grotesque sets the titles of Ashfall and Anton those of Photocopy, eac
 
 ## Layout
 
-- In a window the sidebar (256 px) floats at the left, and what is opened from a list floats in a pane at the right, 10 px from the edges. The list between them lies open on the page. On Today and in lists the pane stands beside the list, and a chat in Team has all the room.
-- The sidebar has the company over its computer, with search and note beside them, then Today, Tasks and Library, then the team, and at the foot what is left of a subscription, the month's spend, More and Settings. Everything else is under More. From eight teammates on, those who need the owner stand first under **Need you**, and nobody stands there twice. Screens with lists go up to 1240 px wide.
+- In a window the company, search, a note, Settings and More stand in a row at the top. A bar floats at the foot, 24 px from the edge: Today, Tasks, Team and Library, then the teammates who matter now, and **Everybody**. What is opened floats in a pane at the right, 560 px wide and 720 px in a very wide window, the same in every section. While nothing is open, the lead's chat stands there from 1040 px on, until the owner closes it.
+- The bar stands in the middle of what is free beside the pane. It shows as many teammates as fit, at most nine: the lead, who needs the owner, who works, who is pinned, who has something new, then who was active last. Nobody moves while the mouse or the keyboard is in it.
+- **Everybody** opens the team over the bar, by team and with its threads. From eight teammates on, those who need the owner stand first under **Need you**, and nobody stands there twice. What is left of a subscription and the month's spend stand beside the company, and with their bars under More. Screens with lists go up to 1240 px wide.
 - On a phone one row at the top has the company, search, note and More. The bar at the bottom floats over the page: Today, Tasks, Talk, Team and Library. Talk is the character of the bot the owner talks to, the lead at first, and a long press picks another. One chat has the whole screen.
 - What needs the owner comes first on a screen: the first in full on a card, the others as one line each with their answers.
 - Where a list has several rows, a row has at most one button in sight. The others are under ⋯.
@@ -256,7 +256,7 @@ Bricolage Grotesque sets the titles of Ashfall and Anton those of Photocopy, eac
 
 ## Elevation & Depth
 
-Keep controls and panels flat, one step of surface colour apart. Only what floats has a soft shadow: in a window the sidebar and the pane, on a phone the bar. What needs the owner is flat. Photocopy has no shadow at all, and a line instead. Confine grain and dots to the landscape.
+Keep controls and panels flat, one step of surface colour apart. Only what floats has a soft shadow: the bar, and in a window the pane too. What needs the owner is flat. Photocopy has no shadow at all, and a line instead. Confine grain and dots to the landscape.
 
 ## Shapes
 
@@ -302,22 +302,26 @@ The Ctrl/Cmd+K bar, the model picker and menus are not dialogs and keep their ow
 
 The name at the top is the company with its computer under it, on a phone too. It opens one list: each computer with its companies under it, one tick, then what can be done. A computer that is off keeps its companies there, a little paler, and says **Offline**.
 
-The sidebar is dense: 28 px for a place, 34 px for a teammate with a 25 px character, 26 px for a line of that list. On a phone a teammate takes 46 px, and a line of that list 40 px, the one exception from the 44 px of everything else that is pressed.
+The list of everybody is dense: 34 px for a teammate with a 25 px character, 26 px for a line of that list. On a phone a teammate takes 46 px, and a line of that list 40 px, the one exception from the 44 px of everything else that is pressed.
 
-Sidebar items: icon, word, and the sun with a number when something needs the owner. The current item has the `current` fill and bold text. A teammate's row has its character, its name with a role tag, and one line that says what it does. It opens the chat.
+The places in the bar: icon, word, and the sun with a number when something needs the owner. The current item has the `current` fill and bold text. A teammate's row has its character, its name with a role tag, and one line that says what it does. It opens the chat.
 
 ### The landscape (signature)
 
-The mountains lie at the top of Today, in a window under the sidebar too, and go away with the page as it is scrolled. Nobody stands in them in the app. On the website the sample team stands on the ground in front of the ridge. The sun rises behind the ridge while something needs the owner and sets when nothing does. With reduced motion it is there or not.
+The mountains lie at the top of Today, in a window beside what is open, and go away with the page as it is scrolled. Nobody stands in them in the app. On the website the sample team stands on the ground in front of the ridge. The sun rises behind the ridge while something needs the owner and sets when nothing does. With reduced motion it is there or not.
 
 ### The path (signature)
 
-Today is one line from top to bottom. It comes out of the mountains dotted, with the routines that are planned, the furthest first. It turns solid at **now**: the sun with the number of things that need the owner, or a quiet ring. Under it those who need the owner stand on the line beside their cards, then those at work, then what was done, day by day, back as far as the owner wants. The line goes on to the edge of the screen. In a wide window with no pane open, those at work stand at the right. The Inbox, Approvals and Every week use the same line.
+Today is one line from top to bottom. It comes out of the mountains dotted, with the routines that are planned, the furthest first. It turns solid at **now**: the sun with the number of things that need the owner, or a quiet ring. Under it those who need the owner stand on the line beside their cards, then those at work, then what was done, day by day, back as far as the owner wants. The line goes on to the edge of the screen. From 1180 px of room, those at work, what the team made last and the last seven days stand beside it. The Inbox, Approvals and Every week use the same line.
 
 - A card whose chat or task is open in the pane says **Open on the right** instead of its buttons.
-- In the bar and the sidebar the sun of Today is that sun: it turns orange and holds the number. There is no badge beside it.
+- In the bar the sun of Today is that sun: it turns orange and holds the number. There is no badge beside it.
 - A task is told once a day, by its last run. An answer in a chat is told in that chat, and here only when it failed.
 - The line touches the marks and the dots end at them. A piece begins and ends straight, so that every piece fits the next (`parts/Trail.kt`).
+
+### Motion in a window
+
+What is opened slides in from the side it lies on, and from the left on the way back. Somebody further left in the bar comes from the left. The bar glides to its new middle when the pane opens or closes, and its fill glides to the one that is open. The panel of a chat pushes the words over, and **Everybody** comes up out of the bar. All of it is over within half a second, and with reduced motion it is there at once.
 
 ### Scrolling
 
@@ -333,7 +337,7 @@ Every agent is a small fuzzy character with a shape and a colour of its own (`mo
 
 A character stands in a place of 22 to 48 px, or larger on Today, and is drawn about half as large again, so ears and paws go over the edge. Calm ones move less often, none moves off screen or in a hidden tab, and with reduced motion each stands still in its pose. For a team, or somebody who is not known any more, there is a circle with an initial. Next to the face, in the sidebar, one line says what the agent is doing (the wording is listed in `plan/07` §3). It is cut to one line with an ellipsis; the full line is on the agent's page.
 
-A team is its name over everyone in it, with no line around them, in the sidebar and in the outline on the Team page. A line shows around it only while somebody is dragged onto it (`.team-box[data-drop]`). A line in the text colour says where a dragged row lands.
+A team is its name over everyone in it, with no line around them, in the list of everybody and in the outline on the Team page. A line shows around it only while somebody is dragged onto it (`.team-box[data-drop]`). A line in the text colour says where a dragged row lands.
 
 ### Thread lines (signature)
 

@@ -107,7 +107,7 @@ class Sections internal constructor(private val current: androidx.compose.runtim
         current.value = section
     }
 
-    /** As the sidebar of the desktop app opens a chat: the one before it is not under it. */
+    /** As the bar of the desktop app opens a chat: the one before it is not under it. */
     internal fun start(section: Section, over: Any) {
         open(section, over)
         fresh = true

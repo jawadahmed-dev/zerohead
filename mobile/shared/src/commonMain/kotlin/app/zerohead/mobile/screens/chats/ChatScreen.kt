@@ -509,7 +509,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     if (desk != null) {
         ChatKeys(desk, { latest() }) { (writable && giving != null).also { if (it) newTask() } }
         OlderByItself(list, live != null && jump == null && !filling && paging.error == null && (older ?: page?.hasBefore ?: false)) { loadOlder(OLDER_AT_ONCE) }
-        // The sidebar is the way to the others, so Esc does not leave a main chat. It drops a quote.
+        // The bar is the way to the others, so Esc does not leave a main chat. It drops a quote.
         Back(quote != null || chat?.isMain == true) { quote = null }
     }
     ChatFrame(here, desk, chat?.agentId, name, taskResults) { sides ->
@@ -546,7 +546,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     chat.retrySeq?.let { seq ->
                         OutlineButton("Try again", enabled = !work.busy) { work.run { api.retry(task, seq); refresh() } }
                     }
-                    // In a window the sidebar and the panel have them.
+                    // In a window the list of everybody and the panel have them.
                     if (chat.isMain && desk == null) {
                         val knownWork = entries.flatMap { it.work }.mapNotNull { it.thread?.taskId }.toSet()
                         ChatWork(here, orderedThreads(row?.threads.orEmpty()).filter { it.taskId !in knownWork && it.state != "not_sent" }.map { thread ->

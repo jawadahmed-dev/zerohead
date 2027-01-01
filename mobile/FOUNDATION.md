@@ -60,18 +60,20 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 
 - `Zh.desk` says how something is drawn: a mouse, a keyboard, a wide window, and things to press from 28 dp. `LocalDesk.current` is what only a computer has, and null on a phone. Never copy a screen for it.
 - `Screen(…, wide = Wide.LIST)` gives a list with columns more width than words get.
-- The sidebar and the pane float (`desktop/Float.kt`: `floats()`, `AIR`, and the landscape behind the window). Inside them `Turned` swaps `Zh.colors.page` and `raised`, and dialogs and menus swap them back, so a screen uses the same names everywhere.
+- `desktop/Dock.kt` has the row at the top and the bar at the foot, `Everybody.kt` the team behind its last button, and `Glance.kt` what stands beside the path. A list leaves `LocalBarRoom` free only on Today, and elsewhere the window does it.
+- `desktop/Motion.kt` has every movement of a window: `slidesIn`, `sideIn`, `upIn`. All of them ask `Zh.still`. `Over.way` says from which side the next screen comes.
+- While nothing is open, `NothingRoute` is the lead's chat (`Over.resting`). `openDesk` has it off unless a test asks for it with `lead = true`.
+- The bar and the pane float (`desktop/Float.kt`: `floats()`, `AIR`, and the landscape behind the window). Inside them `Turned` swaps `Zh.colors.page` and `raised`, and dialogs and menus swap them back, so a screen uses the same names everywhere.
 - Lists use `OpenRow` (`desktop/OpenRow.kt`) with `NeedsHead` and `QuietHead` over each group (`parts/Quiet.kt`) and `TitleLine` for the title and its controls (`parts/Top.kt`). `DeskTasks.kt`, `DeskSpending.kt` and `DeskRoutines.kt` are the window's own, and `TaskRows.kt` is shared with the phone.
 - `desktop/Heads.kt`: `ListHead` is a section's title with its search, `PaneHead` the title on the line of the pane's buttons, and `plate()` a notice over every screen. `PathStep`, `PathName`, `PathFace` and `needs()` serve windows too.
-- No `zIndex` on the sidebar: it would come last for a screen reader and the tests.
 - Nothing inside `ListAndDetail` may read `here.sections.now`: a page that is being edited would forget it when its section is left.
-- `here.startBeside` opens a chat in the pane beside Today. The panel of a chat or task stands beside it from 644 px of room, or 860 px with a list there too, and is a page or a dialog below that.
+- `here.startBeside` opens a chat in the pane of the section that is open. The panel of a chat or task stands beside it from 644 px of room, or 860 px with a list there too, and is a page or a dialog below that.
 - A section whose list stays beside what it opens is one line in `listOf` (`desktop/DesktopCompany.kt`). `LocalPane` says whether a screen stands beside its list.
 - A route that is only a `Sheet` stands over the open screen: both functions of `desktop/Over.kt`.
 - Every key is in `Shortcut` (`desktop/Keys.kt`), which is also the list the owner sees with Ctrl+/. Take one with `OnKey(Shortcut.X) { … }`, which gives false to pass it on, or name it on an `IconButton(key = …)`. In a box to write in, `sendOnEnter`, `pasteFiles`, `dropFiles` and `offerKeys` (`desktop/Focus.kt`, `Offers.kt`).
 - What is written and not sent is there again after a restart, an update or Quit: `rememberDraft(here, "answer/$id")` for one box and `rememberUnsentForm` for a form (`desktop/Unsent.kt`). What cannot be kept calls `HoldRestart { changed }`: then the update waits and Quit asks once, as it does while a dialog is open. A sign-out forgets all of it, and so does another account. Signing in again as the same person does not (`Desk.wordsBelongTo`).
 - In a window `LocalLifecycleOwner` is `desk.seen`: resumed while the window is on the screen, with or without the keyboard, and stopped in the tray. A dialog keeps it through `StillSeen`. Use it for what only goes on while somebody looks.
-- What the sidebar holds lives longer than a section, and each section has its own `Here`. Never `remember(here)` there what has to last.
+- What the bar holds lives longer than a section, and each section has its own `Here`. Never `remember(here)` there what has to last.
 - A link from outside goes through `placeOf` (`shell/Links.kt`). A new place in `findLink` goes into `PLACES` too. A link only shows something.
 - Test with `openDesk { … }` (`jvmTest/…/desktop/DeskHarness.kt`). `key(…)` presses a key and `escape()` is Esc.
 
