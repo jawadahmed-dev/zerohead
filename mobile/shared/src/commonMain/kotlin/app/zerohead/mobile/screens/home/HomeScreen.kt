@@ -4,6 +4,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -218,7 +222,7 @@ fun HomeScreen(here: Here) {
     }
     // What is open beside the path, in a window.
     val showing = if (desk) here.nowShowing() else null
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    OverTheBar(if (desk) bar else 0.dp) { BoxWithConstraints(Modifier.fillMaxSize()) {
         val start = if (desk) 22.dp else 0.dp
         // With room for both, what was made stands between the path and what is open at the right.
         val wide = desk && maxWidth >= 1180.dp
@@ -333,7 +337,7 @@ fun HomeScreen(here: Here) {
                 }.heightIn(min = 44.dp).padding(horizontal = 18.dp),
             Alignment.Center,
         ) { Text("Back to now", style = Zh.type.button, color = Zh.colors.actionText) }
-    }
+    } }
 
     val close = { sheet = null }
     when (val open = sheet) {
@@ -345,6 +349,22 @@ fun HomeScreen(here: Here) {
         is HomeSheet.RaiseBudget -> BudgetSheet(here, open, close)
         null -> Unit
     }
+}
+
+/** What gets the keyboard is scrolled to above the bar, which floats over the foot of these lists. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OverTheBar(bar: Dp, content: @Composable () -> Unit) {
+    val covered = with(LocalDensity.current) { bar.toPx() }
+    val usual = LocalBringIntoViewSpec.current
+    val spec = remember(covered, usual) {
+        object : BringIntoViewSpec {
+            // A small box that scrolls in itself is not under the bar.
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) =
+                usual.calculateScrollDistance(offset, size, if (containerSize > covered * 3) containerSize - covered else containerSize)
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
 
 private const val HEAD = "head"
