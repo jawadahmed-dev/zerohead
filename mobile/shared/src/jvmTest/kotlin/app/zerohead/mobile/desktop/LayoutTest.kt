@@ -125,15 +125,19 @@ class LayoutTest {
             see("need you")
             picture("desk-path-$design-${look.file}")
             check("Today")
-            press(labels().first { it.startsWith("Bo, ") })
-            see("Message Bo")
+            press(labels().first { it.startsWith("Ada, ") })
+            see("Message Ada")
             assertTrue(has("need you"), "the path is still there")
-            // What is open on the right has its buttons there.
-            see("Open on the right")
             picture("desk-path-chat-$design-${look.file}")
             check("Today with a chat")
             press("Close")
-            gone("Message Bo")
+            gone("Message Ada")
+            // What is open on the right has its buttons there.
+            press("Look first")
+            see("Open on the right")
+            picture("desk-path-task-$design-${look.file}")
+            check("Today with a task")
+            press("Close")
             gone("Open on the right")
         }
     }
