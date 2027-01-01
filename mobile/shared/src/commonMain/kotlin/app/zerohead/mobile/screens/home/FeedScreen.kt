@@ -422,12 +422,12 @@ private fun NeedFace(here: Here, need: Need) {
     val name = here.all.nameOf(who)
     val chat = here.all.bots.value?.bots?.firstOrNull { it.agentId == who }?.taskId
     // What it holds goes over the edge, so it stands on the button and not in it.
-    Box(Modifier.padding(top = 6.dp).size(60.dp), Alignment.Center) {
+    Box(Modifier.padding(top = 6.dp).size(if (largeLetters) 52.dp else 60.dp), Alignment.Center) {
         Box(
             Modifier.fillMaxSize().background(Zh.colors.page, CircleShape).press(shape = CircleShape) { if (chat != null) here.openChat(chat, name) else here.go(AgentRoute(who)) }
                 .semantics { contentDescription = "Talk to $name" },
         )
-        AgentFace(who, name, ring = Ring.YOU, size = 42.dp)
+        AgentFace(who, name, ring = Ring.YOU, size = if (largeLetters) 33.dp else 42.dp)
     }
 }
 
