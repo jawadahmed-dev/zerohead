@@ -338,10 +338,10 @@ private const val HEAD = "head"
 private const val NOW = "now"
 private const val EARLIER = "Earlier today"
 
-/** The chat or the task in which this is answered too, where there is one. */
+/** The chat, the task or the item in which this is answered too. */
 private fun Need.opens(here: Here): String? = when (this) {
     is Need.ToApprove -> approval.taskId?.takeIf { here.all.chatOf(it) != null || here.all.task(it) != null }
-    is Need.Asked -> item.taskId?.takeIf { here.all.chatOf(it) != null || here.all.task(it) != null }
+    is Need.Asked -> item.taskId?.takeIf { here.all.chatOf(it) != null || here.all.task(it) != null } ?: item.id
     else -> null
 }
 
