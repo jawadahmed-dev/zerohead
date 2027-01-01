@@ -261,9 +261,11 @@ private fun rememberStand(here: Here?, section: Section, over: Over, all: Overvi
     LaunchedEffect(showing) { if (showing != null && showing == lead?.taskId && !wanted) leadStays(true) }
     val first = remember(at) { nav?.previousBackStackEntry?.destination?.hasRoute<NothingRoute>() != false }
     val pane = if (open) Pane(whole || !both, if (!both) null else ({
-        over.whole[section] = !whole
+        // Asked now: a page that is written keeps this, hides the list with it and brings it back.
+        val hidden = over.whole[section] == true
+        over.whole[section] = !hidden
         // With the list beside it again it stays while the sections change, as any chat there.
-        if (whole && first && opened != null) {
+        if (hidden && first && opened != null) {
             nav?.popBackStack(NothingRoute, inclusive = false)
             over.talk = Talk(ChatRoute(opened.task, opened.bot))
         }
