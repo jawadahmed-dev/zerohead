@@ -62,6 +62,8 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 - `Screen(…, wide = Wide.LIST)` gives a list with columns more width than words get.
 - The sidebar and the pane float (`desktop/Float.kt`: `floats()`, `AIR`, and the landscape behind the window). Inside them `Turned` swaps `Zh.colors.page` and `raised`, and dialogs and menus swap them back, so a screen uses the same names everywhere.
 - Lists use `OpenRow` (`desktop/OpenRow.kt`) with `NeedsHead` and `QuietHead` over each group (`parts/Quiet.kt`) and `TitleLine` for the title and its controls (`parts/Top.kt`). `DeskTasks.kt`, `DeskSpending.kt` and `DeskRoutines.kt` are the window's own, and `TaskRows.kt` is shared with the phone.
+- `desktop/Heads.kt`: `ListHead` is a section's title with its search, `PaneHead` the title on the line of the pane's buttons, and `plate()` a notice over every screen. `PathStep`, `PathName`, `PathFace` and `needs()` serve windows too.
+- No `zIndex` on the sidebar: it would come last for a screen reader and the tests.
 - Nothing inside `ListAndDetail` may read `here.sections.now`: a page that is being edited would forget it when its section is left.
 - `here.startBeside` opens a chat in the pane beside Today. The panel of a chat or task stands beside it from 644 px of room, or 860 px with a list there too, and is a page or a dialog below that.
 - A section whose list stays beside what it opens is one line in `listOf` (`desktop/DesktopCompany.kt`). `LocalPane` says whether a screen stands beside its list.
