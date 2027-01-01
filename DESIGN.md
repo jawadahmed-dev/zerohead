@@ -246,7 +246,7 @@ Bricolage Grotesque sets the titles of Ashfall and Anton those of Photocopy, eac
 - On a phone one row at the top has the company, search, note and More. The bar at the bottom floats over the page: Today, Tasks, Talk, Team and Library. Talk is the character of the bot the owner talks to, the lead at first, and a long press picks another. One chat has the whole screen.
 - What needs the owner comes first on a screen: the first in full on a card, the others as one line each with their answers.
 - Where a list has several rows, a row has at most one button in sight. The others are under ⋯.
-- A chat has its bot large in the middle of the top, with its name and what it does. It becomes one row once something is read or typed, and in a low window. On a phone reading back hides the controls and leaves one full-width button that brings them back. In a window words are at most 680 px wide.
+- A chat has its bot large in the middle of the top, with its name and what it does. It becomes one row once something is read or typed, and in a low window. Reading back keeps that row and the box, and a small button over the messages leads to the newest one. In a window words are at most 680 px wide.
 - A task has its own head: who does it and for whom, its title and its state in words. What needs the owner comes next, then what happened.
 - In a window a screen's controls stand on the line of its title and go under it where it is narrow. A row of a list is 52 px with a 37 px character, the title, one line, and the time over the price. While the mouse is near, ⋯ takes the place of the time.
 - Lists stand open on the page without boxes. What needs the owner has the sun and a title. Other groups are a quiet name with a number, and later ones fold to one line.

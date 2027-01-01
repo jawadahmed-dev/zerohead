@@ -1,6 +1,5 @@
 package app.zerohead.mobile.screens.tasks
 
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -150,7 +149,6 @@ import app.zerohead.mobile.screens.chats.DayLine
 import app.zerohead.mobile.screens.chats.Hang
 import app.zerohead.mobile.screens.chats.HeadRoom
 import app.zerohead.mobile.screens.chats.HoldLine
-import app.zerohead.mobile.screens.chats.LatestLine
 import app.zerohead.mobile.screens.chats.NewLine
 import app.zerohead.mobile.screens.chats.RefusedComesBack
 import app.zerohead.mobile.screens.chats.RequestCard
@@ -387,11 +385,6 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
 
     var over by remember { mutableStateOf(false) }
     val reading = !atBottom
-    // On a phone reading back takes the title and the box away, but only once he scrolls himself.
-    val dragged by list.interactionSource.collectIsDraggedAsState()
-    var back by remember(id) { mutableStateOf(false) }
-    LaunchedEffect(dragged, atBottom) { if (atBottom) back = false else if (dragged) back = true }
-    val bare = back && desk == null
     val typing = desk == null && typingOnPhone
     val room = remember { HeadRoom() }
     val canStop = going != null || partRuns.isNotEmpty() || task.open && openParts
@@ -408,31 +401,29 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
         }
     }
     val head: (@Composable () -> Unit)? = if (desk != null) null else ({
-        if (!bare) {
-            val state = states(task)
-            val above = partOf(task, all)
-            TalkHead(
-                task.title,
-                rich {
-                    val words = listOfNotNull(state.text, partsWords(handed)).joinToString(" · ")
-                    if (state.tone == Tone.YOU) colored(words, light) else append(words)
-                    if (who != null) append(" · $who")
-                },
-                typing || moved, room, here.onBack,
-                { size -> AgentFace(task.assigneeAgentId, who ?: "Nobody", ring = when (state.tone) { Tone.YOU -> Ring.YOU; Tone.ALIVE -> Ring.WORKING; else -> null }, size = size) },
-                // The way up, through every level.
-                under = if (above.isEmpty()) null else ({
-                    FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-                        above.forEachIndexed { level, one ->
-                            val whose = one.assigneeAgentId?.let(here.all::nameOf)?.let { ", for $it" }.orEmpty()
-                            TextLink(if (level == 0) "Part of ${one.title}$whose" else "in ${one.title}$whose") { here.go(TaskRoute(one.id)) }
-                        }
+        val state = states(task)
+        val above = partOf(task, all)
+        TalkHead(
+            task.title,
+            rich {
+                val words = listOfNotNull(state.text, partsWords(handed)).joinToString(" · ")
+                if (state.tone == Tone.YOU) colored(words, light) else append(words)
+                if (who != null) append(" · $who")
+            },
+            typing || moved, room, here.onBack,
+            { size -> AgentFace(task.assigneeAgentId, who ?: "Nobody", ring = when (state.tone) { Tone.YOU -> Ring.YOU; Tone.ALIVE -> Ring.WORKING; else -> null }, size = size) },
+            // The way up, through every level.
+            under = if (above.isEmpty()) null else ({
+                FlowRow(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                    above.forEachIndexed { level, one ->
+                        val whose = one.assigneeAgentId?.let(here.all::nameOf)?.let { ", for $it" }.orEmpty()
+                        TextLink(if (level == 0) "Part of ${one.title}$whose" else "in ${one.title}$whose") { here.go(TaskRoute(one.id)) }
                     }
-                }),
-            ) {
-                IconButton(Lucide.PanelRight, "Details", color = Zh.colors.textSecondary, size = 19.dp) { details = true }
-                more()
-            }
+                }
+            }),
+        ) {
+            IconButton(Lucide.PanelRight, "Details", color = Zh.colors.textSecondary, size = 19.dp) { details = true }
+            more()
         }
     })
     // What needs him. In a window it stands under the head, and on a phone at the end of the talk.
@@ -526,8 +517,7 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                     }
                 }
             }
-            if (bare) LatestLine(sides, (read ?: newest) < newest) { latest() }
-            else TalkBox(here, "Write to this task", draft, files, focus, enabled = !work.busy, offers = if (slash.unreachable) emptyList() else slash.offers({ words, caret ->
+            TalkBox(here, "Write to this task", draft, files, focus, enabled = !work.busy, offers = if (slash.unreachable) emptyList() else slash.offers({ words, caret ->
                 draft.edit { replace(0, length, words); selection = TextRange(caret) }
             }) { send(it) }, dismiss = { slash.pick.settled = written }, sides = sides.takeIf { desk != null } ?: 12.dp, canSend = !slash.blocked, wordless = false, above = {
                 if (slash.unreachable) Trouble(SKILL_OUT_OF_REACH)

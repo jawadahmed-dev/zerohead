@@ -33,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -113,10 +112,10 @@ internal fun ColumnScope.TalkList(
         else {
             Bar(list, reversed = true)
             if (over) Box(Modifier.zIndex(2f)) { DropHint() }
-            if (reading) OutlineButton(
-                latestWords(news), Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).background(Zh.colors.page, ControlShape), icon = Lucide.ArrowDown,
-            ) { latest() }
         }
+        if (reading) OutlineButton(
+            if (news) "New messages" else "Back to latest", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).background(Zh.colors.page, ControlShape), icon = Lucide.ArrowDown,
+        ) { latest() }
     }
 
 /** What gets the focus with a key is scrolled to below the head and not under it. Only the messages themselves, not what scrolls in one of them. */
@@ -135,15 +134,6 @@ private fun UnderHead(list: LazyListState, room: Dp, content: @Composable () -> 
         }
     }
     CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
-}
-
-private fun latestWords(news: Boolean) = if (news) "New messages" else "Back to latest"
-
-/** On a phone it stands in the place of the box while he reads back. */
-@Composable
-internal fun LatestLine(sides: Dp, news: Boolean, latest: () -> Unit) = Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = sides)) {
-    val shape = corner(22.dp)
-    PlainButton(latestWords(news), Modifier.padding(vertical = 8.dp).fillMaxWidth().background(Zh.colors.raised, shape).clip(shape), icon = Lucide.ArrowDown) { latest() }
 }
 
 @Composable
