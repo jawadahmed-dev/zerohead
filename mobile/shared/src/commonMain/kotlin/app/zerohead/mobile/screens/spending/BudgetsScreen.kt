@@ -1,47 +1,33 @@
 package app.zerohead.mobile.screens.spending
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import app.zerohead.mobile.data.*
-import app.zerohead.mobile.desktop.Tiles
-import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.tasks.RunRoute
-import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
-import kotlin.time.Instant
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 
 internal data class BudgetSubject(val scope: String, val id: String?, val name: String, val words: String)
 
+/** In a window: Spending, and on its line which part of it. */
 @Composable
-internal fun SpendingTabs(here: Here, selected: String) {
-    Inset(listOf(Option("budgets", "Budgets"), Option("costs", "Costs"), Option("usage", "Usage")), selected, {
+internal fun SpendingTitle(here: Here, selected: String) = TitleLine("Spending") {
+    Inset(listOf(Option("budgets", "This month"), Option("costs", "Day by day"), Option("usage", "Subscriptions")), selected, {
         when (it) {
             "budgets" -> if (here.nav.previousBackStackEntry?.destination?.hasRoute<SpendingRoute>() == true) here.back()
                 else here.replace(SpendingRoute)
             "costs" -> if (selected == "budgets") here.go(CostsRoute) else here.replace(CostsRoute)
             "usage" -> if (selected == "budgets") here.go(UsageRoute) else here.replace(UsageRoute)
         }
-    }, Modifier.padding(bottom = 22.dp).widthIn(max = 420.dp), raised = true)
+    }, quiet = true)
 }
 
 @Composable
@@ -49,165 +35,8 @@ internal fun spendingBack(here: Here): (() -> Unit)? =
     here.onBack.takeUnless { here.nav.previousBackStackEntry?.destination?.hasRoute<SpendingRoute>() == true }
 
 @Composable
-internal fun SpendingHeading(title: String, detail: String) = Say(title, detail, Modifier.padding(bottom = 18.dp))
-
-@Composable
 fun BudgetsScreen(here: Here) {
-    if (!Zh.desk) return PhoneSpending(here)
-    val budgets = here.all.budgets
-    val costs = here.all.costs
-    val teams = here.all.teams.value.orEmpty()
-    val agents = here.all.agentList
-    val incidents = rememberLive(here.computer, here.key("budget/incidents"), SpendingChanges::incidents) { here.api.spending.incidents() }
-    val paging = rememberWork()
-    var older by remember(here.api) { mutableStateOf<List<IncidentPage>>(emptyList()) }
-    var editing by remember(here.api) { mutableStateOf<BudgetSubject?>(null) }
-    val date = Instant.fromEpochMilliseconds(here.all.now).toLocalDateTime(TimeZone.UTC)
-    val month = date.month.name.lowercase().replaceFirstChar(Char::titlecase)
-    Screen(here.onBack, wide = Wide.LIST) {
-        item {
-            SpendingTabs(here, "budgets")
-            SpendingHeading("Spending", "$month ${date.year} (months run on UTC). New month starts ${utcDate(utcMonthStart(here.all.now, 1))}.")
-        }
-        live(budgets, "Loading budgets…") { current ->
-            current.fault?.let { fault -> item { SpendFaultCard(here, fault, budgets::refresh) } }
-            live(costs, "Loading budgets…") { all ->
-                val total = totalCosts(all)
-                val companyBudget = current.budgets.find { it.scope == "company" }
-                if (total.hasUnpriced) item {
-                    Alert("Some usage has no price reported: ${countTokens(all.sumOf { it.unpricedInputTokens })} input and " +
-                        "${countTokens(all.sumOf { it.unpricedOutputTokens })} output tokens this month. It is shown as tokens, never as \$0.00, and it is not counted in any dollar total or budget below.",
-                        Modifier.padding(bottom = 12.dp), AlertTone.WARNING)
-                }
-                if (total.hasEstimated) item {
-                    Alert("Estimates (${money(total.estimatedE7)}) come from runs that ended without reporting usage. They are shown separately from priced spend and counted against budgets below.",
-                        Modifier.padding(bottom = 12.dp), AlertTone.WARNING)
-                }
-                item {
-                    BudgetCard("Company, this month", companyBudget, all, "priced spend",
-                        "No company budget: nothing stops runs on total spend. Set one to get a warning and a stop.", company = true) {
-                        editing = BudgetSubject("company", null, "company", "the whole company")
-                    }
-                }
-                val operator = all.filter { it.agentId == null && it.source == "operator" }
-                if (operator.isNotEmpty()) item {
-                    Label("Operator")
-                    Card {
-                        SpendAmounts(operator, null, "priced")
-                        Note("Company inspection and planning turns. Counted against the company budget.")
-                    }
-                }
-                item { Label("By agent") }
-                if (agents.isEmpty()) item {
-                    Empty("No agents yet", "Hire an agent first. Each agent can have its own monthly budget.", Lucide.Wallet) {
-                        TextLink("Go to agents") { here.sections.open(Section.TEAM) }
-                    }
-                }
-                val ofAgent: @Composable (Agent) -> Unit = { agent ->
-                    BudgetCard(agent.name, current.budgets.find { it.agentId == agent.id }, all.filter { it.agentId == agent.id }, "priced",
-                        "No budget of its own." + if (companyBudget != null) " The company budget still applies." else "",
-                        open = { here.go(AgentRoute(agent.id)) }, notes = agentHolds(agent, here.all.now).filter { it.spending }) {
-                        editing = BudgetSubject("agent", agent.id, agent.name, agent.name)
-                    }
-                }
-                item { Tiles(agents.size) { ofAgent(agents[it]) } }
-                if (teams.isNotEmpty()) item { Label("By team") }
-                val ofTeam: @Composable (Team) -> Unit = { team ->
-                    val people = teamPeople(team.id, agents, teams).map { it.id }.toSet()
-                    BudgetCard(teamPath(team, teams), current.budgets.find { it.teamId == team.id }, all.filter { it.agentId in people },
-                        "counted · ${people.size} ${if (people.size == 1) "agent" else "agents"}, with its teams",
-                        "No team budget. Its people's own budgets and the company's still apply.", team = true) {
-                        editing = BudgetSubject("team", team.id, team.name, "the people of ${team.name} and its teams")
-                    }
-                }
-                item { Tiles(teams.size) { ofTeam(teams[it]) } }
-            }
-        }
-        item { Label("Budget incidents") }
-        live(incidents, "Loading incidents…") { first ->
-            val loaded = (listOf(first) + older).flatMap { it.incidents }.distinctBy { it.id }
-            if (loaded.isEmpty()) item { Card { Note("No warnings or stops yet. One is recorded when spend reaches a warning point or a limit.") } }
-            else item {
-                Card {
-                    loaded.forEachIndexed { index, incident ->
-                        if (index > 0) Hairline()
-                        IncidentRow(here, incident, teams)
-                    }
-                }
-            }
-            val next = (older.lastOrNull() ?: first).nextBefore
-            if (next != null) item {
-                OutlineButton(if (paging.busy) "Loading…" else "Load older", Modifier.padding(top = 12.dp), enabled = !paging.busy) {
-                    paging.run { older = older + here.api.spending.incidents(next) }
-                }
-                Trouble(paging.error)
-            }
-        }
-    }
-    editing?.let { subject ->
-        val budget = budgets.value?.budgets?.find { it.scope == subject.scope && (it.agentId ?: it.teamId) == subject.id }
-        BudgetSheet(here, subject.scope, subject.id, subject.name, subject.words, budget, { editing = null }) {
-            budgets.refresh()
-            here.all.agents.refresh()
-            incidents.refresh()
-        }
-    }
-}
-
-@Composable
-private fun BudgetCard(
-    title: String, budget: Budget?, rows: List<CostRow>, words: String, without: String,
-    company: Boolean = false, team: Boolean = false, open: (() -> Unit)? = null,
-    notes: List<HoldNote> = emptyList(), edit: () -> Unit,
-) {
-    val total = totalCosts(rows)
-    val spent = "${if (total.countedE7 == 0L && total.hasUnpriced) "no priced usage" else money(total.countedE7)} $words"
-    Card {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                if (open == null) Text(title, style = Zh.type.strong) else CenterLine(Modifier.press(onClick = open).widthIn(min = Finger)) { Text(title, style = Zh.type.strong) }
-                if (company) {
-                    val none = total.pricedE7 == 0L && total.hasUnpriced
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (none) "no priced usage" else money(total.pricedE7), Modifier.alignByBaseline(), Zh.type.field.copy(fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight(650)))
-                        Note(listOfNotNull("priced spend".takeUnless { none }, budget?.let { "of ${money(it.limitE7)}" }).joinToString(" "), Modifier.alignByBaseline())
-                    }
-                    if (total.hasEstimated) Note("+ ${money(total.estimatedE7)} estimated (${money(total.countedE7)} counted against budget)")
-                    if (total.pricedE7 > 0) Note(ROUNDED_UP)
-                } else if (team) Text(spent + budget?.let { " · of ${money(it.limitE7)}" }.orEmpty()) else SpendAmounts(rows, budget, words)
-            }
-            val act = if (budget == null) "Set a budget" else "Change budget"
-            val named = Modifier.semantics { contentDescription = "$act: $title" }
-            if (company && budget == null) MainButton(act, named, icon = Lucide.Plus, onClick = edit)
-            else PlainButton(act, named, icon = if (budget == null) Lucide.Plus else Lucide.Pencil, onClick = edit)
-        }
-        if (budget == null) Note(without) else BudgetProgress(budget, total.countedE7)
-        for (hold in notes) Alert("${hold.title} ${hold.ends}", tone = AlertTone.WARNING)
-    }
-}
-
-@Composable
-private fun SpendAmounts(rows: List<CostRow>, budget: Budget?, pricedWords: String) {
-    val total = totalCosts(rows)
-    val noPrice = total.pricedE7 == 0L && total.hasUnpriced
-    val limit = budget?.let { if (noPrice) " (budget ${money(it.limitE7)})" else " of ${money(it.limitE7)}" }.orEmpty()
-    Text(if (noPrice) "no priced usage$limit" else "${money(total.pricedE7)} $pricedWords$limit")
-    if (total.hasEstimated) Note("+ ${money(total.estimatedE7)} estimated")
-    if (total.hasUnpriced) Note("no price reported: ${countTokens(rows.sumOf { it.unpricedInputTokens })} in / ${countTokens(rows.sumOf { it.unpricedOutputTokens })} out tokens")
-}
-
-@Composable
-internal fun BudgetProgress(budget: Budget, counted: Long) {
-    val status = budgetStatus(budget, counted)
-    val level = when (status.level) {
-        BudgetLevel.OK -> "Within budget"
-        BudgetLevel.WARNING -> "Warning point reached"
-        BudgetLevel.OVER -> "Limit reached"
-    }
-    BudgetBar(status.percent, "$level · ${status.percent}%", warnAt = budget.warnPercent)
-    Note("$level · ${status.percent}% · warns at ${budget.warnPercent}% · " +
-        if (budget.hardStop) "stops runs at the limit" else "never stops runs")
-    if (status.blocksNewRuns) Note("The amount held back per run does not fit under the budget.")
+    if (Zh.desk) DeskSpending(here) else PhoneSpending(here)
 }
 
 @Composable

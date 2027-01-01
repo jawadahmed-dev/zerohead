@@ -28,7 +28,7 @@ class TaskDeskTest {
         waitFor("the company") { has("Today") }
         press("Tasks")
         see("More filters")
-        if (!has("Compare the prices of three suppliers")) press("Finished")
+        if (!has("Compare the prices of three suppliers")) press("Finished, 1")
         press("Compare the prices of three suppliers")
         see("Write to this task")
     }

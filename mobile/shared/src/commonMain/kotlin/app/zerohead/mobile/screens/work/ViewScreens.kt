@@ -2,6 +2,7 @@ package app.zerohead.mobile.screens.work
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,10 +15,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
-import app.zerohead.mobile.desktop.DeskRow
 import app.zerohead.mobile.desktop.HoldRestart
+import app.zerohead.mobile.desktop.OpenRow
 import app.zerohead.mobile.desktop.Tiles
-import app.zerohead.mobile.desktop.throughRows
+import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.taskStatus
@@ -70,16 +71,14 @@ internal fun ViewsScreen(here: Here, id: String? = null) {
                 }
                 id != null -> item { Note("This view is unavailable.") }
                 desk -> item {
-                    Top("Views", "Save up to four sections together. Each view refreshes when you open it.", Modifier.padding(bottom = 20.dp)) {
+                    TitleLine("Views", AnnotatedString("Save up to four sections together. Each view refreshes when you open it."), Modifier.padding(bottom = 18.dp)) {
                         if (list.size < 10) MainButton("New view", icon = Lucide.Plus) { editing = true }
                     }
-                    Tiles(list.size, least = 300.dp) { at ->
-                        val lens = list[at]
-                        Card(Modifier.throughRows().press { here.go(ViewRoute(lens.id)) }) {
-                            Text(lens.title, style = Zh.type.strong)
-                            lens.description?.takeIf(String::isNotBlank)?.let { Note(it) }
-                            Note(lens.sections.joinToString(" · ") { part -> sectionOptions.find { it.value == part.kind }?.label ?: part.kind }, color = Zh.colors.textMuted)
-                        }
+                    for (lens in list) key(lens.id) {
+                        OpenRow(
+                            lens.title, AnnotatedString(lens.description.orEmpty()), { here.go(ViewRoute(lens.id)) }, face = { Icon(Lucide.PanelsTopLeft, size = 20.dp, color = Zh.colors.textSecondary) },
+                            under = { Note(lens.sections.joinToString(" · ") { part -> sectionOptions.find { it.value == part.kind }?.label ?: part.kind }) },
+                        )
                     }
                     if (list.size >= 10) Note("All 10 views are in use. Delete a view to make room.", Modifier.padding(top = 16.dp))
                 }
@@ -119,8 +118,8 @@ private fun ViewDetail(here: Here, lens: SavedLens, acts: @Composable () -> Unit
     Loaded(evaluated, "Loading view…") { sections ->
         val part: @Composable (Int) -> Unit = { at ->
             val section = sections[at]
-            Card {
-                section.title?.let { if (desk) Text(it, style = Zh.type.strong) else Label(it) }
+            Part {
+                section.title?.let { if (desk) QuietHead(it) else Label(it) }
                 when (section.kind) {
                     "metric_table" -> {
                         if (desk) Table(section.columns, section.rows) else section.rows.forEach { row ->
@@ -142,14 +141,18 @@ private fun ViewDetail(here: Here, lens: SavedLens, acts: @Composable () -> Unit
                 }
             }
         }
-        if (desk) Tiles(sections.size, least = 420.dp, tile = part) else for (at in sections.indices) part(at)
+        if (desk) Tiles(sections.size, least = 420.dp, gap = 44.dp, tile = part) else for (at in sections.indices) part(at)
     }
     if (!desk) PlainButton("Refresh") { evaluated.refresh() }
 }
 
+/** One of a view's sections: a card on a phone, and open on the page in a window. */
+@Composable
+private fun Part(content: @Composable ColumnScope.() -> Unit) = if (Zh.desk) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), content = content) else Card(content = content)
+
 @Composable
 private fun Line(title: String, note: String?, open: () -> Unit) =
-    if (Zh.desk) DeskRow(AnnotatedString(title), open) { if (note != null) Note(note) } else ListRow(title, note, open)
+    if (Zh.desk) OpenRow(title, AnnotatedString(note.orEmpty()), open) else ListRow(title, note, open)
 
 /** The first column is what a row is about, and the others are its numbers. */
 @Composable
