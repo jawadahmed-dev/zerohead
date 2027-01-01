@@ -34,9 +34,11 @@ internal val LocalFrame = staticCompositionLocalOf<Frame> { { _, _, content -> c
 @Composable
 internal fun Page(whole: Boolean, entry: NavBackStackEntry, content: @Composable () -> Unit) {
     val edge = Zh.colors.line
+    val desk = Zh.desk
     Box(
         Modifier.fillMaxSize().drawBehind {
-            // Just outside the phone until the sheet moves.
+            // Just outside the phone until the sheet moves. In a window it would be seen, and nothing is swiped.
+            if (desk) return@drawBehind
             val line = Size(1.dp.toPx(), size.height)
             drawRect(edge, Offset(-line.width, 0f), line)
             drawRect(edge, Offset(size.width, 0f), line)
