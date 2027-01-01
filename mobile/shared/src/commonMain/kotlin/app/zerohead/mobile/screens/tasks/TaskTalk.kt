@@ -428,8 +428,8 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                 TaskHead(here, task, state.tone, listOfNotNull(state.text, partsWords(handed)).joinToString(" · "), who, partOf(task, all)) {
                     if (canStop) OutlineButton("Stop", icon = Lucide.Square) { stopping = true }
                     if (task.open) OutlineButton("Mark as done", enabled = !work.busy, icon = Lucide.Check) { complete() }
-                    val open = desk?.panel == true
-                    OutlineButton(if (open) "Hide details" else "Details", icon = Lucide.PanelRight) { if (desk?.fits == true) desk.turnPanel() else details = true }
+                    val open = desk.panel == true
+                    OutlineButton(if (open) "Hide details" else "Details", icon = Lucide.PanelRight) { if (desk.fits) desk.turnPanel() else details = true }
                 }
             }
             TalkList(list, sides, reading, (read ?: newest) < newest, over, { latest() }, head = head, room = if (desk != null) 0.dp else if (typing) room.low else room.tall) {
