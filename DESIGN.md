@@ -247,6 +247,7 @@ Bricolage Grotesque sets the titles of Ashfall and Anton those of Photocopy, eac
 - Where a list has several rows, a row has at most one button in sight. The others are under ⋯.
 - On a phone a chat has its bot large in the middle of the top, with its name and what it does. It becomes one row once something is read or typed. Reading back hides the controls and leaves one full-width button that brings them back.
 - On a phone lists stand open on the page without boxes. What needs the owner has the sun and a title. Other groups are a quiet name with a number, and later ones fold to one line.
+- On a phone the team is a tree under its lead, who stands large at the top. Thread rows there are 44 px. Files of the Library stand three beside each other, or two in large letters. More is a page with one true line for each place.
 - Separate rows with space, and groups with a title. Hairlines are for tables and older screens.
 - The website uses a 1180 px container and a sticky header. Its first screen is the landscape with a sample team, and its words stay clear of the hills at every width (`site/scripts/check.mjs` measures it). Docs use a left tree, a central reading column and an outline on the right.
 

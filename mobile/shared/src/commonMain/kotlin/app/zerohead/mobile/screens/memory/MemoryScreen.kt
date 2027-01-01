@@ -9,9 +9,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.desktop.apart
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.MemoryAuthor
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.library.InLibrary
+import app.zerohead.mobile.screens.library.PageRow
+import app.zerohead.mobile.screens.library.ReviewCard
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.delay
@@ -35,8 +39,9 @@ internal fun Here.authorName(author: MemoryAuthor?) = when (author?.id) {
     else -> all.nameOf(author.id.removePrefix("agent:")).takeUnless { it == "An agent" } ?: author.name.ifBlank { "Unknown editor" }
 }
 
+/** [library] is what the Library on a phone puts over it. */
 @Composable
-internal fun MemoryScreen(here: Here, agent: String?) {
+internal fun MemoryScreen(here: Here, agent: String?, library: InLibrary? = null) {
     val api = here.api.memory(agent)
     val pages = if (agent == null) here.all.pages else rememberLive(here.computer, here.key("memory/$agent"), { MemoryChanges.pages(it, agent) }) { api.pages() }
     val proposals = memoryProposals(here, agent)
@@ -47,9 +52,27 @@ internal fun MemoryScreen(here: Here, agent: String?) {
     var all by rememberSaveable { mutableStateOf(false) }
     val current = proposals.value.orEmpty().sortedBy { it.createdAt }
     val desk = Zh.desk
-    Screen(here.onBack) {
+    var looking by rememberSaveable { mutableStateOf(false) }
+    val finding = library?.finding == true || looking || listOf(query, folder, editor).any { it.isNotEmpty() } || titleSort
+    Screen(here.onBack, top = if (library == null) 20.dp else 4.dp) {
+        if (library != null) item("library") { library.head() }
         live(pages, "Loading your memory.") { list ->
-            item {
+            if (!desk) item {
+                val (title, sub) = memoryHeading(list.size, 0, here.memoryOwner(agent))
+                if (library == null) Say(title, sub)
+                else if (list.isEmpty()) Note("$title $sub", Modifier.padding(top = 20.dp))
+                else Text(title, Modifier.padding(top = 10.dp), color = Zh.colors.textSecondary)
+                MemoryReadOnly(here, agent)
+                if (library == null) Actions(Modifier.padding(top = 6.dp)) {
+                    if (here.canWriteMemory(agent)) {
+                        OutlineButton("New page") { here.go(NewMemoryPageRoute(agent)) }
+                        PlainButton("Skills") { here.go(CompanySkillsRoute(agent)) }
+                    }
+                    PlainButton("Search and filter", icon = Lucide.SlidersHorizontal) { looking = !looking }
+                }
+                if (here.canWriteMemory(agent)) ReviewCard(here, agent, current) { path -> list.any { it.path == path } }
+                if (finding) Input(query, { query = it }, "Search memory", Modifier.padding(top = 12.dp), placeholder = "Search memory")
+            } else item {
                 val (title, sub) = memoryHeading(list.size, current.size, here.memoryOwner(agent))
                 if (current.isEmpty()) Say(title, sub)
                 else Say(underlined("", title.substringBefore(" for your review."), " for your review."), sub)
@@ -59,13 +82,13 @@ internal fun MemoryScreen(here: Here, agent: String?) {
                     OutlineButton("New page") { here.go(NewMemoryPageRoute(agent)) }
                 }
             }
-            if (here.canWriteMemory(agent)) items(current.take(3), key = { "proposal/${it.id}" }) { proposal ->
+            if (desk && here.canWriteMemory(agent)) items(current.take(3), key = { "proposal/${it.id}" }) { proposal ->
                 Card {
                     Text("${here.authorName(proposal.author)} proposes a change to ${proposal.path}.")
                     PlainButton("Read it") { here.go(MemoryProposalsRoute(agent)) }
                 }
             }
-            item {
+            if (desk) item {
                 Filters(
                     listOf(Filter("pages", "Pages", list.size), Filter("changes", "Changes"), Filter("review", "Waiting for review", current.size, current.isNotEmpty())),
                     "pages",
@@ -116,7 +139,7 @@ internal fun MemoryScreen(here: Here, agent: String?) {
                             titleSort = false
                         }
                     }
-                } else item {
+                } else if (finding) item {
                     Field("Folder") { Select("Folder", listOf(Option("", "All folders")) + folders, selectedFolder, { folder = it }) }
                     Field("Last editor") { Select("Last editor", listOf(Option("", "All editors")) + editors, selectedEditor, { editor = it }) }
                     Field("Sort by") { Select("Sort by", listOf(Option(false, "Newest change"), Option(true, "Title, A to Z")), titleSort, { titleSort = it }) }
@@ -128,11 +151,24 @@ internal fun MemoryScreen(here: Here, agent: String?) {
                 }
                 if (matching.isEmpty()) item { Note("No pages match this folder and editor.") }
                 items(if (all) matching else matching.take(8), key = { it.path }) { page ->
-                    val state = if (current.any { it.path == page.path }) "A change waits for review" else
-                        page.changedAt?.let { "${here.authorName(page.changedBy)}, ${agoWords(it, here.all.now)}" }
-                    ListRow(page.title, listOfNotNull(page.path, state).joinToString("\n"), { here.go(MemoryPageRoute(page.path, agent)) }, noteLines = Int.MAX_VALUE)
+                    val waits = current.any { it.path == page.path }
+                    if (desk) {
+                        val state = if (waits) "A change waits for review" else
+                            page.changedAt?.let { "${here.authorName(page.changedBy)}, ${agoWords(it, here.all.now)}" }
+                        ListRow(page.title, listOfNotNull(page.path, state).joinToString("\n"), { here.go(MemoryPageRoute(page.path, agent)) }, noteLines = Int.MAX_VALUE)
+                    } else PageRow(
+                        page.title,
+                        if (waits) "A change waits for your review" else page.changedAt?.let { "${here.authorName(page.changedBy)}, ${agoWords(it, here.all.now)}" } ?: page.path,
+                        waits = waits,
+                    ) { here.go(MemoryPageRoute(page.path, agent)) }
                 }
                 if (!all && matching.size > 8) item { PlainButton("Show all ${matching.size}") { all = true } }
+            }
+            if (!desk && query.isBlank()) item {
+                Actions(Modifier.padding(top = 10.dp)) {
+                    PlainButton("See all changes", icon = Lucide.History) { here.go(MemoryChangesRoute(agent)) }
+                    if (current.isNotEmpty() && !here.canWriteMemory(agent)) PlainButton("${current.size} waiting for review") { here.go(MemoryProposalsRoute(agent)) }
+                }
             }
         }
     }

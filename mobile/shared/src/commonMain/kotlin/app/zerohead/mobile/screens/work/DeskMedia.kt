@@ -123,9 +123,9 @@ internal fun MediaItem.uploader() =
 
 internal fun LibraryAttachment.address(): String? = url?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
 
-private fun hostOf(address: String) = address.substringAfter("://").substringBefore('/').substringBefore('?')
+internal fun hostOf(address: String) = address.substringAfter("://").substringBefore('/').substringBefore('?')
 
-private fun iconOf(kind: String): ImageVector = when (kind) {
+internal fun iconOf(kind: String): ImageVector = when (kind) {
     "image" -> Lucide.Image
     "video" -> Lucide.Play
     "audio" -> Lucide.AudioLines

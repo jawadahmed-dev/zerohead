@@ -33,7 +33,7 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 3. Add what it reads to `model/<Group>.kt` and `data/<Group>Api.kt`, and each new model to `contract/<Group>Contract.kt`.
 4. Add a test to `screens/<Group>Test.kt`.
 
-Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals browser chats connectors home inbox library memory search settings spending start tasks team work`.
+Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals browser chats connectors home inbox library memory more search settings spending start tasks team work`.
 
 A screen looks like this:
 
@@ -77,6 +77,7 @@ Some screens are the phone's own, chosen with `Zh.desk` where the two begin: `Fe
 - `Modifier.needs()` is the card of something that needs the owner, and nothing else.
 - `FoldLine` is a folded group or a way to another page, and `wider` gives a pressed row room around its character (`parts/Quiet.kt`).
 - In a chat `TalkHead` lies over `TalkList`, and `HeadRoom` is the room it takes. `Hang` draws work on the dotted line.
+- More is a page on a phone (`MoreRoute`, `screens/more/`) and a menu in a window. `InLibrary` gives each part of the Library its top, and `screens/team/Tree.kt` has the dotted line of the team.
 - `largeLetters`: with letters that large, times and faces give their width to the words.
 
 ## `Here`

@@ -13,6 +13,7 @@ import app.zerohead.mobile.data.*
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.SkillSummary
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.library.InLibrary
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
@@ -28,7 +29,7 @@ internal fun NewSkillScreen(here: Here, personal: Boolean, agent: String?) = Scr
 }
 
 @Composable
-internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?) {
+internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?, library: InLibrary? = null) {
     var scope by rememberSaveable { mutableStateOf(if (companyOnly) "company" else "all") }
     var query by rememberSaveable { mutableStateOf("") }
     var create by rememberSaveable { mutableStateOf(false) }
@@ -58,9 +59,11 @@ internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?) {
         }
         return
     }
-    Screen(here.onBack) {
+    Screen(here.onBack, top = if (library == null) 20.dp else 4.dp) {
         item {
-            Say(if (companyOnly) "Company skills" else "Skills", "Save instructions you can reuse with a slash command.")
+            library?.head?.invoke()
+            if (library != null) Text("Save instructions you can reuse with a slash command.", Modifier.padding(top = 10.dp), color = Zh.colors.textSecondary)
+            else Say(if (companyOnly) "Company skills" else "Skills", "Save instructions you can reuse with a slash command.")
             MemoryReadOnly(here, agent)
             if (here.canWriteMemory(agent) && scope != "commands") Actions(Modifier.padding(top = 12.dp)) {
                 if (agent == null) OutlineButton("Import / Link folder", icon = Lucide.Folder) { folders = true }
@@ -76,7 +79,7 @@ internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?) {
                 }
             }
             if (scope == "commands" && !here.levels.hasRemoteSettings) Note(ON_THE_COMPUTER)
-            Input(query, { query = it }, modifier = Modifier.padding(top = 10.dp), label = if (scope == "commands") "Filter slash commands" else "Filter skills", placeholder = "Filter skills by name, trigger, or path…")
+            if (library == null || library.finding || query.isNotEmpty()) Input(query, { query = it }, modifier = Modifier.padding(top = 10.dp), label = if (scope == "commands") "Filter slash commands" else "Filter skills", placeholder = "Filter skills by name, trigger, or path…")
             Trouble(refreshing.error)
         }
         if (scope == "commands") live(commands, "Loading slash commands…") { list ->

@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
@@ -52,7 +54,7 @@ import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.corner
-import app.zerohead.mobile.screens.home.SetupSheet
+import app.zerohead.mobile.screens.more.MoreRoute
 import app.zerohead.mobile.theme.Zh
 
 private val BarHeight = 66.dp
@@ -155,29 +157,12 @@ private fun Talk(here: Here, modifier: Modifier) {
     }
 }
 
-/** Everything else, at the end of the row at the top. */
+/** The page with everything else, at the end of the row at the top. Pressed on that page it goes back. */
 @Composable
 internal fun MoreButton(here: Here) {
-    var open by remember { mutableStateOf(false) }
-    var setup by rememberSaveable { mutableStateOf(false) }
-    val inMore = !here.sections.now.inBar
-    Box {
-        IconButton(Lucide.Ellipsis, "More", Modifier.background(if (inMore) Zh.colors.current else Color.Transparent, ControlShape), color = Zh.colors.textSecondary, size = 20.dp) { open = true }
-        if (open) Menu("More", { open = false }) { MoreItems(here, { setup = true }) { open = false } }
+    val there = (LocalLifecycleOwner.current as? NavBackStackEntry)?.destination?.hasRoute<MoreRoute>() == true
+    val inMore = there || !here.sections.now.inBar
+    IconButton(Lucide.Ellipsis, "More", Modifier.background(if (inMore) Zh.colors.current else Color.Transparent, ControlShape), color = Zh.colors.textSecondary, size = 20.dp) {
+        if (there) here.back() else here.go(MoreRoute)
     }
-    if (setup) SetupSheet(here) { setup = false }
-}
-
-/** What is not at the bottom, in the web's order, then the first steps. */
-@Composable
-private fun MoreItems(here: Here, onSetup: () -> Unit, onClose: () -> Unit) {
-    for (section in Section.entries.filterNot { it.inBar }) {
-        val on = here.sections.now == section
-        MenuItem(section.label, {
-            onClose()
-            if (on) here.nav.popBackStack(section.root, inclusive = false) else here.sections.open(section)
-        }, section.icon, current = on)
-    }
-    val left = here.all.setup?.count { !it.second } ?: 0
-    if (left > 0) MenuItem("$left setup ${if (left == 1) "step" else "steps"} left", { onClose(); onSetup() }, Lucide.ListChecks)
 }
