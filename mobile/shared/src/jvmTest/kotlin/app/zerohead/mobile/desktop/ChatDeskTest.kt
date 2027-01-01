@@ -64,7 +64,7 @@ internal val CHAT = ANSWERS + mapOf(
 
 /** A morning with Ada: words, two threads, a task and a letter that waits for his yes. */
 private val MORNING = CHAT + mapOf(
-    "bot_chats.list" to CHAT.getValue("bot_chats.list").replaceFirst("\"state\":\"working\"", "\"state\":\"needs\"").replace("\"title\":\"Writes\"", "\"title\":\"Support\""),
+    "bot_chats.list" to CHAT.getValue("bot_chats.list").replaceFirst("\"state\":\"working\"", "\"state\":\"needs\"").replace("\"title\":\"Writes\"", "\"title\":\"Support\"").replace(Regex("\"doing\":\\{[^}]*\\},"), ""),
     "approvals.list" to """{"approvals":[{"id":"p1","kind":"external_action","title":"Send this reply to Marta?","agent_id":"a1","task_id":"ch1","status":"pending","created_at":${NOW - 4 * MIN},
         "external":{"connector_id":"k1","connector_name":"Gmail","tool":"send_email","arguments_summary":"to: marta@example.com"}}]}""",
     "approvals.payload" to """{"parts":[{"label":"To","text":"marta@example.com"},{"label":"Message","text":"Hi Marta, sorry about the bent corner. A new notebook leaves today, and you can keep the first one."}],"more":false,"hidden":false}""",
@@ -305,7 +305,7 @@ class ChatDeskTest {
         see("Message Ada")
         press("Back")
         gone("Message Ada")
-        see("Earlier today")
+        see("One thing needs you.")
     }
 
     /** Nothing that had a button in the head is gone. */

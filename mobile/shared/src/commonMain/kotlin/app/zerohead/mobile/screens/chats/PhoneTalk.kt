@@ -131,8 +131,10 @@ internal fun TalkHead(
             val name = titles.measure(words)
             val now = lines.measure(words)
             val row = maxOf(52.dp.roundToPx(), name.height + now.height + 6.dp.roundToPx())
-            val top = between(7.dp.roundToPx(), (row - Small.roundToPx()) / 2)
-            val nameY = between(7.dp.roundToPx() + large.roundToPx() + 5.dp.roundToPx(), (row - name.height - now.height) / 2)
+            // What it holds up goes over its place.
+            val high = (if (desk) 14.dp else 7.dp).roundToPx()
+            val top = between(high, (row - Small.roundToPx()) / 2)
+            val nameY = between(high + large.roundToPx() + 5.dp.roundToPx(), (row - name.height - now.height) / 2)
             val faceX = between((width - size) / 2, edge + lead.roundToPx())
             val nameX = between((width - name.width) / 2, beside)
             val nowX = between((width - now.width) / 2, beside)
