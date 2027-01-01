@@ -112,10 +112,10 @@ private fun Tab(section: Section, on: Boolean, words: String?, sun: Int, modifie
         Alignment.Center,
     ) {
         Column(Modifier.padding(vertical = 3.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
-            Icon(section.icon, size = 21.dp, color = ink)
+            // The sun of Today is the sun: with something for the owner it is up and holds the number.
+            if (sun > 0) NeedsDisc(sun) else Icon(section.icon, size = 22.dp, color = ink)
             Text(section.label, style = Zh.type.small.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight(if (on) 700 else 500)), color = ink, maxLines = 1)
         }
-        if (sun > 0) NeedsDisc(sun, Modifier.align(Alignment.TopCenter).offset(x = 17.dp, y = 1.dp))
     }
 }
 
