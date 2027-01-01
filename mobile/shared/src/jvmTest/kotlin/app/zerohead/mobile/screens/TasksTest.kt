@@ -1,5 +1,10 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+
 package app.zerohead.mobile.screens
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.performTouchInput
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -443,6 +448,22 @@ class TasksTest {
         picture("task-gone")
         assertFalse(has("Try again"))
         assertFalse(has("Write to this task"))
+    }
+
+    @Test
+    fun theTitleAndTheBoxStayWhileReadingBack() = openApp(ANSWERS + ("tasks.comments" to
+        """{"comments":[${(1..40).joinToString(",") { """{"id":"m$it","author":"user","body":"Message $it","created_at":${NOW - 100_000 + it * 1_000}}""" }}]}""")) {
+        press("Tasks")
+        press("Compare the prices of three suppliers")
+        see("Message 40")
+        ui.onNode(hasScrollToNodeAction()).performTouchInput { down(center); repeat(5) { moveBy(Offset(0f, 100f)) }; up() }
+        see("Back to latest")
+        see("Details")
+        see("Write to this task")
+        picture("task-reading-back")
+        press("Back to latest")
+        see("Message 40")
+        gone("Back to latest")
     }
 
     private val skill = """{"name":"prices","label":"Compare prices","description":"Finds the cheapest","kind":"skill","skill_path":"skills/prices.md","skill_scope":"team","qualified_name":"company:prices"}"""

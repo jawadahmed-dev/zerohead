@@ -5,6 +5,7 @@ package app.zerohead.mobile.screens
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.performTouchInput
+import app.zerohead.mobile.desktop.written
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -305,7 +306,7 @@ class ChatsTest {
     }
 
     @Test
-    fun theHeadIsSmallOnceOneScrollsAndGoneWhileReadingBack() = openApp(answers + ("bot_chats.entries" to
+    fun theHeadIsSmallOnceOneScrollsAndTheBoxStaysWhileReadingBack() = openApp(answers + ("bot_chats.entries" to
         """{"chat":{"task_id":"ch1","agent_id":"a1","generation":4,"last_seq":40,"last_read_seq":40,"state":"done","asks":[]},"entries":[${(1..40).joinToString(",") { """{"seq":$it,"kind":"reply","at":$NOW,"text":"Message $it"}""" }}]}""")) {
         press("Team, 1 with something new")
         pressFirst("Ada")
@@ -319,10 +320,14 @@ class ChatsTest {
         picture("chat-head-small")
         list.performTouchInput { moveBy(Offset(0f, 400f)); up() }
         see("Back to latest")
-        gone("More for Ada")
-        picture("chat-head-gone")
-        press("Back to latest")
         see("More for Ada")
+        type("Message Ada", "About that")
+        see("Back to latest")
+        picture("chat-reading-back")
+        press("Back to latest")
+        see("Message 40")
+        gone("Back to latest")
+        assertEquals("About that", written("Message Ada"))
     }
 
     @Test

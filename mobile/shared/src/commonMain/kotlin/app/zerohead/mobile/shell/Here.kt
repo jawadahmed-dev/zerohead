@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.ComposeNavigator
@@ -22,8 +23,10 @@ import app.zerohead.mobile.data.CompanyApi
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.desktop.NothingRoute
 import app.zerohead.mobile.desktop.Over
 import app.zerohead.mobile.desktop.hasPane
+import app.zerohead.mobile.desktop.staysBeside
 import app.zerohead.mobile.desktop.THIS_SYSTEM
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.Company
@@ -155,7 +158,11 @@ class Here(
         if (!settled) return
         over?.way = 1
         if (route is TaskRoute && openTask != null) return openTask(route.id)
-        if (under != null) nav.popBackStack(under, inclusive = false)
+        if (under != null) {
+            nav.popBackStack(under, inclusive = false)
+            if (staysBeside(route)) return
+            over?.talk = null
+        } else if (staysBeside(route, if (inside) null else over?.talk)) return
         nav.navigate(route)
     }
 
@@ -177,7 +184,9 @@ class Here(
         if (inside) over?.route = null
         else if (settled) {
             over?.way = -1
-            nav.popBackStack()
+            // The first one of a window's pane is empty, and the chat over it is no entry of this way back.
+            if (over != null && nav.currentDestination?.hasRoute<NothingRoute>() == true) over.talk = over.talk?.under
+            else nav.popBackStack()
         }
     }
 

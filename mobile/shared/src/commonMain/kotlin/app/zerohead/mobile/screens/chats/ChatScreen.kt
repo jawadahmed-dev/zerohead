@@ -463,14 +463,14 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             }
         }
     }
-    // Scrolled at all it is one row. On a phone reading back takes it away.
+    // Scrolled at all it is one row.
     val moved by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
     val light = Zh.colors.light
     val finding = desk?.finding == true && chat != null
     val one = typing || finding || desk?.low == true
     val pane = LocalPane.current
     val head: @Composable (Dp) -> Unit = { sides ->
-        if (!reading || desk != null) TalkHead(
+        TalkHead(
             if (chat?.isMain == false) chat.title else name,
             rich {
                 val main = chat?.isMain != false
@@ -615,9 +615,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 ThreadStart(here, chat, name, writable, { refresh() })
             }
         }
-        if (reading && desk == null) {
-            LatestLine(sides, news) { latest() }
-        } else if (archive || chat?.closed != null || row?.closed != null) {
+        if (archive || chat?.closed != null || row?.closed != null) {
             Note(if (archive) "This thread is archived." else "You can read this chat, but not write in it.",
                 Modifier.navigationBarsPadding().padding(horizontal = sides, vertical = Sides))
         } else {
