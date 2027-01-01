@@ -45,6 +45,7 @@ import app.zerohead.mobile.screens.connectors.ConnectorsScreen
 import app.zerohead.mobile.screens.data.HoldBanner
 import app.zerohead.mobile.screens.home.HomeScreen
 import app.zerohead.mobile.screens.inbox.InboxScreen
+import app.zerohead.mobile.screens.inbox.ItemRoute
 import app.zerohead.mobile.screens.library.LibraryScreen
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
@@ -152,7 +153,7 @@ internal fun DesktopCompany(
                         Box(Modifier.weight(1f)) {
                             val list = listOf(section)
                             if (list == null || company.id.isEmpty()) NavHost(nav, section.root, Modifier.fillMaxSize()) { allScreens(now) }
-                            else ListAndDetail(now, nav, list)
+                            else ListAndDetail(now, nav, if (section == Section.TODAY) TODAY_PANE else LIST_PANE, list)
                         }
                         LaunchedEffect(sections.waiting) {
                             sections.waiting?.let {
@@ -184,13 +185,18 @@ internal fun DesktopCompany(
 /** What is at the bottom of a section's own way back. */
 internal val Section.first: Any get() = if (listOf(this) == null) root else NothingRoute
 
+@Composable
+private fun paneSurface(floats: Boolean): Modifier {
+    val floating = Modifier.padding(start = 6.dp, top = AIR, end = AIR, bottom = AIR).floats().clip(FloatShape)
+    return if (floats) floating else Modifier.background(Zh.colors.page)
+}
+
 /** A list, and beside it what was opened from it. */
 @Composable
-private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable (Here) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+private fun ListAndDetail(here: Here, nav: NavHostController, part: Sized, list: @Composable (Here) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val at by nav.currentBackStackEntryAsState()
     val open = at?.destination?.hasRoute<NothingRoute>() == false
     val room = maxWidth
-    val part = if (here.sections.now == Section.TODAY) TODAY_PANE else LIST_PANE
     val both = room >= part.least + part.rest
     var whole by rememberSaveable { mutableStateOf(false) }
     val width = rememberWidth(part)
@@ -203,10 +209,12 @@ private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable 
         if (!open || (both && !whole)) Box(if (open) Modifier.width(width.now(room)).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) { kept.SaveableStateProvider("list") { list(beside) } }
         val floats = open && both && !whole
         if (floats) Edge(part, width, room)
+        // Asked for in the same way in both cases, or what is open in it forgets what it was doing when it changes.
+        val surface = paneSurface(floats)
         // Always there, because it is what a press in the list opens something in.
         Box(
             if (!open) Modifier.width(0.dp)
-            else Modifier.weight(1f).fillMaxHeight().then(if (floats) Modifier.padding(start = 6.dp, top = AIR, end = AIR, bottom = AIR).floats().clip(FloatShape) else Modifier.background(Zh.colors.page)),
+            else Modifier.weight(1f).fillMaxHeight().then(surface),
         ) {
             Turned(floats) {
                 CompositionLocalProvider(LocalPane provides pane) {
@@ -229,6 +237,7 @@ internal fun Here.nowShowing(): String? {
         when {
             entry.destination.hasRoute<ChatRoute>() -> entry.toRoute<ChatRoute>().task
             entry.destination.hasRoute<TaskRoute>() -> entry.toRoute<TaskRoute>().id
+            entry.destination.hasRoute<ItemRoute>() -> entry.toRoute<ItemRoute>().id
             entry.destination.hasRoute<AgentRoute>() -> entry.toRoute<AgentRoute>().id
             else -> null
         }
