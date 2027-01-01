@@ -283,10 +283,8 @@ private fun AgentSpend(here: Here, id: String, rows: List<CostRow>, most: Long) 
 
 /** One budget: what may be spent, how much of it is, what happens then, and the button that changes it. */
 @Composable
-private fun BudgetLine(name: String, budget: Budget?, counted: Long, without: String, main: Boolean = false, edit: () -> Unit) = Row(
-    Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
-) {
-    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+private fun BudgetLine(name: String, budget: Budget?, counted: Long, without: String, main: Boolean = false, edit: () -> Unit) {
+    val words: @Composable (Modifier) -> Unit = { modifier -> Column(modifier.semantics(mergeDescendants = true) {}) {
         Text(name, style = Zh.type.strong)
         if (budget == null) Note("No budget. $without", color = Zh.colors.textSecondary)
         else {
@@ -299,10 +297,18 @@ private fun BudgetLine(name: String, budget: Budget?, counted: Long, without: St
             }
             if (how.blocksNewRuns) Note("What is held back for a run does not fit under it any more.", color = Zh.colors.textSecondary)
         }
-    }
+    } }
     val word = if (budget == null) "Set a budget" else "Change"
     val said = Modifier.semantics { contentDescription = "${if (budget == null) "Set a budget" else "Change budget"}: $name" }
-    if (main) MainButton(word, said, onClick = edit) else OutlineButton(word, said, onClick = edit)
+    val button: @Composable () -> Unit = { if (main) MainButton(word, said, onClick = edit) else OutlineButton(word, said, onClick = edit) }
+    val room = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+    if (largeLetters) Column(room, Arrangement.spacedBy(8.dp)) {
+        words(Modifier)
+        button()
+    } else Row(room, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        words(Modifier.weight(1f))
+        button()
+    }
 }
 
 /** Those without a budget of their own share one line. */

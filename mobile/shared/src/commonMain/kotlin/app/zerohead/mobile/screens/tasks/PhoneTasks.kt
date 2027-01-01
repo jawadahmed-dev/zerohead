@@ -419,7 +419,7 @@ private fun PhoneTaskRow(
         Row(
             Modifier.weight(1f).press(shape = InputShape) { here.go(TaskRoute(task.id)) }
                 .semantics { contentDescription = listOfNotNull(task.title, who ?: team ?: "You".takeIf { person }, line.text, since).joinToString(", ") }
-                .heightIn(min = 56.dp).padding(start = if (person) 8.dp else 6.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+                .heightIn(min = 56.dp).padding(start = if (person) 12.dp else 6.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
             Arrangement.spacedBy(12.dp),
         ) {
             if (!person) Box(Modifier.width(44.dp).heightIn(min = 40.dp), Alignment.Center) {

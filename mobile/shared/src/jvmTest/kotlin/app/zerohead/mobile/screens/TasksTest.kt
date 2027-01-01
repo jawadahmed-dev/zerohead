@@ -80,7 +80,15 @@ class TasksTest {
     }
 
     @Test
-    fun groupedByAgentAndAllTogether() = everyLook("tasks-by-agent", busy) {
+    fun byAgentInEveryLook() = everyLook("tasks-by-agent", busy) {
+        press("Tasks")
+        press("View and filters")
+        press("By agent")
+        see("Ada, 1")
+    }
+
+    @Test
+    fun groupedByAgentAndAllTogether() = everyLook("tasks-view", busy) {
         press("Tasks")
         press("View and filters")
         press("By agent")
@@ -90,9 +98,9 @@ class TasksTest {
         press("All together")
         gone("Ada, 1")
         scrollTo("Plan the spring fair")
+        scrollTo("Tasks", exact = true)
         press("View and filters")
-        press("By agent")
-        scrollTo("Kit, 2")
+        see("By what it needs")
     }
 
     @Test
