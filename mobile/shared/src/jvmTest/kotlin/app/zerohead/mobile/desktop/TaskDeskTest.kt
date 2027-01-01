@@ -47,7 +47,7 @@ class TaskDeskTest {
         for ((name, answers, words) in listOf(
             Triple("working", AT_WORK, "Ada is working"), Triple("waits", WAITS, "Which colour should the housing be?"),
             Triple("finished", FINISHED, "What Ada did · 9 min · $0.32"), Triple("long", longTask(300), "Message 300"), Triple("parts", PARTS, "May I spend 40 euros on samples?"),
-        )) for (look in TestLook.entries) openDesk(answers, look, 1500, 1000) {
+        )) for (look in TestLook.entries) openDesk(answers, look, 1440, 900) {
             openTask()
             see(words)
             picture("desk-task-$name-${look.file}")
@@ -56,6 +56,26 @@ class TaskDeskTest {
             see("Who does it")
             picture("desk-task-$name-whole-${look.file}")
             check("a task with its details, $name, ${look.file}")
+        }
+    }
+
+    /** What needs him is over the talk, and what can be done with the task is under one button. */
+    @Test
+    fun whatNeedsHimIsOverTheTalk() = openDesk(WAITS, width = 1440, height = 900) {
+        openTask()
+        see("What happened")
+        assertTrue(top("Which colour should the housing be?") < top("What happened"))
+        assertTrue(top("What happened") < top("Write to this task"))
+        press("More for this task")
+        press("Mark as done")
+        assertEquals("done", sent("tasks.update").word("status"))
+    }
+
+    @Test
+    fun aTaskFitsEveryWidth() {
+        for (width in listOf(700, 1000, 2000)) for (answers in listOf(WAITS, PARTS)) openDesk(answers, width = width, height = 700) {
+            openTask()
+            check("a task at $width")
         }
     }
 

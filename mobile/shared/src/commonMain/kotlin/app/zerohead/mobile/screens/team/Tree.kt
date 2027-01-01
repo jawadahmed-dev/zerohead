@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.theme.Zh
 
-/* The dotted line that the team hangs on, on a phone. It is the path of Today, drawn as a tree. */
+/* The dotted line that the team hangs on. It is the path of Today, drawn as a tree. */
 
 /** How far down in a row the line turns off to who stands there. */
 internal val TURN = 34.dp

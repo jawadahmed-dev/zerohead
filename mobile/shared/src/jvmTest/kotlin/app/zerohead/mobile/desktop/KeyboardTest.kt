@@ -111,9 +111,9 @@ private val PARTS = mapOf(
         listOf(Shown(Opening(Section.TEAM, ChatRoute("th4", "Ada"), mapOf(chat("th4", "", """,
             {"seq":2,"kind":"handoff","at":$NOW,"handoff":{"id":"h2","asked_by":"a1","bot":"a3","what":"Test the box","state":"working"}},
             {"seq":3,"kind":"work","at":$NOW,"work":[{"id":"w1","task":{"id":"t2","title":"Check delivery","kind":"work"},"state":"working"}]}""")))) {
-            pressFirst("Open")
+            press("Open Check delivery")
             see("Write to this task")
-            press("Open what Ada asked Kit")
+            press(labels().first { it.startsWith("Open Test the box, for Kit") })
             see("What Ada asked Kit")
         }),
     ),
@@ -156,7 +156,15 @@ private val PARTS = mapOf(
                 "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
             )),
         ),
-        listOf(Shown(Opening(Section.TEAM, ChatRoute("ch1", "Ada"))) { press("Add files or a task"); press("Create task") }),
+        listOf(
+            Shown(Opening(Section.TEAM, ChatRoute("ch1", "Ada"))) { press("Add files or a task"); press("Create task") },
+            // The menu of each task says the same, so the walk goes through it once.
+            Shown(Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON)) { press("More for this task"); press("Mark as done") },
+            Shown(Opening(Section.TASKS, TaskRoute("t2"), HANDED_ON + mapOf(
+                "runs.list task_id=t2" to """{"runs":[]}""", "agents.hold_status" to """{"held":false}""",
+                "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+            ))) { press("More for this task"); press("Stop the work") },
+        ),
     ),
     "memory" to Part(
         listOf("screens/memory", "screens/library"),

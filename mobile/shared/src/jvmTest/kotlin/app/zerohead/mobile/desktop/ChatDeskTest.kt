@@ -62,6 +62,20 @@ internal val CHAT = ANSWERS + mapOf(
     "approvals.get" to """{"approval":{"id":"p9","kind":"ask_bot","title":"Ask Kit","agent_id":"a1","status":"pending","created_at":$NOW,"ask":{"handoff_id":"h3","bot_id":"a3","bot_name":"Kit","brief":"Tell the printer that we need 40 posters by Friday, and that we pay on delivery.","done_when":"The printer said yes.","because":"other_team","can_always":true}}}""",
 )
 
+/** A morning with Ada: words, two threads, a task and a letter that waits for his yes. */
+private val MORNING = CHAT + mapOf(
+    "bot_chats.list" to CHAT.getValue("bot_chats.list").replaceFirst("\"state\":\"working\"", "\"state\":\"needs\"").replace("\"title\":\"Writes\"", "\"title\":\"Support\"").replace(Regex("\"doing\":\\{[^}]*\\},"), ""),
+    "approvals.list" to """{"approvals":[{"id":"p1","kind":"external_action","title":"Send this reply to Marta?","agent_id":"a1","task_id":"ch1","status":"pending","created_at":${NOW - 4 * MIN},
+        "external":{"connector_id":"k1","connector_name":"Gmail","tool":"send_email","arguments_summary":"to: marta@example.com"}}]}""",
+    "approvals.payload" to """{"parts":[{"label":"To","text":"marta@example.com"},{"label":"Message","text":"Hi Marta, sorry about the bent corner. A new notebook leaves today, and you can keep the first one."}],"more":false,"hidden":false}""",
+    "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"i1","kind":"approval","title":"Send this reply to Marta?","body":"","agent_id":"a1","approval_id":"p1","task_id":"ch1","created_at":${NOW - 4 * MIN}}]}""",
+    "bot_chats.entries" to """{"has_before":false,"chat":{"task_id":"ch1","agent_id":"a1","title":"Ada","is_main":true,"generation":4,"last_seq":5,"last_read_seq":5,"state":"needs","asks":[]},"entries":[
+        {"seq":1,"kind":"owner","at":${NOW - 9 * MIN},"text":"Anything urgent in the inbox?"},
+        {"seq":2,"kind":"reply","at":${NOW - 8 * MIN},"text":"One. Marta’s notebook arrived with a bent corner, and she needs it for Friday.\n\nTwo others were about shipping. I answered those in threads.","run":{"id":"r4","status":"succeeded","started_at":${NOW - 9 * MIN},"finished_at":${NOW - 8 * MIN}}},
+        {"seq":3,"kind":"work","at":${NOW - 8 * MIN},"work":[{"id":"w1","thread":{"task_id":"th4","title":"Shipping to Norway"},"state":"done","answer":"brought"},{"id":"w2","thread":{"task_id":"th1","title":"Late parcel, order 1182"},"state":"done","held":true},{"id":"w3","thread":{"task_id":"th2","title":"Launch letter"},"state":"working"}]},
+        {"seq":5,"kind":"request","at":${NOW - 4 * MIN},"approval_id":"p1"}]}""",
+)
+
 /** What an app that starts again finds of the last one. */
 private fun TestDesk.kept(): Map<String, String> = listOf("zerohead.draft.c1/chat/ch1", "zerohead.draft_quote.c1/chat/ch1", "zerohead.draft_files.c1/chat/ch1", "zerohead.outbox.here")
     .mapNotNull { name -> platform.settings.get(name)?.let { name to it } }.toMap()
@@ -237,6 +251,73 @@ class ChatDeskTest {
             picture("desk-chat-$design-${look.file}")
             check("a chat in $design, ${look.file}")
         }
+    }
+
+    /** As in the picture the owner approved: the bot in the middle, open words, work on its line, and the request. */
+    @Test
+    fun aMorningInTheWindow() {
+        for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) {
+            val chosen = mapOf("zerohead.design" to design)
+            openDesk(MORNING, look, 1440, 900, chosen) {
+                see("needs you")
+                press(labels().first { it.startsWith("Ada, ") })
+                see("Hi Marta, sorry about the bent corner.")
+                assertTrue(enabled("Approve"))
+                picture("chat-today-$design-${look.file}")
+                check("a chat beside Today, $design, ${look.file}")
+            }
+            openDesk(MORNING, look, 1440, 900, chosen) {
+                openAda()
+                see("Hi Marta, sorry about the bent corner.")
+                see("What Ada is on")
+                picture("chat-team-panel-$design-${look.file}")
+                check("a chat with its panel, $design, ${look.file}")
+                press("Close Ada’s panel")
+                gone("What Ada is on")
+                picture("chat-team-$design-${look.file}")
+                check("a chat alone, $design, ${look.file}")
+            }
+        }
+    }
+
+    @Test
+    fun itFitsEveryWidth() {
+        for ((width, height) in listOf(700 to 600, 1000 to 700, 1076 to 800, 2000 to 1100)) openDesk(MORNING, width = width, height = height) { at ->
+            see("needs you")
+            press(labels().first { it.startsWith("Ada, ") })
+            see("Message Ada")
+            picture("chat-at-$width")
+            check("a chat at $width")
+            key(at, Key.F, control = true)
+            see("Find in this chat")
+            check("finding at $width")
+            press("More for Ada")
+            see("Tool and model")
+            check("its menu at $width")
+        }
+    }
+
+    /** There the path is hidden while a chat is open. */
+    @Test
+    fun aNarrowWindowHasAWayBackToToday() = openDesk(MORNING, width = 700) {
+        see("needs you")
+        press(labels().first { it.startsWith("Ada, ") })
+        see("Message Ada")
+        press("Back")
+        gone("Message Ada")
+        see("One thing needs you.")
+    }
+
+    /** Nothing that had a button in the head is gone. */
+    @Test
+    fun whatLeftTheHeadIsUnderMore() = openDesk(CHAT + mapOf("bot_chats.options" to "{}")) {
+        openAda()
+        press("More for Ada")
+        see("Default model")
+        press("Answer only")
+        assertEquals("true", sent("bot_chats.options").word("answer_only"))
+        press("More for Ada")
+        see("New thread")
     }
 
     /** The key belongs to the chat that is open, and does nothing anywhere else. */

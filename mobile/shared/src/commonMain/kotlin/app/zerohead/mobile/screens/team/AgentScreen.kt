@@ -92,13 +92,17 @@ fun AgentScreen(here: Here, id: String) {
     fun saved(updated: Agent) { changed = updated; refresh() }
     val desk = Zh.desk
 
+    /** The name of a part of the page. */
+    @Composable
+    fun Part(text: String, count: Int = 0) = if (desk) GroupName(text, count) else Label(text)
+
     @Composable
     fun TaskLine(task: Task) {
         val asks = here.all.approvals.value.orEmpty().any { it.taskId == task.id && it.status == "pending" }
         val runs = task.open && here.all.runs.value.orEmpty().any { it.taskId == task.id && it.status == "running" }
         val tone = if (asks) Tone.YOU else if (runs) Tone.ALIVE else Tone.NONE
         val words = if (asks) "Waiting on you" else if (runs) "Running" else if (task.status == "done") "Finished ${agoWords(task.updatedAt, here.all.now)}" else taskStatus(task.status)
-        if (desk) DeskRow(AnnotatedString(task.title), { here.go(TaskRoute(task.id)) }, note = "Task ${task.number}.", columns = { StateWords(tone, words, Modifier.width(150.dp)) })
+        if (desk) DeskRow(AnnotatedString(task.title), { here.go(TaskRoute(task.id)) }, note = "Task ${task.number}.", line = false, columns = { StateWords(tone, words, Modifier.width(150.dp)) })
         else ListRow(task.title, "Task ${task.number}.", { here.go(TaskRoute(task.id)) }, noteLines = Int.MAX_VALUE,
             leading = { AgentFace(id, agent?.name.orEmpty()) }, under = { StateWords(tone, words) })
     }
@@ -112,7 +116,7 @@ fun AgentScreen(here: Here, id: String) {
             val took = if (run.status == "queued") null else spanWords(run.startedAt ?: run.createdAt, run.finishedAt ?: here.all.now)
             val cost = run.costE7?.let(::money) ?: run.estimatedCostE7?.let { "${money(it)} (estimate)" }
             return DeskRow(AnnotatedString(name), { here.go(RunRoute(run.id)) }, note = listOfNotNull(task?.let { "Task ${it.number}" }, took, cost).joinToString(" · "),
-                acts = runActs(here, run) { stopping = run }.filter { it.label != "Open ${here.all.nameOf(id)}" },
+                acts = runActs(here, run) { stopping = run }.filter { it.label != "Open ${here.all.nameOf(id)}" }, line = false,
                 columns = {
                     StateWords(if (run.fell && run.seenAt == null) Tone.YOU else if (going) Tone.ALIVE else Tone.NONE, capitalize(run.status.replace('_', ' ')), Modifier.width(110.dp))
                     if (going && !retired) PlainButton("Stop", Modifier.semantics { contentDescription = "Stop: $name" }) { stopping = run }
@@ -124,7 +128,7 @@ fun AgentScreen(here: Here, id: String) {
 
     @Composable
     fun Settings(agent: Agent) {
-        Label("Instructions and settings")
+        Part("Instructions and settings")
         AgentLines(here, agent, defaults.value, files.value, retired, budget, { asking = "budget" }, files::refresh, { saved(it) },
             none = if (introductionUnderway(agent, itsWork, liveRuns.value.orEmpty(), held = waitingFor(agent, here.all.tools.value) != null || agent.holds.isNotEmpty()))
                 "${agent.name} is reading ${memoryOf(agent)} and writing its instructions."
@@ -132,7 +136,7 @@ fun AgentScreen(here: Here, id: String) {
         if (agent.deletedAt == null) Loaded(files, "Loading files…") {}
         if (agent.deletedAt == null) {
             FallbackLine(here, agent, defaults.value?.defaultFallbackChain.orEmpty(), retired, { saved(it) })
-            Label("Memory")
+            Part("Memory")
             Note("${agent.name} has a memory of its own. Only ${agent.name} reads it. " + when {
                 agent.archivedAt != null -> "It is kept for you to read, and nothing writes to it until you restore ${agent.name}."
                 !agent.independent -> "It uses company memory as well."
@@ -150,37 +154,37 @@ fun AgentScreen(here: Here, id: String) {
     }
 
     @Composable
-    fun Report(report: Agent) = if (desk) DeskRow(AnnotatedString(report.name), { here.go(AgentRoute(report.id)) }, note = report.title, leading = { AgentFace(report.id, report.name, size = 30.dp) })
+    fun Report(report: Agent) = if (desk) DeskRow(AnnotatedString(report.name), { here.go(AgentRoute(report.id)) }, note = report.title, line = false, leading = { AgentFace(report.id, report.name, size = 30.dp) })
         else ListRow(report.name, report.title, { here.go(AgentRoute(report.id)) }, noteLines = Int.MAX_VALUE)
 
     /** In a window its work is on the left, and what it is on the right, where both have room. */
     @Composable
     fun Parts(agent: Agent) = TwoParts(first = 1.25f, one = {
-        Label("Its tasks")
+        GroupName("Its tasks", itsTasks.size)
         if (liveTasks.value == null) Loaded(liveTasks, "Loading its tasks.") {}
         else if (itsTasks.isEmpty()) Note("${agent.name} has no tasks.")
         for (task in if (allTasks) itsTasks else itsTasks.take(8)) key(task.id) { TaskLine(task) }
         if (itsTasks.size > 8) TextLink(if (allTasks) "Recent tasks" else "All its tasks") { allTasks = !allTasks }
         if (agent.deletedAt == null) {
-            Label("Routines")
+            GroupName("Routines")
             Loaded(routines, "Loading routines…") { list ->
                 val own = list.filter { it.agentId == id }
                 if (own.isEmpty()) Note("No routine gives ${agent.name} work on a schedule.")
                 for (routine in own) key(routine.id) {
-                    DeskRow(AnnotatedString(routine.title), { here.go(RoutineRoute(routine.id)) }, noteLines = Int.MAX_VALUE,
+                    DeskRow(AnnotatedString(routine.title), { here.go(RoutineRoute(routine.id)) }, noteLines = Int.MAX_VALUE, line = false,
                         note = "${scheduleWords(routine.schedule)} (${routine.timeZone}) · ${nextWords(routine, here.all.now)}")
                 }
             }
             if (!retired) TextLink("New routine") { asking = "routine" }
         }
-        Label("Recent runs")
+        GroupName("Recent runs")
         if (allRuns && allAgentRuns.value == null) Loaded(allAgentRuns, "Loading its runs.") {}
         else if (liveRuns.value == null) Loaded(liveRuns, "Loading its runs.") {}
         else if (itsRuns.isEmpty()) Note("${agent.name} has not run yet.")
         for (run in itsRuns) key(run.id) { RunLine(run) }
         if (allRuns || itsRuns.isNotEmpty()) TextLink(if (allRuns) "Recent runs" else "All its runs") { allRuns = !allRuns }
         if (allRuns && (allAgentRuns.value?.size ?: 0) >= runLimit && runLimit < 500) PlainButton("Load older runs") { runLimit = (runLimit + 100).coerceAtMost(500) }
-        if (reports.isNotEmpty()) Label("Direct reports")
+        if (reports.isNotEmpty()) GroupName("Direct reports", reports.size)
         for (report in reports) key(report.id) { Report(report) }
         if (agent.deletedAt == null) Column(Modifier.padding(top = 26.dp)) { AgentConnectors(here, agent, defaults.value) }
     }) { Settings(agent) }
@@ -232,8 +236,8 @@ fun AgentScreen(here: Here, id: String) {
                         PlainButton("Archive", enabled = !work.busy) { asking = "archive" }
                     }
                 }
-                if (desk) Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AgentFace(id, agent.name, ring = line?.ring, mood = Mood.SLEEP.takeIf { retired }, size = 58.dp)
+                if (desk) Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AgentFace(id, agent.name, ring = line?.ring, mood = Mood.SLEEP.takeIf { retired }, size = 72.dp)
                     Top(title, meta, Modifier.weight(1f)) { acts() }
                 } else Say(title) {
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

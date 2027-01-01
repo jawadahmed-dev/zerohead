@@ -1,6 +1,5 @@
 package app.zerohead.mobile.screens.chats
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,12 +48,9 @@ import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.model.UiBlock
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
-import app.zerohead.mobile.parts.CardShape
-import app.zerohead.mobile.parts.Chevron
 import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.Note
-import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.StateWords
 import app.zerohead.mobile.parts.Text
@@ -124,7 +120,6 @@ internal fun ChatTask(
     val openParts = parts.any { it.task.status !in setOf("done", "cancelled") } || card.partsCount > card.parts.size && card.partsDone < card.partsCount
     val failed = card.ended == "failed"
     val name = here.all.nameOf(agent)
-    val desk = Zh.desk
     val title = if (result && card.ended != null) "The result of ${task.title}" else task.title
     val about: @Composable () -> Unit = {
         val from = card.fromAgentId?.let { "From ${here.all.nameOf(it)}" }
@@ -136,15 +131,9 @@ internal fun ChatTask(
         if (card.wait != null) HoldLine(here, holdOf(card.wait, name, here.all.now), agent, card.wait.root, refresh)
         else if (card.waitsForOthers && card.runId == null && card.ended == null) Note(if (openParts) "Waiting for the parts" else "Waiting for other work")
     }
-    Column(if (desk) Modifier.fillMaxWidth().background(Zh.colors.raised, CardShape).padding(horizontal = 14.dp, vertical = 10.dp) else Modifier.fillMaxWidth(), Arrangement.spacedBy(if (desk) 5.dp else 8.dp)) {
-        if (desk) {
-            card.routine?.let { routine -> TextLink(routine.title) { here.go(RoutineRoute(routine.id)) } }
-            Text(title, style = Zh.type.strong)
-            about()
-            LiveState(state, card.step)
-            waits()
-        } else Hang(if (card.ended == "done" && state.tone == Tone.NONE) Tone.DONE else state.tone, last = true) {
-            Column(Modifier.fillMaxWidth().press(onClick = open).heightIn(min = 44.dp).padding(top = HangTop, bottom = 2.dp)) {
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        Hang(if (card.ended == "done" && state.tone == Tone.NONE) Tone.DONE else state.tone, last = true) {
+            Column(Modifier.fillMaxWidth().press(onClick = open).heightIn(min = Finger).padding(top = HangTop, bottom = 2.dp)) {
                 Text(title, style = Zh.type.strong)
                 LiveState(state, card.step)
             }
@@ -157,7 +146,7 @@ internal fun ChatTask(
         if (card.partsCount > 0) {
             var show by rememberSaveable(entry.seq) { mutableStateOf(!result || card.ended == null) }
             val label = "${card.partsDone} of ${card.partsCount} done" + if (card.partsNeed > 0) " · ${card.partsNeed} need${if (card.partsNeed == 1) "s" else ""} you" else ""
-            CardFold(label, show, if (desk) Modifier else Modifier.padding(start = 32.dp)) { show = !show }
+            CardFold(label, show, Modifier.padding(start = 32.dp)) { show = !show }
             if (show) TaskParts(here, cards, card.parts, card.partsCount)
             // A question stays within reach even when its part is folded.
             for (part in parts) if (part.ask != null) key(part.ask.id) {
@@ -166,10 +155,10 @@ internal fun ChatTask(
                 TaskQuestion(here, cards, part.ask, who, refresh)
             }
         }
-        if (card.earlierCount > 0) Column(if (desk) Modifier else Modifier.padding(start = 32.dp), Arrangement.spacedBy(5.dp)) { Earlier(here, card) }
+        if (card.earlierCount > 0) Column(Modifier.padding(start = 32.dp), Arrangement.spacedBy(5.dp)) { Earlier(here, card) }
         if (tried && failed) Note("Asked $name to try again.")
-        Actions(if (desk) Modifier.padding(top = 5.dp) else Modifier.padding(start = 23.dp)) {
-            if (desk) OutlineButton("Open", onClick = open) else PlainButton("Open", onClick = open)
+        Actions(Modifier.padding(start = 23.dp)) {
+            PlainButton("Open", onClick = open)
             if (writable && result && card.ended != null) {
                 if (!failed && (entry.generation == null || entry.generation == chat.generation)) PlainButton("Reply", onClick = reply)
                 if (failed && !tried && card.asks.isEmpty() && task.status !in setOf("done", "cancelled")) PlainButton("Try again", enabled = !work.busy) {
@@ -180,9 +169,7 @@ internal fun ChatTask(
                     }
                 }
             }
-            if (writable && (card.runId != null || openParts && task.status !in setOf("done", "cancelled"))) {
-                if (desk) OutlineButton("Stop", icon = Lucide.Square) { stopping = true } else PlainButton("Stop") { stopping = true }
-            }
+            if (writable && (card.runId != null || openParts && task.status !in setOf("done", "cancelled"))) PlainButton("Stop") { stopping = true }
         }
         Trouble(work.error)
     }
@@ -218,43 +205,16 @@ private fun CardFold(words: String, open: Boolean, modifier: Modifier = Modifier
 
 private fun List<BotTaskPart>.flat(): List<BotTaskPart> = flatMap { listOf(it) + it.parts.flat() }
 
+/** Each part hangs on the line of the whole, and its own parts on a line of theirs. */
 @Composable
 private fun TaskParts(here: Here, cards: TaskCards, parts: List<BotTaskPart>, count: Int, depth: Int = 0) {
-    if (!Zh.desk) return PhoneParts(here, cards, parts, count, depth)
-    for (part in parts) key(part.task.id) {
-        val name = part.agentId?.let(here.all::nameOf) ?: "Unassigned"
-        val state = cards.states.card(part.task, part.agentId, part.state, part.ended)
-        val ring = when (state.tone) { Tone.YOU -> Ring.YOU; Tone.ALIVE -> Ring.WORKING; else -> null }
-        Column(Modifier.padding(start = if (depth in 1..3) 12.dp else 0.dp)) {
-            Row(Modifier.fillMaxWidth().press { here.go(TaskRoute(part.task.id)) }.heightIn(min = 44.dp).padding(vertical = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                AgentFace(part.agentId, name, ring = ring, size = 30.dp)
-                Column(Modifier.weight(1f)) {
-                    Text(part.task.title, style = Zh.type.button)
-                    Note(name)
-                    LiveState(state, part.step)
-                }
-                Chevron()
-            }
-            if (part.partsCount > 0) {
-                var open by rememberSaveable(part.task.id) { mutableStateOf(false) }
-                CardFold("${part.partsDone} of ${part.partsCount} done", open, Modifier.semantics { contentDescription = "Parts of ${part.task.title}" }) { open = !open }
-                if (open) TaskParts(here, cards, part.parts, part.partsCount, depth + 1)
-            }
-        }
-    }
-    if (count > parts.size) Note("Open the task for the other ${count - parts.size}.")
-}
-
-/** On a phone each part hangs on the line of the whole, and its own parts on a line of theirs. */
-@Composable
-private fun PhoneParts(here: Here, cards: TaskCards, parts: List<BotTaskPart>, count: Int, depth: Int) {
     Column(Modifier.fillMaxWidth()) {
         for (part in parts) key(part.task.id) {
             val name = part.agentId?.let(here.all::nameOf) ?: "Unassigned"
             val state = cards.states.card(part.task, part.agentId, part.state, part.ended)
             val ring = when (state.tone) { Tone.YOU -> Ring.YOU; Tone.ALIVE -> Ring.WORKING; else -> null }
             val content: @Composable () -> Unit = {
-                Row(Modifier.fillMaxWidth().press { here.go(TaskRoute(part.task.id)) }.heightIn(min = 44.dp).padding(vertical = 7.dp), Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().press { here.go(TaskRoute(part.task.id)) }.heightIn(min = Finger).padding(vertical = 7.dp), Arrangement.spacedBy(10.dp)) {
                     AgentFace(part.agentId, name, ring = ring, size = 30.dp)
                     Column(Modifier.weight(1f).padding(top = 4.dp)) {
                         Text(part.task.title, style = Zh.type.body.copy(fontWeight = FontWeight(500), lineHeight = 21.sp))
@@ -265,7 +225,7 @@ private fun PhoneParts(here: Here, cards: TaskCards, parts: List<BotTaskPart>, c
                 if (part.partsCount > 0) {
                     var open by rememberSaveable(part.task.id) { mutableStateOf(false) }
                     CardFold("${part.partsDone} of ${part.partsCount} done", open, Modifier.semantics { contentDescription = "Parts of ${part.task.title}" }) { open = !open }
-                    if (open) PhoneParts(here, cards, part.parts, part.partsCount, depth + 1)
+                    if (open) TaskParts(here, cards, part.parts, part.partsCount, depth + 1)
                 }
             }
             // Further in there is no width left for another line.

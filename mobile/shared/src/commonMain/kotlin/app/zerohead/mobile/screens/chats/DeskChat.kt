@@ -67,8 +67,8 @@ import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.delay
 
-/** How wide the messages get. */
-private val COLUMN = 700.dp
+/** How wide the messages get: as much as is easy to read. */
+private val COLUMN = 680.dp
 
 /** A task opened here takes the agent panel's place. The chat keeps its list, draft and files. */
 @Composable
@@ -106,6 +106,9 @@ internal class DeskChat(private val desk: Desk, /** What it is remembered under 
 
     /** There is room for it beside the messages. */
     var fits by mutableStateOf(false)
+
+    /** So low a window that the head over the messages stays one row. */
+    var low by mutableStateOf(false)
     val panel: Boolean get() = wanted && fits
 
     fun turnPanel() {
@@ -146,8 +149,13 @@ internal fun TalkFrame(desk: DeskChat?, open: Boolean, panel: @Composable () -> 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = maxWidth
         val width = rememberWidth(CHAT_PANEL)
-        val fits = room >= CHAT_PANEL.least + CHAT_PANEL.rest
-        LaunchedEffect(fits) { desk.fits = fits }
+        // Beside a list a third column would take the room of the words.
+        val fits = room >= if (LocalPane.current?.whole == false) 860.dp else CHAT_PANEL.least + CHAT_PANEL.rest
+        val low = maxHeight < 640.dp
+        LaunchedEffect(fits, low) {
+            desk.fits = fits
+            desk.low = low
+        }
         val beside = fits && open
         val left = if (beside) room - width.now(room) else room
         Row(Modifier.fillMaxSize()) {
@@ -169,7 +177,7 @@ internal fun ChatFrame(here: Here, desk: DeskChat?, agent: String?, name: String
         else if (agent != null) BotPanel(here, agent, name, { desk?.turnPanel() }, results)
     }, chat)
 
-/** Finds words in this chat (`Ctrl+F`): the newest first, and Enter goes on to the one before it. */
+/** Under the head, finds words in this chat (`Ctrl+F`): the newest first, and Enter goes on to the one before it. */
 @Composable
 internal fun FindBar(here: Here, chat: BotConversation, desk: DeskChat, sides: Dp, onHit: (Long) -> Unit) {
     val keys = LocalDesk.current?.keys ?: return
@@ -199,7 +207,7 @@ internal fun FindBar(here: Here, chat: BotConversation, desk: DeskChat, sides: D
     }
     Back { desk.finding = false }
     Column(
-        Modifier.fillMaxWidth().background(Zh.colors.hover).padding(start = sides, end = sides, top = 6.dp, bottom = 6.dp)
+        Modifier.fillMaxWidth().padding(start = sides, end = sides, top = 6.dp, bottom = 6.dp)
             .onPreviewKeyEvent {
                 when {
                     keys.pressed(Shortcut.FIND_NEXT, it) -> true.also { go(at + 1) }

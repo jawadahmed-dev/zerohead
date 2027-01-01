@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.ProjectChanges
@@ -44,6 +45,10 @@ import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.press
+import app.zerohead.mobile.parts.Finger
+import app.zerohead.mobile.parts.FoldLine
+import app.zerohead.mobile.parts.GroupName
+import app.zerohead.mobile.parts.NeedsHead
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
@@ -106,36 +111,44 @@ internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Uni
     val unpriced = spent.any { it.unpricedInputTokens > 0 || it.unpricedOutputTokens > 0 }
     val budget = here.all.budgets.value?.budgets?.firstOrNull { it.agentId == agent }
     fun refresh() { bots.refresh(); here.all.bots.refresh() }
+    val desk = Zh.desk
+
+    @Composable
+    fun Group(text: String, count: Int = 0) = if (desk) GroupName(text, count) else Label(text)
 
     Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (close == null) IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
-            Text("What ${bot?.name ?: name} is on", if (close == null) Modifier else Modifier.weight(1f).padding(start = 14.dp), Zh.type.strong)
+            Text("What ${bot?.name ?: name} is on", if (close == null) Modifier else Modifier.weight(1f).padding(start = 14.dp), if (close == null) Zh.type.strong else Zh.type.label.copy(fontSize = 17.sp))
             if (close != null) IconButton(Lucide.X, "Close the panel", key = app.zerohead.mobile.desktop.Shortcut.PANEL, onClick = close)
         }
         Screen {
             if (work.error != null || bots.error != null) item { Trouble(work.error ?: bots.error) }
-            if (asks.isNotEmpty()) item { Label("Needs you", top = 0.dp) }
+            if (asks.isNotEmpty()) item {
+                if (!desk) Label("Needs you", top = 0.dp)
+                else NeedsHead(asks.size, Modifier.padding(bottom = 4.dp))
+            }
             items(asks, { "ask/${it.id}" }) { ask ->
                 PanelLine(ask.title, null, Tone.YOU) { here.go(ask.approvalId?.let(::ApprovalRoute) ?: ItemRoute(ask.id)) }
             }
             val waiting = tasks.filter { it.open }
-            if (waiting.isNotEmpty()) item { Label("Work") }
+            if (waiting.isNotEmpty()) item { Group("Work", waiting.size) }
             items(waiting, { "work/${it.id}" }) { task ->
-                ListRow(task.title, states(task).text, { here.go(TaskRoute(task.id)) }, line = false)
+                ListRow(task.title, states(task).text, { here.go(TaskRoute(task.id)) }, line = false, close = desk)
             }
             val team = here.all.inOrder.filter { it.reportsTo == agent }
-            if (team.isNotEmpty()) item { Label("Works for $name") }
+            if (team.isNotEmpty()) item { Group("Works for $name", team.size) }
             items(team, { "team/${it.id}" }) { one ->
                 val line = here.all.lines[one.id]
                 ListRow(one.name, line?.text, {
                     val chat = here.all.bots.value?.bots?.firstOrNull { it.agentId == one.id }?.taskId
                     if (chat != null) here.openChat(chat, one.name) else here.go(AgentRoute(one.id))
-                }, noteLines = 2, line = false, leading = { AgentFace(one.id, one.name, ring = line?.ring) })
+                }, noteLines = 2, line = false, close = desk, leading = { AgentFace(one.id, one.name, ring = line?.ring) })
             }
+            val threads = orderedThreads(bot?.threads.orEmpty().filter { isListed(it, drafts?.holds(here.key("chat/${it.taskId}")) == true, null) })
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Label("Threads", top = 10.dp)
+                    if (desk) GroupName("Threads", threads.size, top = 12.dp) else Label("Threads", top = 10.dp)
                     if (bot != null && bot.closed == null) IconButton(Lucide.Plus, "New thread", enabled = !work.busy) {
                         work.run {
                             val thread = api.createThread(agent, threadKey, "now")
@@ -146,10 +159,11 @@ internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Uni
                     }
                 }
             }
-            val threads = orderedThreads(bot?.threads.orEmpty().filter { isListed(it, drafts?.holds(here.key("chat/${it.taskId}")) == true, null) })
             if (threads.isEmpty()) item { Note("No threads yet.") }
             items(threads, { "thread/${it.taskId}" }) { thread ->
-                PanelLine(thread.title, threadWord(thread), threadTone(thread.state)) { here.go(ChatRoute(thread.taskId, name)) }
+                val go = { here.go(ChatRoute(thread.taskId, name)) }
+                if (desk) Hang(threadTone(thread.state), last = thread === threads.last()) { WorkLine(thread.title, null, "", thread.state, "", go, threadWord(thread)) }
+                else PanelLine(thread.title, threadWord(thread), threadTone(thread.state), go)
             }
             if ((bot?.moreThreads ?: 0) > 0 && bots.value == null) item {
                 PlainButton("Show more threads", onClick = bots::refresh)
@@ -157,7 +171,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Uni
             if ((bot?.archivedThreads ?: 0) > 0) item {
                 PlainButton("Archived threads · ${bot?.archivedThreads}") { open = "archived" }
             }
-            item { Label("Results") }
+            item { Group("Results") }
             live(results, "Loading results…") { page ->
                 val rows = taskResults?.with(page.items) ?: page.items
                 if (rows.isEmpty()) item { Note("No results yet.") }
@@ -169,7 +183,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Uni
             }
             if (finished) items(done, { "done/${it.id}" }) { task ->
                 ListRow(task.title, states(task).text,
-                    { here.go(TaskRoute(task.id)) }, line = false)
+                    { here.go(TaskRoute(task.id)) }, line = false, close = desk)
             }
             item { Fold("Files and memory", filesOpen) { filesOpen = !filesOpen } }
             if (filesOpen) {
@@ -275,7 +289,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Uni
 
 @Composable
 private fun PanelLine(title: String, detail: String?, tone: Tone, open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().press(onClick = open).heightIn(min = 44.dp).padding(vertical = 5.dp),
+    Row(Modifier.fillMaxWidth().press(onClick = open).heightIn(min = Finger).padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Dot(tone)
         Text(title, Modifier.weight(1f))
@@ -293,7 +307,8 @@ internal fun threadTone(state: String) = when (state) {
 
 @Composable
 private fun Fold(text: String, open: Boolean, toggle: () -> Unit) {
-    PlainButton(text, icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight, onClick = toggle)
+    if (Zh.desk) FoldLine(text, open, onClick = toggle)
+    else PlainButton(text, icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight, onClick = toggle)
 }
 
 @Composable

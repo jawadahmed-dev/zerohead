@@ -69,3 +69,7 @@ internal fun NeedsHead(count: Int, modifier: Modifier = Modifier) = Row(modifier
 @Composable
 internal fun QuietHead(text: String, modifier: Modifier = Modifier) =
     Text(text, modifier.semantics { heading() }, Zh.type.quiet, Zh.colors.textSecondary)
+
+/** That name over its group in a window, with how many there are. */
+@Composable
+internal fun GroupName(text: String, count: Int = 0, top: Dp = 22.dp) = QuietHead(if (count > 0) "$text, $count" else text, Modifier.padding(top = top, bottom = 6.dp))

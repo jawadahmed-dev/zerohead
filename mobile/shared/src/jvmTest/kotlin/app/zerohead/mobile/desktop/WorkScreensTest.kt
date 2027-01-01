@@ -122,6 +122,24 @@ class WorkScreensTest {
         see("New agent")
     }
 
+    @Test
+    fun theTeamIsATreeInEveryLook() {
+        for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) openDesk(OFFICE, look, 1440, 900, chosen = mapOf("zerohead.design" to design)) {
+            team()
+            see("On their own, 1")
+            picture("team-tree-$design-${look.file}")
+            check("the team, $design, ${look.file}")
+            press("Delegation flow")
+            see("Draw the poster")
+            picture("team-flow-$design-${look.file}")
+            check("what they gave each other, $design, ${look.file}")
+            press("Ada")
+            see("Recent runs")
+            picture("team-agent-$design-${look.file}")
+            check("an agent, $design, ${look.file}")
+        }
+    }
+
     private fun order(from: JsonObject) = from.getValue("agent_ids").jsonArray.map { it.jsonPrimitive.content }
 
     @Test

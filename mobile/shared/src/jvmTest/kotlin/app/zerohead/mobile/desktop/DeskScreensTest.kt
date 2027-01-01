@@ -39,7 +39,7 @@ private fun longChat(count: Int): String {
 
 /** From Team, where a chat has all the room. From Today it opens beside the path. */
 internal fun TestPhone.openAda() {
-    see("need you")
+    waitFor("Today") { has("need you") || has("needs you.") }
     press("Team")
     press(ui.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes()
         .flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }.first { it.startsWith("Ada, ") })
@@ -117,6 +117,7 @@ class DeskScreensTest {
             picture("desk-find")
             key(at, Key.Enter)
             see("2 of 2")
+            picture("desk-find-back")
             see("Answer 40")
             see("Back to latest")
             press("Close")
