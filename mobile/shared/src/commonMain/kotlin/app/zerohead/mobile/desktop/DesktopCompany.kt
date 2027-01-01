@@ -21,7 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -178,7 +177,7 @@ internal fun DesktopCompany(
                     }
                 }
             }
-            if (company.id.isNotEmpty()) here?.let { Dock(it, room - over.taken, high, Modifier.align(Alignment.BottomStart).padding(start = AIR + 4.dp, bottom = AIR + 2.dp)) }
+            if (company.id.isNotEmpty()) here?.let { DockPlace(it, room - over.taken, high) }
         }
         val open = here
         if (open != null) KeepSending(open)

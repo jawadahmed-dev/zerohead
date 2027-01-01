@@ -1,6 +1,9 @@
 package app.zerohead.mobile.desktop
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -10,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -96,11 +100,13 @@ import app.zerohead.mobile.theme.Zh
 internal val TOP_ROW = 50.dp
 private val DOCK = 80.dp
 private val LOW_DOCK = 54.dp
+private val UNDER = 24.dp
+private val LOW_AIR = 12.dp
 private val PLACE = 68.dp
 private val FACE = 88.dp
 
 /** What the bar at the bottom takes of a window that is [height] high, with a little air over it. In a low one it has no words. */
-internal fun dockRoom(height: Dp): Dp = (if (isLow(height)) LOW_DOCK else DOCK) + AIR * 2 + 4.dp
+internal fun dockRoom(height: Dp): Dp = (if (isLow(height)) LOW_DOCK + LOW_AIR else DOCK + UNDER) + 12.dp
 
 private fun isLow(height: Dp) = height < 600.dp
 
@@ -147,11 +153,21 @@ internal suspend fun Here.meet(agent: Agent, bot: BotRow?, way: Int = 1) =
     startBeside(if (!canChat(agent)) AgentRoute(agent.id) else ChatRoute(bot?.taskId ?: api.chats.open(agent.id).taskId, agent.name), way)
 
 /**
+ * Where the bar stands: in the middle of what is free beside what is open at the right. When that opens or
+ * closes, the bar glides to its new middle.
+ */
+@Composable
+internal fun BoxScope.DockPlace(here: Here, free: Dp, height: Dp) {
+    val width by animateDpAsState(free, if (Zh.still) snap() else spring(dampingRatio = 0.85f, stiffness = 260f), label = "bar")
+    Box(Modifier.align(Alignment.BottomStart).width(width).padding(bottom = if (isLow(height)) LOW_AIR else UNDER), Alignment.BottomCenter) { Dock(here, free, height) }
+}
+
+/**
  * The bar at the bottom of the window: the four places, then the teammates that matter now, and
  * everybody behind the last one. It is as wide as [room] lets it, and shows as many as fit.
  */
 @Composable
-internal fun Dock(here: Here, room: Dp, height: Dp, modifier: Modifier = Modifier) {
+private fun Dock(here: Here, room: Dp, height: Dp) {
     val all = here.all
     val low = isLow(height)
     val bots = all.bots.value?.bots.orEmpty().associateBy { it.agentId }
@@ -176,7 +192,7 @@ internal fun Dock(here: Here, room: Dp, height: Dp, modifier: Modifier = Modifie
     ).take(fit).map { it.id }
     val shown = rememberFaces(here.company.id, wanted, still = near || inside).mapNotNull { id -> all.agentList.firstOrNull { it.id == id } }
     val shape = corner((if (low) LOW_DOCK else DOCK) / 2)
-    Column(modifier) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Trouble(work.error, Modifier.background(Zh.colors.raised, ControlShape).padding(horizontal = 12.dp))
         val open = shown.firstOrNull { here.showing(it, bots[it.id]) }
         val places = remember { Glide() }
