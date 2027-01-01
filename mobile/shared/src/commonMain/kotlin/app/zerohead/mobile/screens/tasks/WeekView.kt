@@ -1,10 +1,12 @@
 package app.zerohead.mobile.screens.tasks
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -12,8 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,7 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -29,6 +38,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.projects
@@ -92,7 +102,7 @@ private fun WeekPage(here: Here, width: Dp, top: @Composable () -> Unit) {
                 Box(Modifier.padding(bottom = 8.dp)) { add() }
             } else {
                 top()
-                add()
+                Box(if (desk) Modifier else Modifier.padding(top = 10.dp, bottom = 6.dp)) { add() }
             }
             made?.let { (who, task) ->
                 Row(Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -112,7 +122,7 @@ private fun WeekPage(here: Here, width: Dp, top: @Composable () -> Unit) {
                         if (maxWidth < 740.dp) Column { for (day in week) Day(here, day, today = day === week[0]) }
                         else Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) { for (day in week) DayColumn(here, day, today = day === week[0], Modifier.weight(1f)) }
                     }
-                } else items(week, key = { it.date.toString() }) { Day(here, it, today = it === week[0]) }
+                } else items(week, key = { it.date.toString() }) { Stop(here, it, today = it === week[0]) }
                 item { GroupName("Next up", Modifier.padding(top = 24.dp, bottom = 4.dp)) }
                 items(list.sortedWith(compareBy({ it.paused }, { it.nextDueAt ?: Long.MAX_VALUE })), key = { it.id }) { routine ->
                     Next(here, routine, now, !work.busy, { asking = routine }) {
@@ -193,6 +203,33 @@ private fun Day(here: Here, day: WeekDay, today: Boolean) = Row(
     Column(Modifier.weight(1f)) {
         if (day.items.isEmpty()) Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) { Note("Nothing") }
         for (item in day.items) Due(here, item)
+    }
+}
+
+@Composable
+internal fun WeekTitle() = Text("Every week", Modifier.semantics { heading() }, Zh.type.say.copy(fontSize = 32.sp))
+
+/** A day on a phone: a stop on the way through the week, dotted because it is only planned. */
+@Composable
+private fun Stop(here: Here, day: WeekDay, today: Boolean) {
+    val line = Zh.colors.fieldLine
+    Row(
+        Modifier.fillMaxWidth().drawBehind {
+            val x = 10.dp.toPx()
+            drawLine(line, Offset(x, if (today) 24.dp.toPx() else 0f), Offset(x, size.height), 2.5.dp.toPx(), StrokeCap.Round, PathEffect.dashPathEffect(floatArrayOf(0.1f, 8.dp.toPx())))
+        },
+    ) {
+        Box(Modifier.width(38.dp).padding(top = if (today) 14.dp else 18.dp, start = if (today) 0.dp else 3.5.dp)) {
+            Box(Modifier.size(if (today) 20.dp else 13.dp).background(Zh.colors.page, CircleShape).border(if (today) 3.dp else 2.5.dp, if (today) Zh.colors.text else line, CircleShape))
+        }
+        Column(Modifier.weight(1f).padding(bottom = if (day.items.isEmpty()) 0.dp else 8.dp)) {
+            FlowRow(Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { heading() }, Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text("${weekdayWords.values.elementAt(day.date.dayOfWeek.ordinal)} ${day.date.day}", Modifier.padding(top = 11.dp), Zh.type.label)
+                val words = listOfNotNull("Today".takeIf { today }, "Nothing".takeIf { day.items.isEmpty() })
+                if (words.isNotEmpty()) Text(words.joinToString(", "), Modifier.padding(top = 11.dp), Zh.type.small, Zh.colors.textMuted)
+            }
+            for (item in day.items) Due(here, item)
+        }
     }
 }
 
