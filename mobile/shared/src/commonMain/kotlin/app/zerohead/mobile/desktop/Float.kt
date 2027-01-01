@@ -1,5 +1,6 @@
 package app.zerohead.mobile.desktop
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.mountains
@@ -63,7 +65,7 @@ internal val LocalBackdrop = staticCompositionLocalOf { Backdrop() }
 internal val BACKDROP = 216.dp
 
 @Composable
-internal fun Landscape(backdrop: Backdrop) {
+internal fun Landscape(backdrop: Backdrop, /** What lies over it at the right. The peaks stand beside that. */ taken: Dp) {
     val list = backdrop.list ?: return
     val colors = Zh.colors
     val printed = Zh.look.printed
@@ -71,11 +73,12 @@ internal fun Landscape(backdrop: Backdrop) {
     val noise = imageResource(Res.drawable.grain)
     val grain = remember(noise) { ShaderBrush(ImageShader(noise, TileMode.Repeated, TileMode.Repeated)) }
     val up by animateFloatAsState(if (backdrop.sun) 0f else 1.5f, if (Zh.still) snap() else tween(1400, easing = Ease), label = "sun")
+    val aside by animateDpAsState(if (taken > 0.dp) taken - 140.dp else 0.dp, if (Zh.still) snap() else tween(420, easing = Ease), label = "peaks")
     Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
         val high = BACKDROP.toPx()
         val gone = if (list.firstVisibleItemIndex > 0) high else list.firstVisibleItemScrollOffset.toFloat()
         if (gone < high) clipRect(bottom = high - gone) {
-            translate(top = -gone) { mountainScene(Size(size.width, high), colors, printed, art, grain, up, wide = 820.dp.toPx(), radius = 46.dp.toPx(), fade = 84.dp.toPx()) }
+            translate(top = -gone) { mountainScene(Size(size.width, high), colors, printed, art, grain, up, wide = 820.dp.toPx(), radius = 46.dp.toPx(), fade = 84.dp.toPx(), aside = aside.toPx()) }
         }
     }
 }

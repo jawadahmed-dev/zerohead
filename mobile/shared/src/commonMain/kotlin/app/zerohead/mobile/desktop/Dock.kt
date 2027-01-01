@@ -113,8 +113,9 @@ internal fun TopRow(here: Here, room: Dp) = Row(
     val some = here.company.id.isNotEmpty()
     val ink = Zh.colors.text
     val now = here.sections.now
-    Box(Modifier.weight(1f)) { CompanyButton(here, Modifier.widthIn(max = 320.dp)) }
+    CompanyButton(here, Modifier.widthIn(max = 320.dp))
     if (some && room >= 1000.dp) MoneyLeft(here)
+    Spacer(Modifier.weight(1f))
     if (some) {
         IconButton(Lucide.Search, "Search workspace", color = ink, size = 19.dp, key = Shortcut.SEARCH) { here.go(SearchRoute) }
         IconButton(Lucide.NotebookPen, "Capture", color = ink, size = 19.dp, key = Shortcut.CAPTURE) { here.go(CaptureRoute) }
@@ -206,12 +207,14 @@ internal fun Dock(here: Here, room: Dp, height: Dp, modifier: Modifier = Modifie
                         Text("${all.agentList.size}", style = Zh.type.small.copy(fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight(650)))
                     }
                 }
+                // As tall as the team is, roughly. What does not fit scrolls.
+                val tall = 84.dp + 40.dp * all.agentList.size + 26.dp * all.teams.value.orEmpty().size + 28.dp * bots.values.sumOf { minOf(it.threads.size, 4) }
                 // It is there until it has gone back into the bar.
                 val seen = remember { MutableTransitionState(false) }
                 seen.targetState = everybody
                 if (seen.currentState || seen.targetState) Popup(OverTheBar, { everybody = false }, PopupProperties(focusable = true)) {
                     Turned(false) {
-                        AnimatedVisibility(seen, enter = upIn, exit = downOut) { Box(Modifier.padding(AIR).floats().width(360.dp).heightIn(max = (height - dockRoom(height) - AIR).coerceIn(200.dp, 720.dp)).padding(10.dp).semantics { paneTitle = "Everybody" }) {
+                        AnimatedVisibility(seen, enter = upIn, exit = downOut) { Box(Modifier.padding(AIR).floats().width(360.dp).heightIn(max = minOf(height - dockRoom(height) - AIR, 720.dp, tall).coerceAtLeast(200.dp)).padding(10.dp).semantics { paneTitle = "Everybody" }) {
                             TeamList(here)
                         } }
                     }
@@ -296,7 +299,7 @@ private fun Face(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int, on: B
                 Text(agent.name, style = Zh.type.small.copy(fontSize = 11.sp, lineHeight = 13.sp, textAlign = TextAlign.Center), color = if (on) Zh.colors.text else Zh.colors.textSecondary, maxLines = 2)
             }
         }
-        if (waits > 0) NeedsDisc(waits, Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 2.dp))
+        if (waits > 0) NeedsDisc(waits, Modifier.align(Alignment.TopEnd).offset(x = if (low) 0.dp else (-8).dp, y = if (low) (-2).dp else 0.dp))
         else if ((bot?.unread ?: 0) > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = (-20).dp, y = 8.dp).size(8.dp).background(Zh.colors.text, CircleShape))
     }
 }

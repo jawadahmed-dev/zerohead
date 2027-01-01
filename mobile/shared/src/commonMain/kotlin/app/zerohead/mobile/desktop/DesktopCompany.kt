@@ -143,7 +143,7 @@ internal fun DesktopCompany(
             val room = maxWidth
             val high = maxHeight
             val foot = if (company.id.isEmpty()) 0.dp else dockRoom(high)
-            Landscape(backdrop)
+            Landscape(backdrop, over.taken)
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().height(TOP_ROW)) { here?.let { TopRow(it, room) } }
                 Column(Modifier.weight(1f).fillMaxWidth().semantics { isTraversalGroup = true }) {

@@ -103,6 +103,7 @@ internal fun SevenDays(here: Here, modifier: Modifier = Modifier) {
             }
         }
         val today = days.last().count
-        Note("$sum ${if (sum == 1) "task" else "tasks"} finished, ${if (today == 0) "none" else "$today"} of them today", Modifier.padding(top = 10.dp))
+        val tasksDone = "$sum ${if (sum == 1) "task" else "tasks"} finished"
+        Note(if (today == sum) "$tasksDone, all of it today" else "$tasksDone, ${if (today == 0) "none" else "$today"} of them today", Modifier.padding(top = 10.dp))
     }
 }

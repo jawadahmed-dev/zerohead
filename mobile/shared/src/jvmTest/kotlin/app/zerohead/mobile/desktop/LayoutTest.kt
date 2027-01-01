@@ -45,14 +45,18 @@ internal fun TestPhone.key(at: TestDesk, key: Key, control: Boolean = false, shi
 
 class LayoutTest {
     @Test
-    fun theSidebarHasThePlacesAndTheTeam() = openDesk {
+    fun theBarHasThePlacesAndTheTeam() = openDesk {
         see("need you")
         for (name in listOf("Today, 3 things need you", "Tasks", "Library", "Team", "Settings", "More")) assertTrue(count(name) > 0, name)
         see("Ada, Writes and answers")
         // The role is read once, also when the line of a teammate at rest begins with it.
         for (row in labels().filter { it.startsWith("Ada, ") || it.startsWith("Bo, ") }) assertEquals(row.split(", ").distinct().joinToString(), row)
-        // What the month cost stands at its foot.
+        // What the month cost stands at the top, and with its budget under More.
+        see("this month")
+        press("More")
         see("Spent this month")
+        escape()
+        gone("Spent this month")
         picture("desk-today")
         check("the first screen")
     }
@@ -79,7 +83,7 @@ class LayoutTest {
     }
 
     @Test
-    fun aNarrowWindowShowsOneOfThem() = openDesk(width = 820) {
+    fun aNarrowWindowShowsOneOfThem() = openDesk(width = 700) {
         see("need you")
         press("Tasks")
         press("Compare the prices of three suppliers")
@@ -130,6 +134,8 @@ class LayoutTest {
             assertTrue(has("need you"), "the path is still there")
             picture("desk-path-chat-$design-${look.file}")
             check("Today with a chat")
+            // The first one closes the chat, and the lead is back. The second one puts him away.
+            press("Close")
             press("Close")
             gone("Message Ada")
             // What is open on the right has its buttons there.
@@ -163,13 +169,15 @@ class LayoutTest {
     }
 
     @Test
-    fun theEdgeOfTheSidebarIsDraggedAndKept() = openDesk { at ->
-        see("need you")
+    fun theEdgeOfWhatIsOpenIsDraggedAndKept() = openDesk { at ->
+        press("Tasks")
+        press("Compare the prices of three suppliers")
+        see("And with shipping?")
         ui.onRoot().performMouseInput {
-            moveTo(Offset(257f, 400f)); press(); moveTo(Offset(300f, 400f)); moveTo(Offset(337f, 400f)); release()
+            moveTo(Offset(720f, 400f)); press(); moveTo(Offset(680f, 400f)); moveTo(Offset(640f, 400f)); release()
         }
         ui.waitForIdle()
-        assertTrue(at.platform.settings.get("zerohead.sidebar_width")?.toInt() in 320..340)
+        assertTrue(at.platform.settings.get("zerohead.open_width")?.toInt() in 625..655)
     }
 
     @Test

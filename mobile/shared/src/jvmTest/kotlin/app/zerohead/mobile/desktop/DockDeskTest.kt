@@ -41,8 +41,8 @@ class DockDeskTest {
         see("Add a teammate")
         picture("dock-everybody")
         check("everybody")
-        pressLast("Kit, ")
-        see("Message Kit")
+        pressLast("Ada, ")
+        see("Message Ada")
         gone("Add a teammate")
     }
 

@@ -474,12 +474,12 @@ private fun Head(day: String, room: Dp, sun: Boolean) {
 }
 
 /** The sky, the sun behind the peaks on the right, [up] from 0 (risen) to 1.5 (set), and the way it fades into the page. */
-internal fun DrawScope.mountainScene(size: Size, colors: Colors, printed: Boolean, art: ImageBitmap, grain: Brush, up: Float, wide: Float, radius: Float, fade: Float) {
+internal fun DrawScope.mountainScene(size: Size, colors: Colors, printed: Boolean, art: ImageBitmap, grain: Brush, up: Float, wide: Float, radius: Float, fade: Float, aside: Float = 0f) {
     drawRect(if (printed) SolidColor(colors.sky) else Brush.verticalGradient(listOf(lerp(colors.sky, colors.page, 0.78f), colors.sky), 0f, size.height), size = size)
     drawRect(grain, size = size, alpha = 0.55f)
     if (printed) dots(lerp(colors.sky, colors.text, 0.17f), Rect(Offset.Zero, size), 5.dp.toPx(), 0.8.dp.toPx())
     val height = wide * 876 / 1800
-    val left = size.width - wide
+    val left = size.width - wide - aside
     // A wide one is cut at its foot and not at its peaks.
     val top = maxOf(size.height - height, -height * 0.1f)
     val middle = Offset(left + wide * 0.7f, top + height * 0.24f + 2 * radius * up)
