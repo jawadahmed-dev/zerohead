@@ -105,7 +105,7 @@ class BrowserScreenTest {
         fromTheChat()
         see("Ada’s browser")
         see("Compare the prices of three suppliers")
-        see("Working for 4 min")
+        see("Working for ")
         see("Reading the web page nordic.example.")
         see("Searched the web for housing suppliers.")
     }

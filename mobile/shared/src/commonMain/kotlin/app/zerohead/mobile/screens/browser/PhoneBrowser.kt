@@ -93,7 +93,7 @@ internal fun PhoneBrowser(
     val about = remember(here.api) { StageAbout() }
     var ending by remember { mutableStateOf<Run?>(null) }
     val shape = corner(20.dp)
-    val frame = Modifier.clip(shape).background(Zh.colors.raised).then(if (Zh.look.printed) Modifier.border(1.dp, Zh.colors.fieldLine, shape) else Modifier)
+    val frame = Modifier.clip(shape).background(if (session.mine) Zh.colors.side else Zh.colors.raised).then(if (Zh.look.printed) Modifier.border(1.dp, Zh.colors.fieldLine, shape) else Modifier)
     // The same picture goes on when the owner takes over. Only its frame is another one then.
     val using by rememberUpdatedState(send)
     val stage = remember(here.api) { movableContentOf { now: BrowserSession, modifier: Modifier -> BrowserStage(here, now, modifier, { using(it) }, flat = false, about = about) } }
@@ -106,7 +106,7 @@ internal fun PhoneBrowser(
             stage(session, Modifier.weight(1f).fillMaxWidth().padding(horizontal = Around).then(frame))
             TypeRow(send, flat = false)
         } else {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Around)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Around).padding(top = 6.dp)) {
                 Column(frame) {
                     session.url?.takeIf(String::isNotBlank)?.let { url ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 16.dp), Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {

@@ -75,6 +75,9 @@ import app.zerohead.mobile.theme.Zh
 /** The most that one message can hold. */
 private const val LONGEST = 64_000
 
+/** Between two messages on a phone. */
+internal val TalkGap = 12.dp
+
 /** It stands at its newest message. The list is reversed, and its first item is what goes on now. */
 internal val LazyListState.atNewest: Boolean get() = firstVisibleItemIndex <= 1 && firstVisibleItemScrollOffset < 80
 
@@ -95,7 +98,7 @@ internal fun ColumnScope.TalkList(
     Box(Modifier.weight(1f)) {
         PageConversation(list) {
             LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(sides, 12.dp + room, sides, 12.dp),
-                reverseLayout = true, verticalArrangement = Arrangement.spacedBy(if (Zh.desk) 9.dp else 16.dp, if (filling) Alignment.Bottom else Alignment.Top)) { if (arriving == null) content() else arriving.some(this, content) }
+                reverseLayout = true, verticalArrangement = Arrangement.spacedBy(if (Zh.desk) 9.dp else TalkGap, if (filling) Alignment.Bottom else Alignment.Top)) { if (arriving == null) content() else arriving.some(this, content) }
         }
         head?.invoke()
         if (Zh.desk) {
@@ -128,7 +131,7 @@ internal fun NewLine() = Row(Modifier.fillMaxWidth(), horizontalArrangement = Ar
 }
 
 @Composable
-internal fun WorkingLine(words: String, stop: (() -> Unit)?) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+internal fun WorkingLine(words: String, stop: (() -> Unit)?) = Row(Modifier.padding(start = if (Zh.desk) 0.dp else 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
     Dot(Tone.ALIVE)
     Note(words, Modifier.weight(1f, fill = false))
     if (stop != null) PlainButton("Stop", onClick = stop)

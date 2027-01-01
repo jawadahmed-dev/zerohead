@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -122,6 +123,13 @@ private fun EmojiMenu(bot: String, current: String?, onClose: () -> Unit, onReac
     Note("$bot sees it with your next message.")
 }
 
+/** Its buttons are 44 dp high and its words are not, so it may stand a little nearer to what it is about. */
+private fun Modifier.closer() = layout { measurable, constraints ->
+    val it = measurable.measure(constraints)
+    val up = 6.dp.roundToPx()
+    layout(it.width, it.height - 2 * up) { it.place(0, -up) }
+}
+
 /** Entries that only keep their place, and are drawn by nothing. */
 internal val UNSEEN = setOf("taken_back", "folded")
 
@@ -207,7 +215,7 @@ internal fun ChatEntry(
             )
         }
         if (!owner && message) {
-            Row(if (desk) Modifier else Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(if (desk) Modifier else Modifier.padding(start = 4.dp).closer(), verticalAlignment = Alignment.CenterVertically) {
                 if (!desk) Note(whenWords)
                 if (run != null) {
                     val seconds = if (run.startedAt != null && run.finishedAt != null) ((run.finishedAt - run.startedAt) / 1000).coerceAtLeast(0) else null

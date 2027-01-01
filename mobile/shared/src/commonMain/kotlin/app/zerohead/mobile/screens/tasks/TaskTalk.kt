@@ -150,6 +150,7 @@ import app.zerohead.mobile.screens.chats.RefusedComesBack
 import app.zerohead.mobile.screens.chats.SentMessage
 import app.zerohead.mobile.screens.chats.TalkBox
 import app.zerohead.mobile.screens.chats.TalkFrame
+import app.zerohead.mobile.screens.chats.TalkGap
 import app.zerohead.mobile.screens.chats.TalkHead
 import app.zerohead.mobile.screens.chats.TalkList
 import app.zerohead.mobile.screens.chats.WorkingLine
@@ -443,7 +444,7 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                         when {
                             going != null -> Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                                 WorkingLine("${here.all.nameOf(going.agentId)} is working", if (desk == null) ({ stopping = true }) else null)
-                                Note(RunLiveWords(here, going, "Getting ready"), Modifier.padding(start = 16.dp))
+                                Note(RunLiveWords(here, going, "Getting ready"), Modifier.padding(start = if (desk == null) 19.dp else 16.dp))
                             }
                             runList.any { !it.isOver } -> Note("${here.all.nameOf(runList.first { !it.isOver }.agentId)} starts in a moment.")
                             wait != null -> WaitLine(here, task, wait, assignee?.id, { refresh() }) { editing = true; showDetails() }
@@ -489,6 +490,7 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
                         if (prior == null || chatDay(prior.at, now) != day) DayLine(day)
                         if (prior != null && from != null && prior.at <= from && part.at > from) NewLine()
                         Part(here, task, part, who, wants?.rest.takeIf { part === answer }, story.takeIf { part is Ended && part.run.id == last?.id },
+                            below = parts.getOrNull(index - 1) is Handed,
                             newest = part is Ended && going == null && outOfTime == null && part.run.id == runList.firstOrNull()?.id)
                     }
                 }
@@ -597,7 +599,7 @@ private fun PartName(here: Here, part: Task?) {
 
 /** One part that was handed on: who has it, how it stands now, and its result when there is one. */
 @Composable
-private fun HandedPart(here: Here, part: Task) {
+private fun HandedPart(here: Here, part: Task, last: Boolean) {
     val to = part.assigneeAgentId?.let(here.all::nameOf) ?: here.all.teams.value.orEmpty().firstOrNull { it.id == part.assigneeTeamId }?.name
     val all = here.all.tasks.value.orEmpty()
     val below = all.filter { it.parentTaskId == part.id && it.kind != "chat" }
@@ -623,7 +625,7 @@ private fun HandedPart(here: Here, part: Task) {
     }
     }
     if (desk) Column(Modifier.fillMaxWidth().background(Zh.colors.raised, CardShape)) { content() }
-    else Hang(if (part.status == "done") Tone.DONE else state.tone, last = true) { content() }
+    else Hang(if (part.status == "done") Tone.DONE else state.tone, last, gap = TalkGap) { content() }
 }
 
 @Composable
@@ -702,14 +704,14 @@ private fun WaitLine(here: Here, task: Task, wait: TaskWait, agent: String?, ref
 
 /** [rest]: the answer without what it asks, which stands under it as a card. */
 @Composable
-private fun Part(here: Here, task: Task, part: TalkPart, who: String?, rest: String?, story: RunStory?, newest: Boolean) = when (part) {
+private fun Part(here: Here, task: Task, part: TalkPart, who: String?, rest: String?, story: RunStory?, newest: Boolean, below: Boolean) = when (part) {
     is Said -> Words(here, task, part, rest)
     is Shown -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(9.dp)) {
         Gallery(here, part.files)
         UiBlocks(here, part.blocks)
     }
     is Noted -> Note(part.text)
-    is Handed -> HandedPart(here, part.task)
+    is Handed -> HandedPart(here, part.task, last = !below)
     is Ended -> EndedRun(here, part.run, story, who, newest)
     is Did -> DidLine(here, task, part)
 }

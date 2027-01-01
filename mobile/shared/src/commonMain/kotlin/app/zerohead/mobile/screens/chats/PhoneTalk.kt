@@ -169,7 +169,7 @@ internal val HangTop = 11.dp
 
 /** A thread or a piece of work on the dotted line that comes down from what was said before it. Its branch has the colour of its state. */
 @Composable
-internal fun Hang(tone: Tone, last: Boolean, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun Hang(tone: Tone, last: Boolean, modifier: Modifier = Modifier, /** The room to the next one, which the line goes on through. */ gap: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
     val trunk = Zh.colors.textMuted
     val color = tone.branch
     Column(
@@ -177,7 +177,7 @@ internal fun Hang(tone: Tone, last: Boolean, modifier: Modifier = Modifier, cont
             val x = 9.dp.toPx()
             val at = HangTop.toPx() + 10.5.sp.toPx()
             val step = 5.dp.toPx()
-            val end = if (last) at else size.height
+            val end = if (last) at else size.height + gap.toPx()
             var y = at - step * (at / step).toInt()
             while (y <= end) { drawCircle(trunk, 1.dp.toPx(), Offset(x, y)); y += step }
             for (i in 1..3) drawCircle(color, 1.25.dp.toPx(), Offset(x + step * i, at))

@@ -15,10 +15,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -37,11 +41,23 @@ import app.zerohead.mobile.theme.Zh
 
 private val Gutter: Dp @Composable get() = if (largeLetters) 44.dp else 58.dp
 
+/** Many thin layers, so that it has no edge: the shadow of the system has one. */
+private fun DrawScope.softShadow(corner: Dp, each: Float) {
+    for (layer in 0..9) {
+        val out = (layer * 1.7f).dp.toPx()
+        val down = 5.dp.toPx()
+        drawRoundRect(
+            Color.Black.copy(alpha = each), Offset(-out, down - out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(corner.toPx() + out),
+        )
+    }
+}
+
 /** What needs the owner lies over the page, with a soft shadow. Photocopy has a line in its place. */
 @Composable
 internal fun Modifier.needs(): Modifier {
     val shape = corner(18.dp)
-    return fillMaxWidth().then(if (Zh.look.printed) Modifier else Modifier.shadow(7.dp, shape, clip = false)).background(Zh.colors.raised, shape)
+    val dark = Zh.look.dark
+    return fillMaxWidth().then(if (Zh.look.printed) Modifier else Modifier.drawBehind { softShadow(18.dp, if (dark) 0.05f else 0.011f) }).background(Zh.colors.raised, shape)
         .then(if (Zh.look.printed) Modifier.border(1.dp, Zh.colors.fieldLine, shape) else Modifier)
 }
 
