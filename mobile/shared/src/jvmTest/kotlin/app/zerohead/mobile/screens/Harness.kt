@@ -358,6 +358,7 @@ fun openApp(
     chosen: Map<String, String> = emptyMap(),
     notifications: MemoryNotifications? = null,
     service: MockEngine? = null,
+    density: Float = 2f,
     test: TestPhone.() -> Unit,
 ) {
     val computer = TableComputer(answers)
@@ -370,7 +371,7 @@ fun openApp(
     val appearance = Appearance(platform.settings)
     val phone = Phone(Account(platform, scope), Stage.Open(signIn, signIn.computer!!, Computer(rpc)), platform.appVersion, appearance, platform)
     try {
-        onPhone(look, width, height, fontScale, computer = computer, content = {
+        onPhone(look, width, height, fontScale, density = density, computer = computer, content = {
             ZeroheadTheme(appearance.dark(look.dark), appearance.look, still) {
                 CharacterStage(Dispatchers.Unconfined) { Box(Modifier.fillMaxSize().background(Zh.colors.page)) { Shell(phone) } }
             }
@@ -391,5 +392,16 @@ fun everyLook(name: String, answers: Map<String, String> = ANSWERS, height: Int 
         open()
         picture("$name-$width-x$scale")
         check("$name at $width dp, letters × $scale")
+    }
+    // Draw the shared mobile layout afresh at each size. These have no system bars or native sheets.
+    if (System.getProperty("zerohead.storePictures").toBoolean()) for (look in TestLook.entries) {
+        openApp(answers, look, width = 440, height = 956, density = 3f) {
+            open()
+            picture("iphone-$name-${look.file}")
+        }
+        openApp(answers, look, width = 1032, height = 1376, density = 2f) {
+            open()
+            picture("ipad-$name-${look.file}")
+        }
     }
 }
