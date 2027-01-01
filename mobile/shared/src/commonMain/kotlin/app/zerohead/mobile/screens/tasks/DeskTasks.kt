@@ -50,7 +50,6 @@ import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.Chip
 import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.Empty
-import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.FoldLine
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Input
@@ -119,13 +118,14 @@ private fun TasksPage(here: Here, room: Dp) {
     val shown = if (waiting) waits else matching
     val clear = { filters = TaskFilters(owner = filters.owner); waiting = false }
     val wide = room >= 680.dp
+    val words = room >= 440.dp
 
     @Composable
     fun Top() {
         TitleLine("Tasks") {
             Box(Modifier.weight(1f, fill = false)) { Whose(here, filters.owner) { filters = filters.copy(owner = it) } }
             Inset(
-                listOf(Option("list", if (wide) "List" else "", "List", icon = Lucide.List.takeIf { !wide }), Option("board", if (wide) "Board" else "", "Board", icon = Lucide.Columns3.takeIf { !wide })),
+                listOf(Option("list", if (words) "List" else "", "List", icon = Lucide.List.takeIf { !words }), Option("board", if (words) "Board" else "", "Board", icon = Lucide.Columns3.takeIf { !words })),
                 if (board) "board" else "list", { board = it == "board" }, quiet = true,
             )
             IconButton(
@@ -143,7 +143,7 @@ private fun TasksPage(here: Here, room: Dp) {
     fun MoreFilters() {
         if (!more) return
         val fields: List<@Composable (Modifier) -> Unit> = listOf(
-            { Field("Title or #number", it) { Input(filters.title, { filters = filters.copy(title = it) }, "Filter by title or number", placeholder = "Title or #42") } },
+            { Box(it) { Input(filters.title, { filters = filters.copy(title = it) }, "Filter by title or number", placeholder = "Title or #42") } },
             { Select("Status", listOf(Option("", "Any status")) + statusOptions, filters.status, { filters = filters.copy(status = it) }, it) },
             { Select("Priority", listOf(Option("", "Any priority")) + priorityOptions, filters.priority, { filters = filters.copy(priority = it) }, it) },
             { Select("Project", listOf(Option("", "Any project"), Option("none", "No project")) + all.projects.value.orEmpty().map { Option(it.id, it.name) },
@@ -151,10 +151,10 @@ private fun TasksPage(here: Here, room: Dp) {
             { Select("Subtasks", hierarchies, filters.hierarchy, { filters = filters.copy(hierarchy = it) }, it) },
         )
         Column(Modifier.padding(top = 8.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp)) {
-            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) { for (field in fields) field(Modifier.weight(1f)) }
-            else for (field in fields) field(Modifier)
+            val lines = if (wide) listOf(fields) else if (words) listOf(fields.take(1)) + fields.drop(1).chunked(2) else fields.map { listOf(it) }
+            for (line in lines) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { for (field in line) field(Modifier.weight(1f)) }
             Actions {
-                Chip("Only what needs you", waiting, count = waits.size, needsYou = waits.isNotEmpty(), role = Role.Checkbox) { waiting = !waiting }
+                Chip("Only what needs you", waiting, role = Role.Checkbox) { waiting = !waiting }
                 if (!board) for ((by, label) in listOf("state" to "By what it needs", "agent" to "By agent", "flat" to "All together")) {
                     Chip(label, grouping == by, role = Role.RadioButton) { here.phone.appearance.groupTasks(by) }
                 }
@@ -207,7 +207,7 @@ private fun TasksPage(here: Here, room: Dp) {
                 // What was searched for is never hidden under a line.
                 val unfolded = !group.folds || searched || group.name in opened.split(',')
                 when {
-                    group.name == WAITING -> item("group/$WAITING") { NeedsHead(group.tasks.size, Modifier.padding(top = 20.dp, bottom = 6.dp)) }
+                    group.name == WAITING -> item("group/$WAITING") { NeedsHead(group.tasks.size, Modifier.padding(top = 24.dp, bottom = 6.dp)) }
                     group.folds -> item("group/${group.name}") {
                         FoldLine("${group.label}, ${group.tasks.size}", unfolded, Modifier.padding(top = 16.dp)) { opened = opened.turned(group.name) }
                     }
@@ -263,7 +263,7 @@ private fun BoardTask(here: Here, task: Task, state: TaskState, links: List<Task
         }
         if (links.isNotEmpty()) Actions(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { for (link in links) Badge("${trackerProvider(link.kind)} ${link.externalKey}") }
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, bottom = 6.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-            if (!person) TaskFace(task, state, who, 26.dp)
+            if (who != null) TaskFace(task, state, who, 26.dp)
             Text(if (person) "Your own todo" else who ?: "Nobody yet", Modifier.weight(1f), Zh.type.small, Zh.colors.textSecondary, maxLines = 1)
             MoveTask(task, enabled, shy = true, move)
         }

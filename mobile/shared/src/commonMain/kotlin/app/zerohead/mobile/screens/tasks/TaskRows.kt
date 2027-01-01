@@ -220,7 +220,8 @@ internal fun taskWords(here: Here, task: Task, state: TaskState, runs: List<Run>
         }
         else -> AnnotatedString(
             listOfNotNull(
-                if (task.open) state.text else taskStatus(task.status),
+                // The name of its group says "Next" already.
+                if (!task.open) taskStatus(task.status) else state.text.takeUnless { desk && who != null && it == "Next up" },
                 if (person) null else who ?: team?.let { "Given to $it" },
                 all.projects.value.orEmpty().firstOrNull { it.id == task.projectId }?.name,
                 "${capitalize(task.priority)} priority".takeIf { task.priority == "high" || task.priority == "urgent" },

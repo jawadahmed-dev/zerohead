@@ -13,10 +13,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -59,7 +65,7 @@ internal fun OpenRow(
     face: (@Composable () -> Unit)? = null,
     under: (@Composable ColumnScope.() -> Unit)? = null,
     columns: (@Composable RowScope.() -> Unit)? = null,
-) = RowActs(title, acts) { more ->
+) = Acting(title, acts) {
     val colors = Zh.colors
     val focus = rememberWayBack(on, alone)
     Row(
@@ -83,11 +89,26 @@ internal fun OpenRow(
                 under?.invoke(this)
             }
             columns?.invoke(this)
-            if (end != null || endNote != null) Column(Modifier.widthIn(min = 44.dp), horizontalAlignment = Alignment.End) {
-                if (end != null) Text(end, style = Zh.type.small.copy(lineHeight = 19.sp), color = colors.textMuted, maxLines = 1)
-                if (endNote != null) Text(endNote, style = Zh.type.small.copy(lineHeight = 19.sp), color = colors.textMuted, maxLines = 1)
-            }
-            more()
+            if (end != null || endNote != null || acts.isNotEmpty()) RowEnd(title, end, endNote, acts)
         }
+    }
+}
+
+/** The mouse's right button and a key open what can be done with the row. */
+@Composable
+private fun Acting(title: String, acts: List<Act>, content: @Composable () -> Unit) =
+    if (acts.isEmpty()) content() else Near { WithActs("More about $title", acts) { content() } }
+
+/** When, over what it cost. While the mouse is near, the ⋯ stands there instead. */
+@Composable
+private fun RowEnd(title: String, end: String?, note: String?, acts: List<Act>) {
+    val open = remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val away = acts.isNotEmpty() && (nearby || focused || open.value)
+    Box(Modifier.onFocusChanged { focused = it.hasFocus }.widthIn(min = 44.dp), Alignment.CenterEnd) {
+        Column(Modifier.alpha(if (away) 0f else 1f), horizontalAlignment = Alignment.End) {
+            for (text in listOfNotNull(end, note)) Text(text, style = Zh.type.small.copy(lineHeight = 19.sp), color = Zh.colors.textMuted, maxLines = 1)
+        }
+        if (acts.isNotEmpty()) MoreButton("More about $title", acts, shy = true, state = open)
     }
 }

@@ -49,6 +49,8 @@ internal val BUSY: Map<String, String> = OFFICE + mapOf(
     "runs.list unseen_failed=true" to """{"runs":[${over("r8", "a6", "t6", "failed", 3 * HOUR, ""","error":"The printer does not answer.","seen_at":null""")}]}""",
     "runs.log" to """{"entries":[{"seq":1,"at":$NOW,"event":{"type":"tool_call","name":"WebFetch","summary":"https://nordic.example/shipping"}}]}""",
     "costs.by_task" to """{"rows":[{"task_id":"t3","cost_e7":3200000},{"task_id":"t5","cost_e7":6200000},{"task_id":"t13","cost_e7":null,"unpriced":true}]}""",
+    // The clock of the routines is the one of this computer, as it mostly is.
+    "routines.list" to OFFICE.getValue("routines.list").replace("Europe/Brussels", java.util.TimeZone.getDefault().id),
     "tasks.get" to WAITS.getValue("tasks.get"), "tasks.comments" to """{"comments":[]}""",
 )
 
@@ -95,13 +97,12 @@ class ListsDeskTest {
     @Test
     fun theWeekInEveryLook() = inEveryLook { look ->
         press("Tasks")
-        bring("Every week, 5")
+        scrollLast("Every week, 5")
         press("Every week, 5")
         scrollLast("Add something regular")
         shown("list-week-$look")
         press("Morning brief")
         see("Tasks it made")
-        scrollLast("Add something regular")
         shown("list-week-pane-$look")
     }
 
@@ -173,7 +174,7 @@ class ListsDeskTest {
     }
 
     @Test
-    fun whoseTasksAndFiltersNarrowTheList() = openDesk(BUSY, height = 900) {
+    fun whoseTasksAndFiltersNarrowTheList() = openDesk(BUSY, height = 1400) {
         press("Tasks")
         press("Whose tasks: Everyone")
         press("My todos")
@@ -191,7 +192,7 @@ class ListsDeskTest {
         see("Order the parts")
         press("More filters")
         press("Only what needs you")
-        gone("Draw the poster for the open day")
+        gone("Find a courier for the larger boxes")
         see("Order the parts")
         press("Clear filters")
         press("By agent")
@@ -210,12 +211,20 @@ class ListsDeskTest {
     }
 
     @Test
-    fun whatIsOverUnfoldsInItsPlace() = openDesk(BUSY, height = 1000) {
+    fun aTodoOpensBesideTheList() = openDesk(BUSY + ("tasks.get" to """{"task":${TODO.replace("\"description\":\"\"", "\"description\":\"Ask for the matt one, 120 g.\"")}}"""), TestLook.LIGHT, 1440, 900) {
+        press("Tasks")
+        press("Call the printer about the paper")
+        see("Ask for the matt one, 120 g.")
+        shown("list-todo-pane")
+    }
+
+    @Test
+    fun whatIsOverUnfoldsInItsPlace() = openDesk(BUSY, height = 1400) {
         press("Tasks")
         see("Finished, 3")
         assertFalse(has("Name the product"))
         press("Finished, 3")
-        bring("Look at the old website")
+        see("Look at the old website")
         press("Finished, 3")
         gone("Name the product")
     }
@@ -223,7 +232,7 @@ class ListsDeskTest {
     @Test
     fun somethingRegularIsDoneNowOnlyAfterTheYes() = openDesk(BUSY, height = 1000) { at ->
         press("Tasks")
-        bring("Every week, 5")
+        scrollLast("Every week, 5")
         press("Every week, 5")
         scrollLast("Add something regular")
         press("More about Morning brief")

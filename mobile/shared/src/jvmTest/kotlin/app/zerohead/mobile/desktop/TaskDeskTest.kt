@@ -124,7 +124,8 @@ class TaskDeskTest {
             openTask()
             see("New")
             see("Message 201")
-            assertFalse(has("Message 300"))
+            // The list beside it has the answer in its line.
+            assertEquals(0, count("Message 300"))
             press("New messages")
             see("Message 300")
             waitFor("it to be read") { at.platform.settings.get("zerohead.task_seen") != before.second }

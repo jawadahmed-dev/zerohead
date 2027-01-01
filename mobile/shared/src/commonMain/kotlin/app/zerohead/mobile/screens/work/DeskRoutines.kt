@@ -62,7 +62,7 @@ internal fun RoutineOpenRow(here: Here, routine: Routine, wide: Boolean, acts: L
     val due = routine.nextDueAt
     val next = if (routine.paused) "Paused" else if (due == null) "Not due" else dayAndTime(due, here.all.now)
     OpenRow(
-        routine.title, AnnotatedString(listOfNotNull(next.takeUnless { wide }, who, regular(routine), routine.lastNote?.trimEnd('.')?.ifEmpty { null }).joinToString(" · ")),
+        routine.title, AnnotatedString(listOfNotNull(next.takeUnless { wide }, who, regular(routine), routine.lastNote?.trimEnd('.')?.ifEmpty { null }?.let { "Last time: $it" }).joinToString(" · ")),
         { here.go(RoutineRoute(routine.id)) }, end = next.takeIf { wide }, acts = acts, on = on, alone = alone,
         face = { AgentFace(routine.agentId, who, mood = if (routine.paused) Mood.SLEEP else Mood.IDLE, size = 37.dp) },
     )
