@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -134,7 +135,8 @@ internal fun DesktopCompany(
             val side = rememberWidth(SIDEBAR)
             Landscape(backdrop)
             Row(Modifier.fillMaxSize()) {
-                Box(Modifier.width(side.now(room)).fillMaxHeight().padding(start = AIR, top = AIR, bottom = AIR).floats().semantics { isTraversalGroup = true }) { here?.let { Sidebar(it) } }
+                // Over the page, which would cut its shadow off.
+                Box(Modifier.zIndex(1f).width(side.now(room)).fillMaxHeight().padding(start = AIR, top = AIR, bottom = AIR).floats().semantics { isTraversalGroup = true }) { here?.let { Sidebar(it) } }
                 Edge(SIDEBAR, side, room)
                 Column(Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }) {
                     Notices(rememberNotice(connection), computer.rpc::retryNow)
