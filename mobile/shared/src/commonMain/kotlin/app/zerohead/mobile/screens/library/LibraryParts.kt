@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -29,15 +30,19 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.data.forGallery
+import app.zerohead.mobile.desktop.DeskRow
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.LibraryItem
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.chatDay
 import app.zerohead.mobile.lib.documentLabel
@@ -45,18 +50,24 @@ import app.zerohead.mobile.lib.proposalTitle
 import app.zerohead.mobile.lib.weekdayOf
 import app.zerohead.mobile.model.LibraryAttachment
 import app.zerohead.mobile.model.MediaItem
+import app.zerohead.mobile.model.MemoryPageInfo
 import app.zerohead.mobile.model.MemoryProposal
 import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.Chevron
+import app.zerohead.mobile.parts.NeedShape
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Sheet
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
+import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.press
+import app.zerohead.mobile.parts.rich
+import app.zerohead.mobile.parts.wider
 import app.zerohead.mobile.platform.thumbnail
 import app.zerohead.mobile.screens.home.largeLetters
+import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.screens.memory.MemoryProposalsRoute
 import app.zerohead.mobile.screens.memory.authorName
 import app.zerohead.mobile.screens.work.address
@@ -70,8 +81,13 @@ import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 
-/** What the Library on a phone gives each of its parts: its name with the kinds, first in the part's own list, and whether the owner looks for something. */
-internal class InLibrary(val finding: Boolean, val head: @Composable () -> Unit)
+/** What the Library gives each of its parts: its name with the kinds, first in the part's own list, and on a phone whether the owner looks for something. */
+internal class InLibrary(
+    val finding: Boolean,
+    /** In a window: the name has the part's own search and what can be done in it on its line. */
+    val top: @Composable (search: @Composable () -> Unit, acts: (@Composable () -> Unit)?) -> Unit = { _, _ -> },
+    val head: @Composable () -> Unit = {},
+)
 
 /** "Ada, yesterday", "Ada, Monday" within a week, then "Ada, 12 December". */
 @Composable
@@ -101,12 +117,44 @@ internal fun PageRow(title: String, by: String, snippet: String? = null, waits: 
     Chevron()
 }
 
+/** Under this the words about a page stand under its name, and not at the end of its line. */
+internal val PAGE_LINE = 460.dp
+
+/** The same in a window, for a list that is [width] wide. */
+@Composable
+internal fun DeskPageRow(here: Here, page: MemoryPageInfo, on: Boolean, alone: Boolean, width: Dp, agent: String? = null, snippet: String? = null, waits: Boolean = false) {
+    val item = LibraryItem.Page(page)
+    val by = madeWords(here, item.maker, item.at)
+    val beside = width >= PAGE_LINE
+    val under = if (waits) "A change waits for your review" else snippet?.ifBlank { null }
+    DeskRow(
+        AnnotatedString(page.title), { here.go(MemoryPageRoute(page.path, agent)) }, Modifier.wider(10.dp),
+        note = if (beside) under else listOfNotNull(under, by.ifEmpty { null }).joinToString("\n"), noteLines = 3, noteColor = if (waits) Zh.colors.light else Zh.colors.textSecondary,
+        on = on, alone = alone, line = false, leading = { Icon(Lucide.BookOpen, size = 18.dp, color = Zh.colors.textSecondary) },
+        columns = if (beside && by.isNotEmpty()) ({ Text(by, Modifier.widthIn(max = 200.dp), Zh.type.small, Zh.colors.textMuted, maxLines = 1) }) else null,
+    )
+}
+
 /** What an agent wrote and nobody reads before the owner has: the first one, and how many more. */
 @Composable
 internal fun ReviewCard(here: Here, agent: String?, waiting: List<MemoryProposal>, known: (String) -> Boolean) {
     val first = waiting.firstOrNull() ?: return
     val name = here.authorName(first.author)
     val read = { here.go(MemoryProposalsRoute(agent)) }
+    if (Zh.desk) return Row(
+        Modifier.padding(top = 16.dp).wider(10.dp).fillMaxWidth().background(Zh.colors.raised, NeedShape).padding(horizontal = 16.dp, vertical = 12.dp),
+        Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+    ) {
+        AgentFace(first.author.id.takeIf { it.startsWith("agent:") }?.removePrefix("agent:"), name, size = 38.dp)
+        Column(Modifier.weight(1f)) {
+            val amber = Zh.colors.light
+            val new = !known(first.path)
+            Text(proposalTitle(first), style = Zh.type.cardTitle)
+            Text(rich { append(if (new) "$name wrote it. " else "$name changed it. "); colored("It waits for your review.", amber) }, style = Zh.type.small, color = Zh.colors.textSecondary)
+            if (waiting.size > 1) TextLink("${waiting.size - 1} more ${if (waiting.size == 2) "waits" else "wait"} for your review", onClick = read)
+        }
+        OutlineButton("Read it", onClick = read)
+    }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(Zh.colors.raised, CardShape).padding(14.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             AgentFace(first.author.id.takeIf { it.startsWith("agent:") }?.removePrefix("agent:"), name, size = 36.dp)
