@@ -175,8 +175,9 @@ internal fun FileSheet(here: Here, item: MediaItem, close: () -> Unit, delete: (
     val file = item.attachment
     val browser = LocalUriHandler.current
     val source = item.source(here)
+    val kind = when (file.kind) { "image" -> "Picture"; "video" -> "Video"; "audio" -> "Sound"; "link" -> "Link"; else -> "Document" }
     Sheet(
-        when (file.kind) { "image" -> "Picture"; "video" -> "Video"; "audio" -> "Sound"; "link" -> "Link"; else -> "Document" }, close,
+        kind, close,
         out = { PlainButton("Close", onClick = close) },
         more = { PlainButton("Delete attachment", onClick = delete) },
     ) {
