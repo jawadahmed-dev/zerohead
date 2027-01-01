@@ -111,6 +111,7 @@ private val PARTS = mapOf(
         listOf(Shown(Opening(Section.TEAM, ChatRoute("th4", "Ada"), mapOf(chat("th4", "", """,
             {"seq":2,"kind":"handoff","at":$NOW,"handoff":{"id":"h2","asked_by":"a1","bot":"a3","what":"Test the box","state":"working"}},
             {"seq":3,"kind":"work","at":$NOW,"work":[{"id":"w1","task":{"id":"t2","title":"Check delivery","kind":"work"},"state":"working"}]}""")))) {
+            press("Hide the list")
             press("Open Check delivery")
             see("Write to this task")
             press(labels().first { it.startsWith("Open Test the box, for Kit") })
