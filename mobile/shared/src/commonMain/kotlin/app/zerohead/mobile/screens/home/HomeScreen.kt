@@ -95,7 +95,7 @@ import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
 
 /**
- * Today: the team in its landscape under one sentence that says the state, then what needs the owner
+ * Today. On a phone it is a path (`FeedScreen`), and in a window the team in its landscape under one sentence that says the state, then what needs the owner
  * (the first in full, at most three, then "Show all"), what goes on and what finished. New work starts
  * in a chat or with New task, so there is no box for it here.
  */
@@ -113,14 +113,13 @@ fun HomeScreen(here: Here) {
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
     val toRead = all.inbox.value?.items.orEmpty().count { it.toRead }
 
-    val desk = Zh.desk
     val list = rememberLazyListState()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    // In a window the scene is a picture on the page, and its two lists stand beside each other.
-    val sides = if (!desk) 0.dp else maxOf(20.dp, (maxWidth - 1240.dp) / 2)
-    val two = desk && maxWidth - sides * 2 >= 700.dp
-    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = sides, end = sides, top = if (desk) 16.dp else 0.dp, bottom = 24.dp)) {
-        fun part(key: String, content: @Composable ColumnScope.() -> Unit) = item(key) { Column(Modifier.padding(horizontal = if (desk) 0.dp else 12.dp), content = content) }
+    // The scene is a picture on the page, and the two lists stand beside each other.
+    val sides = maxOf(20.dp, (maxWidth - 1240.dp) / 2)
+    val two = maxWidth - sides * 2 >= 700.dp
+    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = sides, end = sides, top = 16.dp, bottom = 24.dp)) {
+        fun part(key: String, content: @Composable ColumnScope.() -> Unit) = item(key) { Column(content = content) }
 
         item(key = "say") {
             val sentence = result?.let { homeSentence(it, all::nameOf, now) }
@@ -197,7 +196,7 @@ fun HomeScreen(here: Here) {
         }
     }
 
-    if (desk) Bar(list)
+    Bar(list)
     }
 
     val close = { sheet = null }

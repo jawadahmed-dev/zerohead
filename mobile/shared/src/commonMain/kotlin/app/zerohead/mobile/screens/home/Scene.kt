@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -92,8 +90,7 @@ internal fun Scene(sun: Boolean, team: List<Agent>, lines: Map<String, AgentLine
     val grain = remember(noise) { ShaderBrush(ImageShader(noise, TileMode.Repeated, TileMode.Repeated)) }
     val up by animateFloatAsState(if (sun) 0f else 1.3f, if (Zh.still) snap() else tween(900, easing = Ease), label = "sun")
     val groundHeight = groundHeight()
-    val desk = Zh.desk
-    Box(Modifier.fillMaxWidth().then(if (desk) Modifier.clip(SceneShape) else Modifier)) {
+    Box(Modifier.fillMaxWidth().clip(SceneShape)) {
         Canvas(Modifier.matchParentSize().clipToBounds()) {
             drawRect(if (printed) SolidColor(colors.sky) else Brush.verticalGradient(listOf(lerp(colors.sky, colors.page, 0.78f), colors.sky)))
             drawRect(grain, alpha = 0.55f)
@@ -101,9 +98,9 @@ internal fun Scene(sun: Boolean, team: List<Agent>, lines: Map<String, AgentLine
             val ground = groundHeight.toPx()
             val bottom = size.height - ground + 26.dp.toPx()
             // The hills keep their height however many words stand over them.
-            val height = minOf(size.height, (if (desk) 330.dp else 250.dp).toPx())
+            val height = minOf(size.height, 330.dp.toPx())
             val width = height * 1800 / 876
-            val left = size.width + (if (desk) 6.dp else 64.dp).toPx() - width
+            val left = size.width + 6.dp.toPx() - width
             val top = bottom - height
             val radius = width * 0.072f
             val middle = Offset(left + width * 0.722f + radius, top + height * 0.134f + radius + 2 * radius * up)
@@ -123,17 +120,10 @@ internal fun Scene(sun: Boolean, team: List<Agent>, lines: Map<String, AgentLine
             }
             drawRect(colors.sceneGround, Offset(0f, size.height - ground), Size(size.width, ground))
         }
-        Column(Modifier.fillMaxWidth().heightIn(min = if (desk) 330.dp else 236.dp), Arrangement.SpaceBetween) {
-            Column(if (desk) Modifier.padding(start = 30.dp, end = 30.dp, top = 24.dp) else Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp), content = words)
-            if (desk) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).semantics { contentDescription = "Your team now" }, Arrangement.SpaceEvenly, Alignment.Bottom) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 330.dp), Arrangement.SpaceBetween) {
+            Column(Modifier.padding(start = 30.dp, end = 30.dp, top = 24.dp), content = words)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).semantics { contentDescription = "Your team now" }, Arrangement.SpaceEvenly, Alignment.Bottom) {
                 for (agent in cast.take(SHOWN)) Actor(agent, lines[agent.id], Modifier.weight(1f, fill = false), 88.dp, 210.dp) { onAgent(agent) }
-                if (cast.size > SHOWN) MoreOfThem(cast.size - SHOWN, onMore)
-            } else if (team.isNotEmpty()) Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 4.dp).semantics { contentDescription = "Your team now" },
-                Arrangement.spacedBy(8.dp),
-                Alignment.Bottom,
-            ) {
-                for (agent in cast.take(SHOWN)) Actor(agent, lines[agent.id]) { onAgent(agent) }
                 if (cast.size > SHOWN) MoreOfThem(cast.size - SHOWN, onMore)
             }
         }
@@ -158,7 +148,7 @@ private fun MoreOfThem(count: Int, onMore: () -> Unit) = Box(Modifier.press(onCl
 }
 
 @Composable
-private fun Actor(agent: Agent, line: AgentLine?, modifier: Modifier = Modifier, size: Dp = 58.dp, most: Dp = 118.dp, onClick: () -> Unit) = Ink(Zh.colors.groundText) {
+private fun Actor(agent: Agent, line: AgentLine?, modifier: Modifier, size: Dp, most: Dp, onClick: () -> Unit) = Ink(Zh.colors.groundText) {
     Column(
         // What it says and holds stands beside it, so a large one needs room to its sides too.
         modifier.press(onClick = onClick).widthIn(min = maxOf(88.dp, size * 1.5f), max = maxOf(most, size * 1.5f)).semantics(mergeDescendants = true) { contentDescription = "${agent.name}: ${line?.text.orEmpty()}" }
