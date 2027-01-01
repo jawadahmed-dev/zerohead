@@ -31,6 +31,7 @@ function countryLabel(code: string) {
 }
 
 const platformLabel = (platform: string) => platformLabels[platform] ?? platform
+const RELEASES_SHOWN = 10
 const newestFirst = (a: string, b: string) => b.localeCompare(a, 'en', { numeric: true })
 const parts = ({ installs, updates, direct }: Group) => [
   installs && `${formatCount(installs)} ${installs === 1 ? 'install' : 'installs'}`,
@@ -129,15 +130,18 @@ export function DownloadStats() {
   const labels: Record<Filter, (name: string) => string> = {
     version: name => `v${name}`, country: countryLabel, platform: platformLabel,
   }
-  const names = (key: Filter) => [...new Set(rows.map(row => row[key]))]
-    .sort(key === 'version' ? newestFirst : (a, b) => labels[key](a).localeCompare(labels[key](b)))
+  const releases = [...new Set(rows.map(row => row.version))].sort(newestFirst).slice(0, RELEASES_SHOWN)
+  const names = (key: Filter) => key === 'version' ? releases : [...new Set(rows.map(row => row[key]))]
+    .sort((a, b) => labels[key](a).localeCompare(labels[key](b)))
+  // A version that runs somewhere need not be in the counts, so it is compared with the oldest one shown.
+  const isRecent = (version: string) => !releases.length || newestFirst(version, releases.at(-1)!) <= 0
   const shown = rows.filter(row => filters.every(key => !chosen[key] || row[key] === chosen[key]))
   const sum = (kind?: Row['kind']) => shown.reduce((total, row) => total + (!kind || row.kind === kind ? row.count : 0), 0)
   const totals: [string, number][] = [
     ['All downloads', sum()], ['Installs', sum('install')], ['Updates', sum('update')], ['Direct', sum('direct')],
   ]
   return <>
-    {app && <AppStats app={app} countryLabel={countryLabel} platformLabel={platformLabel} />}
+    {app && <AppStats app={{ ...app, versions: app.versions.filter(row => isRecent(row.name)) }} countryLabel={countryLabel} platformLabel={platformLabel} />}
     <h2 className="stats-part">Downloads</h2>
     <div className="stats-filters">
       {([['version', 'Version', 'All versions'], ['country', 'Country', 'All countries'], ['platform', 'Platform', 'All platforms']] as const)
@@ -159,7 +163,7 @@ export function DownloadStats() {
         </div>)}
       </section>
       <DailyChart days={groupBy(shown, 'day').sort((a, b) => a.name.localeCompare(b.name)).slice(-30)} />
-      <Breakdown title="By release" rows={groupBy(shown, 'version').sort((a, b) => newestFirst(a.name, b.name))}
+      <Breakdown title="By release" rows={groupBy(shown, 'version').filter(row => isRecent(row.name)).sort((a, b) => newestFirst(a.name, b.name))}
         label={name => <code>v{name}</code>} />
       <Breakdown title="By country" rows={groupBy(shown, 'country')}
         label={name => <>{countryLabel(name)} <code className="stats-code">{name}</code></>} />
@@ -168,7 +172,7 @@ export function DownloadStats() {
     <section className="stats-section stats-foot">
       <h3>What is counted</h3>
       <p className="stats-note">
-        An install is a download by the install command, an update is one by zerohead itself, and a direct download is a press on a download button of this site, in a browser on the system the file is for. A browser that asks not to be tracked and links from elsewhere, such as GitHub, are left out. They are downloads, not people: installing twice counts twice, and your own computers are in here too. Release checks, scripts and link crawlers are left out. Counts before 14 December 2026 were not checked for them.
+        An install is a download by the install command, an update is one by zerohead itself, and a direct download is a press on a download button of this site, in a browser on the system the file is for. A browser that asks not to be tracked and links from elsewhere, such as GitHub, are left out. They are downloads, not people: installing twice counts twice, and your own computers are in here too. Release checks, scripts and link crawlers are left out. Counts before 14 December 2026 were not checked for them. Only the {RELEASES_SHOWN} newest versions are listed. The totals, countries and platforms include older ones.
       </p>
     </section>
   </>

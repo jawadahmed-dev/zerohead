@@ -431,7 +431,7 @@ async fn failed_checks_are_quiet_until_a_week_without_a_good_answer() {
 
 #[tokio::test]
 async fn the_daily_check_runs_by_mode_and_only_automatic_mode_goes_on_to_update() {
-    // Off: nothing is asked. The mode is set before the server starts, so the first check cannot
+    // Off where nothing applies by itself: nothing is asked. The mode is set before the server starts, so the first check cannot
     // come before it.
     let site = Site::good();
     let server = TestServer::start_with(|config| {
@@ -564,6 +564,67 @@ async fn the_daily_check_runs_by_mode_and_only_automatic_mode_goes_on_to_update(
     })
     .await;
     server.stop().await;
+}
+
+/// A release that is the last of `behind` after the running version, as its signed notes say.
+fn after(behind: usize) -> Release {
+    let mut release = Release::good(NEXT);
+    let mut versions: Vec<_> = (1..behind).map(|n| format!("9.0.{n}")).collect();
+    versions.push(NEXT.to_owned());
+    release.notes = Some(
+        versions
+            .into_iter()
+            .map(|version| zerohead_update::ReleaseNoteEntry {
+                version,
+                date: None,
+                notes: "- A change.".into(),
+            })
+            .collect(),
+    );
+    release
+}
+
+#[tokio::test]
+async fn five_releases_behind_is_updated_in_every_mode_and_four_is_not() {
+    use zerohead_store::UpdateMode;
+    let start = async |site: &Site, mode, skip: Option<&str>| {
+        TestServer::start_with(|config| {
+            let store = Store::open(&config.home).unwrap();
+            store.set_update_mode(mode).unwrap();
+            store.set_update_skip(skip).unwrap();
+            config.update = site.options(UpdateTiming {
+                first_check: Duration::from_millis(50),
+                ..quick()
+            });
+            config.update.auto_applies = true;
+        })
+        .await
+    };
+    for mode in [UpdateMode::Off, UpdateMode::Notify] {
+        let site = Site::new(Some(after(5)));
+        let server = start(&site, mode, None).await;
+        let mut client = server.client().await;
+        until_phase(&mut client, "restarting").await;
+        assert_eq!(site.unit.started().len(), 1);
+        assert_eq!(status(&mut client).await["mode"], mode.as_str());
+        server.stop().await;
+
+        // One fewer, and a version that went back or did not finish: left alone.
+        let unfinished = format!("{NEXT}+unfinished");
+        for (behind, skip) in [(4, None), (5, Some(NEXT)), (5, Some(unfinished.as_str()))] {
+            let site = Site::new(Some(after(behind)));
+            let server = start(&site, mode, skip).await;
+            let mut client = server.client().await;
+            eventually("the daily check ended", async || {
+                status(&mut client).await["checked_at"].is_i64()
+            })
+            .await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert_eq!(site.archive_requests(), 0, "{mode:?} {behind} {skip:?}");
+            assert!(site.unit.started().is_empty());
+            server.stop().await;
+        }
+    }
 }
 
 #[tokio::test]

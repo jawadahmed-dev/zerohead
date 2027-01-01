@@ -706,18 +706,24 @@ async function checkDemos() {
   await context.route('**/api/stats', route => route.fulfill({ json: { rows: [
     row('install', '0.9.0', 'linux-x86_64', 'MY', 5), row('update', '0.10.0', 'linux-x86_64', 'MY', 7),
     row('direct', '0.10.0', 'windows-x86_64', 'DE', 11),
+    ...Array.from({ length: 9 }, (_, index) => row('update', `0.${index}.0`, 'linux-x86_64', 'MY', 1)),
   ], app: {
     totals: { installs: 40, used_month: 31, used_week: 19, had_run: 26, asked: 512, runs: 1840, runs_failed: 96, new_installs: 20, came_back: 9 },
     days: [{ day: '2026-12-23', installs: 30, used: 14 }, { day: '2026-12-24', installs: 33, used: 17 }],
-    versions: [{ name: '0.35.0', installs: 40 }], platforms: [{ name: 'linux-x86_64', installs: 40 }],
+    versions: [{ name: '0.10.0', installs: 38 }, { name: '0.0.9', installs: 2 }], platforms: [{ name: 'linux-x86_64', installs: 40 }],
     countries: [{ name: 'MY', installs: 40 }], tools: [{ name: 'claude_code', installs: 28 }],
     features: [{ name: 'routines', installs: 11 }], site: [{ name: 'get_started', count: 73 }],
   } } }))
   await page.goto(url + '/stats', { waitUntil: 'networkidle' })
   await visible('.app-stats', '45%')
   await visible('.app-stats', 'Claude Code')
-  await visible('.stats-summary[aria-label=Totals]', '23')
+  await visible('.stats-summary[aria-label=Totals]', '32')
   assert.ok(await page.locator('.stats-chart rect').count())
+  const releases = page.locator('.stats-section', { has: page.getByRole('heading', { name: 'By release' }) })
+  assert.deepEqual(await releases.locator('code').allTextContents(), Array.from({ length: 10 }, (_, index) => `v0.${10 - index}.0`))
+  assert.equal(await page.getByLabel('Version').locator('option').count(), 11)
+  await visible('.app-stats', 'v0.10.0')
+  assert.equal(await page.locator('.app-stats').getByText('v0.0.9').count(), 0)
   await page.getByLabel('Version').selectOption('0.10.0')
   await visible('.stats-summary[aria-label=Totals]', '18')
   await page.getByLabel('Country').selectOption('MY')
@@ -725,7 +731,7 @@ async function checkDemos() {
   await page.getByLabel('Platform').selectOption('windows-x86_64')
   await visible('.stats-empty', 'No downloads match')
   await page.getByRole('button', { name: 'Clear filters' }).click()
-  await visible('.stats-summary[aria-label=Totals]', '23')
+  await visible('.stats-summary[aria-label=Totals]', '32')
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 900 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `/stats overflows at ${width}`)

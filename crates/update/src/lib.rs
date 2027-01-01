@@ -42,6 +42,9 @@ pub const MAX_NOTE_ENTRY_BYTES: usize = 16 * 1024;
 pub const MAX_NOTE_ENTRY_LINES: usize = 200;
 /// Maximum releases bundled in `notes.json` (`plan/37` §2.1).
 pub const MAX_NOTE_ENTRIES: usize = 10;
+/// A program this many releases behind is updated in every mode (`plan/10` §6). Never more than
+/// [`MAX_NOTE_ENTRIES`], which is as far as the count goes.
+pub const FORCED_AFTER: usize = 5;
 
 /// Where releases are served from (the same place `install.sh` reads).
 pub const DEFAULT_BASE_URL: &str = "https://zerohead.app/download";
@@ -164,6 +167,12 @@ impl Release {
     /// release has no `notes.json` or its signature/body failed verification.
     pub fn notes(&self) -> &[ReleaseNoteEntry] {
         &self.notes
+    }
+
+    /// Whether the running program is [`FORCED_AFTER`] releases behind or more. Counted in the signed
+    /// notes, which have one entry for each release: without them it is never forced.
+    pub fn is_forced(&self) -> bool {
+        self.notes.len() >= FORCED_AFTER
     }
 }
 

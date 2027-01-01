@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.0] - 2027-01-01
+
+### Changed
+
+- **A zerohead that is 5 versions behind updates by itself**, also when updates are set to **Notify** or **Off**. It waits for a moment between runs, as automatic updates do. For this, **Off** now looks for a new version once a day too.
+
 ## [0.45.0] - 2027-01-01
 
 ### Changed
