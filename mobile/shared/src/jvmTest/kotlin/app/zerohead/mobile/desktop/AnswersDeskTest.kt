@@ -66,7 +66,7 @@ class AnswersDeskTest {
     }
 
     @Test
-    fun whatIsReadStaysUntilAnotherOneIsOpened() = openDesk(OFFICE, width = 1440, height = 900) {
+    fun whatIsReadStaysUntilAnotherOneIsOpened() = openDesk(OFFICE, width = 1440, height = 1100) {
         place("Inbox")
         press("The price comparison is ready")
         see("Alpine")
