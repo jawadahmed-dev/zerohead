@@ -177,10 +177,11 @@ private fun Dock(here: Here, room: Dp, height: Dp) {
     val mouse = remember { MutableInteractionSource() }
     val near by mouse.collectIsHoveredAsState()
     var inside by remember { mutableStateOf(false) }
-    var everybody by remember { mutableStateOf(false) }
+    val over = here.over ?: return
+    val everybody = over.everybody
     // Opening somebody is the end of looking for him.
     val next = here.sections.waiting
-    LaunchedEffect(next, now) { if (next != null || now == Section.TEAM) everybody = false }
+    LaunchedEffect(next, now) { if (next != null || now == Section.TEAM) over.everybody = false }
     val narrow = room < 440.dp
     val place = if (narrow) 54.dp else PLACE
     val face = if (low) 54.dp else FACE
@@ -189,7 +190,7 @@ private fun Dock(here: Here, room: Dp, height: Dp) {
     val wanted = all.inOrder.sortedWith(
         compareByDescending<Agent> { bots[it.id]?.lead == true }.thenByDescending { (all.needsOf[it.id] ?: 0) > 0 }
             .thenByDescending { agent -> all.result?.running.orEmpty().any { it.agentId == agent.id } }.thenByDescending { bots[it.id]?.pinned == true }
-            .thenByDescending { (bots[it.id]?.unread ?: 0) > 0 }.thenByDescending { bots[it.id]?.lastAt ?: 0 },
+            .thenByDescending { (bots[it.id]?.unread ?: 0L) > 0L }.thenByDescending { bots[it.id]?.lastAt ?: 0L },
     ).take(fit).map { it.id }
     val shown = rememberFaces(here.company.id, wanted, still = near || inside).mapNotNull { id -> all.agentList.firstOrNull { it.id == id } }
     val shape = corner((if (low) LOW_DOCK else DOCK) / 2)
@@ -218,7 +219,7 @@ private fun Dock(here: Here, room: Dp, height: Dp) {
                 Face(agent, bot, all.lines[agent.id], all.needsOf[agent.id] ?: 0, agent == open, face, low, people) { work.run { here.meet(agent, bot, if (at < before[0]) -1 else 1) } }
             } }
             if (all.agents.settled) Box {
-                Spot("Everybody", "Everybody, ${all.agentList.size}", everybody, place + 6.dp, low, { everybody = true }, Role.Button, null) {
+                Spot("Everybody", "Everybody, ${all.agentList.size}", everybody, place + 6.dp, low, { over.everybody = true }, Role.Button, null) {
                     Box(Modifier.size(25.dp).border(1.5.dp, Zh.colors.fieldLine, CircleShape), Alignment.Center) {
                         Text("${all.agentList.size}", style = Zh.type.small.copy(fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight(650)))
                     }
@@ -228,7 +229,7 @@ private fun Dock(here: Here, room: Dp, height: Dp) {
                 // It is there until it has gone back into the bar.
                 val seen = remember { MutableTransitionState(false) }
                 seen.targetState = everybody
-                if (seen.currentState || seen.targetState) Popup(OverTheBar, { everybody = false }, PopupProperties(focusable = true)) {
+                if (seen.currentState || seen.targetState) Popup(OverTheBar, { over.everybody = false }, PopupProperties(focusable = true)) {
                     Turned(false) {
                         androidx.compose.animation.AnimatedVisibility(seen, enter = upIn, exit = downOut) { Box(Modifier.padding(AIR).floats().width(360.dp).heightIn(max = minOf(height - dockRoom(height) - AIR, 720.dp, tall).coerceAtLeast(200.dp)).padding(10.dp).semantics { paneTitle = "Everybody" }) {
                             TeamList(here)

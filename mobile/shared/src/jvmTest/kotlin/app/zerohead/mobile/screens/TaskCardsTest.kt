@@ -81,6 +81,7 @@ class TaskCardsTest {
         openDesk(answers(many, FINISHED) + needs + ("bot_chats.results" to
             """{"items":[{"kind":"star","title":"An older message","task_id":"ch1","seq":1,"at":${NOW - 60000}}]}""")) {
             openAda()
+            press("Hide the list")
             see("Message 24")
             see("An older message")
             assertTrue(top("Compare the prices") < top("An older message"))
@@ -167,6 +168,7 @@ class TaskCardsTest {
         for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) openDesk(answers(finished, FINISHED) + needs,
             look, 1440, 940, chosen = mapOf("zerohead.design" to design)) {
             openAda()
+            press("Hide the list")
             type("Message Ada", "And the samples?")
             press("Open")
             see("Write to this task")

@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 /** The Inbox and Approvals in a window: the path of Today, and beside it what is opened. */
 class AnswersDeskTest {
     private fun TestPhone.place(name: String) {
-        see("Spent this month")
+        see("Everybody")
         press("More")
         press(name)
     }

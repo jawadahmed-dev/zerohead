@@ -35,6 +35,9 @@ class Over internal constructor() {
     /** How much of the window what is open at the right takes from the bar. */
     internal var taken by mutableStateOf(0.dp)
 
+    /** The whole team is open over the bar. */
+    internal var everybody by mutableStateOf(false)
+
     /** From which side the next screen at the right comes (`LocalWay`). */
     internal var way = 1
 

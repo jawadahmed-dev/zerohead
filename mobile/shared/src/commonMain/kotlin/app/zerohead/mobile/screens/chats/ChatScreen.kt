@@ -510,7 +510,8 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         ChatKeys(desk, { latest() }) { (writable && giving != null).also { if (it) newTask() } }
         OlderByItself(list, live != null && jump == null && !filling && paging.error == null && (older ?: page?.hasBefore ?: false)) { loadOlder(OLDER_AT_ONCE) }
         // The bar is the way to the others, so Esc does not leave a main chat. It drops a quote.
-        Back(quote != null || chat?.isMain == true) { quote = null }
+        // It belongs to what stands over the chat first.
+        Back((quote != null || chat?.isMain == true) && here.over?.everybody != true) { quote = null }
     }
     ChatFrame(here, desk, chat?.agentId, name, taskResults) { sides ->
     Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(writable && !sending.busy, { over = it }, files::select)) {

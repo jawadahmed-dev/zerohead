@@ -230,7 +230,9 @@ private fun ListAndDetail(here: Here, nav: NavHostController, foot: Dp, under: B
         wanted = stays
         settings?.set(LEAD_OPEN, if (stays) null else "off")
     }
-    val pane = if (open) Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) {
+    // Before the first screen is known this is no rest yet, and what comes back takes its pane from here.
+    val atRest = at?.destination?.hasRoute<NothingRoute>() == true
+    val pane = if (!atRest) Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) {
         here.over?.way = -1
         nav.popBackStack(NothingRoute, inclusive = false)
     } else Pane(false, lead?.taskId?.let { task -> { whole = true; nav.navigate(ChatRoute(task, lead.name)) } }, true) { leadStays(false) }
