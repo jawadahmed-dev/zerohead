@@ -1,8 +1,8 @@
 import type { Mood } from '@zerohead/design/character'
-import { ArrowUp, Check, Lock } from 'lucide-react'
+import { ArrowUp, BookOpen, Check, ListChecks, Lock, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Character, type Who } from './Character'
-import { Cast, Ridge } from './Scene'
+import { Ridge } from './Scene'
 
 /** A picture of the app. Its buttons do nothing, so it is described once and hidden otherwise. */
 function Picture({ says, className, children }: { says: string; className: string; children: ReactNode }) {
@@ -89,15 +89,24 @@ export function LibraryPicture() {
 
 export function PhonePicture() {
   return <Picture className="picture-phone" says="On a phone, Today says that one thing needs you, and shows the reply Dee wants to send with a button to approve it.">
-    <div className="scene land-sky">
-      <Ridge sun />
-      <p className="scene-title">One thing needs you.</p>
-      <Cast label="Team" actors={[['Dee', 'needs', 'Waiting on you'], ['Ada', 'write', 'Writing']]} />
-    </div>
-    <div className="card">
-      <p className="card-title">Dee asks: Send this reply to Marta?</p>
-      <p className="paper">Hi Marta, sorry about the bent corner. A new notebook leaves today.</p>
-      <span className="btn main">Approve</span>
+    <div className="phone-screen">
+      <div className="scene land-sky"><Ridge sun /></div>
+      <p className="phone-day">Thursday</p>
+      <div className="phone-step"><i className="phone-sun">1</i><p className="scene-title">One thing needs you.</p></div>
+      <div className="phone-step">
+        <Character who="Dee" mood="needs" />
+        <div className="card">
+          <p className="card-title">Send this reply to Marta?</p>
+          <p className="paper">Hi Marta, sorry about the bent corner. A new notebook leaves today.</p>
+          <span className="btn main">Approve</span>
+        </div>
+      </div>
+      <div className="phone-step"><Character who="Ada" mood="write" /><p><b>Newsletter</b><small>Ada is writing, 2 min</small></p></div>
+      <div className="phone-bar">
+        <span><i className="phone-sun">1</i>Today</span><span><ListChecks className="i" />Tasks</span>
+        <span><Character who="Ada" small />Talk</span>
+        <span><Users className="i" />Team</span><span><BookOpen className="i" />Library</span>
+      </div>
     </div>
     <p className="phone-note"><Lock className="i" />Encrypted from your phone to your computer</p>
   </Picture>
