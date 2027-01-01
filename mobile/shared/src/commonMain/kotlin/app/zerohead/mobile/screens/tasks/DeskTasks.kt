@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,6 +102,19 @@ private fun TasksPage(here: Here, room: Dp) {
     /** The names of the groups that were opened. */
     var opened by rememberSaveable { mutableStateOf("") }
     var addTodo by remember { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
+    /** What was unfolded just now. It moves up, because what it holds stands under it. */
+    var unfolding by remember { mutableStateOf<String?>(null) }
+    val still = Zh.still
+    LaunchedEffect(unfolding) {
+        val at = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == unfolding }?.index
+        if (at != null) if (still) list.scrollToItem(at) else list.animateScrollToItem(at)
+        unfolding = null
+    }
+    fun turn(name: String, item: String) {
+        opened = opened.turned(name)
+        if (name in opened.split(',')) unfolding = item
+    }
     val grouping = here.phone.appearance.tasksGrouping
     val moves = rememberTaskMoves(here)
     val free = !moves.work.busy
@@ -188,7 +203,7 @@ private fun TasksPage(here: Here, room: Dp) {
                 TodoDock(here)
             }
         }
-    } else Screen(here.onBack, dock = { TodoDock(here) }, wide = Wide.LIST) {
+    } else Screen(here.onBack, state = list, dock = { TodoDock(here) }, wide = Wide.LIST) {
         item("head") {
             Top()
             MoreFilters()
@@ -209,7 +224,7 @@ private fun TasksPage(here: Here, room: Dp) {
                 when {
                     group.name == WAITING -> item("group/$WAITING") { NeedsHead(group.tasks.size, Modifier.padding(top = 24.dp, bottom = 6.dp)) }
                     group.folds -> item("group/${group.name}") {
-                        FoldLine("${group.label}, ${group.tasks.size}", unfolded, Modifier.padding(top = 16.dp)) { opened = opened.turned(group.name) }
+                        FoldLine("${group.label}, ${group.tasks.size}", unfolded, Modifier.padding(top = 16.dp)) { turn(group.name, "group/${group.name}") }
                     }
                     else -> item("group/${group.name}") {
                         if (group.label.isEmpty()) Box(Modifier.padding(top = 10.dp)) else QuietHead("${group.label}, ${group.tasks.size}", Modifier.padding(top = 24.dp, bottom = 6.dp))
@@ -223,7 +238,7 @@ private fun TasksPage(here: Here, room: Dp) {
             if (!searched) {
                 val regular = WEEK in opened.split(',')
                 val many = routines.value?.size ?: 0
-                item(WEEK) { FoldLine(if (many > 0) "Every week, $many" else "Every week", regular, Modifier.padding(top = 6.dp)) { opened = opened.turned(WEEK) } }
+                item(WEEK) { FoldLine(if (many > 0) "Every week, $many" else "Every week", regular, Modifier.padding(top = 6.dp)) { turn(WEEK, WEEK) } }
                 if (regular) item("$WEEK/days") { DeskWeek(here) }
             }
         }
@@ -240,7 +255,7 @@ private fun DeskTaskRow(
     val words = taskWords(here, task, state, runs, cost)
     OpenRow(
         task.title, words.line, { here.go(TaskRoute(task.id)) }, modifier, said = words.said, end = words.since, endNote = words.price, alive = words.alive, on = on, alone = alone,
-        before = if (!person) null else ({ TodoTick(task, enabled, Modifier.padding(start = 10.dp), move) }),
+        before = if (!person) null else ({ TodoTick(task, enabled, Modifier.padding(start = 10.dp, end = 2.dp), move) }),
         face = if (person) null else ({ TaskFace(task, state, words.who) }),
         under = if (links.isEmpty()) null else ({ Actions(Modifier.padding(top = 4.dp)) { for (link in links) Badge("${trackerProvider(link.kind)} ${link.externalKey}") } }),
     )
