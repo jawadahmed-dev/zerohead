@@ -211,8 +211,8 @@ class KnowledgeScreensTest {
         see("Round the price to 24 euros")
         press("Memory")
         see("See all changes")
+        scrollTo("Library", exact = true)
         press("Search and filter")
-        scrollTo("Five pages in memory.")
         see("Search memory")
     }
 
