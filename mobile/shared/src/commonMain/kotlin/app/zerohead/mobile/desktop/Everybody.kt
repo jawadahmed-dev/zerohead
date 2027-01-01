@@ -91,7 +91,10 @@ private val RowShape: Shape @Composable get() = corner(12.dp)
  * A chat or an agent's page from the bar or the team. It opens at the right of the section that is open, and
  * of Team where that one has no such place. Nothing that was open there is under it.
  */
-internal fun Here.startBeside(route: Any) = sections.start(if (hasPane(sections.now)) sections.now else Section.TEAM, route)
+internal fun Here.startBeside(route: Any, way: Int = 1) {
+    over?.way = way
+    sections.start(if (hasPane(sections.now)) sections.now else Section.TEAM, route)
+}
 
 /** Everybody by team, with what each does now and its threads. */
 @Composable

@@ -1,5 +1,9 @@
 package app.zerohead.mobile.desktop
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
@@ -24,18 +28,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -76,6 +89,7 @@ import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shell.CompanyButton
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
+import app.zerohead.mobile.theme.Ease
 import app.zerohead.mobile.theme.Turned
 import app.zerohead.mobile.theme.Zh
 
@@ -129,8 +143,8 @@ internal fun Here.place(section: Section) {
 }
 
 /** Opens somebody at the right: their chat, or the page of one that only runs. */
-internal suspend fun Here.meet(agent: Agent, bot: BotRow?) =
-    if (!canChat(agent)) startBeside(AgentRoute(agent.id)) else startBeside(ChatRoute(bot?.taskId ?: api.chats.open(agent.id).taskId, agent.name))
+internal suspend fun Here.meet(agent: Agent, bot: BotRow?, way: Int = 1) =
+    startBeside(if (!canChat(agent)) AgentRoute(agent.id) else ChatRoute(bot?.taskId ?: api.chats.open(agent.id).taskId, agent.name), way)
 
 /**
  * The bar at the bottom of the window: the four places, then the teammates that matter now, and
@@ -164,34 +178,42 @@ internal fun Dock(here: Here, room: Dp, height: Dp, modifier: Modifier = Modifie
     val shape = corner((if (low) LOW_DOCK else DOCK) / 2)
     Column(modifier) {
         Trouble(work.error, Modifier.background(Zh.colors.raised, ControlShape).padding(horizontal = 12.dp))
+        val open = shown.firstOrNull { here.showing(it, bots[it.id]) }
+        val places = remember { Glide() }
+        val people = remember { Glide() }
         Row(
             // What lies under the bar is not pressed through it.
             Modifier.floats(shape).pointerInput(Unit) { detectTapGestures {} }.hoverable(mouse).onFocusChanged { inside = it.hasFocus }
-                .height(if (low) LOW_DOCK else DOCK).padding(horizontal = 9.dp).selectableGroup().semantics { isTraversalGroup = true },
+                .height(if (low) LOW_DOCK else DOCK).padding(horizontal = 9.dp).glides(places, now.label.takeIf { now.inBar }, corner(28.dp), if (low) 44.dp else 62.dp).glides(people, open?.id, corner(26.dp), if (low) 46.dp else 70.dp).selectableGroup().semantics { isTraversalGroup = true },
             Arrangement.spacedBy(2.dp), Alignment.CenterVertically,
         ) {
+            val before = remember { intArrayOf(-1) }
+            SideEffect { before[0] = shown.indexOf(open) }
             for (section in listOf(Section.TODAY, Section.TASKS, Section.TEAM, Section.LIBRARY)) {
                 val sun = if (section == Section.TODAY) needs else 0
-                Spot(section.label, if (sun > 0) "${section.label}, ${needsWords(sun)}" else section.label, now == section, place, low, { here.place(section) }) {
+                Spot(section.label, if (sun > 0) "${section.label}, ${needsWords(sun)}" else section.label, now == section, place, low, { here.place(section) }, glide = places) {
                     if (sun > 0) NeedsDisc(sun) else Icon(section.icon, size = 21.dp, color = Zh.colors.text)
                 }
             }
             if (shown.isNotEmpty()) Spacer(Modifier.padding(horizontal = 7.dp).width(1.dp).height(36.dp).background(Zh.colors.line))
-            for (agent in shown) androidx.compose.runtime.key(agent.id) {
+            shown.forEachIndexed { at, agent -> androidx.compose.runtime.key(agent.id) {
                 val bot = bots[agent.id]
-                Face(agent, bot, all.lines[agent.id], all.needsOf[agent.id] ?: 0, here.showing(agent, bot), face, low) { work.run { here.meet(agent, bot) } }
-            }
+                Face(agent, bot, all.lines[agent.id], all.needsOf[agent.id] ?: 0, agent == open, face, low, people) { work.run { here.meet(agent, bot, if (at < before[0]) -1 else 1) } }
+            } }
             if (all.agents.settled) Box {
-                Spot("Everybody", "Everybody, ${all.agentList.size}", everybody, place + 6.dp, low, { everybody = true }, Role.Button) {
+                Spot("Everybody", "Everybody, ${all.agentList.size}", everybody, place + 6.dp, low, { everybody = true }, Role.Button, null) {
                     Box(Modifier.size(25.dp).border(1.5.dp, Zh.colors.fieldLine, CircleShape), Alignment.Center) {
                         Text("${all.agentList.size}", style = Zh.type.small.copy(fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight(650)))
                     }
                 }
-                if (everybody) Popup(OverTheBar, { everybody = false }, PopupProperties(focusable = true)) {
+                // It is there until it has gone back into the bar.
+                val seen = remember { MutableTransitionState(false) }
+                seen.targetState = everybody
+                if (seen.currentState || seen.targetState) Popup(OverTheBar, { everybody = false }, PopupProperties(focusable = true)) {
                     Turned(false) {
-                        Box(Modifier.padding(AIR).floats().width(360.dp).heightIn(max = (height - dockRoom(height) - AIR).coerceIn(200.dp, 720.dp)).padding(10.dp).semantics { paneTitle = "Everybody" }) {
+                        AnimatedVisibility(seen, enter = upIn, exit = downOut) { Box(Modifier.padding(AIR).floats().width(360.dp).heightIn(max = (height - dockRoom(height) - AIR).coerceIn(200.dp, 720.dp)).padding(10.dp).semantics { paneTitle = "Everybody" }) {
                             TeamList(here)
-                        }
+                        } }
                     }
                 }
             }
@@ -223,9 +245,36 @@ private object OverTheBar : PopupPositionProvider {
     }
 }
 
+/** Where the one that is open stands in the bar, so that its fill can glide to the next one. */
+private class Glide {
+    val spots = mutableStateMapOf<String, Pair<Float, Float>>()
+}
+
+private fun Modifier.stands(glide: Glide?, who: String): Modifier = if (glide == null) this else onPlaced { glide.spots[who] = it.positionInParent().x to it.size.width.toFloat() }
+
+/** Draws the fill under the one that is open. */
 @Composable
-private fun Spot(label: String, words: String, on: Boolean, width: Dp, low: Boolean, onClick: () -> Unit, role: Role = Role.Tab, mark: @Composable () -> Unit) = Column(
-    Modifier.width(width).height(if (low) 44.dp else 62.dp).clip(corner(28.dp)).background(if (on) Zh.colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
+private fun Modifier.glides(glide: Glide, who: String?, shape: Shape, high: Dp): Modifier {
+    val color = Zh.colors.current
+    val still = Zh.still
+    val x = remember { Animatable(-1f) }
+    val to = who?.let(glide.spots::get)
+    LaunchedEffect(to, still) {
+        if (to == null) x.snapTo(-1f)
+        else if (still || x.value < 0) x.snapTo(to.first)
+        else x.animateTo(to.first, tween(320, easing = Ease))
+    }
+    return drawBehind {
+        val (left, width) = to ?: return@drawBehind
+        val from = if (x.value < 0) left else x.value
+        val size = Size(width, high.toPx())
+        translate(from, (this.size.height - size.height) / 2) { drawOutline(shape.createOutline(size, layoutDirection, this), color) }
+    }
+}
+
+@Composable
+private fun Spot(label: String, words: String, on: Boolean, width: Dp, low: Boolean, onClick: () -> Unit, role: Role = Role.Tab, glide: Glide? = null, mark: @Composable () -> Unit) = Column(
+    Modifier.width(width).height(if (low) 44.dp else 62.dp).stands(glide, label).clip(corner(28.dp)).background(if (on && glide == null) Zh.colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
         .selectable(on, role = role, onClick = onClick).semantics(mergeDescendants = true) { contentDescription = words },
     Arrangement.spacedBy(3.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
 ) {
@@ -234,10 +283,10 @@ private fun Spot(label: String, words: String, on: Boolean, width: Dp, low: Bool
 }
 
 @Composable
-private fun Face(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int, on: Boolean, width: Dp, low: Boolean, onClick: () -> Unit) {
+private fun Face(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int, on: Boolean, width: Dp, low: Boolean, glide: Glide, onClick: () -> Unit) {
     val words = teammateWords(agent, bot, line, waits)
     Box(
-        Modifier.width(width).height(if (low) 46.dp else 70.dp).clip(corner(26.dp)).background(if (on) Zh.colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
+        Modifier.width(width).height(if (low) 46.dp else 70.dp).stands(glide, agent.id).clip(corner(26.dp)).pointerHoverIcon(PointerIcon.Hand)
             .selectable(on, role = Role.Tab, onClick = onClick).semantics(mergeDescendants = true) { contentDescription = words },
         Alignment.TopCenter,
     ) {

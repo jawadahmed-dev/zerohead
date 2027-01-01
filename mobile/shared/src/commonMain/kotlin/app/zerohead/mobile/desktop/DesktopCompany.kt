@@ -231,12 +231,15 @@ private fun ListAndDetail(here: Here, nav: NavHostController, foot: Dp, under: B
         wanted = stays
         settings?.set(LEAD_OPEN, if (stays) null else "off")
     }
-    val pane = if (open) Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) { nav.popBackStack(NothingRoute, inclusive = false) }
-    else Pane(false, lead?.taskId?.let { task -> { whole = true; nav.navigate(ChatRoute(task, lead.name)) } }, true) { leadStays(false) }
+    val pane = if (open) Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) {
+        here.over?.way = -1
+        nav.popBackStack(NothingRoute, inclusive = false)
+    } else Pane(false, lead?.taskId?.let { task -> { whole = true; nav.navigate(ChatRoute(task, lead.name)) } }, true) { leadStays(false) }
     // Who opens the lead wants him back at the right afterwards.
     val showing = at?.takeIf { it.destination.hasRoute<ChatRoute>() }?.toRoute<ChatRoute>()?.task
     LaunchedEffect(showing) { if (showing != null && showing == lead?.taskId && !wanted) leadStays(true) }
     val beside = remember(here) { here.beside(NothingRoute) }
+    val way = remember(here) { { here.over?.way ?: 1 } }
     val floats = if (open) both && !whole else rests
     val right = width.now(room)
     SideEffect {
@@ -246,16 +249,16 @@ private fun ListAndDetail(here: Here, nav: NavHostController, foot: Dp, under: B
     // In a narrow window it goes away while something is open, and comes back as it was.
     val kept = rememberSaveableStateHolder()
     Row(Modifier.fillMaxSize()) {
-        if (!open || (both && !whole)) Box(Modifier.weight(1f).fillMaxHeight().padding(bottom = if (under) 0.dp else foot)) {
+        if (!open || (both && !whole)) Box(Modifier.weight(1f).fillMaxHeight().padding(bottom = if (under) 0.dp else foot).slidesIn(Unit, 24.dp)) {
             CompositionLocalProvider(LocalBarRoom provides if (under) foot else 0.dp) { kept.SaveableStateProvider("list") { list(beside) } }
         }
         if (floats) Edge(OPEN_PANE, width, room, wider = -1)
         // Asked for in the same way in both cases, or what is open in it forgets what it was doing when it changes.
         val surface = paneSurface(floats, foot)
         // Always there, because it is what a press in the list opens something in.
-        Box((if (floats) Modifier.width(right) else if (open) Modifier.weight(1f) else Modifier.width(0.dp)).fillMaxHeight().then(surface)) {
+        Box((if (floats) Modifier.width(right) else if (open) Modifier.weight(1f) else Modifier.width(0.dp)).fillMaxHeight().slidesIn(floats, 90.dp).then(surface)) {
             Turned(floats) {
-                CompositionLocalProvider(LocalPane provides pane) {
+                CompositionLocalProvider(LocalPane provides pane, LocalWay provides way) {
                     NavHost(nav, NothingRoute, Modifier.fillMaxSize()) {
                         screen<NothingRoute>(whole = true) { Resting(here, rests, lead) }
                         allScreens(here)

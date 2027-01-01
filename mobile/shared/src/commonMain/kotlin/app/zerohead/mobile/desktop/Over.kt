@@ -35,6 +35,9 @@ class Over internal constructor() {
     /** How much of the window what is open at the right takes from the bar. */
     internal var taken by mutableStateOf(0.dp)
 
+    /** From which side the next screen at the right comes (`LocalWay`). */
+    internal var way = 1
+
     /** Nothing stands at the right, and there is no place for it. */
     internal fun nothing() {
         resting = null

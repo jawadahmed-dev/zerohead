@@ -153,6 +153,7 @@ class Here(
         }
         if (inside) over?.route = null
         if (!settled) return
+        over?.way = 1
         if (route is TaskRoute && openTask != null) return openTask(route.id)
         if (under != null) nav.popBackStack(under, inclusive = false)
         nav.navigate(route)
@@ -174,7 +175,10 @@ class Here(
 
     fun back() {
         if (inside) over?.route = null
-        else if (settled) nav.popBackStack()
+        else if (settled) {
+            over?.way = -1
+            nav.popBackStack()
+        }
     }
 
     /** The way back for the top of a screen, or null for the first one of its section. */

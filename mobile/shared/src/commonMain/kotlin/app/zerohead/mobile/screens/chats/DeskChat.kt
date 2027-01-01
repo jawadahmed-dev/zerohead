@@ -1,5 +1,6 @@
 package app.zerohead.mobile.screens.chats
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +54,9 @@ import app.zerohead.mobile.desktop.Pane
 import app.zerohead.mobile.desktop.OnKey
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.rememberWidth
+import app.zerohead.mobile.desktop.sideIn
+import app.zerohead.mobile.desktop.sideOut
+import app.zerohead.mobile.desktop.slidesIn
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.parts.CardShape
@@ -88,7 +92,7 @@ internal fun ChatAndTask(here: Here, chat: String, content: @Composable (Here) -
                 val close = { task = null }
                 Back { close() }
                 if (fits) Box(Modifier.width(1.dp).fillMaxHeight().background(Zh.colors.line))
-                Box(Modifier.weight(1f).fillMaxHeight()) {
+                Box(Modifier.weight(1f).fillMaxHeight().slidesIn(id)) {
                     CompositionLocalProvider(LocalPane provides Pane(false, null, true, close)) { TaskScreen(here, id) }
                 }
             }
@@ -160,10 +164,8 @@ internal fun TalkFrame(desk: DeskChat?, open: Boolean, panel: @Composable () -> 
         val left = if (beside) room - width.now(room) else room
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxHeight()) { CompositionLocalProvider(LocalDeskChat provides desk) { talk(maxOf(if (left < 520.dp) Sides else 28.dp, (left - COLUMN) / 2)) } }
-            if (beside) {
-                Edge(CHAT_PANEL, width, room, wider = -1, line = true)
-                Box(Modifier.width(width.now(room)).fillMaxHeight()) { panel() }
-            }
+            if (beside) Edge(CHAT_PANEL, width, room, wider = -1, line = true)
+            AnimatedVisibility(beside, enter = sideIn, exit = sideOut) { Box(Modifier.width(width.now(room)).fillMaxHeight()) { panel() } }
         }
     }
 }

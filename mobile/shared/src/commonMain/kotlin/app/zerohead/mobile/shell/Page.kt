@@ -19,6 +19,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
 import androidx.navigationevent.NavigationEvent
+import app.zerohead.mobile.desktop.LocalWay
+import app.zerohead.mobile.desktop.slidesIn
 import app.zerohead.mobile.theme.Zh
 
 /** Draws the bars and the notices around a screen. */
@@ -35,8 +37,8 @@ internal val LocalFrame = staticCompositionLocalOf<Frame> { { _, _, content -> c
 internal fun Page(whole: Boolean, entry: NavBackStackEntry, content: @Composable () -> Unit) {
     val edge = Zh.colors.line
     Box(
-        // A window has no such sheet: it would lie over the shadow of the sidebar, and its line beside that.
-        Modifier.fillMaxSize().then(if (Zh.desk) Modifier else Modifier.drawBehind {
+        // A window has no such sheet: nothing is swiped there, and its line would be seen.
+        Modifier.fillMaxSize().then(if (Zh.desk) Modifier.slidesIn(entry.id, way = LocalWay.current) else Modifier.drawBehind {
             // Just outside the phone until the sheet moves.
             val line = Size(1.dp.toPx(), size.height)
             drawRect(edge, Offset(-line.width, 0f), line)
