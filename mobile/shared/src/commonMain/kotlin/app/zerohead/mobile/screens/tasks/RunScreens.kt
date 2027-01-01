@@ -333,7 +333,7 @@ private fun DeskRuns(here: Here, width: Dp) {
                 rows(all, day)
             }
             if (scope == "failed") return@live group("Failed", shown, day = false)
-            val waiting = if (scope == "going") emptyList() else shown.filter(::needs)
+            val waiting = if (scope == "going") emptyList() else shown.filter { needs(it) }
             if (waiting.isNotEmpty()) item("group/$WAITING") { NeedsHead(waiting.size, Modifier.padding(top = 24.dp, bottom = 6.dp)) }
             rows(waiting, day = false)
             val rest = shown - waiting.toSet()
