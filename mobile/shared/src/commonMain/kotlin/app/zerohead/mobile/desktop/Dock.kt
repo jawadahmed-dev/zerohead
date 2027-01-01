@@ -53,6 +53,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
@@ -313,7 +314,8 @@ private fun Face(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int, on: B
         Column(Modifier.padding(top = if (low) 8.dp else 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             AgentFace(agent.id, agent.name, ring = line?.ring, size = 30.dp)
             if (!low) Box(Modifier.padding(top = 4.dp).height(28.dp).padding(horizontal = 4.dp), Alignment.TopCenter) {
-                Text(agent.name, style = Zh.type.small.copy(fontSize = 11.sp, lineHeight = 13.sp, textAlign = TextAlign.Center), color = if (on) Zh.colors.text else Zh.colors.textSecondary, maxLines = 2)
+                // The words of the whole already begin with it.
+                Text(agent.name, Modifier.clearAndSetSemantics {}, style = Zh.type.small.copy(fontSize = 11.sp, lineHeight = 13.sp, textAlign = TextAlign.Center), color = if (on) Zh.colors.text else Zh.colors.textSecondary, maxLines = 2)
             }
         }
         if (waits > 0) NeedsDisc(waits, Modifier.align(Alignment.TopEnd).offset(x = if (low) 0.dp else (-8).dp, y = if (low) (-2).dp else 0.dp))
