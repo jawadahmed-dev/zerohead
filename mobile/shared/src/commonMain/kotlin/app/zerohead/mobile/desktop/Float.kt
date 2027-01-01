@@ -35,7 +35,7 @@ import app.zerohead.mobile.theme.Ease
 import app.zerohead.mobile.theme.Zh
 import org.jetbrains.compose.resources.imageResource
 
-/* In a window the sidebar and what is opened beside a list float over the page, as the bar does on a phone. */
+/* In a window the bar at the bottom and what is opened beside a list float over the page, as the bar does on a phone. */
 
 /** Between what floats and the edge of the window. */
 internal val AIR = 10.dp
@@ -44,13 +44,12 @@ internal val FloatShape: Shape @Composable get() = corner(20.dp)
 
 /** Photocopy has no shadow, so it has a line. */
 @Composable
-internal fun Modifier.floats(): Modifier {
-    val shape = FloatShape
+internal fun Modifier.floats(shape: Shape = FloatShape): Modifier {
     return if (Zh.look.printed) background(Zh.colors.raised, shape).border(1.dp, Zh.colors.fieldLine, shape)
     else shadow(12.dp, shape, clip = false).background(Zh.colors.raised, shape).border(1.dp, Zh.colors.line, shape)
 }
 
-/** The landscape of Today lies under the sidebar too, so the window draws it and Today says how it stands. */
+/** The landscape of Today lies under the row at the top and the pane too, so the window draws it and Today says how it stands. */
 @Stable
 internal class Backdrop {
     /** Today's list, which carries the landscape away with it. Null while another section is open. */

@@ -7,14 +7,10 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredHeight
-import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -36,7 +32,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.Layout
@@ -54,7 +49,6 @@ import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.usage
 import app.zerohead.mobile.data.words
-import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.AgentLine
 import app.zerohead.mobile.lib.BudgetLevel
@@ -68,8 +62,6 @@ import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.parts.BudgetBar
 import app.zerohead.mobile.parts.IconButton
-import app.zerohead.mobile.parts.Menu
-import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.NeedsDisc
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.RoleTag
@@ -78,15 +70,9 @@ import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.rememberWork
-import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.chats.NewBotSheet
 import app.zerohead.mobile.screens.home.SetupSheet
-import app.zerohead.mobile.screens.search.CaptureRoute
-import app.zerohead.mobile.screens.search.SearchRoute
 import app.zerohead.mobile.screens.spending.UsageRoute
-import app.zerohead.mobile.screens.team.AgentRoute
-import app.zerohead.mobile.screens.team.TeamRoute
-import app.zerohead.mobile.shell.CompanyButton
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
@@ -95,69 +81,21 @@ import app.zerohead.mobile.theme.Zh
 internal val LocalPlaces = compositionLocalOf<Places?> { null }
 
 /** Tools an agent answers with in a chat. The other two only run (`canChat`). */
-private fun canChat(agent: Agent) = agent.adapter != "http" && agent.adapter != "process"
+internal fun canChat(agent: Agent) = agent.adapter != "http" && agent.adapter != "process"
 
-private fun needsWords(n: Int) = "$n ${if (n == 1) "thing needs" else "things need"} you"
-
-/**
- * The left of the window (`.side`): the company with search, a note and a new task, the places, the
- * team with what each does now, and at the foot what is left of the money, More and Settings.
- */
-@Composable
-internal fun Sidebar(here: Here) = Column(Modifier.fillMaxSize().padding(8.dp)) {
-    val sections = here.sections
-    val some = here.company.id.isNotEmpty()
-    Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
-        CompanyButton(here, Modifier.weight(1f))
-        if (some) {
-            val ink = Zh.colors.text
-            IconButton(Lucide.Search, "Search workspace", Modifier.size(30.dp), color = ink, size = 18.dp, key = Shortcut.SEARCH) { here.go(SearchRoute) }
-            IconButton(Lucide.NotebookPen, "Capture", Modifier.size(30.dp), color = ink, size = 18.dp, key = Shortcut.CAPTURE) { here.go(CaptureRoute) }
-        }
-    }
-    if (some) {
-        val needs = here.all.result?.needs?.size ?: 0
-        for (section in listOf(Section.TODAY, Section.TASKS, Section.LIBRARY)) {
-            NavItem(section.icon, section.label, sections.now == section, if (section == Section.TODAY) needs else 0) { go(here, section) }
-        }
-        TeamList(here, Modifier.weight(1f))
-        Foot(here)
-    } else Box(Modifier.weight(1f))
-    More(here)
-    NavItem(Lucide.Settings, "Settings", sections.now == Section.SETTINGS) { go(here, Section.SETTINGS) }
-}
+internal fun needsWords(n: Int) = "$n ${if (n == 1) "thing needs" else "things need"} you"
 
 private val RowShape: Shape @Composable get() = corner(12.dp)
 
 /**
- * A chat or an agent's page from the sidebar. From Today it opens beside the path, and from anywhere
- * else in Team, where it has all the room. Nothing that was open there is under it.
+ * A chat or an agent's page from the bar or the team. It opens at the right of the section that is open, and
+ * of Team where that one has no such place. Nothing that was open there is under it.
  */
-internal fun Here.startBeside(route: Any) = sections.start(if (sections.now == Section.TODAY) Section.TODAY else Section.TEAM, route)
+internal fun Here.startBeside(route: Any) = sections.start(if (hasPane(sections.now)) sections.now else Section.TEAM, route)
 
-/** Pressing the section that is open goes back to its first screen. */
-private fun go(here: Here, section: Section) {
-    if (here.sections.now == section) here.nav.popBackStack(section.first, inclusive = false) else here.sections.open(section)
-}
-
+/** Everybody by team, with what each does now and its threads. */
 @Composable
-private fun NavItem(icon: ImageVector, text: String, on: Boolean, needs: Int = 0, onClick: () -> Unit) {
-    val colors = Zh.colors
-    Row(
-        Modifier.fillMaxWidth().clip(RowShape).background(if (on) colors.current else Color.Transparent)
-            .pointerHoverIcon(PointerIcon.Hand).selectable(on, role = Role.Tab, onClick = onClick)
-            .semantics(mergeDescendants = true) { if (needs > 0) contentDescription = "$text, ${needsWords(needs)}" }
-            .heightIn(min = 32.dp).padding(horizontal = 10.dp),
-        Arrangement.spacedBy(11.dp), Alignment.CenterVertically,
-    ) {
-        if (needs > 0) Box(Modifier.size(17.dp), Alignment.Center) { NeedsDisc(needs, Modifier.requiredHeight(22.dp).requiredWidthIn(min = 22.dp)) }
-        else Icon(icon, size = 17.dp, color = colors.text)
-        Text(text, Modifier.weight(1f), Zh.type.body.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight(if (on) 650 else 500)), colors.text, maxLines = 1)
-    }
-}
-
-@Composable
-private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
+internal fun TeamList(here: Here) = Column {
     val all = here.all
     val teams = all.teams.value.orEmpty()
     val bots = all.bots.value?.bots.orEmpty().associateBy { it.agentId }
@@ -167,7 +105,7 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
     var adding by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp, top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(
-            "Team", Modifier.press(label = "Teams and settings") { here.sections.start(Section.TEAM, TeamRoute) }.semantics { heading() }.padding(vertical = 4.dp),
+            "Team", Modifier.press(label = "Teams and settings") { here.place(Section.TEAM) }.semantics { heading() }.padding(vertical = 4.dp),
             Zh.type.cardTitle.copy(fontSize = 14.sp, lineHeight = 20.sp), Zh.colors.textSecondary,
         )
         IconButton(Lucide.Plus, "Add a teammate", Modifier.size(28.dp), size = 16.dp) { adding = true }
@@ -187,8 +125,8 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
     val keys = LocalDesk.current?.keys
     drag?.AtTheEnds(list)
     drag?.Question()
-    Box(Modifier.weight(1f).clipToBounds().hoverable(mouse).onFocusChanged { inside = it.hasFocus }.takesTeammates(drag)) {
-        LazyColumn(Modifier.fillMaxSize(), list) {
+    Box(Modifier.weight(1f, fill = false).clipToBounds().hoverable(mouse).onFocusChanged { inside = it.hasFocus }.takesTeammates(drag)) {
+        LazyColumn(Modifier.fillMaxWidth(), list) {
             for (group in shown) {
                 group.heading(first)?.let { key ->
                     item(key) {
@@ -205,8 +143,7 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
                     // The threads belong to it, so they are carried with it and a line to drop at stands under them.
                     Column(drag?.row(agent, keys) ?: Modifier) {
                         TeammateRow(agent, bot, all.lines[agent.id], all.needsOf[agent.id] ?: 0, here.showing(agent, bot)) {
-                            if (!canChat(agent)) here.startBeside(AgentRoute(agent.id))
-                            else work.run { here.startBeside(ChatRoute(bot?.taskId ?: here.api.chats.open(agent.id).taskId, agent.name)) }
+                            work.run { here.meet(agent, bot) }
                         }
                         if (bot != null) SideThreads(here, bot)
                     }
@@ -259,7 +196,7 @@ private fun LazyListState.Stays(first: Set<String>, keys: List<String>) {
 
 /** Its own page or one of its chats is open. */
 @Composable
-private fun Here.showing(agent: Agent, bot: BotRow?): Boolean {
+internal fun Here.showing(agent: Agent, bot: BotRow?): Boolean {
     val at = nowShowing() ?: return false
     // A thread that is open has a row of its own.
     return at == agent.id || at == bot?.taskId
@@ -272,15 +209,22 @@ private fun NewTeammate(here: Here, close: () -> Unit) {
     NewBotSheet(here, name, { name = it }, what, { what = it }, close)
 }
 
+/** "Ada, Lead, Writing, 2 things need you". */
+internal fun teammateWords(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int): String {
+    val tag = if (bot?.lead == true) "Lead" else agent.title.trim()
+    val new = bot?.unread ?: 0
+    return listOfNotNull(
+        // The line of a teammate at rest begins with the role already.
+        agent.name, tag.takeIf { it.isNotEmpty() && line?.text?.startsWith("$it, ") != true }, line?.text, if (waits > 0) needsWords(waits) else if (new > 0) "$new new" else null,
+    ).joinToString(", ")
+}
+
 @Composable
 private fun TeammateRow(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = Zh.colors
     val tag = if (bot?.lead == true) "Lead" else agent.title.trim()
     val new = bot?.unread ?: 0
-    val words = listOfNotNull(
-        // The line of a teammate at rest begins with the role already.
-        agent.name, tag.takeIf { it.isNotEmpty() && line?.text?.startsWith("$it, ") != true }, line?.text, if (waits > 0) needsWords(waits) else if (new > 0) "$new new" else null,
-    ).joinToString(", ")
+    val words = teammateWords(agent, bot, line, waits)
     Row(
         modifier.fillMaxWidth().clip(RowShape).background(if (on) colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
             .selectable(on, role = Role.Tab, onClick = onClick).semantics(mergeDescendants = true) { contentDescription = words }
@@ -327,7 +271,7 @@ private fun NameAndTag(name: String, tag: String, lead: Boolean) = Layout({
 
 /** What is left of each subscription, what this month cost, and the first steps while some are left. */
 @Composable
-private fun ColumnScope.Foot(here: Here) {
+internal fun Foot(here: Here) {
     val all = here.all
     val usage = rememberLive(here.computer, "usage/windows", SpendingChanges::windows) { here.computer.usage.windows() }
     val used = all.agentList.map { it.adapter }.toSet()
@@ -366,17 +310,18 @@ private fun FootLine(label: String, value: String, percent: Int?, what: String, 
     if (notes.isNotEmpty()) Note(notes)
 }
 
+/** The same in the row at the top of a wide window, in a few words. */
 @Composable
-private fun More(here: Here) {
-    var open by remember { mutableStateOf(false) }
-    val now = here.sections.now
-    val inMore = !now.inBar && now != Section.SETTINGS
-    Box {
-        NavItem(Lucide.Ellipsis, if (inMore) now.label else "More", inMore) { open = true }
-        if (open) Menu("More", { open = false }, end = false, minWidth = 220.dp) {
-            for (section in Section.entries.filter { !it.inBar && it != Section.SETTINGS }) {
-                MenuItem(section.label, { open = false; go(here, section) }, section.icon, current = now == section, enabled = here.company.id.isNotEmpty())
-            }
-        }
+internal fun MoneyLeft(here: Here) {
+    val all = here.all
+    val usage = rememberLive(here.computer, "usage/windows", SpendingChanges::windows) { here.computer.usage.windows() }
+    val used = all.agentList.map { it.adapter }.toSet()
+    val tool = windowsLeft(usage.value.orEmpty().filter { it.adapter in used }, all.now).minByOrNull { it.windows.first().left }
+    val style = Zh.type.small.copy(fontSize = 12.5.sp)
+    if (tool != null) tool.windows.first().let { part ->
+        Text("${tool.name} ${if (part.left > 0) "${part.left}% left" else "used up"}", Modifier.press { here.sections.open(Section.SPENDING, UsageRoute) }.padding(8.dp), style, Zh.colors.textSecondary)
+    }
+    all.month?.takeIf { it.countedE7 > 0 }?.let { month ->
+        Text("${money(month.countedE7)}${if (month.hasUnpriced) "+" else ""} this month", Modifier.press { here.sections.open(Section.SPENDING) }.padding(8.dp), style, Zh.colors.textSecondary)
     }
 }

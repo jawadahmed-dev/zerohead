@@ -91,7 +91,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 
 @Composable
-fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocus: Boolean = false, create: Boolean = false) {
+fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocus: Boolean = false, create: Boolean = false, /** It is there by itself, so it does not take the keyboard. */ resting: Boolean = false) {
     val api = here.api.chats
     val scope = here.key("chat/$task")
     val livePage = rememberLive(here.computer, scope, { BotChatChanges.one(it, task) }) { api.entries(task) }
@@ -112,7 +112,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     if (drafts != null) LaunchedEffect(draft, scope) { snapshotFlow { draft.text.toString() }.collect { drafts.set(scope, it) } }
     var key by rememberSaveable(scope) { mutableStateOf(newKey()) }
     var lastSubmission by rememberSaveable(scope) { mutableStateOf<String?>(null) }
-    var focusBox by remember(scope) { mutableStateOf(autofocus || desk != null) }
+    var focusBox by remember(scope) { mutableStateOf(autofocus || desk != null && !resting) }
     val threadKeys = remember(scope) { mutableMapOf<Long?, String>() }
     var quote by rememberSaveable(scope) { mutableStateOf(drafts?.quote(scope)?.seq) }
     var quoteText by rememberSaveable(scope) { mutableStateOf(drafts?.quote(scope)?.text.orEmpty()) }

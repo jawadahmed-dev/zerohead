@@ -23,6 +23,7 @@ import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.desktop.Over
+import app.zerohead.mobile.desktop.hasPane
 import app.zerohead.mobile.desktop.THIS_SYSTEM
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.Company
@@ -190,8 +191,8 @@ class Here(
     /** A conversation, in Team, where its way back is the list of everybody. */
     fun openChat(task: String, bot: String, create: Boolean = false) {
         val route = ChatRoute(task, bot, create = create)
-        // In a window it opens beside Today.
-        if (sections.now == Section.TEAM || over != null && sections.now == Section.TODAY) go(route) else sections.open(Section.TEAM, route)
+        // In a window it opens at the right of what is open.
+        if (sections.now == Section.TEAM || over != null && hasPane(sections.now)) go(route) else sections.open(Section.TEAM, route)
     }
 
     /** The chat of the lead, where work begins. With [create] the dialog for a task is open there. */

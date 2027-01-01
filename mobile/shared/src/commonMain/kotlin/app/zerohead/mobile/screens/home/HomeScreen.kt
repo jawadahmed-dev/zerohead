@@ -139,6 +139,10 @@ import app.zerohead.mobile.desktop.nowShowing
 import app.zerohead.mobile.desktop.LocalBackdrop
 import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.desktop.BACKDROP
+import app.zerohead.mobile.desktop.TOP_ROW
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -175,6 +179,7 @@ fun HomeScreen(here: Here) {
     val views = rememberLive(here.computer, here.key("views"), { false }) { here.api.views.list() }
     val routines = rememberLive(here.computer, here.key("routines"), ProjectChanges::routines) { here.api.projects.routines() }
     val pictures = rememberLive(here.computer, here.key("feed/pictures"), MediaChanges::list) { here.api.media.list(MediaFilter("image", "", "", "", null)) }
+    val made = rememberLive(here.computer, here.key("feed/made"), MediaChanges::list, ask = Zh.desk) { here.api.media.list(MediaFilter("all", "", "", "", null)) }
     var showAll by rememberSaveable { mutableStateOf(false) }
     var ahead by rememberSaveable { mutableStateOf(false) }
     var moreDays by rememberSaveable { mutableIntStateOf(0) }
@@ -215,9 +220,12 @@ fun HomeScreen(here: Here) {
     val showing = if (desk) here.nowShowing() else null
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val start = if (desk) 22.dp else 0.dp
-        val beside = desk && maxWidth >= 860.dp
-        val rail = minOf(320.dp, maxWidth * 0.32f)
-        val end = if (!desk) 0.dp else if (beside) maxOf(rail + 64.dp, maxWidth - start - 780.dp) else maxOf(8.dp, maxWidth - start - 780.dp)
+        // With room for both, what was made stands between the path and what is open at the right.
+        val wide = desk && maxWidth >= 1180.dp
+        val beside = wide || desk && maxWidth >= 860.dp && result?.running.orEmpty().isNotEmpty()
+        val rail = if (wide) minOf(720.dp, maxWidth - start - 620.dp) else minOf(320.dp, maxWidth * 0.32f)
+        val path = if (wide) minOf(860.dp, maxWidth - start - rail - 70.dp) else 780.dp
+        val end = if (!desk) 0.dp else if (beside) maxOf(rail + 64.dp, maxWidth - start - path) else maxOf(8.dp, maxWidth - start - path)
         if (result != null) Onward(list, start)
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = start, end = end, bottom = bar + 20.dp)) {
             item(HEAD) { if (desk) DeskHead(weekdayOf(now), end) else Head(weekdayOf(now), room, sun) }
@@ -309,7 +317,12 @@ fun HomeScreen(here: Here) {
                 }
             }
         }
-        if (beside && result?.running.orEmpty().isNotEmpty()) AtWork(here, list, result!!.running, rail, 30.dp)
+        if (beside && !wide) AtWork(here, list, result!!.running, rail, 30.dp)
+        if (wide && result != null) Glance(list, start + path + 56.dp, rail, bar) {
+            if (result.running.isNotEmpty()) Column(Modifier.padding(bottom = 26.dp)) { RunningNow(here, result.running) }
+            MadeLately(here, made.value?.items.orEmpty(), if (rail >= 620.dp) 3 else 2, made::refresh)
+            SevenDays(here, Modifier.padding(top = 18.dp))
+        }
         if (desk) Bar(list)
         val before = 1 + (if (after.isNotEmpty()) 1 + (if (ahead) after.size else 0) else 0) + today.size
         val away by remember(before) { derivedStateOf { list.layoutInfo.visibleItemsInfo.let { seen -> seen.isNotEmpty() && seen.none { it.key == NOW } } } }
@@ -497,7 +510,7 @@ private fun DeskHead(day: String, end: Dp) {
     val color = Zh.colors.fieldLine
     val trailX = TrailX
     Box(
-        Modifier.fillMaxWidth().height(BACKDROP).drawBehind {
+        Modifier.fillMaxWidth().height(BACKDROP - TOP_ROW).drawBehind {
             val x = trailX.toPx()
             val right = size.width + end.toPx()
             val y = size.height - 22.dp.toPx()
@@ -509,7 +522,7 @@ private fun DeskHead(day: String, end: Dp) {
                 color, dotted = true,
             )
         },
-    ) { Text(day, Modifier.padding(start = 18.dp, top = 34.dp).semantics { heading() }, Zh.type.say.copy(fontSize = 38.sp)) }
+    ) { Text(day, Modifier.padding(start = 18.dp, top = 14.dp).semantics { heading() }, Zh.type.say.copy(fontSize = 38.sp)) }
 }
 
 /** Beside the path where there is room: it goes along with "now", and stays in view further down. */
@@ -517,12 +530,26 @@ private fun DeskHead(day: String, end: Dp) {
 private fun BoxScope.AtWork(here: Here, list: LazyListState, runs: List<Run>, width: Dp, end: Dp) = Column(
     Modifier.align(Alignment.TopEnd).offset {
         val now = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == NOW }?.offset
-        IntOffset(0, maxOf(now ?: if (list.firstVisibleItemIndex == 0) BACKDROP.roundToPx() else 0, 24.dp.roundToPx()))
+        IntOffset(0, maxOf(now ?: if (list.firstVisibleItemIndex == 0) (BACKDROP - TOP_ROW).roundToPx() else 0, 24.dp.roundToPx()))
     }.padding(end = end).width(width),
 ) {
+    RunningNow(here, runs)
+}
+
+@Composable
+private fun RunningNow(here: Here, runs: List<Run>) {
     Text("At work", Modifier.padding(start = 4.dp, top = 9.dp, bottom = 6.dp).semantics { heading() }, Zh.type.label)
     for (run in runs.take(AT_WORK)) RunningRow(here, run)
     if (runs.size > AT_WORK) PlainButton("And ${runs.size - AT_WORK} more") { here.sections.open(Section.RUNS) }
+}
+
+/** The column between the path and what is open. It begins under the landscape, goes up with it, and is read by itself. */
+@Composable
+private fun Glance(list: LazyListState, from: Dp, width: Dp, bar: Dp, content: @Composable ColumnScope.() -> Unit) {
+    val density = LocalDensity.current
+    val under = BACKDROP - TOP_ROW + 8.dp
+    val top by remember(list, density) { derivedStateOf { if (list.firstVisibleItemIndex > 0) 16.dp else maxOf(16.dp, under - with(density) { list.firstVisibleItemScrollOffset.toDp() }) } }
+    Column(Modifier.padding(start = from, top = top).width(width).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = bar + 20.dp), content = content)
 }
 
 /** Where the middle of the mark is, from the top of its row. */

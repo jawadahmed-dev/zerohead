@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.screens.data.SaveRoute
 import app.zerohead.mobile.screens.data.SaveScreen
 import app.zerohead.mobile.screens.search.CaptureRoute
@@ -27,6 +28,18 @@ import app.zerohead.mobile.shell.Here
 @Stable
 class Over internal constructor() {
     internal var route by mutableStateOf<Any?>(null)
+
+    /** The lead's chat, while it stands at the right because nothing else is open. */
+    internal var resting by mutableStateOf<String?>(null)
+
+    /** How much of the window what is open at the right takes from the bar. */
+    internal var taken by mutableStateOf(0.dp)
+
+    /** Nothing stands at the right, and there is no place for it. */
+    internal fun nothing() {
+        resting = null
+        taken = 0.dp
+    }
 
     internal fun takes(route: Any): Boolean = route is SearchRoute || route is CaptureRoute || route is OperatorRoute || route is NewAgentRoute || route is SaveRoute || route is MoveBotRoute
 }
