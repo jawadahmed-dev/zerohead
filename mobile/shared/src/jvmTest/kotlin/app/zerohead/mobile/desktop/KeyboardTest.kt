@@ -360,13 +360,8 @@ class KeyboardTest {
         val routes = classes.walk().filter { it.name.endsWith("Route.class") && '$' !in it.name }.map { it.nameWithoutExtension }.toSet()
         assertTrue(routes.size > 40, "$routes")
         val walked = PARTS.values.flatMap { it.screens }.map { (it.route ?: it.section.root)::class.java.simpleName }.toSet()
-<<<<<<< HEAD
-        // Nothing is open beside a list. The week has a screen of its own only on a phone: in a window it is a page of Tasks.
-        assertEquals(emptySet(), routes - walked - setOf("NothingRoute", "WeekRoute"), "these screens are in no part of PARTS")
-=======
-        // Nothing is open beside a list, and only a phone has a page for More.
-        assertEquals(emptySet(), routes - walked - "NothingRoute" - "MoreRoute", "these screens are in no part of PARTS")
->>>>>>> origin/feature/phone-team
+        // Nothing is open beside a list. Only a phone has a page for the week and one for More.
+        assertEquals(emptySet(), routes - walked - setOf("NothingRoute", "WeekRoute", "MoreRoute"), "these screens are in no part of PARTS")
         assertEquals(emptySet(), Section.entries.toSet() - PARTS.values.flatMap { it.screens }.map { it.section }.toSet())
     }
 
@@ -418,11 +413,8 @@ class KeyboardTest {
             "Frame.kt: if (paired) \"Forget this computer?\" else \"Sign out?\"" to "Only on a phone. The window's own is in `SignedInTest`.",
             "MemoryReviewScreen.kt: \"Change diff\"" to "Only on a phone. In a window it stands beside the list.",
             "MemoryReviewScreen.kt: \"Review change\"" to "Only on a phone and in a narrow window. Else it stands beside the list.",
-<<<<<<< HEAD
             "PhoneTasks.kt: \"Search and filter\"" to "Only on a phone. In a window the filters stand over the list.",
-=======
             "LibraryParts.kt: kind" to "Only on a phone. A window has `DeskViewer`.",
->>>>>>> origin/feature/phone-team
             "GraphScreen.kt: \"Filters\"" to "Only on a phone. In a window they stand beside the map.",
             "RemoteAccessCard.kt: \"Refuse \${device.name}?\"" to "Only for the device in use, which through the relay is a phone.",
         )
