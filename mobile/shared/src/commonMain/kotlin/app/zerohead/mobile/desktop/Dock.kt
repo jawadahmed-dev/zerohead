@@ -146,7 +146,9 @@ internal fun TopRow(here: Here, room: Dp) = Row(
 
 /** Pressing the section that is open goes back to its first screen. */
 internal fun Here.place(section: Section) {
-    if (sections.now == section) nav.popBackStack(section.first, inclusive = false) else sections.open(section)
+    if (sections.now != section) return sections.open(section)
+    nav.popBackStack(section.first, inclusive = false)
+    if (hasPane(section)) over?.talk = null
 }
 
 /** Opens somebody at the right: their chat, or the page of one that only runs. */

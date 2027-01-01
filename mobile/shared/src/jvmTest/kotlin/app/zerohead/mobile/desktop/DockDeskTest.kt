@@ -28,6 +28,48 @@ class DockDeskTest {
         assertTrue(at.platform.settings.get("zerohead.lead_open") != "off")
     }
 
+    /** It is the same chat in each section, so it does not move, load or forget anything. */
+    @Test
+    fun aChatStandsStillWhileTheSectionsChange() {
+        for (lead in listOf(true, false)) openDesk(width = 1440, height = 900, lead = lead) {
+            see("need you")
+            if (!lead) press(labels().first { it.startsWith("Ada, ") })
+            see("And with shipping?")
+            ui.waitForIdle()
+            val at = left("Message Ada")
+            val asked = computer.params("bot_chats.entries").size
+            ui.mainClock.autoAdvance = false
+            for (section in listOf("Tasks", "Library", "Today")) {
+                press(section)
+                repeat(12) {
+                    ui.mainClock.advanceTimeByFrame()
+                    assertEquals(at, left("Message Ada"), "in $section, frame $it")
+                }
+            }
+            ui.mainClock.autoAdvance = true
+            ui.waitForIdle()
+            assertEquals(asked, computer.params("bot_chats.entries").size, "it is not loaded again")
+            press("Close")
+            // Who opened the lead has him back at the right first.
+            if (!lead) press("Close")
+            gone("Message Ada")
+        }
+    }
+
+    /** A task belongs to its section. The chat is there again beside the others. */
+    @Test
+    fun aTaskStaysInItsSection() = openDesk(width = 1440, height = 900, lead = true) {
+        see("Message Ada")
+        press("Tasks")
+        press("Order the parts")
+        gone("Message Ada")
+        press("Library")
+        see("Message Ada")
+        press("Tasks")
+        gone("Message Ada")
+        see("Hide the list")
+    }
+
     /** In a very wide window its settings stand beside the chat once they are asked for, and stay shut otherwise. */
     @Test
     fun thePanelOfAChatOpensBesideIt() = openDesk(width = 2560, height = 1500, lead = true) {

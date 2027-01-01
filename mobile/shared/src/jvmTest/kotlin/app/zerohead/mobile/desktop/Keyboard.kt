@@ -181,7 +181,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         return all + seen.filterKeys { it in mineSeen }.values - "a link"
     }
 
-    private fun place() = "${here.sections.now} ${here.nav.currentBackStackEntry?.destination?.route} ${here.nav.currentBackStackEntry?.id}"
+    private fun place() = "${here.sections.now} ${here.nav.currentBackStackEntry?.destination?.route} ${here.nav.currentBackStackEntry?.id} ${here.over?.talk?.id}"
 
     fun open(opening: Opening) {
         val route = opening.route
@@ -191,7 +191,10 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             ui.waitForIdle()
         }
         phone.main {
-            if (route == null) here.nav.popBackStack(opening.section.first, inclusive = false)
+            if (route == null) {
+                here.nav.popBackStack(opening.section.first, inclusive = false)
+                here.over?.talk = null
+            }
             else if (here.over?.takes(route) == true) here.go(route)
             else here.sections.start(opening.section, route)
         }
