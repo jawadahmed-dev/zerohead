@@ -108,7 +108,7 @@ class EverybodyDeskTest {
 
     /** By itself a list goes along with its first row, and Kit would take the whole list to the top. */
     @Test
-    fun theListStaysWhereItIsRead() = openDesk(CROWD, width = 1440, height = 560) {
+    fun theListStaysWhereItIsRead() = openDesk(CROWD, width = 1440, height = 420) {
         press(labels().first { it.startsWith("Everybody,") })
         see("Need you")
         ui.onAllNodes(isRoot()).onLast().performMouseInput { moveTo(rows("Ada").single().center); scroll(40f) }

@@ -5,6 +5,7 @@ package app.zerohead.mobile.desktop
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
@@ -36,7 +37,9 @@ class TeamDragTest {
             ${agentJson("a4", "Mo", "Draws", ""","team_id":"g1"""")},${agentJson("a1", "Ada", "Writes", ""","team_id":"g1"""")}]}"""
 
     private fun TestPhone.row(name: String): Offset =
-        ui.onAllNodes(hasContentDescription("$name,", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).onLast().fetchSemanticsNode().boundsInRoot.center
+// The last one is in the list, and the first one in the bar.
+        ui.onAllNodes(SemanticsMatcher("$name’s row") { node -> SemanticsActions.OnClick in node.config && node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.any { it.startsWith("$name,") } })
+            .fetchSemanticsNodes().last().boundsInRoot.center
 
     private fun TestPhone.everybody() = press(labels().first { it.startsWith("Everybody,") })
 
