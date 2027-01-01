@@ -203,9 +203,9 @@ fun ChatsScreen(here: Here) = Column {
 
 /* The dotted line comes down under the face of the lead, and everybody else hangs on it. */
 private val trunk: Dp @Composable get() = if (largeLetters) 24.dp else 34.dp
-private val face: Dp @Composable get() = if (largeLetters) 36.dp else 54.dp
+private val face: Dp @Composable get() = if (largeLetters) 36.dp else 58.dp
 private val faceRoom: Dp @Composable get() = if (largeLetters) 38.dp else 50.dp
-private val words: Dp @Composable get() = if (largeLetters) 82.dp else 112.dp
+private val words: Dp @Composable get() = if (largeLetters) 82.dp else 116.dp
 
 /** The name of the page, and behind one button what is not needed every day. */
 @Composable
@@ -239,17 +239,17 @@ private fun roleOf(here: Here, agent: String): String? = here.all.agentList.firs
 /** Who leads the team, large, with what it does now. The line begins under it. */
 @Composable
 private fun Lead(here: Here, bot: BotRow, now: Long, open: () -> Unit) {
-    val size = if (largeLetters) 44.dp else 58.dp
-    val bottom = if (largeLetters) 76.dp else 92.dp
+    val size = if (largeLetters) 44.dp else 64.dp
+    val bottom = if (largeLetters) 76.dp else 98.dp
     Row(Modifier.fillMaxWidth().dotted(Zh.colors.fieldLine, trunk, from = bottom).press(shape = CardShape, onClick = open).heightIn(min = bottom + 14.dp)) {
-        Box(Modifier.width(if (largeLetters) words else 100.dp)) {
+        Box(Modifier.width(if (largeLetters) words else 106.dp)) {
             AgentFace(bot.agentId, bot.name, Modifier.padding(start = trunk - size / 2, top = bottom - size - 14.dp), look = CharacterLook.of(bot.look, bot.agentId), mood = botMood(bot), size = size)
         }
         Column(Modifier.weight(1f).padding(top = 8.dp, bottom = 12.dp)) {
             Text(bot.name, style = Zh.type.say.copy(fontSize = 25.sp))
             Text("Leads the team", style = Zh.type.strong)
             roleOf(here, bot.agentId)?.let { Text(it, style = Zh.type.small, color = Zh.colors.textMuted) }
-            Doing(bot, now, Modifier.padding(top = 2.dp))
+            Doing(here, bot, now, Modifier.padding(top = 2.dp))
         }
         Beside(here, bot, now)
     }
@@ -258,15 +258,15 @@ private fun Lead(here: Here, bot: BotRow, now: Long, open: () -> Unit) {
 /** One of the others: the name with its role, and one line on what it does or what was said last. */
 @Composable
 private fun Member(here: Here, bot: BotRow, now: Long, first: Boolean = false, line: Boolean = true, open: () -> Unit) =
-    Branch({ AgentFace(bot.agentId, bot.name, look = CharacterLook.of(bot.look, bot.agentId), mood = botMood(bot), size = if (largeLetters) 30.dp else 38.dp) }, first, line, onClick = open, trailing = { Beside(here, bot, now) }) {
+    Branch({ AgentFace(bot.agentId, bot.name, look = CharacterLook.of(bot.look, bot.agentId), mood = botMood(bot), size = if (largeLetters) 30.dp else 40.dp) }, first, line, onClick = open, trailing = { Beside(here, bot, now) }) {
         Named(bot.name, if (bot.lead) "Leads the team" else roleOf(here, bot.agentId))
-        Doing(bot, now)
+        Doing(here, bot, now)
     }
 
 /** What hangs on the line: who it is, words beside it, and what is at the end. */
 @Composable
 private fun Branch(
-    who: @Composable () -> Unit, first: Boolean = false, line: Boolean = true, last: Boolean = false, onClick: (() -> Unit)?,
+    who: @Composable () -> Unit, first: Boolean = false, line: Boolean = true, last: Boolean = false, top: Dp = 12.dp, onClick: (() -> Unit)?,
     trailing: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
 ) = Box(
     Modifier.fillMaxWidth().then(
@@ -275,7 +275,7 @@ private fun Branch(
 ) {
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.press(shape = CardShape, onClick = onClick) else Modifier).heightIn(min = TURN * 2)) {
         Box(Modifier.width(faceRoom).height(TURN * 2), Alignment.Center) { who() }
-        Column(Modifier.weight(1f).padding(start = words - face - faceRoom, top = 12.dp, bottom = 10.dp), content = content)
+        Column(Modifier.weight(1f).padding(start = words - face - faceRoom, top = top, bottom = 10.dp), content = content)
         trailing()
     }
 }
@@ -288,18 +288,23 @@ private fun Named(name: String, role: String?) = FlowRow(horizontalArrangement =
 
 /** What it does at this moment, or what was said last. Only what waits for the owner has the light. */
 @Composable
-private fun Doing(bot: BotRow, now: Long, modifier: Modifier = Modifier) {
+private fun Doing(here: Here, bot: BotRow, now: Long, modifier: Modifier = Modifier) {
     val state = shownState(bot)
     val said = botLine(bot, now)
     val light = Zh.colors.light
     val waits = state == "needs" || state == "held"
     val mark = if (!waits) "" else if (said.startsWith(WAITING)) WAITING else said
+    val style = Zh.type.body.copy(fontSize = 14.sp, lineHeight = 19.sp)
     Row(modifier, Arrangement.spacedBy(7.dp)) {
-        val style = Zh.type.body.copy(fontSize = 14.sp, lineHeight = 19.sp)
         if (state == "working") Box(Modifier.height(with(LocalDensity.current) { 19.sp.toDp() }), Alignment.Center) { Dot(Tone.ALIVE) }
         Text(rich { colored(mark, light); append(said.removePrefix(mark)) }, style = style, color = Zh.colors.textSecondary, maxLines = if (waits || largeLetters) 2 else 1)
     }
+    // It can work and have asked something too.
+    val asked = here.all.needsOf[bot.agentId] ?: 0
+    if (!waits && asked > 0) Text(needWords(asked), style = style, color = light)
 }
+
+private fun needWords(count: Int) = "$count ${if (count == 1) "thing needs" else "things need"} you"
 
 private const val WAITING = "Waiting on you"
 
@@ -307,7 +312,7 @@ private const val WAITING = "Waiting on you"
 @Composable
 private fun Beside(here: Here, bot: BotRow, now: Long) = Column(Modifier.padding(start = 8.dp, top = 13.dp, end = 2.dp), Arrangement.spacedBy(3.dp), Alignment.End) {
     val waits = here.all.needsOf[bot.agentId] ?: 0
-    if (waits > 0) NeedsDisc(waits, Modifier.semantics { contentDescription = "$waits ${if (waits == 1) "thing needs" else "things need"} you" })
+    if (waits > 0) NeedsDisc(waits, Modifier.semantics { contentDescription = needWords(waits) })
     else if (bot.unread > 0) Text("${if (bot.unread > 99) "99+" else bot.unread.toString()} new", style = Zh.type.small.copy(lineHeight = 21.sp, fontWeight = Zh.type.strong.fontWeight))
     // What it does now has no time. What was said has.
     if (shownState(bot) !in listOf("working", "needs", "held", "waiting")) bot.lastAt?.takeIf { it > 0 }?.let { Note(clockTime(it, now)) }
@@ -346,8 +351,8 @@ private fun LazyListScope.arranging(here: Here, arrange: Arrange, bots: List<Bot
         section.agents.forEachIndexed { at, agent ->
             item("bot/${agent.id}") {
                 Branch(
-                    { AgentFace(agent.id, agent.name, size = if (largeLetters) 30.dp else 38.dp) }, first = part == 0 && at == 0 && title == null,
-                    last = part == parts.lastIndex && at == section.agents.lastIndex, onClick = null, trailing = { Row(Modifier.padding(top = 12.dp)) { arrange.Arrows(agent) } },
+                    { AgentFace(agent.id, agent.name, size = if (largeLetters) 30.dp else 40.dp) }, first = part == 0 && at == 0 && title == null,
+                    last = part == parts.lastIndex && at == section.agents.lastIndex, top = 23.dp, onClick = null, trailing = { Row(Modifier.padding(top = 12.dp)) { arrange.Arrows(agent) } },
                 ) { Named(agent.name, if (bots.any { it.agentId == agent.id && it.lead }) "Leads the team" else agent.title.trim().ifEmpty { null }) }
             }
         }

@@ -42,6 +42,7 @@ import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.chatDay
 import app.zerohead.mobile.lib.documentLabel
 import app.zerohead.mobile.lib.proposalTitle
+import app.zerohead.mobile.lib.weekdayOf
 import app.zerohead.mobile.model.LibraryAttachment
 import app.zerohead.mobile.model.MediaItem
 import app.zerohead.mobile.model.MemoryProposal
@@ -53,9 +54,7 @@ import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Sheet
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
-import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.press
-import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.platform.thumbnail
 import app.zerohead.mobile.screens.home.largeLetters
 import app.zerohead.mobile.screens.memory.MemoryProposalsRoute
@@ -74,11 +73,12 @@ import kotlinx.coroutines.CancellationException
 /** What the Library on a phone gives each of its parts: its name with the kinds, first in the part's own list, and whether the owner looks for something. */
 internal class InLibrary(val finding: Boolean, val head: @Composable () -> Unit)
 
-/** "Ada, yesterday". */
+/** "Ada, yesterday", "Ada, Monday" within a week, then "Ada, 12 December". */
 @Composable
 internal fun madeWords(here: Here, maker: String?, at: Long): String {
     val name = if (maker == "owner") "You" else maker?.let(here.all::nameOf)
-    val day = at.takeIf { it > 0 }?.let { chatDay(it, here.all.now) }?.let { if (it == "Today" || it == "Yesterday") it.lowercase() else it }
+    val now = here.all.now
+    val day = at.takeIf { it > 0 }?.let { chatDay(it, now) }?.let { if (it == "Today" || it == "Yesterday") it.lowercase() else if (now - at < 6 * 86_400_000L) weekdayOf(at) else it }
     return listOfNotNull(name, day).joinToString(", ")
 }
 
@@ -107,16 +107,13 @@ internal fun ReviewCard(here: Here, agent: String?, waiting: List<MemoryProposal
     val first = waiting.firstOrNull() ?: return
     val name = here.authorName(first.author)
     val read = { here.go(MemoryProposalsRoute(agent)) }
-    val light = Zh.colors.light
     Column(Modifier.fillMaxWidth().padding(top = 12.dp).background(Zh.colors.raised, CardShape).padding(14.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             AgentFace(first.author.id.takeIf { it.startsWith("agent:") }?.removePrefix("agent:"), name, size = 36.dp)
             Column(Modifier.weight(1f)) {
                 Text(proposalTitle(first), style = Zh.type.cardTitle)
-                Text(
-                    rich { colored("Waits for your review", light); append(if (known(first.path)) ". $name changed it." else ". $name wrote it.") },
-                    style = Zh.type.small, color = Zh.colors.textSecondary,
-                )
+                Text("Waits for your review", style = Zh.type.small, color = Zh.colors.light)
+                Note(if (known(first.path)) "$name changed it" else "$name wrote it")
             }
             if (!largeLetters) OutlineButton("Read it", onClick = read)
         }

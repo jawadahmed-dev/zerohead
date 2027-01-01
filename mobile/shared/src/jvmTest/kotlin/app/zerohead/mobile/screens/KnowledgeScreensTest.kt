@@ -161,22 +161,27 @@ class KnowledgeScreensTest {
     @Test
     fun whatWaitsIsFirstThenPagesThenFiles() = everyLook("library-full", full, height = 1200) {
         press("Library")
-        see("Bo wrote it.")
+        see("Bo wrote it")
         see("1 more waits for your review")
         see("Prices for the notebook")
-        scrollTo("The back in cream")
-        waitFor("the pictures") { computer.params("attachments.read").isNotEmpty() }
+    }
+
+    @Test
+    fun whatWaitsIsReadFromTheLibrary() = openApp(full) {
+        press("Library")
         press("Read it")
         see("Waiting for review")
-        press("Library")
-        gone("Waiting for review")
+        press("knowledge/suppliers.md")
+        see("Three of them.")
+        picture("library-review")
     }
 
     @Test
     fun theLibraryInPhotocopy() {
         for (look in TestLook.entries) openApp(full, look, height = 1000, chosen = mapOf("zerohead.design" to "photocopy")) {
             press("Library")
-            see("Bo wrote it.")
+            see("Bo wrote it")
+            waitFor("the pictures") { computer.params("attachments.read").size >= 2 }
             picture("library-photocopy-${look.file}")
         }
     }
@@ -204,8 +209,11 @@ class KnowledgeScreensTest {
         scrollTo("See all changes")
         press("See all changes")
         see("Round the price to 24 euros")
-        press("Back")
-        see("Five pages in memory.")
+        press("Memory")
+        see("See all changes")
+        press("Search and filter")
+        scrollTo("Five pages in memory.")
+        see("Search memory")
     }
 
     @Test
