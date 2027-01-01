@@ -12,6 +12,7 @@ Every shipped release of zerohead is signed and published at zerohead.app. By de
 ### Fixed
 
 - **On the phone, the box to write in stays while you scroll up** in a chat or a task, and so does the row with the title. **Back to latest** is now a small button over the messages.
+- **On the desktop, an agent's chat at the right stays where it is**, without moving or loading again, when you switch between Today, Tasks and Library.
 
 The Android app has version 0.4.6.
 
