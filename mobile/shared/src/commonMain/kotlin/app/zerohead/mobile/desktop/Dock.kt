@@ -1,6 +1,5 @@
 package app.zerohead.mobile.desktop
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -214,7 +213,7 @@ internal fun Dock(here: Here, room: Dp, height: Dp, modifier: Modifier = Modifie
                 seen.targetState = everybody
                 if (seen.currentState || seen.targetState) Popup(OverTheBar, { everybody = false }, PopupProperties(focusable = true)) {
                     Turned(false) {
-                        AnimatedVisibility(seen, enter = upIn, exit = downOut) { Box(Modifier.padding(AIR).floats().width(360.dp).heightIn(max = minOf(height - dockRoom(height) - AIR, 720.dp, tall).coerceAtLeast(200.dp)).padding(10.dp).semantics { paneTitle = "Everybody" }) {
+                        androidx.compose.animation.AnimatedVisibility(seen, enter = upIn, exit = downOut) { Box(Modifier.padding(AIR).floats().width(360.dp).heightIn(max = minOf(height - dockRoom(height) - AIR, 720.dp, tall).coerceAtLeast(200.dp)).padding(10.dp).semantics { paneTitle = "Everybody" }) {
                             TeamList(here)
                         } }
                     }
