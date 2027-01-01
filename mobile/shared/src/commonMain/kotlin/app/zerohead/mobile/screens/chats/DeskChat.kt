@@ -105,8 +105,14 @@ internal const val OLDER_AT_ONCE = 200
 
 /** What stands beside a chat in a window, and whether the owner looks for something in it. */
 @Stable
-internal class DeskChat(private val desk: Desk, /** What it is remembered under whether the panel is open. */ private val kept: String) {
-    private var wanted by mutableStateOf(desk.settings.get(kept) != "closed")
+internal class DeskChat(
+    private val desk: Desk,
+    /** What it is remembered under whether the panel is open. */
+    private val kept: String,
+    /** Beside a list it is closed until the owner opens it, and needs less room. */
+    val beside: Boolean,
+) {
+    private var wanted by mutableStateOf(desk.settings.get(kept)?.let { it != "closed" } ?: !beside)
 
     /** There is room for it beside the messages. */
     var fits by mutableStateOf(false)
@@ -117,7 +123,7 @@ internal class DeskChat(private val desk: Desk, /** What it is remembered under 
 
     fun turnPanel() {
         wanted = !wanted
-        desk.settings.set(kept, if (wanted) null else "closed")
+        desk.settings.set(kept, if (wanted == !beside) null else if (wanted) "open" else "closed")
     }
 
     /** Work one bot asked another for, in the place of the panel. */
@@ -138,9 +144,9 @@ internal class DeskChat(private val desk: Desk, /** What it is remembered under 
 internal val LocalDeskChat = compositionLocalOf<DeskChat?> { null }
 
 @Composable
-internal fun rememberDeskChat(kept: String = "zerohead.bot_panel"): DeskChat? {
+internal fun rememberDeskChat(kept: String = "zerohead.bot_panel", beside: Boolean = false): DeskChat? {
     val desk = LocalDesk.current ?: return null
-    return remember(desk, kept) { DeskChat(desk, kept) }
+    return remember(desk, kept, beside) { DeskChat(desk, if (beside) "${kept}_beside" else kept, beside) }
 }
 
 /**
@@ -154,7 +160,7 @@ internal fun TalkFrame(desk: DeskChat?, open: Boolean, panel: @Composable () -> 
         val room = maxWidth
         val width = rememberWidth(CHAT_PANEL)
         // Beside a list a third column would take the room of the words.
-        val fits = room >= if (LocalPane.current?.whole == false) 860.dp else CHAT_PANEL.least + CHAT_PANEL.rest
+        val fits = room >= if (LocalPane.current?.whole != false) CHAT_PANEL.least + CHAT_PANEL.rest else if (desk.beside) 700.dp else 860.dp
         val low = maxHeight < 640.dp
         LaunchedEffect(fits, low) {
             desk.fits = fits

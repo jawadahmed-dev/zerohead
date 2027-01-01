@@ -106,7 +106,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     val files = rememberFiles(here, task, draft = scope)
     val focus = remember { FocusRequester() }
 
-    val desk = rememberDeskChat()
+    val desk = rememberDeskChat(beside = LocalPane.current?.whole == false)
     val drafts = LocalDesk.current?.drafts
     val draft = rememberTextFieldState(drafts?.get(scope).orEmpty())
     if (drafts != null) LaunchedEffect(draft, scope) { snapshotFlow { draft.text.toString() }.collect { drafts.set(scope, it) } }

@@ -28,6 +28,19 @@ class DockDeskTest {
         assertTrue(at.platform.settings.get("zerohead.lead_open") != "off")
     }
 
+    /** In a very wide window its settings stand beside the chat once they are asked for, and stay shut otherwise. */
+    @Test
+    fun thePanelOfAChatOpensBesideIt() = openDesk(width = 2560, height = 1500, lead = true) {
+        see("Message Ada")
+        assertFalse(has("What Ada is on"))
+        press("Open Ada’s panel")
+        see("What Ada is on")
+        picture("dock-panel")
+        check("the lead with the panel")
+        press("Close Ada’s panel")
+        gone("What Ada is on")
+    }
+
     @Test
     fun aSmallWindowKeepsItsRoomForTheList() = openDesk(width = 1000, lead = true) {
         see("need you")

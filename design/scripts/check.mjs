@@ -35,7 +35,6 @@ const OTHER_TOKENS = {
     md: "--space-md",
     lg: "--space-lg",
     xl: "--space-xl",
-    sidebar: "--sidebar-width",
     column: "--column-width",
   },
   motion: {

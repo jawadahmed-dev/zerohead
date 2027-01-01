@@ -79,7 +79,7 @@ class EverybodyDeskTest {
 
     @Test
     fun aSmallTeamStaysAsItIs() = openDesk(CROWD + ("agents.list" to """{"agents":[${CREW.take(7).joinToString(",") { (name, role, team) -> agentJson(id(name), name, role, ""","team_id":"$team"""") }}]}""")) {
-            press(labels().first { it.startsWith("Everybody,") })
+        press(labels().first { it.startsWith("Everybody,") })
         see("Ada,")
         waitFor("the one who asks") { "1 thing needs you" in labels().first { it.startsWith("Cy, ") } }
         assertEquals(0, count("Need you"))
@@ -88,7 +88,7 @@ class EverybodyDeskTest {
 
     @Test
     fun nobodyMovesUnderTheMouse() = openDesk(CROWD, width = 1440, height = 900) {
-            press(labels().first { it.startsWith("Everybody,") })
+        press(labels().first { it.startsWith("Everybody,") })
         see("Need you")
         val ada = y("Ada")
         mouse(rows("Ada").single().center)
@@ -109,11 +109,11 @@ class EverybodyDeskTest {
     /** By itself a list goes along with its first row, and Kit would take the whole list to the top. */
     @Test
     fun theListStaysWhereItIsRead() = openDesk(CROWD, width = 1440, height = 560) {
-            press(labels().first { it.startsWith("Everybody,") })
+        press(labels().first { it.startsWith("Everybody,") })
         see("Need you")
-        ui.onAllNodes(isRoot()).onLast().performMouseInput { moveTo(Offset(120f, 300f)); scroll(40f) }
+        ui.onAllNodes(isRoot()).onLast().performMouseInput { moveTo(rows("Ada").single().center); scroll(40f) }
         ui.waitForIdle()
-        mouse(Offset(900f, 400f))
+        mouse(Offset(1400f, 300f))
         waitFor("the end of the list") { rows("Kit").size == 1 && rows("Kit").single().height > 20f }
         val eli = y("Eli")
         computer.answers["inbox.list"] = asks("Cy", "Dee", "Kit")
@@ -125,7 +125,7 @@ class EverybodyDeskTest {
 
     @Test
     fun theOrderIsOfTheWholeTeam() = openDesk(CROWD, width = 1440, height = 900) {
-            press(labels().first { it.startsWith("Everybody,") })
+        press(labels().first { it.startsWith("Everybody,") })
         see("Need you")
         val from = rows("Ida").single().center
         val to = rows("Hal").single().center - Offset(0f, 12f)
@@ -139,7 +139,7 @@ class EverybodyDeskTest {
 
     @Test
     fun aThreadOfSomebodyWhoStandsFirstOpens() = openDesk(CROWD, width = 1440, height = 900) {
-            press(labels().first { it.startsWith("Everybody,") })
+        press(labels().first { it.startsWith("Everybody,") })
         see("Need you")
         press("Spring covers, thread with Cy, ${labels().first { it.startsWith("Spring covers, thread with Cy, ") }.substringAfterLast(", ")}")
         waitFor("the thread to be asked for") { computer.params("bot_chats.entries").any { it.word("task_id") == "th1" } }

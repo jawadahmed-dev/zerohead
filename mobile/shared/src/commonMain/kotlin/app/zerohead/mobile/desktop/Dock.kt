@@ -179,7 +179,8 @@ private fun Dock(here: Here, room: Dp, height: Dp) {
     var inside by remember { mutableStateOf(false) }
     var everybody by remember { mutableStateOf(false) }
     // Opening somebody is the end of looking for him.
-    LaunchedEffect(here.sections.waiting, now) { if (here.sections.waiting != null || now == Section.TEAM) everybody = false }
+    val next = here.sections.waiting
+    LaunchedEffect(next, now) { if (next != null || now == Section.TEAM) everybody = false }
     val narrow = room < 440.dp
     val place = if (narrow) 54.dp else PLACE
     val face = if (low) 54.dp else FACE
