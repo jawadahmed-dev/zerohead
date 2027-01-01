@@ -36,6 +36,7 @@ import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.inbox
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.shyly
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.AskLine
 import app.zerohead.mobile.lib.Hold
@@ -51,10 +52,10 @@ import app.zerohead.mobile.model.BotAsk
 import app.zerohead.mobile.model.HandoffView
 import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.model.WaitRoot
-import app.zerohead.mobile.parts.Card
 import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
+import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.Loaded
@@ -125,7 +126,7 @@ internal fun HandoffGroup(here: Here, asks: List<BotAsk>, bot: String, refresh: 
     Parts("$bot asked ${asks.size} bots", asks.count { it.state == "done" }, asks.size) {
         for (ask in asks) key(ask.id) { HandoffCard(here, ask, bot, refresh, together = true, last = ask === asks.last()) }
         val wanted = asks.filter { it.reply != "none" && it.state != "refused" }
-        if (wanted.size > 1 && wanted.any { !it.over }) Note("$bot gets the results together and answers once.", Modifier.padding(start = if (Zh.desk) 0.dp else 32.dp, top = 4.dp))
+        if (wanted.size > 1 && wanted.any { !it.over }) Note("$bot gets the results together and answers once.", Modifier.padding(start = 32.dp, top = 4.dp))
     }
 
 @Composable
@@ -156,12 +157,12 @@ internal fun HandoffCard(here: Here, ask: BotAsk, bot: String, refresh: () -> Un
         line.tone == Tone.YOU -> Mood.NEEDS
         else -> Mood.IDLE
     }
-    if (!Zh.desk) Column {
+    Column {
         if (!together) Text("$bot ${line.verb} $name", Modifier.padding(start = 4.dp, bottom = 2.dp), Zh.type.strong)
         Hang(if (ask.state == "done") Tone.DONE else line.tone, last) {
             Row(Modifier.fillMaxWidth()) {
                 Row(
-                    Modifier.weight(1f).focusRequester(opener).press { show() }.heightIn(min = 44.dp).padding(vertical = 7.dp)
+                    Modifier.weight(1f).focusRequester(opener).press { show() }.heightIn(min = Finger).padding(vertical = 7.dp)
                         .semantics(mergeDescendants = true) { contentDescription = "Open ${ask.what}, for $name. ${line.words}" },
                     Arrangement.spacedBy(10.dp),
                 ) {
@@ -172,37 +173,12 @@ internal fun HandoffCard(here: Here, ask: BotAsk, bot: String, refresh: () -> Un
                         line.more?.let { Note(it) }
                     }
                 }
-                if (line.stop) Box {
+                if (line.stop) Box(Modifier.shyly(more)) {
                     IconButton(Lucide.Ellipsis, "More for the work of $name") { more = true }
                     if (more) Menu("More for the work of $name", { more = false }) { MenuItem("Stop the work of $name", { more = false; stopping = true }) }
                 }
             }
             line.way?.takeIf { it != Way.CONTINUE || ask.wait?.root != null }?.let { Box(Modifier.offset(x = (-9).dp)) { WayButton(here, it, ask.bot, ask.wait?.root, "for the work of $name", refresh) } }
-        }
-    } else if (together) Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        AgentFace(ask.bot, name, ring = Ring.WORKING.takeIf { ask.state == "working" }, mood = mood, size = 40.dp)
-        Column(
-            Modifier.weight(1f).focusRequester(opener).press { show() }.heightIn(min = 44.dp).semantics(mergeDescendants = true) { contentDescription = "Open ${ask.what}, for $name. ${line.words}" },
-            Arrangement.Center,
-        ) {
-            Text(ask.what, style = Zh.type.button)
-            Note("$name. ${line.words}")
-            line.more?.let { Note(it) }
-        }
-        line.way?.takeIf { it != Way.CONTINUE || ask.wait?.root != null }?.let { WayButton(here, it, ask.bot, ask.wait?.root, "for the work of $name", refresh) }
-        PartMark(ask.state, true)
-        if (line.stop) Box {
-            IconButton(Lucide.Ellipsis, "More for the work of $name") { more = true }
-            if (more) Menu("More for the work of $name", { more = false }) { MenuItem("Stop the work of $name", { more = false; stopping = true }) }
-        }
-    } else Card(pad = 12.dp) {
-        Text("$bot ${line.verb} $name", style = Zh.type.strong)
-        Note(ask.what, color = Zh.colors.text)
-        Said(line)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlainButton("Open", Modifier.focusRequester(opener).semantics { contentDescription = "Open what $bot asked $name" }) { show() }
-            line.way?.takeIf { it != Way.CONTINUE || ask.wait?.root != null }?.let { WayButton(here, it, ask.bot, ask.wait?.root, "for the work of $name", refresh) }
-            if (line.stop) PlainButton("Stop", Modifier.semantics { contentDescription = "Stop the work of $name" }) { stopping = true }
         }
     }
     AskNeeds(here, ask, bot, refresh)

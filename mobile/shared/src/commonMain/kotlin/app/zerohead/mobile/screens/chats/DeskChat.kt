@@ -67,8 +67,8 @@ import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.delay
 
-/** How wide the messages get. */
-private val COLUMN = 700.dp
+/** How wide the messages get: as much as is easy to read. */
+private val COLUMN = 680.dp
 
 /** A task opened here takes the agent panel's place. The chat keeps its list, draft and files. */
 @Composable
@@ -169,7 +169,7 @@ internal fun ChatFrame(here: Here, desk: DeskChat?, agent: String?, name: String
         else if (agent != null) BotPanel(here, agent, name, { desk?.turnPanel() }, results)
     }, chat)
 
-/** Finds words in this chat (`Ctrl+F`): the newest first, and Enter goes on to the one before it. */
+/** Under the head, finds words in this chat (`Ctrl+F`): the newest first, and Enter goes on to the one before it. */
 @Composable
 internal fun FindBar(here: Here, chat: BotConversation, desk: DeskChat, sides: Dp, onHit: (Long) -> Unit) {
     val keys = LocalDesk.current?.keys ?: return
@@ -199,7 +199,7 @@ internal fun FindBar(here: Here, chat: BotConversation, desk: DeskChat, sides: D
     }
     Back { desk.finding = false }
     Column(
-        Modifier.fillMaxWidth().background(Zh.colors.hover).padding(start = sides, end = sides, top = 6.dp, bottom = 6.dp)
+        Modifier.fillMaxWidth().padding(start = sides, end = sides, top = 6.dp, bottom = 6.dp)
             .onPreviewKeyEvent {
                 when {
                     keys.pressed(Shortcut.FIND_NEXT, it) -> true.also { go(at + 1) }

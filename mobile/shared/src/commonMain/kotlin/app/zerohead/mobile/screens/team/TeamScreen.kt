@@ -89,13 +89,7 @@ fun TeamScreen(here: Here) {
             }
             if (outline.isNotEmpty()) {
                 item("you") {
-                    Box(Modifier.fillMaxWidth().dotted(Zh.colors.fieldLine, lineAt(0), from = 16.dp)) {
-                        Knot(Modifier.padding(start = lineAt(0) - 6.5.dp, top = 9.dp), strong = true)
-                        Column(Modifier.padding(start = lineAt(0) + 20.dp, top = 4.dp, bottom = 6.dp)) {
-                            Text("You", style = Zh.type.label.copy(fontSize = 17.sp))
-                            Note("The owner. Approvals and budgets end with you.")
-                        }
-                    }
+                    YouOnTop()
                 }
                 itemsIndexed(outline, key = { _, row -> row.key }) { at, row ->
                     when (row) {
@@ -143,13 +137,23 @@ fun TeamScreen(here: Here) {
 
 internal const val ARCHIVE_DAYS = 30L * 86_400_000L
 
+/** Where the line of the team begins. */
+@Composable
+internal fun YouOnTop() = Box(Modifier.fillMaxWidth().dotted(Zh.colors.fieldLine, lineAt(0), from = 16.dp)) {
+    Knot(Modifier.padding(start = lineAt(0) - 6.5.dp, top = 9.dp), strong = true)
+    Column(Modifier.padding(start = lineAt(0) + 20.dp, top = 4.dp, bottom = 6.dp)) {
+        Text("You", style = Zh.type.label.copy(fontSize = 17.sp))
+        Note("The owner. Approvals and budgets end with you.")
+    }
+}
+
 /** Where the line of the ones at [depth] comes down. The deepest ones share one. */
 @Composable
 private fun lineAt(depth: Int): Dp = 9.dp + (if (largeLetters) 14.dp else 26.dp) * depth.coerceAtMost(4)
 
 /** The lines that go past this row of the tree, the branch to it, and where those under it begin. [face] is where its face stands, or null for a team. */
 @Composable
-private fun Modifier.onTree(rows: List<OutlineRow>, at: Int, face: Dp?): Modifier {
+internal fun Modifier.onTree(rows: List<OutlineRow>, at: Int, face: Dp?): Modifier {
     val depth = rows[at].depth
     val color = Zh.colors.fieldLine
     fun goesOn(level: Int) = rows.drop(at + 1).firstOrNull { it.depth <= level }?.depth == level
@@ -186,26 +190,9 @@ private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, archiv
     }
 }
 
-private val OutlineRow.key get() = when (this) {
+internal val OutlineRow.key get() = when (this) {
     is OutlineRow.OfAgent -> "agent/${agent.id}"
     is OutlineRow.OfTeam -> "team/${team.id}"
-}
-
-internal val OutlineBox.key get() = when (val row = row) {
-    is OutlineRow.OfAgent -> "agent/${row.agent.id}"
-    is OutlineRow.OfTeam -> "team/${row.team.id}"
-}
-
-@Composable
-internal fun branch(inset: Int): Modifier {
-    if (inset == 0) return Modifier
-    val line = Zh.colors.line
-    return Modifier.drawBehind {
-        val left = (inset.dp - 11.dp).toPx()
-        val top = minOf(size.height, 33.dp.toPx())
-        drawLine(line, Offset(left, 0f), Offset(left, top), strokeWidth = 1.dp.toPx())
-        drawLine(line, Offset(left, top), Offset(inset.dp.toPx() - 3.dp.toPx(), top), strokeWidth = 1.dp.toPx())
-    }.padding(start = inset.dp)
 }
 
 @Composable

@@ -117,6 +117,7 @@ class DeskScreensTest {
             picture("desk-find")
             key(at, Key.Enter)
             see("2 of 2")
+            picture("desk-find-back")
             see("Answer 40")
             see("Back to latest")
             press("Close")

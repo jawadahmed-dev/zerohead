@@ -1,17 +1,14 @@
 package app.zerohead.mobile.screens.chats
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -65,9 +62,7 @@ import app.zerohead.mobile.lib.threadState
 import app.zerohead.mobile.model.BotEntry
 import app.zerohead.mobile.model.BotPage
 import app.zerohead.mobile.model.BotWork
-import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.Dot
-import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
@@ -75,9 +70,7 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PaneButtons
 import app.zerohead.mobile.parts.PlainButton
-import app.zerohead.mobile.parts.RoleTag
 import app.zerohead.mobile.parts.Sides
-import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.colored
@@ -415,10 +408,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             if (menu) Menu("More for $name", { menu = false }) {
                 fun choose(action: String) { menu = false; dialog = action }
                 if (desk != null) MenuItem("Find in this chat", { menu = false; desk.find() }, Lucide.Search)
-                else MenuItem("About $name", { menu = false; here.go(BotPanelRoute(chat.agentId, name, task)) }, Lucide.PanelRight, note = "Files, memory, routines and settings")
+                if (desk?.fits != true) MenuItem("About $name", { menu = false; here.go(BotPanelRoute(chat.agentId, name, task)) }, Lucide.PanelRight, note = "Files, memory, routines and settings")
                 MenuItem("Results", { choose("results") })
                 if (writable) {
-                    MenuItem("Tool and model", { choose("model") }, note = chat.model.model)
+                    MenuItem("Tool and model", { choose("model") }, note = chat.model.model?.ifBlank { null } ?: "Default model".takeIf { desk != null })
                     if (chat.reply == null) MenuItem(if (chat.answerOnly) "Turn off Answer only" else "Answer only", {
                         menu = false
                         work.run { api.options(task) { put("answer_only", !chat.answerOnly) }; refresh() }
@@ -461,7 +454,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
     val answerOnly: @Composable (Dp) -> Unit = { sides ->
         if (chat?.answerOnly == true) Row(
-            Modifier.fillMaxWidth().then(if (desk != null) Modifier.background(Zh.colors.hover) else Modifier).padding(horizontal = sides), verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(horizontal = sides), verticalAlignment = Alignment.CenterVertically,
         ) {
             Note("Answer only. $name reads its memory and what you send here, and changes nothing.", Modifier.weight(1f))
             if (writable) PlainButton("Turn off", enabled = !work.busy && chat.reply == null) {
@@ -469,11 +462,12 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             }
         }
     }
-    // Scrolled at all it is one row, and reading back takes it away.
+    // Scrolled at all it is one row. On a phone reading back takes it away.
     val moved by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
     val light = Zh.colors.light
-    val head: (@Composable () -> Unit)? = if (desk != null) null else ({
-        if (!reading) TalkHead(
+    val finding = desk?.finding == true && chat != null
+    val head: @Composable (Dp) -> Unit = { sides ->
+        if (!reading || desk != null) TalkHead(
             if (chat?.isMain == false) chat.title else name,
             rich {
                 val main = chat?.isMain != false
@@ -486,14 +480,28 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     if (needs) colored(state, light) else append(state)
                 }
             },
-            typing || moved, room, here::back,
+            typing || moved || finding, room,
+            if (desk == null) here::back else if (chat?.isMain != false) null else ({
+                // Also from a link, where the main chat is not under it.
+                val main = row?.taskId
+                if (main == null || here.nav.previousBackStackEntry?.destination?.hasRoute<ChatRoute>() == true) here.back()
+                else here.startBeside(ChatRoute(main, name))
+            }),
             { size -> chat?.let { AgentFace(it.agentId, name, mood = if (it.isMain) row?.let(::botMood) else threadMood(it.state), ring = if (it.reply != null) Ring.WORKING else null, size = size) } },
-            chat?.let { "Open $name’s panel" }, { chat?.let { here.go(BotPanelRoute(it.agentId, name, task)) } },
+            // Where there is room for the panel it has a button of its own.
+            chat?.takeIf { desk?.fits != true }?.let { "Open $name’s panel" }, { chat?.let { here.go(BotPanelRoute(it.agentId, name, task)) } },
+            backTo = if (desk == null) "Back" else "Back to $name", backKey = Shortcut.CLOSE.takeIf { desk != null },
+            under = if (finding) ({ FindBar(here, checkNotNull(chat), checkNotNull(desk), sides) { jump = it } }) else null,
         ) {
-            if (chat != null) IconButton(Lucide.Search, "Find in this chat", color = Zh.colors.textSecondary, size = 19.dp) { dialog = "search" }
+            if (chat != null) {
+                if (desk == null) IconButton(Lucide.Search, "Find in this chat", color = Zh.colors.textSecondary, size = 19.dp) { dialog = "search" }
+                else IconButton(Lucide.Search, "Find in this chat", key = Shortcut.FIND, onClick = desk::find)
+            }
             more()
+            if (chat != null && desk?.fits == true) IconButton(Lucide.PanelRight, if (desk.panel) "Close $name’s panel" else "Open $name’s panel", key = Shortcut.PANEL, onClick = desk::turnPanel)
+            if (desk != null) PaneButtons()
         }
-    })
+    }
     if (desk != null) {
         ChatKeys(desk, { latest() }) { (writable && giving != null).also { if (it) newTask() } }
         OlderByItself(list, live != null && jump == null && !filling && paging.error == null && (older ?: page?.hasBefore ?: false)) { loadOlder(OLDER_AT_ONCE) }
@@ -502,47 +510,8 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
     ChatFrame(here, desk, chat?.agentId, name, taskResults) { sides ->
     Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(writable && !sending.busy, { over = it }, files::select)) {
-        if (desk != null) Column {
-            Row(Modifier.fillMaxWidth().background(Zh.colors.page).padding(start = if (chat?.isMain != false) 20.dp else 6.dp, end = 6.dp, top = 7.dp, bottom = 7.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                if (chat?.isMain == false) IconButton(Lucide.ArrowLeft, "Back to $name", key = Shortcut.CLOSE) {
-                    // Also from a link, where the main chat is not under it.
-                    val main = row?.taskId
-                    if (main == null || here.nav.previousBackStackEntry?.destination?.hasRoute<ChatRoute>() == true) here.back()
-                    else here.startBeside(ChatRoute(main, name))
-                }
-                chat?.let { AgentFace(it.agentId, name, ring = if (it.reply != null) Ring.WORKING else null, size = 46.dp) }
-                Column(Modifier.weight(1f)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                        Text(if (chat?.isMain == false) chat.title else name, style = Zh.type.strong, maxLines = 2)
-                        if (chat?.isMain == true && !row?.title.isNullOrBlank()) RoleTag(row.title)
-                    }
-                    val state = if (chat?.isMain == false) threadState(chat.state) else row?.let { botLine(it, here.all.now) }
-                    val details = listOfNotNull("Answer only".takeIf { chat?.answerOnly == true },
-                        "With $name".takeIf { chat?.isMain == false }, state).joinToString(" · ")
-                    if (details.isNotEmpty()) Text(details, style = Zh.type.small, maxLines = 2, color = Zh.colors.textMuted)
-                }
-                if (writable) OutlineButton(chat.model.model?.ifBlank { null } ?: "Default model", Modifier.widthIn(max = 210.dp)) { dialog = "model" }
-                if (writable) IconButton(Lucide.PencilOff, "Answer only", enabled = !work.busy && chat.reply == null,
-                    color = if (chat.answerOnly) Zh.colors.water else Zh.colors.textMuted) {
-                    work.run { api.options(task) { put("answer_only", !chat.answerOnly) }; refresh() }
-                }
-                if (chat != null) {
-                    IconButton(Lucide.Search, "Find in this chat", key = Shortcut.FIND, onClick = desk::find)
-                    if (writable && chat.isMain) IconButton(Lucide.MessageSquarePlus, "New thread", enabled = !work.busy) { newThread() }
-                }
-                more()
-                chat?.let {
-                    if (desk.fits) IconButton(Lucide.PanelRight, if (desk.panel) "Close $name’s panel" else "Open $name’s panel", key = Shortcut.PANEL, onClick = desk::turnPanel)
-                    else IconButton(Lucide.PanelRight, "Open $name’s panel") { here.go(BotPanelRoute(it.agentId, name, task)) }
-                }
-                PaneButtons()
-            }
-            Hairline()
-        }
-        if (desk?.finding == true && chat != null) FindBar(here, chat, desk, sides) { jump = it }
-        if (desk != null) answerOnly(sides)
         val news = (newest ?: 0) > maxOf(through ?: 0, chat?.lastReadSeq ?: 0) || (chat?.unread ?: 0) > 0
-        TalkList(list, sides, reading, news, over, { latest() }, arriving, filling, head = head, room = if (desk != null) 0.dp else if (typing) room.low else room.tall) {
+        TalkList(list, sides, reading, news, over, { latest() }, arriving, filling, head = { head(sides) }, room = if (typing || finding) room.low else room.tall) {
             if (page == null || chat == null) {
                 live(livePage, "Loading the chat…") {}
                 return@TalkList
@@ -557,7 +526,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                         }
                     }
                 }
-                if (center == null) Column(verticalArrangement = Arrangement.spacedBy(if (desk != null) 6.dp else 12.dp)) {
+                if (center == null) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val finished = remember(page.entries) { page.entries.filter { it.kind in setOf("reply", "failure") }.mapNotNull { it.run?.id }.toSet() }
                     ChatLiveWords(here, task, chat.generation, chat.reply?.id, finished)
                     if (desk == null && writable && row?.doing?.step == "browsing") BrowsingLine(name) { here.go(BrowserRoute(name)) }
@@ -647,7 +616,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             Note(if (archive) "This thread is archived." else "You can read this chat, but not write in it.",
                 Modifier.navigationBarsPadding().padding(horizontal = sides, vertical = Sides))
         } else {
-            if (desk == null) answerOnly(sides)
+            answerOnly(sides)
             val label = if (chat?.isMain == false) "Write in this thread" else "Message $name"
             if (chat?.isMain == false && writable && entries.any { it.kind == "reply" }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = sides), verticalAlignment = Alignment.CenterVertically) {
@@ -730,7 +699,7 @@ private fun BrowsingLine(name: String, onWatch: () -> Unit) = Row(Modifier.fillM
 /** Nobody answers now, and those it asked are still at work. */
 @Composable
 private fun StillWorking(here: Here, bots: List<String>, onStop: () -> Unit) = Row(
-    if (Zh.desk) Modifier.fillMaxWidth().background(Zh.colors.hover, CardShape).padding(start = 10.dp, end = 4.dp) else Modifier.fillMaxWidth().padding(start = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    Modifier.fillMaxWidth().padding(start = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
 ) {
     for (id in bots.take(3)) AgentFace(id, here.all.nameOf(id), ring = Ring.WORKING, size = 30.dp)
     Note("${nameList(bots.map(here.all::nameOf))} ${if (bots.size == 1) "is" else "are"} still working on this", Modifier.weight(1f), Zh.colors.textSecondary)

@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,14 +35,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.icons.Lucide
-import app.zerohead.mobile.parts.Card
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
@@ -55,8 +55,8 @@ import app.zerohead.mobile.theme.Zh
 import kotlin.math.roundToInt
 
 /*
- * How a chat and a task look on a phone: who it is with stands over the messages, work hangs on a
- * dotted line, and only what needs the owner has a card.
+ * How a chat and a task look: who it is with stands over the messages, work hangs on a dotted line,
+ * and only what needs the owner has a card. In a window a task has a head of its own (`TaskTalk.kt`).
  */
 
 /** The keyboard has half of the phone. */
@@ -69,8 +69,19 @@ internal class HeadRoom {
     var low by mutableStateOf(56.dp)
 }
 
-private val Large = 72.dp
+private val Large: Dp @Composable get() = if (Zh.desk) 88.dp else 72.dp
 private val Small = 44.dp
+
+/** Lies over the messages, which go under its lower edge. */
+@Composable
+internal fun Modifier.overTalk(): Modifier {
+    val page = Zh.colors.page
+    return drawBehind {
+        drawRect(page)
+        val fade = 14.dp.toPx()
+        drawRect(Brush.verticalGradient(listOf(page, page.copy(alpha = 0f)), size.height, size.height + fade), Offset(0f, size.height), Size(size.width, fade))
+    }
+}
 
 /**
  * The top of a conversation: the way back, the character in the middle with its name and what it does
@@ -80,29 +91,28 @@ private val Small = 44.dp
 @Composable
 internal fun TalkHead(
     title: String, line: AnnotatedString, small: Boolean, room: HeadRoom, onBack: (() -> Unit)?, face: @Composable (size: Dp) -> Unit,
-    open: String? = null, onOpen: () -> Unit = {}, under: (@Composable ColumnScope.() -> Unit)? = null, acts: @Composable RowScope.() -> Unit,
+    open: String? = null, onOpen: () -> Unit = {}, backTo: String = "Back", backKey: Shortcut? = null, under: (@Composable ColumnScope.() -> Unit)? = null, acts: @Composable RowScope.() -> Unit,
 ) {
     val p by animateFloatAsState(if (small) 1f else 0f, if (Zh.still) snap() else tween(220, easing = Ease), label = "head")
-    val page = Zh.colors.page
     val density = LocalDensity.current
+    val desk = Zh.desk
+    val large = Large
+    // Without a way back a window has nothing before the face in the row.
+    val lead = if (desk && onBack == null) 8.dp else Small
     Column(
         Modifier.fillMaxWidth().onSizeChanged {
             val height = with(density) { it.height.toDp() }
             if (p == 0f) room.tall = height else if (p == 1f) room.low = height
-        }.drawBehind {
-            drawRect(page)
-            val fade = 14.dp.toPx()
-            drawRect(Brush.verticalGradient(listOf(page, page.copy(alpha = 0f)), size.height, size.height + fade), Offset(0f, size.height), Size(size.width, fade))
-        },
+        }.overTalk(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val align = if (p < 0.5f) TextAlign.Center else TextAlign.Start
         Layout({
-            Box { if (onBack != null) IconButton(Lucide.ArrowLeft, "Back", color = Zh.colors.textSecondary, size = 20.dp, onClick = onBack) }
+            Box { if (onBack != null) IconButton(Lucide.ArrowLeft, backTo, color = Zh.colors.textSecondary, size = if (desk) 18.dp else 20.dp, key = backKey, onClick = onBack) }
             Row { acts() }
             Box(Modifier.fillMaxSize(), Alignment.Center) {
-                Box(Modifier.fillMaxSize().background(Zh.colors.raised.copy(alpha = 1 - p), CircleShape))
-                face(lerp(50.dp, 30.dp, p))
+                if (!desk) Box(Modifier.fillMaxSize().background(Zh.colors.raised.copy(alpha = 1 - p), CircleShape))
+                face(lerp(if (desk) 68.dp else 50.dp, 30.dp, p))
             }
             Text(title, Modifier.semantics { heading() }, Zh.type.label.copy(fontSize = lerp(20.sp, 16.sp, p)), align = align, maxLines = if (p < 0.5f) 2 else 1)
             Text(line, style = Zh.type.small, color = Zh.colors.textSecondary, align = align, maxLines = if (p < 0.5f) 2 else 1)
@@ -114,16 +124,16 @@ internal fun TalkHead(
             val edge = 6.dp.roundToPx()
             val back = backs.measure(loose)
             val act = actions.measure(loose)
-            val size = lerp(Large, Small, p).roundToPx()
+            val size = lerp(large, Small, p).roundToPx()
             val who = faces.measure(Constraints.fixed(size, size))
-            val beside = edge + Small.roundToPx() + Small.roundToPx() + 4.dp.roundToPx()
+            val beside = edge + lead.roundToPx() + Small.roundToPx() + 4.dp.roundToPx()
             val words = Constraints(maxWidth = between(width - 48.dp.roundToPx(), (width - beside - act.width - edge).coerceAtLeast(0)))
             val name = titles.measure(words)
             val now = lines.measure(words)
             val row = maxOf(52.dp.roundToPx(), name.height + now.height + 6.dp.roundToPx())
             val top = between(7.dp.roundToPx(), (row - Small.roundToPx()) / 2)
-            val nameY = between(7.dp.roundToPx() + Large.roundToPx() + 5.dp.roundToPx(), (row - name.height - now.height) / 2)
-            val faceX = between((width - size) / 2, edge + Small.roundToPx())
+            val nameY = between(7.dp.roundToPx() + large.roundToPx() + 5.dp.roundToPx(), (row - name.height - now.height) / 2)
+            val faceX = between((width - size) / 2, edge + lead.roundToPx())
             val nameX = between((width - name.width) / 2, beside)
             val nowX = between((width - now.width) / 2, beside)
             val height = between(nameY + name.height + now.height + 8.dp.roundToPx(), row)
@@ -135,8 +145,8 @@ internal fun TalkHead(
             layout(width, height) {
                 // Under the words, which are not pressed themselves.
                 whole.place(left, from)
-                back.place(edge, top)
-                act.place(width - edge - act.width, top)
+                back.place(edge, between(7.dp.roundToPx(), (row - back.height) / 2))
+                act.place(width - edge - act.width, between(7.dp.roundToPx(), (row - act.height) / 2))
                 who.place(faceX, top)
                 name.place(nameX, nameY)
                 now.place(nowX, nameY + name.height)
@@ -186,9 +196,9 @@ internal fun Hang(tone: Tone, last: Boolean, modifier: Modifier = Modifier, /** 
     )
 }
 
-/** What a bot asks the owner: a raised card with all of it and its buttons. */
+/** What a bot asks the owner: a card with all of it and its buttons. */
 @Composable
-internal fun RequestCard(content: @Composable ColumnScope.() -> Unit) {
-    if (Zh.desk) Card(pad = 12.dp, content = content)
-    else Column(Modifier.needs().padding(16.dp), Arrangement.spacedBy(12.dp), content = content)
-}
+internal fun RequestCard(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.needs().padding(16.dp), Arrangement.spacedBy(12.dp), content = content)
+
+/** What is asked, on that card. */
+internal val requestTitle: TextStyle @Composable get() = if (Zh.desk) Zh.type.strong.copy(fontSize = 16.5.sp) else Zh.type.slip

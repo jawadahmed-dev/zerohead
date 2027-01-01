@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -24,6 +25,12 @@ import app.zerohead.mobile.theme.Zh
 
 /** The name of a group that only says what follows. What needs the owner has `slip`. */
 internal val Type.quiet: TextStyle get() = body.copy(fontWeight = FontWeight(500))
+
+/** That name over its group, in a window. */
+@Composable
+internal fun GroupName(text: String, count: Int = 0, modifier: Modifier = Modifier, top: Dp = 22.dp) = Text(
+    if (count > 0) "$text, $count" else text, modifier.padding(top = top, bottom = 6.dp).semantics { heading() }, Zh.type.quiet, Zh.colors.textSecondary,
+)
 
 /** A little wider than the column on both sides, so that what is pressed has room around its character. */
 internal fun Modifier.wider(by: Dp) = layout { measurable, constraints ->
