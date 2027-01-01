@@ -41,9 +41,9 @@ internal fun readCard(card: JsonObject?): LiveCard? {
     val title = card.text("title").clip(120, "").ifEmpty { return null }
     val face = card["face"] as? JsonObject
     val look = face?.text("id")?.let { id -> CharacterLook.of(face.text("shape")?.let { BotLook(it, face.text("color").orEmpty()) }, id) }
-    val done = card.number("done")
-    val going = card.number("going")
-    val needs = card.number("needs")
+    val done = card.count("done")
+    val going = card.count("going")
+    val needs = card.count("needs")
     val mood = when (state) {
         "working" -> stepMood(face?.text("step"))
         "needs" -> Mood.NEEDS
@@ -51,7 +51,7 @@ internal fun readCard(card: JsonObject?): LiveCard? {
         "stopped" -> Mood.FAILED
         else -> return null
     }
-    val steps = (card["steps"] as? JsonObject)?.let { it.number("at") to it.number("of") }?.takeIf { (at, of) -> at in 1..of && of <= MOST_PIECES }
+    val steps = (card["steps"] as? JsonObject)?.let { it.count("at") to it.count("of") }?.takeIf { (at, of) -> at in 1..of && of <= MOST_PIECES }
     val pieces = when {
         steps != null -> List(steps.second) { LiveCard.Piece(if (it < steps.first - 1) LiveCard.Kind.DONE else LiveCard.Kind.GOING, LENGTH) }
         state == "budget" || state == "stopped" -> emptyList()
@@ -80,4 +80,4 @@ internal fun readCard(card: JsonObject?): LiveCard? {
     )
 }
 
-private fun JsonObject.number(name: String) = ((this[name] as? JsonPrimitive)?.intOrNull ?: 0).coerceIn(0, MOST)
+private fun JsonObject.count(name: String) = ((this[name] as? JsonPrimitive)?.intOrNull ?: 0).coerceIn(0, MOST)

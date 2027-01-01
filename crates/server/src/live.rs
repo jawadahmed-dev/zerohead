@@ -96,7 +96,7 @@ struct LiveNotice {
     navigate: String,
     fingerprint: String,
     need_keys: BTreeSet<String>,
-    card: Option<Card>,
+    card: Option<Box<Card>>,
 }
 
 #[derive(Default)]
@@ -389,7 +389,7 @@ fn queue_live(state: &AppState, company: &CompanyId, notice: &LiveNotice) {
             &notice.title,
             &notice.body,
             &notice.navigate,
-            notice.card.as_ref(),
+            notice.card.as_deref(),
         );
     });
 }
@@ -808,7 +808,7 @@ fn load(
     {
         let drawn = serde_json::to_string(&card).map_err(|error| error.to_string())?;
         picture.notice.fingerprint.push_str(&drawn);
-        picture.notice.card = Some(card);
+        picture.notice.card = Some(Box::new(card));
     }
     Ok(picture)
 }
