@@ -55,6 +55,22 @@ internal fun RowActs(name: String, acts: List<Act>, content: @Composable (more: 
     Near { WithActs("More about $name", acts) { content { MoreButton("More about $name", acts, shy = true) } } }
 }
 
+/** Gives a row the focus again when what stood beside the list is closed and nothing else is there. */
+@Composable
+internal fun rememberWayBack(on: Boolean, alone: Boolean): FocusRequester {
+    val focus = remember { FocusRequester() }
+    var was by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(on, alone) {
+        if (was && !on && alone) {
+            withFrameNanos {}
+            // With the mouse in use nothing takes the focus.
+            val _ = runCatching { focus.requestFocus(FocusDirection.Enter) }
+        }
+        was = on
+    }
+    return focus
+}
+
 /**
  * One line of a list in a window: who or what is in front, [over] the title what kind of thing it is,
  * and at the end what else is known of it, in columns. [on] says that it stands beside the list now.
@@ -79,16 +95,7 @@ internal fun DeskRow(
     columns: (@Composable RowScope.() -> Unit)? = null,
 ) = RowActs(title.text, acts) { more ->
     val colors = Zh.colors
-    val focus = remember { FocusRequester() }
-    var was by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(on, alone) {
-        if (was && !on && alone) {
-            withFrameNanos {}
-            // With the mouse in use nothing takes the focus.
-            val _ = runCatching { focus.requestFocus(FocusDirection.Enter) }
-        }
-        was = on
-    }
+    val focus = rememberWayBack(on, alone)
     Column(modifier.focusRequester(focus).throughRows()) {
         Row(
             Modifier.fillMaxWidth().background(if (on) colors.current else Color.Transparent, ControlShape)

@@ -29,8 +29,8 @@ fun UsageScreen(here: Here) {
     Screen(if (desk) spendingBack(here) else here.onBack, wide = if (desk) Wide.LIST else Wide.WORDS) {
         item {
             if (!desk) return@item Say("Subscriptions", "How much of each is used, as the last run said.", Modifier.padding(bottom = 10.dp))
-            SpendingTabs(here, "usage")
-            SpendingHeading("Subscription usage", "How full each agent type's subscription windows are, as last reported by a run.")
+            SpendingTitle(here, "usage")
+            Note("How much of each is used, as the last run said.", Modifier.padding(top = 4.dp, bottom = 14.dp))
         }
         live(windows, "Loading usage…") { list ->
             val groups = list.groupBy { it.adapter }.toList().sortedBy { it.first }
@@ -43,7 +43,7 @@ fun UsageScreen(here: Here) {
                 val exhausted = observed.any { (windowHoldEnd(it) ?: 0) > now }
                 val held = here.all.agentList.filter { it.adapter == adapter && (it.usageLimitedUntil ?: 0) > now }
                 Part(Modifier.padding(bottom = 12.dp)) {
-                    Text("${adapterLabel(adapter)} · ${if (exhausted) "held" else "running normally"}", style = if (desk) Zh.type.body else Zh.type.slip)
+                    Text("${adapterLabel(adapter)} · ${if (exhausted) "held" else "running normally"}", style = Zh.type.slip)
                     observed.sortedBy { it.label }.forEachIndexed { idx, window ->
                         if (idx > 0) Hairline()
                         key(window.label) { WindowRow(here, window, now) { windows.refresh(); here.all.agents.refresh() } }
@@ -54,13 +54,13 @@ fun UsageScreen(here: Here) {
                     }
                 }
             }
-            if (desk) item { Tiles(groups.size, least = 420.dp) { tool(groups[it]) } } else items(groups, key = { it.first }) { tool(it) }
+            if (desk) item { Tiles(groups.size, least = 400.dp, gap = 44.dp) { tool(groups[it]) } } else items(groups, key = { it.first }) { tool(it) }
         }
         live(cooldowns, "Loading fallback cooldowns…") { list ->
             val active = list.filter { it.untilAt > now }
             if (active.isNotEmpty()) item {
                 Part {
-                    Text("Active fallback cooldowns", style = if (desk) Zh.type.body else Zh.type.slip)
+                    Text("Active fallback cooldowns", style = Zh.type.slip)
                     Note("Tools on cooldown are skipped automatically while a fallback covers. Clear a cooldown to try the primary tool again right away.")
                     active.forEach { cooldown ->
                         key(cooldown.adapter, cooldown.modelKey, cooldown.reason) {
@@ -84,10 +84,10 @@ fun UsageScreen(here: Here) {
     }
 }
 
-/** A card in a window. On a phone it stands open on the page. */
+/** Open on the page. */
 @Composable
 private fun Part(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    if (Zh.desk) Card(modifier, content = content) else Column(modifier.padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), content = content)
+    Column(modifier.padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), content = content)
 
 @Composable
 private fun WindowRow(here: Here, window: UsageWindow, now: Long, changed: () -> Unit) {

@@ -38,11 +38,11 @@ import kotlin.math.roundToInt
 import kotlinx.datetime.LocalDate
 
 /** What was spent, for the eye. Usage whose price nobody knows is never $0. */
-private fun spentWords(total: CostTotals): String =
+internal fun spentWords(total: CostTotals): String =
     if (total.countedE7 == 0L && total.hasUnpriced) "No price" else money(total.countedE7) + if (total.hasUnpriced) "+" else ""
 
 /** What the amount leaves out, or counts without being sure. */
-private fun aboutSpend(rows: List<CostRow>): String? {
+internal fun aboutSpend(rows: List<CostRow>): String? {
     val total = totalCosts(rows)
     return listOfNotNull(
         "${countTokens(rows.sumOf { it.unpricedInputTokens })} tokens in and ${countTokens(rows.sumOf { it.unpricedOutputTokens })} out have no price".takeIf { total.hasUnpriced },
@@ -78,29 +78,14 @@ internal fun PhoneSpending(here: Here) {
             current.fault?.let { fault -> item("fault") { Box(Modifier.padding(top = 12.dp)) { SpendFaultCard(here, fault, budgets::refresh) } } }
             live(costs, "Loading budgets…") { rows ->
                 val company = current.budgets.find { it.scope == "company" }
-                item("month") {
-                    val total = totalCosts(rows)
-                    Figure(spentWords(total), when {
-                        company == null -> "in $month"
-                        total.countedE7 == 0L && total.hasUnpriced -> "the budget is ${money(company.limitE7)}"
-                        else -> "of ${money(company.limitE7)} in $month"
-                    })
-                    if (company != null) {
-                        val how = budgetStatus(company, total.countedE7)
-                        BudgetBar(how.percent, "${how.percent}% of the company budget used", Modifier.padding(top = 10.dp), warnAt = company.warnPercent, height = 8.dp)
-                    }
-                    aboutSpend(rows)?.let {
-                        val why = if (total.hasUnpriced) "What has no price is in none of these amounts." else "Estimates are for runs that ended without saying what they used."
-                        Note("$it. $why", Modifier.padding(top = 8.dp))
-                    }
-                }
+                item("month") { MonthSpend(rows, company, month) }
 
                 if (agents.isEmpty()) item("none") {
                     Empty("No agents yet", "Hire an agent first. Each agent can have its own monthly budget.", Lucide.Wallet) {
                         TextLink("Go to agents") { here.sections.open(Section.TEAM) }
                     }
                 }
-                val byAgent = rows.groupBy { it.agentId ?: if (it.source == "operator") OPERATOR else NOBODY }.toList().sortedByDescending { (_, mine) -> totalCosts(mine).countedE7 }
+                val byAgent = bySpender(rows)
                 val most = byAgent.maxOfOrNull { (_, mine) -> totalCosts(mine).countedE7 } ?: 0
                 item("room") { Box(Modifier.height(14.dp)) }
                 items(byAgent, key = { "spent/${it.first}" }) { (id, mine) -> AgentSpend(here, id, mine, most) }
@@ -108,38 +93,11 @@ internal fun PhoneSpending(here: Here) {
                 val quiet = agents.filter { agent -> byAgent.none { it.first == agent.id } }
                 val held = quiet.filter { agent -> agentHolds(agent, now).any { it.spending } }
                 items(held, key = { "spent/${it.id}" }) { AgentSpend(here, it.id, emptyList(), most) }
-                (quiet - held.toSet()).takeIf { it.isNotEmpty() }?.let { rest ->
-                    item("quiet") {
-                        Note(
-                            when {
-                                rest.size == agents.size -> "Nobody has spent anything in $month."
-                                rest.size == 1 -> "${rest[0].name} has spent nothing in $month."
-                                rest.size == 2 -> "${rest[0].name} and ${rest[1].name} have spent nothing in $month."
-                                else -> "${rest.size} others have spent nothing in $month."
-                            },
-                            Modifier.padding(top = 8.dp),
-                        )
-                    }
-                }
+                quietWords(quiet - held.toSet(), agents, month)?.let { words -> item("quiet") { Note(words, Modifier.padding(top = 8.dp)) } }
 
                 item("budgets") {
                     Label("Budgets")
-                    BudgetLine("The whole company", company, totalCosts(rows).countedE7, "Nothing stops runs on total spend.", main = company == null) {
-                        editing = BudgetSubject("company", null, "company", "the whole company")
-                    }
-                    for (agent in agents) current.budgets.find { it.agentId == agent.id }?.let { budget ->
-                        BudgetLine(agent.name, budget, totalCosts(rows.filter { it.agentId == agent.id }).countedE7, "") { editing = BudgetSubject("agent", agent.id, agent.name, agent.name) }
-                    }
-                    for (team in teams) current.budgets.find { it.teamId == team.id }?.let { budget ->
-                        val people = teamPeople(team.id, agents, teams).map { it.id }.toSet()
-                        BudgetLine("${teamPath(team, teams)}, ${people.size} ${if (people.size == 1) "agent" else "agents"}", budget, totalCosts(rows.filter { it.agentId in people }).countedE7, "") {
-                            editing = teamSubject(team)
-                        }
-                    }
-                    val without = agents.filter { agent -> current.budgets.none { it.agentId == agent.id } }.map { BudgetSubject("agent", it.id, it.name, it.name) } +
-                        teams.filter { team -> current.budgets.none { it.teamId == team.id } }.map(::teamSubject)
-                    if (without.isNotEmpty()) OneMore(without) { editing = it }
-                    Note("A budget is for one month. The next begins on ${utcDay(utcMonthStart(now, 1))} at 00:00 UTC.", Modifier.padding(top = 6.dp))
+                    BudgetLines(here, current, rows) { editing = it }
                 }
             }
         }
@@ -207,20 +165,14 @@ internal fun PhoneCosts(here: Here) {
                         Note(listOfNotNull(aboutSpend(agents)?.let { "$it." }, "Days begin at 00:00 UTC.", ROUNDED_UP.takeIf { total.pricedE7 > 0 }).joinToString(" "), Modifier.padding(top = 8.dp))
                         Label("By agent")
                     }
-                    val mine = agents.groupBy { it.agentId ?: if (it.source == "operator") OPERATOR else NOBODY }.toList().sortedByDescending { (_, rows) -> totalCosts(rows).countedE7 }
+                    val mine = bySpender(agents)
                     val most = mine.maxOf { (_, rows) -> totalCosts(rows).countedE7 }
                     items(mine, key = { "spent/${it.first}" }) { (id, rows) -> AgentSpend(here, id, rows, most) }
                     val each = days.groupBy { it.day.orEmpty() }.toList().sortedByDescending { it.first }
                     val top = each.maxOfOrNull { (_, rows) -> totalCosts(rows).countedE7 } ?: 0
                     item("days") { Label("By day") }
                     items(each, key = { "day/${it.first}" }) { (day, rows) ->
-                        val operator = totalCosts(rows.filter { it.agentId == null && it.source == "operator" })
-                        Column(Modifier.padding(vertical = 8.dp).semantics(mergeDescendants = true) {}) {
-                            val name = runCatching { LocalDate.parse(day) }.getOrNull()?.let { utcDay(it.toEpochDays() * 86_400_000L) } ?: "Unknown day"
-                            Amount(name, null, spentWords(totalCosts(rows)))
-                            Part(totalCosts(rows).countedE7, top)
-                            listOfNotNull(aboutSpend(rows), "${money(operator.countedE7)} by the operator".takeIf { operator.countedE7 > 0 }).takeIf { it.isNotEmpty() }?.let { Note(it.joinToString(". ")) }
-                        }
+                        DaySpend(day, rows, top)
                     }
                 }
             }
@@ -228,22 +180,54 @@ internal fun PhoneCosts(here: Here) {
     }
 }
 
-private const val OPERATOR = "operator"
-private const val NOBODY = "nobody"
+/** The rows of each agent, who spent most first. */
+internal fun bySpender(rows: List<CostRow>): List<Pair<String, List<CostRow>>> =
+    rows.groupBy { it.agentId ?: if (it.source == "operator") OPERATOR else NOBODY }.toList().sortedByDescending { (_, mine) -> totalCosts(mine).countedE7 }
+
+/** Those of [agents] who spent nothing share one sentence. */
+internal fun quietWords(rest: List<Agent>, agents: List<Agent>, month: String): String? = when {
+    rest.isEmpty() -> null
+    rest.size == agents.size -> "Nobody has spent anything in $month."
+    rest.size == 1 -> "${rest[0].name} has spent nothing in $month."
+    rest.size == 2 -> "${rest[0].name} and ${rest[1].name} have spent nothing in $month."
+    else -> "${rest.size} others have spent nothing in $month."
+}
+
+internal const val OPERATOR = "operator"
+internal const val NOBODY = "nobody"
 
 private fun teamSubject(team: Team) = BudgetSubject("team", team.id, team.name, "the people of ${team.name} and its teams")
 
-/** The one large number, as large as the phone has room for. */
+/** The one large number, as large as there is room for. */
 @Composable
-private fun Figure(amount: String, of: String) = FlowRow(Modifier.padding(top = 12.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(10.dp)) {
-    val size = (if (largeLetters) 34f else 50f) * minOf(1f, 9f / amount.length)
+internal fun Figure(amount: String, of: String) = FlowRow(Modifier.padding(top = 12.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(10.dp)) {
+    val size = (if (Zh.desk) 60f else if (largeLetters) 34f else 50f) * minOf(1f, 9f / amount.length)
     Text(amount, Modifier.alignByBaseline(), Zh.type.figure.copy(fontSize = size.sp), maxLines = 1)
     Text(of, Modifier.alignByBaseline(), Zh.type.body.copy(fontSize = 16.sp), Zh.colors.textSecondary)
 }
 
+/** The month as one number with what it is out of, how full that is, and what the number leaves out. */
+@Composable
+internal fun MonthSpend(rows: List<CostRow>, company: Budget?, month: String) {
+    val total = totalCosts(rows)
+    Figure(spentWords(total), when {
+        company == null -> "in $month"
+        total.countedE7 == 0L && total.hasUnpriced -> "the budget is ${money(company.limitE7)}"
+        else -> "of ${money(company.limitE7)} in $month"
+    })
+    if (company != null) {
+        val how = budgetStatus(company, total.countedE7)
+        BudgetBar(how.percent, "${how.percent}% of the company budget used", Modifier.padding(top = 10.dp), warnAt = company.warnPercent, height = 8.dp)
+    }
+    aboutSpend(rows)?.let {
+        val why = if (total.hasUnpriced) "What has no price is in none of these amounts." else "Estimates are for runs that ended without saying what they used."
+        Note("$it. $why", Modifier.padding(top = 8.dp))
+    }
+}
+
 /** A name, what it is, and the amount at the end of the line. */
 @Composable
-private fun Amount(name: String, role: String?, amount: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+internal fun Amount(name: String, role: String?, amount: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
     Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
         Text(name, Modifier.alignByBaseline(), Zh.type.strong)
         if (!role.isNullOrBlank() && !largeLetters) Text(role, Modifier.weight(1f).alignByBaseline(), Zh.type.small, Zh.colors.textMuted, maxLines = 1)
@@ -253,7 +237,7 @@ private fun Amount(name: String, role: String?, amount: String) = Row(Modifier.f
 
 /** How much of the largest one it is. The amount over it says the number. */
 @Composable
-private fun Part(amount: Long, most: Long) {
+internal fun SpentPart(amount: Long, most: Long) {
     if (amount <= 0 || most <= 0) return
     Box(Modifier.padding(top = 5.dp, bottom = 3.dp).fillMaxWidth().height(5.dp).clip(corner(3.dp)).background(Zh.colors.current)) {
         Box(Modifier.fillMaxWidth((amount.toFloat() / most).coerceIn(0.02f, 1f)).fillMaxHeight().clip(corner(3.dp)).background(Zh.colors.textSecondary))
@@ -261,7 +245,7 @@ private fun Part(amount: Long, most: Long) {
 }
 
 @Composable
-private fun AgentSpend(here: Here, id: String, rows: List<CostRow>, most: Long) {
+internal fun AgentSpend(here: Here, id: String, rows: List<CostRow>, most: Long) {
     val all = here.all
     val agent = all.known(id)
     val name = when (id) { OPERATOR -> "Operator"; NOBODY -> "No agent"; else -> agent?.name ?: "Agent ${id.take(8)}" }
@@ -274,11 +258,21 @@ private fun AgentSpend(here: Here, id: String, rows: List<CostRow>, most: Long) 
         Box(Modifier.width(44.dp).heightIn(min = 40.dp), Alignment.Center) { AgentFace(id.takeIf { agent != null }, name, mood = all.cast[id]?.mood, size = 37.dp) }
         Column(Modifier.weight(1f).padding(top = 3.dp)) {
             Amount(name, if (id == OPERATOR) "Looks after the company" else agent?.title, spentWords(total))
-            Part(total.countedE7, most)
+            SpentPart(total.countedE7, most)
             aboutSpend(rows)?.let { Note(it) }
-            for (hold in agent?.let { agentHolds(it, all.now) }.orEmpty().filter { it.spending }) Note(hold.title, color = if (hold.needsYou) Zh.colors.light else Zh.colors.textSecondary)
+            for (hold in agent?.let { agentHolds(it, all.now) }.orEmpty().filter { it.spending }) Note(if (Zh.desk) "${hold.title} ${hold.ends}" else hold.title, color = if (hold.needsYou) Zh.colors.light else Zh.colors.textSecondary)
         }
     }
+}
+
+/** What one UTC day cost. */
+@Composable
+internal fun DaySpend(day: String, rows: List<CostRow>, most: Long) = Column(Modifier.padding(vertical = 8.dp).semantics(mergeDescendants = true) {}) {
+    val operator = totalCosts(rows.filter { it.agentId == null && it.source == "operator" })
+    val total = totalCosts(rows)
+    Amount(runCatching { LocalDate.parse(day) }.getOrNull()?.let { utcDay(it.toEpochDays() * 86_400_000L) } ?: "Unknown day", null, spentWords(total))
+    SpentPart(total.countedE7, most)
+    listOfNotNull(aboutSpend(rows), "${money(operator.countedE7)} by the operator".takeIf { operator.countedE7 > 0 }).takeIf { it.isNotEmpty() }?.let { Note(it.joinToString(". ")) }
 }
 
 /** One budget: what may be spent, how much of it is, what happens then, and the button that changes it. */
@@ -311,6 +305,26 @@ private fun BudgetLine(name: String, budget: Budget?, counted: Long, without: St
     }
 }
 
+/** All budgets, and the way to one more. */
+@Composable
+internal fun BudgetLines(here: Here, current: Budgets, rows: List<CostRow>, edit: (BudgetSubject) -> Unit) {
+    val agents = here.all.agentList
+    val teams = here.all.teams.value.orEmpty()
+    val company = current.budgets.find { it.scope == "company" }
+    BudgetLine("The whole company", company, totalCosts(rows).countedE7, "Nothing stops runs on total spend.", main = company == null) { edit(BudgetSubject("company", null, "company", "the whole company")) }
+    for (agent in agents) current.budgets.find { it.agentId == agent.id }?.let { budget ->
+        BudgetLine(agent.name, budget, totalCosts(rows.filter { it.agentId == agent.id }).countedE7, "") { edit(BudgetSubject("agent", agent.id, agent.name, agent.name)) }
+    }
+    for (team in teams) current.budgets.find { it.teamId == team.id }?.let { budget ->
+        val people = teamPeople(team.id, agents, teams).map { it.id }.toSet()
+        BudgetLine("${teamPath(team, teams)}, ${people.size} ${if (people.size == 1) "agent" else "agents"}", budget, totalCosts(rows.filter { it.agentId in people }).countedE7, "") { edit(teamSubject(team)) }
+    }
+    val without = agents.filter { agent -> current.budgets.none { it.agentId == agent.id } }.map { BudgetSubject("agent", it.id, it.name, it.name) } +
+        teams.filter { team -> current.budgets.none { it.teamId == team.id } }.map(::teamSubject)
+    if (without.isNotEmpty()) OneMore(without, edit)
+    Note("A budget is for one month. The next begins on ${utcDay(utcMonthStart(here.all.now, 1))} at 00:00 UTC.", Modifier.padding(top = 6.dp))
+}
+
 /** Those without a budget of their own share one line. */
 @Composable
 private fun OneMore(subjects: List<BudgetSubject>, edit: (BudgetSubject) -> Unit) {
@@ -324,7 +338,7 @@ private fun OneMore(subjects: List<BudgetSubject>, edit: (BudgetSubject) -> Unit
 }
 
 @Composable
-private fun WindowLine(window: UsageWindow, now: Long) = Column(Modifier.padding(vertical = 8.dp)) {
+internal fun WindowLine(window: UsageWindow, now: Long) = Column(Modifier.padding(vertical = 8.dp)) {
     val percent = window.usedPercent.roundToInt()
     val name = "${adapterLabel(window.adapter)}, ${windowLabel(window.label).replaceFirstChar(Char::lowercase)}"
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {

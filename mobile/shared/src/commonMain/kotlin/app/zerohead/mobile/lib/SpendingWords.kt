@@ -1,6 +1,5 @@
 package app.zerohead.mobile.lib
 
-import app.zerohead.mobile.model.CostRow
 import app.zerohead.mobile.model.UsageWindow
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -24,9 +23,6 @@ fun utcWords(millis: Long): String = Instant.fromEpochMilliseconds(millis).toLoc
 fun resetWords(millis: Long, now: Long): String = "${pointWords(millis, now)} (${utcWords(millis)})"
 
 fun countTokens(tokens: Long): String = tokens.toString().reversed().chunked(3).joinToString(",").reversed()
-
-fun pricedCell(row: CostRow): String = if (row.costE7 == 0L &&
-    (row.unpricedInputTokens > 0 || row.unpricedOutputTokens > 0 || row.estimatedCostE7 > 0)) "—" else money(row.costE7)
 
 fun windowHoldEnd(window: UsageWindow): Long? = if (window.usedPercent < 100) null else
     minOf(window.resetsAt ?: window.observedAt + HOUR, window.observedAt + 8 * DAY)

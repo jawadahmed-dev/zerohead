@@ -1,23 +1,33 @@
 package app.zerohead.mobile.screens.work
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.character.AgentFace
+import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.Near
+import app.zerohead.mobile.desktop.shyly
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.activityActor
 import app.zerohead.mobile.lib.activityWords
+import app.zerohead.mobile.lib.chatDay
+import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.relativeTime
 import app.zerohead.mobile.lib.utcWords
 import app.zerohead.mobile.model.ActivityEntry
@@ -46,7 +56,7 @@ fun ActivityScreen(here: Here) {
     val desk = Zh.desk
     Screen(here.onBack, wide = if (desk) Wide.LIST else Wide.WORDS) {
         item {
-            if (desk) Say("Activity", "What you, your agents and zerohead did, newest first.", Modifier.padding(bottom = 14.dp)) else {
+            if (desk) TitleLine("Activity", AnnotatedString("What you, your agents and zerohead did, newest first.")) else {
                 Text("Activity", style = Zh.type.field.copy(fontWeight = FontWeight(650)))
                 Note("What you, your agents and zerohead did, newest first.", Modifier.padding(top = 4.dp, bottom = 16.dp))
             }
@@ -58,7 +68,10 @@ fun ActivityScreen(here: Here) {
                 Empty("No activity yet", "Actions taken by you, zerohead and your agents will show up here in real time.", Lucide.Activity) {
                     MainButton("Go to tasks") { here.sections.open(Section.TASKS) }
                 }
-            } else if (desk) items(entries, key = { it.id }) { ActivityEntryRow(here, it) }
+            } else if (desk) for ((day, some) in entries.groupBy { chatDay(it.createdAt, here.all.now) }) {
+                item("day/$day") { QuietHead("$day, ${some.size}", Modifier.padding(top = 24.dp, bottom = 6.dp)) }
+                items(some, key = { it.id }) { ActivityEntryRow(here, it) }
+            }
             else item {
                 Card(pad = 0.dp) {
                     entries.forEachIndexed { index, entry ->
@@ -110,23 +123,24 @@ private fun ActivityEntryRow(here: Here, entry: ActivityEntry) {
     }
     val more = listOfNotNull(entry.action, "${entry.entityType} $id", details?.ifEmpty { null }).joinToString(" · ")
     val sign = when { who == "system" -> Lucide.Terminal; who.startsWith("agent:") -> Lucide.Bot; else -> Lucide.User }
-    if (Zh.desk) return Column {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Icon(sign, size = 15.dp, color = Zh.colors.textMuted)
+    if (Zh.desk) return Near {
+        Row(Modifier.heightIn(min = 46.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Box(Modifier.width(40.dp), Alignment.Center) {
+                if (who.startsWith("agent:")) AgentFace(who.removePrefix("agent:"), actor, mood = Mood.IDLE, size = 30.dp) else Icon(sign, size = 18.dp, color = Zh.colors.textSecondary)
+            }
             FlowRow(Modifier.weight(1f), Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 Text(actor, style = Zh.type.strong)
                 Text(activityWords(entry), color = Zh.colors.textSecondary)
                 if (title != null && route != null) TextLink(title, style = Zh.type.body) { here.go(route) }
             }
+            PlainButton("Details", Modifier.shyly(open), icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
             // The exact moment belongs to it, because "yesterday" says little.
             Column(horizontalAlignment = Alignment.End) {
-                Note(relativeTime(entry.createdAt, here.all.now))
+                Note(clockTime(entry.createdAt, entry.createdAt))
                 if (open) Note(utcWords(entry.createdAt))
             }
-            PlainButton("Details", icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
         }
-        if (open) Selectable { Text(more, Modifier.padding(start = 37.dp, end = 10.dp, bottom = 10.dp), Zh.type.code, Zh.colors.textMuted) }
-        Hairline()
+        if (open) Selectable { Text(more, Modifier.padding(start = 52.dp, bottom = 10.dp), Zh.type.code, Zh.colors.textMuted) }
     }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {

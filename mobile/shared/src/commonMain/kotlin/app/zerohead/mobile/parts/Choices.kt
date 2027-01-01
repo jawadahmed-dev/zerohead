@@ -281,16 +281,17 @@ fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, icon: ImageVe
     }
 }
 
-/** Two or three choices, one with only an icon named by its note, in one frame with room around the one that is on (`.segmented`). [raised] fills the frame. */
+/** Two or three choices, one with only an icon named by its note, in one frame with room around the one that is on (`.segmented`). [raised] fills the frame. A [quiet] one stands beside a screen's title. */
 @Composable
-fun <T> Inset(options: List<Option<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier, raised: Boolean = false) {
+fun <T> Inset(options: List<Option<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier, raised: Boolean = false, quiet: Boolean = false) {
     val colors = Zh.colors
     val wide = if (raised) Modifier.fillMaxWidth() else Modifier
-    Row(modifier.then(wide).clip(CardShape).background(if (raised) colors.raised else Color.Transparent).border(1.dp, colors.line, CardShape).padding(3.dp).selectableGroup(), Arrangement.spacedBy(2.dp)) {
+    Row(modifier.then(wide).clip(CardShape).background(if (quiet) colors.current else if (raised) colors.raised else Color.Transparent)
+        .then(if (quiet) Modifier else Modifier.border(1.dp, colors.line, CardShape)).padding(3.dp).selectableGroup(), Arrangement.spacedBy(2.dp)) {
         for (option in options) {
             val on = option.value == value
             Row(
-                (if (raised) Modifier.weight(1f) else Modifier).clip(ControlShape).background(if (on) colors.current else Color.Transparent)
+                (if (raised) Modifier.weight(1f) else Modifier).clip(ControlShape).background(if (!on) Color.Transparent else if (quiet) colors.raised else colors.current)
                     .selectable(on, role = Role.RadioButton) { if (!on) onValue(option.value) }
                     .semantics { option.note?.let { contentDescription = it } }
                     .widthIn(min = Finger).heightIn(min = Finger).padding(horizontal = 11.dp),

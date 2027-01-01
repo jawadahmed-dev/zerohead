@@ -15,13 +15,11 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
-import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.OpenRow
 import app.zerohead.mobile.desktop.Room
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
@@ -58,7 +56,7 @@ fun ProjectsScreen(here: Here, show: String? = null) {
     }
     if (Zh.desk) Screen(here.onBack, state = list, wide = Wide.LIST) {
         item {
-            Top("Projects", "Folders on this computer that your agents work in.", Modifier.padding(bottom = 14.dp)) {
+            TitleLine("Projects", AnnotatedString("Folders on this computer that your agents work in."), Modifier.padding(bottom = 18.dp)) {
                 MainButton("New project", icon = Lucide.Plus, onClick = create)
             }
         }
@@ -71,17 +69,16 @@ fun ProjectsScreen(here: Here, show: String? = null) {
             items(rows, key = { it.id }) { project ->
                 val edit = { editing = project; open = true }
                 Room { width ->
-                    DeskRow(
-                        AnnotatedString(project.name), edit, if (project.id == show) Modifier.focusRequester(shown) else Modifier, leading = { Icon(Lucide.FolderGit2, size = 18.dp, color = Zh.colors.textMuted) },
+                    OpenRow(
+                        project.name, null, edit, if (project.id == show) Modifier.focusRequester(shown) else Modifier,
+                        end = "Updated ${relativeTime(project.updatedAt, here.all.now)}".takeIf { width >= 760.dp },
+                        face = { Icon(Lucide.FolderGit2, size = 20.dp, color = Zh.colors.textSecondary) },
                         under = {
                             Text(project.path, style = Zh.type.code, color = Zh.colors.textSecondary)
-                            if (width < 760.dp) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Kinds(project) }
+                            if (width < 760.dp) FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(4.dp)) { Kinds(project) }
                         },
-                    ) {
-                        if (width >= 760.dp) Row(Modifier.width(290.dp), Arrangement.spacedBy(6.dp)) { Kinds(project) }
-                        Note("Updated ${relativeTime(project.updatedAt, here.all.now)}", Modifier.width(130.dp))
-                        PlainButton("Edit", Modifier.semantics { contentDescription = "Edit ${project.name}" }, icon = Lucide.Pencil, onClick = edit)
-                    }
+                        columns = if (width < 760.dp) null else ({ Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Kinds(project) } }),
+                    )
                 }
             }
         }

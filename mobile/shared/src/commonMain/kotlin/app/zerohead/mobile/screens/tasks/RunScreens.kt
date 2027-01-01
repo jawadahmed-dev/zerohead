@@ -1,14 +1,15 @@
 package app.zerohead.mobile.screens.tasks
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -22,22 +23,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
+import app.zerohead.mobile.character.Mood
+import app.zerohead.mobile.data.Live
 import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.rememberRunLog
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.desktop.Act
-import app.zerohead.mobile.desktop.DeskRow
-import app.zerohead.mobile.desktop.Room
+import app.zerohead.mobile.desktop.OpenRow
 import app.zerohead.mobile.desktop.idOf
 import app.zerohead.mobile.desktop.standsBeside
 import app.zerohead.mobile.icons.Lucide
@@ -49,6 +49,7 @@ import app.zerohead.mobile.lib.StoryContext
 import app.zerohead.mobile.lib.StoryWork
 import app.zerohead.mobile.lib.adapterLabel
 import app.zerohead.mobile.lib.capitalize
+import app.zerohead.mobile.lib.chatDay
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.countWord
 import app.zerohead.mobile.lib.describeRun
@@ -61,12 +62,14 @@ import app.zerohead.mobile.lib.runAnswer
 import app.zerohead.mobile.lib.spanWords
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.AgentFallback
+import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.fell
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.CenterLine
 import app.zerohead.mobile.parts.ConfirmSheet
+import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.Dock
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
@@ -74,12 +77,16 @@ import app.zerohead.mobile.parts.Fact
 import app.zerohead.mobile.parts.Facts
 import app.zerohead.mobile.parts.Filter
 import app.zerohead.mobile.parts.Filters
+import app.zerohead.mobile.parts.IconButton
+import app.zerohead.mobile.parts.Inset
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.MoreFilters
+import app.zerohead.mobile.parts.NeedsHead
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.QuietHead
 import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
@@ -87,9 +94,12 @@ import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.StateWords
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
+import app.zerohead.mobile.parts.TitleLine
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Wide
+import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.live
+import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.browser.BrowserNow
@@ -158,41 +168,62 @@ private fun runTitle(here: Here, run: Run): String {
 }
 
 @Composable
-fun RunsScreen(here: Here) = Room { RunList(here, it) }
+fun RunsScreen(here: Here) = if (Zh.desk) BoxWithConstraints { DeskRuns(here, maxWidth) } else PhoneRuns(here)
+
+/** All runs, or those of one agent or task. */
+@Composable
+private fun rememberRuns(here: Here, agent: String, task: String): Live<List<Run>> {
+    val filtered = agent.isNotEmpty() || task.isNotEmpty()
+    val extra = rememberLive(here.computer, here.key("runs/filter/$agent/$task"), RunChanges::list, ask = filtered) {
+        here.api.runs.list(task = task.ifEmpty { null }, limit = 100, agent = agent.ifEmpty { null })
+    }
+    return if (filtered) extra else here.all.runs
+}
+
+/** How many go and finished today, in two sentences. */
+private fun goingAndFinished(here: Here, runs: List<Run>, approvals: Map<String?, Approval>): Pair<String, String> {
+    val going = runs.count { it.going }
+    val zone = TimeZoneContext.System.currentTimeZone()
+    val today = Instant.fromEpochMilliseconds(here.all.now).toLocalDateTime(zone).date
+    val finished = runs.count { run -> run.status == "succeeded" && run.id !in approvals &&
+        run.finishedAt?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(zone).date == today } == true }
+    return (if (going == 0) "No run is going." else "${capitalize(countWord(going))} ${if (going == 1) "run is" else "runs are"} going.") to
+        if (finished == 0) "Nothing has finished today." else "${capitalize(countWord(finished))} finished today."
+}
+
+private const val NO_MATCH = "No run matches these filters."
+private const val NO_RUNS = "A run starts when an agent has a task, or when you press Run now."
+
+/** What a run did, or what it is at. */
+@Composable
+private fun runDetail(here: Here, run: Run, approval: Approval?): String? = when {
+    run.status == "running" -> RunLiveWords(here, run)
+    approval != null -> "Asked you to approve: ${approval.title}"
+    run.fell -> errorFirst(run.error)
+    run.status == "queued" -> "Waiting to start."
+    run.status == "succeeded" -> run.resultText?.let(::plainLine)
+    else -> null
+}
 
 @Composable
-private fun RunList(here: Here, width: Dp) {
-    val desk = Zh.desk
-    val beside = here.standsBeside()
-    val opened = beside.idOf<RunRoute> { it.id }
-    var stopping by remember { mutableStateOf<Run?>(null) }
+private fun PhoneRuns(here: Here) {
     var scope by rememberSaveable { mutableStateOf("all") }
     var more by rememberSaveable { mutableStateOf(false) }
     var agent by rememberSaveable { mutableStateOf("") }
     var task by rememberSaveable { mutableStateOf("") }
     val filtered = agent.isNotEmpty() || task.isNotEmpty()
-    val extra = rememberLive(here.computer, here.key("runs/filter/$agent/$task"), RunChanges::list, ask = filtered) {
-        here.api.runs.list(task = task.ifEmpty { null }, limit = 100, agent = agent.ifEmpty { null })
-    }
-    val feed = if (filtered) extra else here.all.runs
+    val feed = rememberRuns(here, agent, task)
     val approvals = here.all.approvals.value.orEmpty().associateBy { it.runId }
-    Screen(here.onBack, wide = if (desk) Wide.LIST else Wide.WORDS) {
+    Screen(here.onBack) {
         live(feed, "Loading your runs.") { runs ->
             val going = runs.count { it.going }
             val failed = runs.count { it.fell }
             val unseen = runs.count { it.status == "failed" && it.seenAt == null }
-            val zone = TimeZoneContext.System.currentTimeZone()
-            val today = Instant.fromEpochMilliseconds(here.all.now).toLocalDateTime(zone).date
-            val finished = runs.count { run -> run.status == "succeeded" && run.id !in approvals &&
-                run.finishedAt?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(zone).date == today } == true }
-            if (beside != null) item { Text("Runs", Modifier.semantics { heading() }, Zh.type.label) }
-            else item {
-                val goingWords = if (going == 0) "No run is going." else
-                    "${capitalize(countWord(going))} ${if (going == 1) "run is" else "runs are"} going."
-                val finishedWords = if (finished == 0) "Nothing has finished today." else "${capitalize(countWord(finished))} finished today."
+            val (goingWords, finishedWords) = goingAndFinished(here, runs, approvals)
+            item {
                 when {
-                    runs.isEmpty() && filtered -> Say("No run matches these filters.", "Clear the filters to see every run.")
-                    runs.isEmpty() -> Say("No runs yet.", "A run starts when an agent has a task, or when you press Run now.")
+                    runs.isEmpty() && filtered -> Say(NO_MATCH, "Clear the filters to see every run.")
+                    runs.isEmpty() -> Say("No runs yet.", NO_RUNS)
                     unseen > 0 -> Say(underlined("", "${capitalize(countWord(unseen))} ${if (unseen == 1) "run" else "runs"}", " failed."), "$goingWords $finishedWords")
                     else -> Say(goingWords, finishedWords)
                 }
@@ -200,11 +231,7 @@ private fun RunList(here: Here, width: Dp) {
             item {
                 Filters(listOf(Filter("all", "All", runs.size), Filter("going", "Going", going), Filter("failed", "Failed", failed)), scope, { scope = it })
                 MoreFilters(more, filtered) { more = it }
-                if (more && desk && width >= 560.dp) Row(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    Select("Agent", listOf(Option("", "Any agent")) + here.all.agentList.map { Option(it.id, it.name) }, agent, { agent = it }, Modifier.weight(1f, fill = false).widthIn(max = 260.dp))
-                    Select("Task", listOf(Option("", "Any task")) + here.all.tasks.value.orEmpty().map { Option(it.id, it.title) }, task, { task = it }, Modifier.weight(1f, fill = false).widthIn(max = 380.dp))
-                    if (filtered) PlainButton("Clear filters") { task = ""; agent = "" }
-                } else if (more) {
+                if (more) {
                     Select("Agent", listOf(Option("", "Any agent")) + here.all.agentList.map { Option(it.id, it.name) }, agent, { agent = it })
                     Select("Task", listOf(Option("", "Any task")) + here.all.tasks.value.orEmpty().map { Option(it.id, it.title) }, task, { task = it })
                     if (filtered) PlainButton("Clear filters") { task = ""; agent = "" }
@@ -218,40 +245,9 @@ private fun RunList(here: Here, width: Dp) {
             if (shown.isEmpty() && runs.isNotEmpty()) item { Note(if (scope == "failed") "No run failed." else "No run is going.") }
             items(shown, key = { it.id }) { run ->
                 val approval = approvals[run.id]
-                val detail = when {
-                    run.status == "running" -> RunLiveWords(here, run)
-                    approval != null -> "Asked you to approve: ${approval.title}"
-                    run.fell -> errorFirst(run.error)
-                    run.status == "queued" -> "Waiting to start."
-                    run.status == "succeeded" -> run.resultText?.let(::plainLine)
-                    else -> null
-                }
+                val detail = runDetail(here, run, approval)
                 val state = runState(run, here.all.now, approval != null)
                 val tone = if (approval != null || run.fell) Tone.YOU else if (run.status == "running") Tone.ALIVE else Tone.NONE
-                if (desk) {
-                    val columns = beside == null && width >= 760.dp
-                    val at = clockTime(run.startedAt ?: run.createdAt, here.all.now)
-                    return@items DeskRow(
-                        AnnotatedString(runTitle(here, run)), { here.go(RunRoute(run.id)) }, note = detail, noteColor = if (approval != null) Zh.colors.light else Zh.colors.textSecondary,
-                        acts = runActs(here, run) { stopping = run }, on = opened == run.id, alone = beside == null,
-                        leading = { AgentFace(run.agentId, here.all.nameOf(run.agentId), ring = if (run.status == "running") Ring.WORKING else if (approval != null) Ring.YOU else null, size = 32.dp) },
-                        under = if (columns) null else ({
-                            // Under each other where a long price leaves the state no room.
-                            FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
-                                Row(Modifier.padding(top = 3.dp, end = 10.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
-                                    Dot(tone, size = 6.dp)
-                                    Text(state, style = Zh.type.small, color = if (tone == Tone.YOU) Zh.colors.light else Zh.colors.textSecondary)
-                                }
-                                Text(listOfNotNull(runCost(run), at).joinToString(" · "), Modifier.padding(top = 3.dp), Zh.type.small, Zh.colors.textMuted)
-                            }
-                        }),
-                        columns = if (!columns) null else ({
-                            StateWords(tone, state, Modifier.width(190.dp))
-                            Cell(runCost(run).orEmpty(), 118.dp)
-                            Cell(at, 92.dp)
-                        }),
-                    )
-                }
                 ListRow(runTitle(here, run), detail,
                     { here.go(RunRoute(run.id)) }, noteLines = 3,
                     under = {
@@ -261,12 +257,92 @@ private fun RunList(here: Here, width: Dp) {
             }
         }
     }
-    stopping?.let { StopRun(here, it) { stopping = null } }
 }
 
-/** A number or a time in a row of a window, under those of the other rows. */
+/**
+ * Runs in a window: those that need the owner, those that go on, and the rest day by day. One that
+ * failed is only in the first group until it was looked at.
+ */
 @Composable
-internal fun Cell(text: String, width: Dp) = Text(text, Modifier.width(width), Zh.type.small, Zh.colors.textMuted, TextAlign.End, maxLines = 1)
+private fun DeskRuns(here: Here, width: Dp) {
+    val now = here.all.now
+    val beside = here.standsBeside()
+    val open = beside.idOf<RunRoute> { it.id }
+    var stopping by remember { mutableStateOf<Run?>(null) }
+    var scope by rememberSaveable { mutableStateOf("all") }
+    var more by rememberSaveable { mutableStateOf(false) }
+    var agent by rememberSaveable { mutableStateOf("") }
+    var task by rememberSaveable { mutableStateOf("") }
+    val filtered = agent.isNotEmpty() || task.isNotEmpty()
+    val feed = rememberRuns(here, agent, task)
+    val approvals = here.all.approvals.value.orEmpty().associateBy { it.runId }
+    fun needs(run: Run) = run.id in approvals || run.status == "failed" && run.seenAt == null
+
+    Screen(here.onBack, wide = Wide.LIST) {
+        item("head") {
+            val (going, finished) = goingAndFinished(here, feed.value.orEmpty(), approvals)
+            TitleLine("Runs", AnnotatedString("$going $finished").takeIf { beside == null && !feed.value.isNullOrEmpty() }) {
+                Inset(listOf(Option("all", "All"), Option("going", "Going"), Option("failed", "Failed")), scope, { scope = it }, quiet = true)
+                IconButton(
+                    Lucide.SlidersHorizontal, if (filtered) "More filters (on)" else "More filters",
+                    Modifier.background(if (more || filtered) Zh.colors.current else Color.Transparent, ControlShape), color = Zh.colors.textSecondary,
+                ) { more = !more }
+            }
+            if (more) Actions(Modifier.padding(top = 10.dp)) {
+                val each = Modifier.width(if (width >= 680.dp) 280.dp else 196.dp)
+                Select("Agent", listOf(Option("", "Any agent")) + here.all.agentList.map { Option(it.id, it.name) }, agent, { agent = it }, each)
+                Select("Task", listOf(Option("", "Any task")) + here.all.tasks.value.orEmpty().map { Option(it.id, it.title) }, task, { task = it }, each)
+                if (filtered) PlainButton("Clear filters") { task = ""; agent = "" }
+            } else if (filtered) Row(verticalAlignment = Alignment.CenterVertically) {
+                Note("Only " + listOfNotNull(agent.ifEmpty { null }?.let(here.all::nameOf), task.ifEmpty { null }?.let { id -> here.all.task(id)?.title?.let { "“$it”" } }).joinToString(", "), Modifier.weight(1f, fill = false))
+                PlainButton("Clear filters") { task = ""; agent = "" }
+            }
+        }
+        live(feed, "Loading your runs.") { runs ->
+            val shown = when (scope) { "going" -> runs.filter { it.going }; "failed" -> runs.filter { it.fell }; else -> runs }
+            if (shown.isEmpty()) item("none") {
+                Note(if (runs.isEmpty()) if (filtered) NO_MATCH else "No runs yet. $NO_RUNS" else if (scope == "failed") "No run failed." else "No run is going.", Modifier.padding(top = 18.dp))
+            }
+            fun rows(all: List<Run>, day: Boolean) = items(all, key = { it.id }) { run ->
+                val asked = approvals[run.id]
+                val alive = run.status == "running"
+                val detail = runDetail(here, run, asked)
+                val light = Zh.colors.light
+                OpenRow(
+                    runTitle(here, run),
+                    if (alive || run.status == "queued") AnnotatedString(detail.orEmpty().removeSuffix(".")) else rich {
+                        val state = if (asked != null) "Waiting on you" else runState(run, now, asked = false)
+                        if (needs(run)) colored(state, light) else append(state)
+                        (if (asked != null) asked.title else detail)?.trim()?.ifEmpty { null }?.let { append(": $it") }
+                    },
+                    { here.go(RunRoute(run.id)) }, moving(),
+                    // Under the name of a day the time is enough.
+                    end = (run.startedAt ?: run.createdAt).let { if (alive) spanWords(it, now) else clockTime(it, if (day) it else now) },
+                    endNote = runCost(run), alive = alive, acts = runActs(here, run) { stopping = run }, on = run.id == open, alone = beside == null,
+                    face = {
+                        AgentFace(
+                            run.agentId, here.all.nameOf(run.agentId), ring = if (alive) Ring.WORKING else if (asked != null) Ring.YOU else null,
+                            mood = if (run.fell) Mood.FAILED else if (!alive && asked == null) Mood.IDLE else null, size = 37.dp,
+                        )
+                    },
+                )
+            }
+            fun group(name: String, all: List<Run>, day: Boolean) {
+                if (all.isEmpty()) return
+                item("group/$name") { QuietHead("$name, ${all.size}", Modifier.padding(top = 24.dp, bottom = 6.dp)) }
+                rows(all, day)
+            }
+            if (scope == "failed") return@live group("Failed", shown, day = false)
+            val waiting = if (scope == "going") emptyList() else shown.filter(::needs)
+            if (waiting.isNotEmpty()) item("group/$WAITING") { NeedsHead(waiting.size, Modifier.padding(top = 24.dp, bottom = 6.dp)) }
+            rows(waiting, day = false)
+            val rest = shown - waiting.toSet()
+            group("Working", rest.filter { it.going }, day = false)
+            for ((day, all) in rest.filterNot { it.going }.groupBy { chatDay(it.startedAt ?: it.createdAt, now) }) group(day, all, day = true)
+        }
+    }
+    stopping?.let { StopRun(here, it) { stopping = null } }
+}
 
 /** What can be done with a run from a list. Stop asks first. */
 internal fun runActs(here: Here, run: Run, stop: () -> Unit): List<Act> {
