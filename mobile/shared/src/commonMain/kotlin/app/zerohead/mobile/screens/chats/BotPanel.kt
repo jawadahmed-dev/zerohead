@@ -18,7 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,7 +48,7 @@ import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.FoldLine
 import app.zerohead.mobile.parts.GroupName
-import app.zerohead.mobile.parts.NeedsDisc
+import app.zerohead.mobile.parts.NeedsHead
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
@@ -127,10 +126,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Uni
             if (work.error != null || bots.error != null) item { Trouble(work.error ?: bots.error) }
             if (asks.isNotEmpty()) item {
                 if (!desk) Label("Needs you", top = 0.dp)
-                else Row(Modifier.padding(bottom = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                    NeedsDisc(asks.size)
-                    Text("Needs you", Modifier.semantics { heading() }, Zh.type.label.copy(fontSize = 17.sp))
-                }
+                else NeedsHead(asks.size, Modifier.padding(bottom = 4.dp))
             }
             items(asks, { "ask/${it.id}" }) { ask ->
                 PanelLine(ask.title, null, Tone.YOU) { here.go(ask.approvalId?.let(::ApprovalRoute) ?: ItemRoute(ask.id)) }

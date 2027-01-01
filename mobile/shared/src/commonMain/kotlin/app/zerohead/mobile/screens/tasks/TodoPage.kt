@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.TaskChanges
 import app.zerohead.mobile.data.rememberLive
@@ -32,6 +34,7 @@ import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.StateLine
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.WriteBox
@@ -44,6 +47,7 @@ import app.zerohead.mobile.shared.Gallery
 import app.zerohead.mobile.shared.PickedFiles
 import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 
 /** A todo of the owner himself. Nobody runs for it, so it is a page and no conversation. */
 @Composable
@@ -83,7 +87,7 @@ internal fun TodoPage(here: Here, task: Task, changed: () -> Unit) {
     }) {
         item {
             Note("Task ${task.number}")
-            Say(task.title)
+            if (Zh.desk) Text(task.title, Modifier.padding(top = 2.dp).semantics { heading() }, Zh.type.ticketTitle) else Say(task.title)
             StateLine(Tone.NONE, taskStatus(task.status), listOfNotNull("You · Personal todo",
                 here.all.projects.value.orEmpty().firstOrNull { it.id == task.projectId }?.name).joinToString(" · "))
             Actions(Modifier.padding(top = 10.dp)) {

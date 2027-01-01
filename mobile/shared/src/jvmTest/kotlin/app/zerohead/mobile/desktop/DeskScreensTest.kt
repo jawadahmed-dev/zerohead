@@ -146,7 +146,7 @@ class DeskScreensTest {
         picture("desk-board")
         check("the board")
         val card = place("Compare the prices of three suppliers")
-        val column = place("To do")
+        val column = place("To do, 0")
         ui.onAllNodes(isRoot()).onFirst().performMouseInput {
             moveTo(card); press(); moveTo(card + Offset(20f, 8f)); moveTo(Offset(column.x, card.y + 30f)); moveTo(Offset(column.x + 4f, card.y + 34f))
         }
@@ -191,7 +191,7 @@ class DeskScreensTest {
                 picture("today-$name")
                 check("Today, $name")
                 press("Tasks")
-                see("Working now")
+                see("Working, 2")
                 picture("tasks-$name")
                 check("Tasks, $name")
             }
