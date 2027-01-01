@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,7 +15,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -27,9 +30,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -73,7 +78,6 @@ import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.MenuLabel
 import app.zerohead.mobile.parts.MenuLine
-import app.zerohead.mobile.parts.NeedsDisc
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.OutlineButton
@@ -82,6 +86,7 @@ import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Sheet
+import app.zerohead.mobile.parts.Sides
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Tone
@@ -100,6 +105,9 @@ import app.zerohead.mobile.theme.Zh
 
 /** Finished cards in a column of the board. The list has them all. */
 private const val CARDS_OVER = 20
+
+/** So many later tasks are not worth folding. */
+private const val FEW = 2
 
 private val hierarchies = listOf(Option("", "All tasks"), Option("top", "Top-level only"), Option("subtasks", "Subtasks only"))
 
@@ -150,11 +158,11 @@ internal fun PhoneTasks(here: Here) {
             }
         }
         else -> {
-            // Folded only under something that matters more.
+            // Folded only under something that matters more, and when that saves room.
             var calm = true
             (byNeed - TaskNeed.OVER).map { (need, members) ->
                 val later = need == TaskNeed.PERSONAL || need == TaskNeed.NEXT
-                Group(if (need == TaskNeed.WAITING) WAITING else need.name, if (need == TaskNeed.WORKING) "Working" else need.label, members, folds = later && !calm).also { if (!later) calm = false }
+                Group(if (need == TaskNeed.WAITING) WAITING else need.name, if (need == TaskNeed.WORKING) "Working" else need.label, members, folds = later && !calm && members.size > FEW).also { if (!later) calm = false }
             }
         }
     }.filter { it.tasks.isNotEmpty() }
@@ -195,7 +203,9 @@ internal fun PhoneTasks(here: Here) {
 
             if (board && tasks.isNotEmpty()) item("board") {
                 val columns = if (status.isNotEmpty()) listOf(status) else if (shown.any { it.status == "cancelled" }) taskStatuses else taskStatuses - "cancelled"
-                LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                // It begins where there is something to see.
+                val at = rememberLazyListState(columns.indexOfFirst { column -> shown.any { it.status == column } }.coerceAtLeast(0))
+                LazyRow(Modifier.padding(top = 10.dp).wider(Sides), at, PaddingValues(horizontal = Sides), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(columns, key = { it }) { column ->
                         val cards = shown.filter { it.status == column }
                         val ended = column == "done" || column == "cancelled"
@@ -220,7 +230,7 @@ internal fun PhoneTasks(here: Here) {
                     group.name == WAITING -> item("group/$WAITING") {
                         val count = group.tasks.size
                         Row(Modifier.padding(top = 14.dp, bottom = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                            NeedsDisc(count)
+                            Sun(count)
                             val words = if (count == 1) "Needs you" else "Need you"
                             Text(words, Modifier.semantics { heading(); contentDescription = "$words, $count" }, Zh.type.slip)
                         }
@@ -260,6 +270,15 @@ internal fun PhoneTasks(here: Here) {
 }
 
 private const val WAITING = "waiting"
+
+/** The sun with its number, as large as the words beside it. They say the same. */
+@Composable
+private fun Sun(count: Int) = Box(Modifier.size(24.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).background(Zh.colors.needsDisc, CircleShape), Alignment.Center) {
+    Text(
+        if (count > 99) "99+" else "$count", Modifier.semantics { hideFromAccessibility() },
+        Zh.type.small.copy(fontSize = if (count > 99) 10.sp else 14.sp, lineHeight = 18.sp, fontWeight = FontWeight(700)), Zh.colors.needsDiscText, maxLines = 1,
+    )
+}
 
 @Composable
 private fun LazyItemScope.moving(): Modifier = if (Zh.still) Modifier else Modifier.animateItem()
@@ -411,7 +430,10 @@ private fun PhoneTaskRow(
                 )
             }
             Column(Modifier.weight(1f)) {
-                Text(task.title, style = Zh.type.body.copy(fontSize = 15.5.sp, lineHeight = 20.sp, fontWeight = FontWeight(650)))
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                    Text(task.title, Modifier.weight(1f), Zh.type.body.copy(fontSize = 15.5.sp, lineHeight = 20.sp, fontWeight = FontWeight(650)))
+                    if (!large && since != null) Text(since, style = Zh.type.small.copy(lineHeight = 20.sp), color = colors.textMuted, maxLines = 1)
+                }
                 Row(Modifier.padding(top = 2.dp), Arrangement.spacedBy(8.dp)) {
                     if (going != null) Box(Modifier.heightIn(min = 20.dp), Alignment.Center) { Dot(Tone.ALIVE, size = 8.dp) }
                     Text(line, style = Zh.type.body.copy(fontSize = 14.sp, lineHeight = 20.sp), color = colors.textSecondary, maxLines = if (large) 4 else 2)
@@ -419,7 +441,6 @@ private fun PhoneTaskRow(
                 if (large && since != null) Text(since, style = Zh.type.small, color = colors.textMuted)
                 if (links.isNotEmpty()) Actions(Modifier.padding(top = 5.dp)) { for (link in links) Badge("${trackerProvider(link.kind)} ${link.externalKey}") }
             }
-            if (!large && since != null) Text(since, style = Zh.type.small.copy(lineHeight = 20.sp), color = colors.textMuted, maxLines = 1)
         }
     }
 }

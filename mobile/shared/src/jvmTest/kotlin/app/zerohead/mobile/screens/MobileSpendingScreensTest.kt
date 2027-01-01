@@ -21,7 +21,7 @@ class MobileSpendingScreensTest {
         press("More")
         press("Spending")
         see("Spending")
-        see("of $200.00 in")
+        see("$200.00")
     }
 
     /** Two with a price, one of them with a budget, and one whose price nobody knows. */
@@ -47,7 +47,7 @@ class MobileSpendingScreensTest {
     @Test
     fun whatMayBeSpentStandsUnderIt() = everyLook("spending-budgets", month) {
         spending()
-        scrollTo("Limit reached. No new run starts until you raise it.")
+        scrollTo("Limit reached. No new run starts until you raise it or the month ends.")
         scrollTo("Warnings and stops, 1")
         press("Warnings and stops, 1")
         scrollTo("Ada's budget")

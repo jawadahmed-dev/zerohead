@@ -17,7 +17,7 @@ class TasksTest {
         "tasks.list" to """{"tasks":[${taskJson("t1", 1, "Order the parts", "blocked", "a2")},${taskJson("t2", 2, "Compare the prices of three suppliers", "blocked", "a1")},
             ${taskJson("t4", 4, "Test the reader on a small phone", "in_progress", "a3")},${taskJson("t5", 5, "Write the January newsletter", "in_progress", "a1")},
             ${taskJson("t6", 6, "Print the labels", "in_progress", "a2")},${taskJson("t7", 7, "Plan the spring fair", "todo", "a3").replace("\"medium\"", "\"high\"")},
-            ${taskJson("t8", 8, "Find a courier", "todo", null)},${taskJson("t9", 9, "Call the printer", "todo", null).replace("\"work\"", "\"personal\"")},
+            ${taskJson("t8", 8, "Find a courier", "todo", null)},${taskJson("t10", 10, "Sort the samples", "backlog", "a2")},${taskJson("t9", 9, "Call the printer", "todo", null).replace("\"work\"", "\"personal\"")},
             ${taskJson("t3", 3, "Name the product", "done", "a1")}]}""",
         "runs.list" to """{"runs":[${run("r4", "a3", "t4", 12)},${run("r5", "a1", "t5", 31)},
             {"id":"r6","agent_id":"a2","task_id":"t6","status":"failed","error":"The printer does not answer.","seen_at":null,"started_at":${NOW - 900_000},"finished_at":${NOW - 800_000},"created_at":${NOW - 900_000}}]}""",
@@ -50,15 +50,15 @@ class TasksTest {
         press("Tasks")
         see("Working, 2")
         assertFalse(has("Plan the spring fair"))
-        scrollTo("Next, 2")
-        press("Next, 2")
+        scrollTo("Next, 3")
+        press("Next, 3")
         scrollTo("Finished, 1")
         press("Finished, 1")
         scrollTo("Name the product")
         scrollTo("Every week, 2")
-        press("Next, 2")
+        press("Next, 3")
         gone("Plan the spring fair")
-        press("Next, 2")
+        press("Next, 3")
         scrollTo("High priority")
         scrollTo("Every week, 2")
     }
@@ -84,15 +84,15 @@ class TasksTest {
         press("Tasks")
         press("View and filters")
         press("By agent")
-        see("Kit, 2")
+        see("Ada, 1")
         see("Waiting on you: Send the order to the supplier")
         press("View and filters")
         press("All together")
-        gone("Kit, 2")
-        see("Plan the spring fair")
+        gone("Ada, 1")
+        scrollTo("Plan the spring fair")
         press("View and filters")
         press("By agent")
-        see("Kit, 2")
+        scrollTo("Kit, 2")
     }
 
     @Test
@@ -165,7 +165,8 @@ class TasksTest {
         press("Tasks")
         press("View and filters")
         press("Board")
-        scrollTo("Backlog")
+        see("In progress, 1")
+        check("the board")
     }
 
     @Test

@@ -25,6 +25,7 @@ import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.WriteBox
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.screens.home.largeLetters
 import app.zerohead.mobile.shared.AddFilesButton
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.PickedFiles
@@ -58,7 +59,7 @@ internal fun TodoDock(here: Here) {
                 made = null
                 work.error = null
             },
-            "Add a todo for yourself", "Add a todo for yourself", "Add todo",
+            "Add a todo for yourself", if (!Zh.desk && largeLetters) "Add a todo" else "Add a todo for yourself", "Add todo",
             Modifier.pasteFiles(!work.busy, files::select).dropFiles(!work.busy, onFile = files::select),
             busy = work.busy || files.busy, enterSends = true, actions = {
                 AddFilesButton(files, enabled = !work.busy)

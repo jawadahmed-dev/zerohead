@@ -80,7 +80,11 @@ internal fun PhoneSpending(here: Here) {
                 val company = current.budgets.find { it.scope == "company" }
                 item("month") {
                     val total = totalCosts(rows)
-                    Figure(spentWords(total), company?.let { "of ${money(it.limitE7)} in $month" } ?: "in $month")
+                    Figure(spentWords(total), when {
+                        company == null -> "in $month"
+                        total.countedE7 == 0L && total.hasUnpriced -> "the budget is ${money(company.limitE7)}"
+                        else -> "of ${money(company.limitE7)} in $month"
+                    })
                     if (company != null) {
                         val how = budgetStatus(company, total.countedE7)
                         BudgetBar(how.percent, "${how.percent}% of the company budget used", Modifier.padding(top = 10.dp), warnAt = company.warnPercent, height = 8.dp)
@@ -291,7 +295,7 @@ private fun BudgetLine(name: String, budget: Budget?, counted: Long, without: St
             when (how.level) {
                 BudgetLevel.OK -> Note("Warns at ${budget.warnPercent}%. " + if (budget.hardStop) "At the limit no new run starts." else "It never stops runs.")
                 BudgetLevel.WARNING -> Note("Warning point reached. " + if (budget.hardStop) "At the limit no new run starts." else "It never stops runs.", color = Zh.colors.textSecondary)
-                BudgetLevel.OVER -> Note(if (budget.hardStop) "Limit reached. No new run starts until you raise it." else "Limit reached. It never stops runs.", color = if (budget.hardStop) Zh.colors.light else Zh.colors.textSecondary)
+                BudgetLevel.OVER -> Note(if (budget.hardStop) "Limit reached. No new run starts until you raise it or the month ends." else "Limit reached. It never stops runs.", color = if (budget.hardStop) Zh.colors.light else Zh.colors.textSecondary)
             }
             if (how.blocksNewRuns) Note("What is held back for a run does not fit under it any more.", color = Zh.colors.textSecondary)
         }
