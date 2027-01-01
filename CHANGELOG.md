@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0] - 2027-01-01
+
+### Changed
+
+- **The live notification on Android is a card.** It shows the character of an agent at work or waiting for you, and a bar with today's tasks: finished, waiting for you and still going. On Android 16 and newer, the phone can keep it on the lock screen and show a short label such as "1 waits" beside the clock. **Read and decide** opens the app. It needs version 0.4.4 of the Android app.
+
 ## [0.46.0] - 2027-01-01
 
 ### Changed

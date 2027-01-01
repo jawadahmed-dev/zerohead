@@ -1,11 +1,17 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.46.0, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.47.0, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to choose when it installs them, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.47.0 — 2027-01-01
+
+### Changed
+
+- **The live notification on Android is a card.** It shows the character of an agent at work or waiting for you, and a bar with today's tasks: finished, waiting for you and still going. On Android 16 and newer, the phone can keep it on the lock screen and show a short label such as "1 waits" beside the clock. **Read and decide** opens the app. It needs version 0.4.4 of the Android app.
 
 ## 0.46.0 — 2027-01-01
 
