@@ -250,7 +250,7 @@ internal fun DeskCanvas(
     val measurer = rememberTextMeasurer(cacheSize = (nodes.size * 2).coerceIn(16, 1200))
     Box(Modifier.fillMaxSize()) {
         Canvas(
-            Modifier.fillMaxSize().clipToBounds().background(colors.page).onSizeChanged { size = it.toSize() }
+            Modifier.fillMaxSize().clipToBounds().onSizeChanged { size = it.toSize() }
                 .pointerHoverIcon(if (hovered != null && !held) PointerIcon.Hand else PointerIcon.Default)
                 .pointerInput(Unit) {
                     awaitPointerEventScope {

@@ -47,7 +47,7 @@ internal val CROWD = WORKING + mapOf(
     "tasks.list" to """{"tasks":[]}""",
     "bot_chats.list" to CREW.withIndex().joinToString(",", """{"ready":true,"bots":[""", "]}") { (at, one) ->
         val threads = if (one.first == "Cy") """{"task_id":"th1","title":"Spring covers","state":"waiting","unread":0,"last_at":$NOW}""" else ""
-        """{"agent_id":"${id(one.first)}","name":"${one.first}","title":"${one.second}","state":"idle","task_id":"ch-${id(one.first)}","look":{"shape":"${SHAPES[at % 8]}","color":"${FURS[at % 8]}"},"unread":0,"threads":[$threads]}"""
+        """{"agent_id":"${id(one.first)}","name":"${one.first}","title":"${one.second}","state":"${if (one.first in listOf("Cy", "Dee")) "needs" else "idle"}","task_id":"ch-${id(one.first)}","look":{"shape":"${SHAPES[at % 8]}","color":"${FURS[at % 8]}"},"unread":0,"threads":[$threads]}"""
     },
     "inbox.list" to asks("Cy", "Dee"),
 )

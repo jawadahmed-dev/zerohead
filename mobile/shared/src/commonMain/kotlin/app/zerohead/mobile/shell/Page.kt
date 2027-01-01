@@ -35,13 +35,13 @@ internal val LocalFrame = staticCompositionLocalOf<Frame> { { _, _, content -> c
 internal fun Page(whole: Boolean, entry: NavBackStackEntry, content: @Composable () -> Unit) {
     val edge = Zh.colors.line
     Box(
-        // A window has no such sheet, and the line would stand beside its sidebar.
+        // A window has no such sheet: it would lie over the shadow of the sidebar, and its line beside that.
         Modifier.fillMaxSize().then(if (Zh.desk) Modifier else Modifier.drawBehind {
             // Just outside the phone until the sheet moves.
             val line = Size(1.dp.toPx(), size.height)
             drawRect(edge, Offset(-line.width, 0f), line)
             drawRect(edge, Offset(size.width, 0f), line)
-        }).background(Zh.colors.page),
+        }.background(Zh.colors.page)),
     ) { LocalFrame.current(whole, entry, content) }
 }
 

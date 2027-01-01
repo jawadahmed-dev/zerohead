@@ -1,7 +1,15 @@
 package app.zerohead.mobile.screens.start
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.desktop.LocalDesk
@@ -10,13 +18,13 @@ import app.zerohead.mobile.lib.MOVE_BOT
 import app.zerohead.mobile.lib.firstTool
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.settings.ToolSignIn
 import app.zerohead.mobile.screens.team.MoveBotRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Zh
-import app.zerohead.mobile.rpc.LostError
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -38,13 +46,13 @@ fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, cr
     Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired || phone.account.member != null) null else ({ leaving = true })) {
         if (mode == null) FirstBot(computer, tools, starting, created, { mode = it })
         else if (mode == "move") {
-            Card {
+            StartCard {
                 Say(MOVE_BOT, "Create a company for the bots you want to move.")
                 CompanyStart(computer, "blank", disk = false, beforeCreate = starting, movingBots = true) { created(it, MoveBotRoute) }
             }
             PlainButton("Start with a bot") { mode = null }
         } else {
-            Card {
+            StartCard {
                 Say("Create your first company", "Start blank, pick a starter template, or import a portable bundle.")
                 CompanyStart(computer, mode ?: "blank", Zh.desk && phone.stage.computer.id == THIS_SYSTEM) { created(it, null) }
             }
@@ -74,7 +82,7 @@ private fun FirstBot(computer: Computer, openTools: () -> Unit, starting: () -> 
     var made by remember { mutableStateOf<Company?>(null) }
     val work = rememberWork()
     HoldRestart { bot.isNotBlank() || what.isNotBlank() }
-    Card {
+    StartCard {
         Say("Start with one bot", "It gets its own chat, files and memory. You can add more bots later.")
         if (tool != null) ToolSignIn(computer, tool) { tools.refresh() }
         if (tools.value != null && tool == null) {
@@ -123,6 +131,11 @@ private fun FirstBot(computer: Computer, openTools: () -> Unit, starting: () -> 
         PlainButton("Import a company", enabled = !work.busy && tried == null) { other("import") }
     }
 }
+
+/** In a window it is a sheet of the look's own, as what stands over a page is. */
+@Composable
+private fun StartCard(content: @Composable ColumnScope.() -> Unit) =
+    if (Zh.desk) Column(Modifier.fillMaxWidth().background(Zh.colors.raised, corner(20.dp)).padding(24.dp), Arrangement.spacedBy(14.dp), content = content) else Card(content = content)
 
 private val importAdapters = mapOf(
     "claude_code" to "Claude Code", "codex" to "Codex", "cursor" to "Cursor",

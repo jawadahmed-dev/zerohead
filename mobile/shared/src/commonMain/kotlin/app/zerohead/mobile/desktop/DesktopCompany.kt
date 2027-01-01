@@ -1,6 +1,5 @@
 package app.zerohead.mobile.desktop
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -67,7 +65,6 @@ import app.zerohead.mobile.shell.rememberNotice
 import app.zerohead.mobile.shell.rememberOverview
 import app.zerohead.mobile.shell.screen
 import app.zerohead.mobile.theme.Turned
-import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.Serializable
 
 /** Nothing is open beside a list. */
@@ -134,7 +131,7 @@ internal fun DesktopCompany(
             val side = rememberWidth(SIDEBAR)
             Landscape(backdrop)
             Row(Modifier.fillMaxSize()) {
-                Box(Modifier.zIndex(1f).width(side.now(room)).fillMaxHeight().padding(start = AIR, top = AIR, bottom = AIR).floats().semantics { isTraversalGroup = true }) { here?.let { Sidebar(it) } }
+                Box(Modifier.width(side.now(room)).fillMaxHeight().padding(start = AIR, top = AIR, bottom = AIR).floats().semantics { isTraversalGroup = true }) { here?.let { Sidebar(it) } }
                 Edge(SIDEBAR, side, room)
                 Column(Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }) {
                     Notices(rememberNotice(connection), computer.rpc::retryNow)
@@ -207,7 +204,7 @@ private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable 
         // Always there, because it is what a press in the list opens something in.
         Box(
             if (!open) Modifier.width(0.dp)
-            else Modifier.weight(1f).fillMaxHeight().then(if (floats) Modifier.padding(start = 6.dp, top = AIR, end = AIR, bottom = AIR).floats().clip(FloatShape) else Modifier.background(Zh.colors.page)),
+            else Modifier.weight(1f).fillMaxHeight().then(if (floats) Modifier.padding(start = 6.dp, top = AIR, end = AIR, bottom = AIR).floats().clip(FloatShape) else Modifier),
         ) {
             Turned(floats) {
                 CompositionLocalProvider(LocalPane provides pane) {
