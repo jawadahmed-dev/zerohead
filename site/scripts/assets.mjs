@@ -50,6 +50,8 @@ try {
   await social.waitForTimeout(1500) // the characters are drawn one after the other
   await social.screenshot({ path: `${pub}og.png` })
   const sample = await open({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5 })
+  // The bar of the site stays at the top and would lie over it.
+  await sample.evaluate(() => document.querySelector('.bar').remove())
   await sample.locator('.sample').scrollIntoViewIfNeeded()
   await sample.waitForTimeout(1500)
   await sample.locator('.sample').screenshot({ path: `${pub}today.png` })
