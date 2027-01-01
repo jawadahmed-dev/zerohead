@@ -294,6 +294,7 @@ private fun FinishedRow(here: Here, run: Run) {
 /** A run as a line that opens its work: who and what, under it the step or the answer, and the time. */
 @Composable
 private fun RunRow(here: Here, run: Run, ring: Ring?, mood: Mood?, title: AnnotatedString, under: String, failed: Boolean, time: String) {
+    val beside = Zh.desk || !largeLetters
     Row(
         Modifier.fillMaxWidth().press(shape = InputShape) { here.openWork(run.id, run.taskId) }.heightIn(min = 60.dp).padding(horizontal = 4.dp, vertical = 9.dp),
         Arrangement.spacedBy(12.dp),
@@ -301,6 +302,7 @@ private fun RunRow(here: Here, run: Run, ring: Ring?, mood: Mood?, title: Annota
         AgentFace(run.agentId, here.all.nameOf(run.agentId), Modifier.padding(top = 1.dp), ring, mood, size = 38.dp)
         Column(Modifier.weight(1f)) {
             Text(title, style = Zh.type.body.copy(lineHeight = 21.sp))
+            if (!beside) Text(time, style = Zh.type.small, color = Zh.colors.textMuted)
             if (under.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (failed) Icon(Lucide.AlertTriangle, Modifier.padding(top = 2.dp), 14.dp, Zh.colors.textSecondary)
@@ -308,7 +310,7 @@ private fun RunRow(here: Here, run: Run, ring: Ring?, mood: Mood?, title: Annota
                 }
             }
         }
-        Text(time, Modifier.padding(top = 2.dp), Zh.type.small.copy(lineHeight = 20.sp), Zh.colors.textMuted)
+        if (beside) Text(time, Modifier.padding(top = 2.dp), Zh.type.small.copy(lineHeight = 20.sp), Zh.colors.textMuted)
     }
 }
 

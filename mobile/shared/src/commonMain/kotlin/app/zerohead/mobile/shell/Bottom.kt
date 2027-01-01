@@ -76,7 +76,7 @@ internal fun BottomBar(here: Here, modifier: Modifier = Modifier) {
     Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(start = 12.dp, end = 12.dp, bottom = UnderBar).widthIn(max = 460.dp)) {
         BarScale {
             Row(
-                Modifier.fillMaxWidth().then(if (Zh.look.printed) Modifier else Modifier.shadow(10.dp, shape)).background(colors.raised, shape).then(over)
+                Modifier.fillMaxWidth().then(if (Zh.look.printed) Modifier else Modifier.shadow(10.dp, shape, clip = false)).background(colors.raised, shape).then(over)
                     .height(BarHeight).padding(horizontal = 7.dp).selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

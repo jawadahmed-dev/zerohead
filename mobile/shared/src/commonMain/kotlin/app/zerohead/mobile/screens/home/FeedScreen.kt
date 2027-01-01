@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -139,8 +140,11 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.imageResource
 
 /** The path runs here, and faces stand on it. */
-private val Gutter = 76.dp
-private val TrailX = 38.dp
+private val Gutter: Dp @Composable get() = if (largeLetters) 56.dp else 76.dp
+private val TrailX: Dp @Composable get() = Gutter / 2
+
+/** The owner set letters so large that a word needs most of the width. */
+internal val largeLetters: Boolean @Composable get() = LocalDensity.current.fontScale > 1.3f
 
 /** Rows that are there before **Show older days**, in whole days. */
 private const val FIRST_ROWS = 10
@@ -336,9 +340,10 @@ private fun Step(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val color = Zh.colors.fieldLine
+    val trailX = TrailX
     Row(
         modifier.fillMaxWidth().drawBehind {
-            val x = TrailX.toPx()
+            val x = trailX.toPx()
             val by = swing * 8.dp.toPx()
             val line = Path().apply {
                 moveTo(x, 0f)
@@ -367,6 +372,7 @@ private fun Head(day: String, room: Dp, sun: Boolean) {
     val noise = imageResource(Res.drawable.grain)
     val grain = remember(noise) { ShaderBrush(ImageShader(noise, TileMode.Repeated, TileMode.Repeated)) }
     val up by animateFloatAsState(if (sun) 0f else 1.5f, if (Zh.still) snap() else tween(1400, easing = Ease), label = "sun")
+    val trailX = TrailX
     Box(Modifier.fillMaxWidth()) {
         Canvas(Modifier.matchParentSize().clipToBounds()) {
             drawRect(if (printed) SolidColor(colors.sky) else Brush.verticalGradient(listOf(lerp(colors.sky, colors.page, 0.78f), colors.sky)))
@@ -387,7 +393,7 @@ private fun Head(day: String, room: Dp, sun: Boolean) {
             drawImage(art, dstOffset = IntOffset(left.roundToInt(), top.roundToInt()), dstSize = IntSize(width.roundToInt(), height.roundToInt()), filterQuality = FilterQuality.Medium)
             val fade = 56.dp.toPx()
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, colors.page), size.height - fade, size.height - 2.dp.toPx()), Offset(0f, size.height - fade), Size(size.width, fade))
-            val x = TrailX.toPx()
+            val x = trailX.toPx()
             val end = size.height
             drawPath(
                 Path().apply {
@@ -415,11 +421,14 @@ private fun NeedFace(here: Here, need: Need) {
     if (who == null) return Box(Modifier.padding(top = 20.dp).size(14.dp).background(Zh.colors.needsDisc, CircleShape))
     val name = here.all.nameOf(who)
     val chat = here.all.bots.value?.bots?.firstOrNull { it.agentId == who }?.taskId
-    Box(
-        Modifier.padding(top = 6.dp).background(Zh.colors.page, CircleShape).press(shape = CircleShape, label = "Talk to $name") { if (chat != null) here.openChat(chat, name) else here.go(AgentRoute(who)) }
-            .size(60.dp),
-        Alignment.Center,
-    ) { AgentFace(who, name, ring = Ring.YOU, size = 42.dp) }
+    // What it holds goes over the edge, so it stands on the button and not in it.
+    Box(Modifier.padding(top = 6.dp).size(60.dp), Alignment.Center) {
+        Box(
+            Modifier.fillMaxSize().background(Zh.colors.page, CircleShape).press(shape = CircleShape) { if (chat != null) here.openChat(chat, name) else here.go(AgentRoute(who)) }
+                .semantics { contentDescription = "Talk to $name" },
+        )
+        AgentFace(who, name, ring = Ring.YOU, size = 42.dp)
+    }
 }
 
 @Composable
@@ -429,10 +438,11 @@ private fun PlannedRow(here: Here, plan: Planned) = Step(dotted = true) {
         Modifier.fillMaxWidth().press(shape = InputShape) { here.go(RoutineRoute(routine.id)) }.heightIn(min = 52.dp).padding(vertical = 5.dp),
         Arrangement.spacedBy(11.dp), Alignment.CenterVertically,
     ) {
-        Time(plan.at)
+        if (!largeLetters) Time(plan.at)
         AgentFace(routine.agentId, here.all.nameOf(routine.agentId), mood = Mood.IDLE, size = 32.dp)
         Column(Modifier.weight(1f)) {
             Text(routine.title, style = Zh.type.body.copy(fontWeight = FontWeight(600), lineHeight = 20.sp), maxLines = 2)
+            if (largeLetters) Time(plan.at)
             Note("${here.all.nameOf(routine.agentId)}, ${scheduleWords(routine.schedule).replaceFirstChar(Char::lowercase)}")
         }
     }
@@ -466,10 +476,11 @@ private fun DoneRow(here: Here, run: Run, today: Boolean, pictures: List<MediaIt
     val time = clockTime(run.finishedAt ?: run.updatedAt, run.finishedAt ?: run.updatedAt)
     Column(Modifier.fillMaxWidth().press(shape = InputShape) { here.openWork(run.id, run.taskId) }.padding(vertical = 7.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), Arrangement.spacedBy(11.dp)) {
-            Time(time)
+            if (!largeLetters) Time(time)
             AgentFace(run.agentId, name, mood = if (failed) Mood.FAILED else Mood.IDLE, size = 30.dp)
             Column(Modifier.weight(1f)) {
                 Text(task?.title ?: if (failed) "$name’s run $how" else "$name finished a run", style = Zh.type.body.copy(fontWeight = FontWeight(600), lineHeight = 20.sp), maxLines = 2)
+                if (largeLetters) Time(time)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (failed) Icon(Lucide.AlertTriangle, Modifier.padding(top = 2.dp), 14.dp, Zh.colors.textSecondary)
                     Text(
@@ -479,7 +490,7 @@ private fun DoneRow(here: Here, run: Run, today: Boolean, pictures: List<MediaIt
                 }
             }
         }
-        if (pictures.isNotEmpty()) Row(Modifier.padding(start = 92.dp, top = 8.dp), Arrangement.spacedBy(8.dp)) { for (item in pictures) Thumb(here, item) }
+        if (pictures.isNotEmpty()) Row(Modifier.padding(start = if (largeLetters) 0.dp else 92.dp, top = 8.dp), Arrangement.spacedBy(8.dp)) { for (item in pictures) Thumb(here, item) }
     }
 }
 
