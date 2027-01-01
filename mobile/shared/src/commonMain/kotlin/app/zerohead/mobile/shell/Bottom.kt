@@ -34,7 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,7 +50,6 @@ import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
-import app.zerohead.mobile.parts.NeedsDisc
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.screens.home.SetupSheet
@@ -113,10 +114,19 @@ private fun Tab(section: Section, on: Boolean, words: String?, sun: Int, modifie
     ) {
         Column(Modifier.padding(vertical = 3.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
             // The sun of Today is the sun: with something for the owner it is up and holds the number.
-            if (sun > 0) NeedsDisc(sun) else Icon(section.icon, size = 22.dp, color = ink)
+            if (sun > 0) SunIcon(sun) else Icon(section.icon, size = 22.dp, color = ink)
             Text(section.label, style = Zh.type.small.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight(if (on) 700 else 500)), color = ink, maxLines = 1)
         }
     }
+}
+
+/** As large as the icon it stands for, in every letter size. The words of the tab say the number. */
+@Composable
+private fun SunIcon(count: Int) = Box(
+    Modifier.height(22.dp).widthIn(min = 22.dp).background(Zh.colors.needsDisc, CircleShape).padding(horizontal = if (count > 9) 6.dp else 0.dp).clearAndSetSemantics {}, Alignment.Center,
+) {
+    val size = with(LocalDensity.current) { 13.dp.toSp() }
+    Text(if (count > 99) "99+" else "$count", style = Zh.type.small.copy(fontSize = size, lineHeight = size, fontWeight = FontWeight(700)), color = Zh.colors.needsDiscText, maxLines = 1)
 }
 
 /** The bot the owner talks to most easily: its chat with one press, somebody else's after a long one. */
