@@ -28,9 +28,10 @@ internal fun Modifier.apart(by: Dp = 12.dp): Modifier = if (Zh.desk) padding(top
 /** Says how many tiles, each at least [least] wide, stand beside each other in a wide `Screen` here. */
 @Composable
 internal fun Tiled(modifier: Modifier = Modifier.fillMaxSize(), least: Dp = 232.dp, content: @Composable (columns: Int) -> Unit) = BoxWithConstraints(modifier) {
-    val room = maxWidth - deskSides(maxWidth, Wide.LIST) * 2
-    content(((room + GAP) / (least + GAP)).toInt().coerceAtLeast(1))
+    content(columnsIn(maxWidth - deskSides(maxWidth, Wide.LIST) * 2, least))
 }
+
+internal fun columnsIn(room: Dp, least: Dp) = ((room + GAP) / (least + GAP)).toInt().coerceAtLeast(1)
 
 /** [all] as rows of [columns] tiles of the same width, each as high as it is. */
 internal fun <T> LazyListScope.tiles(all: List<T>, columns: Int, key: (T) -> String, tile: @Composable (T) -> Unit) =

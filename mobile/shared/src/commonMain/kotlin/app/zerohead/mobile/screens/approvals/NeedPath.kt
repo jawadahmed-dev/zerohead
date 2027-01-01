@@ -31,7 +31,7 @@ import app.zerohead.mobile.parts.trail
 import app.zerohead.mobile.screens.home.largeLetters
 import app.zerohead.mobile.theme.Zh
 
-/* How the Inbox and Approvals look on a phone: the path of Today, with who asks standing on it. */
+/* How the Inbox and Approvals look: the path of Today, with who asks standing on it. */
 
 private val Gutter: Dp @Composable get() = if (largeLetters) 44.dp else 58.dp
 
@@ -53,7 +53,8 @@ internal fun PathStep(
             val from = if (first) 22.dp.toPx() else 0f
             val to = if (last) 22.dp.toPx() else size.height
             val by = (if (at % 2 == 0) 6 else -6).dp.toPx()
-            trail(Path().apply { bend(x, by, from, to) }, color, dotted = last)
+            // One alone has no way to go.
+            if (from < to) trail(Path().apply { bend(x, by, from, to) }, color, dotted = last)
         },
     ) {
         Box(Modifier.width(gutter), Alignment.TopCenter) { node?.invoke() }

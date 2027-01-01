@@ -33,16 +33,21 @@ fun SettingsCard(
     /** The last line, with its buttons. */
     actions: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
-) = Card(modifier) {
-    Beside {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, size = 16.dp, color = Zh.colors.textMuted)
-            Text(title, Modifier.semantics { heading() }, Zh.type.cardTitle)
+) {
+    val inside: @Composable ColumnScope.() -> Unit = {
+        Beside {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, size = 16.dp, color = Zh.colors.textMuted)
+                Text(title, Modifier.semantics { heading() }, Zh.type.cardTitle)
+            }
+            head?.invoke()
         }
-        head?.invoke()
+        content()
+        if (actions != null) Actions { actions() }
     }
-    content()
-    if (actions != null) Actions { actions() }
+    // In a window it has no line around it, as the panels of single lines have none.
+    if (Zh.desk) Column(modifier.fillMaxWidth().clip(CardShape).background(Zh.colors.raised).padding(18.dp), Arrangement.spacedBy(12.dp), content = inside)
+    else Card(modifier, content = inside)
 }
 
 /** A setting's name with what it is now, and beside it the button that changes it. */

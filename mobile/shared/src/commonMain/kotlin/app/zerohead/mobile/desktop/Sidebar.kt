@@ -1,5 +1,9 @@
 package app.zerohead.mobile.desktop
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,21 +16,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,16 +57,16 @@ import app.zerohead.mobile.data.words
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.AgentLine
+import app.zerohead.mobile.lib.BudgetLevel
+import app.zerohead.mobile.lib.TeamSection
 import app.zerohead.mobile.lib.agentsByTeam
 import app.zerohead.mobile.lib.budgetStatus
 import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.teamPath
 import app.zerohead.mobile.lib.windowsLeft
-import app.zerohead.mobile.lib.BudgetLevel
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.parts.BudgetBar
-import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
@@ -68,6 +75,7 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.RoleTag
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Trouble
+import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.chats.ChatRoute
@@ -154,6 +162,7 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
     val teams = all.teams.value.orEmpty()
     val bots = all.bots.value?.bots.orEmpty().associateBy { it.agentId }
     val groups = agentsByTeam(all.agentList, teams)
+    val inOrder = groups.flatMap { it.agents }
     val work = rememberWork()
     var adding by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp, top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -167,15 +176,28 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
     if (all.agentList.isEmpty()) Note(if (all.agents.settled) "Nobody here yet." else "Loading…", Modifier.padding(horizontal = 8.dp))
     val list = rememberLazyListState()
     val drag = rememberTeamDrag(here, groups, work)
+    val mouse = remember { MutableInteractionSource() }
+    val near by mouse.collectIsHoveredAsState()
+    var inside by remember { mutableStateOf(false) }
+    val asking = if (inOrder.size < MANY) emptyList() else inOrder.filter { (all.needsOf[it.id] ?: 0) > 0 }.map { it.id }
+    val first = rememberFirst(here.company.id, asking, still = near || inside || drag?.moving != null)
+    val shown = (listOf(TeamSection(null, inOrder.filter { it.id in first })) + groups.map { group -> TeamSection(group.team, group.agents.filter { it.id !in first }) }).filter { it.agents.isNotEmpty() }
+    list.Stays(first, shown.flatMap { part -> listOfNotNull(part.heading(first)) + part.agents.map { it.id } })
+    drag?.apart = first
     val keys = LocalDesk.current?.keys
     drag?.AtTheEnds(list)
     drag?.Question()
-    Box(Modifier.weight(1f).clipToBounds().takesTeammates(drag)) {
+    Box(Modifier.weight(1f).clipToBounds().hoverable(mouse).onFocusChanged { inside = it.hasFocus }.takesTeammates(drag)) {
         LazyColumn(Modifier.fillMaxSize(), list) {
-            for (group in groups) {
-                group.team?.let { team ->
-                    item("team/${team.id}") {
-                        Text(teamPath(team, teams), (drag?.name(team) ?: Modifier).padding(start = 8.dp, end = 8.dp, top = 4.dp).semantics { heading() }, Zh.type.small.copy(fontSize = 11.5.sp, fontWeight = FontWeight(500)), Zh.colors.textMuted, maxLines = 1)
+            for (group in shown) {
+                group.heading(first)?.let { key ->
+                    item(key) {
+                        val team = group.team
+                        val name = if (team != null) teamPath(team, teams) else if (key == NEED_YOU) "Need you" else "The others"
+                        Text(
+                            name, (team?.let { drag?.name(it) } ?: Modifier).padding(start = 8.dp, end = 8.dp, top = if (key == NEED_YOU) 2.dp else if (first.isEmpty()) 4.dp else 10.dp).semantics { heading() },
+                            Zh.type.small.copy(fontSize = 11.5.sp, fontWeight = FontWeight(500)), Zh.colors.textMuted, maxLines = 1,
+                        )
                     }
                 }
                 for (agent in group.agents) item(agent.id) {
@@ -195,6 +217,44 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
         drag?.InHand(this) { TeammateRow(it, bots[it.id], all.lines[it.id], all.needsOf[it.id] ?: 0, false) {} }
     }
     if (adding) NewTeammate(here) { adding = false }
+}
+
+/** From so many teammates on, not everybody is in view, and who needs the owner stands first. */
+private const val MANY = 8
+private const val NEED_YOU = "need-you"
+
+/** What stands over a group. Without anybody [first] those in no team need no name, because they are the first ones. */
+private fun TeamSection.heading(first: Set<String>): String? = when {
+    team != null -> "team/${team.id}"
+    first.isEmpty() -> null
+    agents.all { it.id in first } -> NEED_YOU
+    else -> "the-others"
+}
+
+/** Who stands first. While the owner points at the list or is in it with the keyboard ([still]), everybody stays where they are. */
+@Composable
+private fun rememberFirst(company: String, asking: List<String>, still: Boolean): Set<String> {
+    val kept = remember(company) { mutableStateOf(asking.toSet()) }
+    val next = asking.toSet()
+    if (!still && kept.value != next) kept.value = next
+    return kept.value
+}
+
+/**
+ * When somebody goes to the top or comes back, the list stays where it is read: at its start, or at the
+ * first row in sight that did not move. By itself it would go along with the one that did.
+ */
+@Composable
+private fun LazyListState.Stays(first: Set<String>, keys: List<String>) {
+    val before = remember { mutableStateOf(first) }
+    if (before.value == first) return
+    val moved = before.value - first + (first - before.value)
+    before.value = first
+    val (at, by) = Snapshot.withoutReadObservation {
+        val row = layoutInfo.visibleItemsInfo.firstOrNull { it.key !in moved && it.key in keys }
+        if (row == null || firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0) 0 to 0 else keys.indexOf(row.key) to -row.offset
+    }
+    SideEffect { requestScrollToItem(at, by) }
 }
 
 /** Its own page or one of its chats is open. */

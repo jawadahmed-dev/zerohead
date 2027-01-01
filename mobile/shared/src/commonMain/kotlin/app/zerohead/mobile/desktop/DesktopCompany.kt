@@ -1,6 +1,5 @@
 package app.zerohead.mobile.desktop
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -67,7 +66,6 @@ import app.zerohead.mobile.shell.rememberNotice
 import app.zerohead.mobile.shell.rememberOverview
 import app.zerohead.mobile.shell.screen
 import app.zerohead.mobile.theme.Turned
-import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.Serializable
 
 /** Nothing is open beside a list. */
@@ -134,7 +132,7 @@ internal fun DesktopCompany(
             val side = rememberWidth(SIDEBAR)
             Landscape(backdrop)
             Row(Modifier.fillMaxSize()) {
-                Box(Modifier.width(side.now(room)).fillMaxHeight().padding(start = AIR, top = AIR, bottom = AIR).floats(shade = false).semantics { isTraversalGroup = true }) { here?.let { Sidebar(it) } }
+                Box(Modifier.width(side.now(room)).fillMaxHeight().padding(start = AIR, top = AIR, bottom = AIR).floats().semantics { isTraversalGroup = true }) { here?.let { Sidebar(it) } }
                 Edge(SIDEBAR, side, room)
                 Column(Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }) {
                     Notices(rememberNotice(connection), computer.rpc::retryNow)
@@ -166,8 +164,6 @@ internal fun DesktopCompany(
                     }
                 }
             }
-            // Over the page, which would cut it off. The sidebar itself stays first, for a screen reader too.
-            FloatShade(Modifier.width(side.now(room)).fillMaxHeight().padding(start = AIR, top = AIR, bottom = AIR))
         }
         val open = here
         if (open != null) KeepSending(open)
@@ -190,7 +186,8 @@ internal val Section.first: Any get() = if (listOf(this) == null) root else Noth
 @Composable
 private fun paneSurface(floats: Boolean): Modifier {
     val floating = Modifier.padding(start = 6.dp, top = AIR, end = AIR, bottom = AIR).floats().clip(FloatShape)
-    return if (floats) floating else Modifier.background(Zh.colors.page)
+    // The page is under it already. Another one would lie over the shadow of the sidebar.
+    return if (floats) floating else Modifier
 }
 
 /** A list, and beside it what was opened from it. */

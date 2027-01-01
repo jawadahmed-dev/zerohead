@@ -2,29 +2,28 @@ package app.zerohead.mobile.screens.work
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
-import app.zerohead.mobile.shell.Section
-import androidx.compose.ui.semantics.heading
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.border
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -34,13 +33,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.SearchBox
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.parts.wider
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
 import kotlin.math.abs
 
@@ -186,7 +189,7 @@ internal fun GraphScreen(here: Here) {
             head = { wide ->
                 val search: @Composable (Modifier) -> Unit = { size ->
                     Box(size) {
-                        Input(query, { query = it }, "Search the graph", placeholder = "Search the graph", onGo = { results.firstOrNull()?.let { leave(it.key); query = "" } })
+                        SearchBox(query, { query = it }, "Search the graph", onGo = { results.firstOrNull()?.let { leave(it.key); query = "" } })
                         if (query.isNotBlank()) Results(results, words, { leave(it); query = "" }) { query = "" }
                     }
                 }
@@ -199,7 +202,7 @@ internal fun GraphScreen(here: Here) {
                 }
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), androidx.compose.ui.Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(title, Modifier.semantics { heading() }, Zh.type.ticketTitle)
+                        Text(title, Modifier.semantics { heading() }, if (wide) Zh.type.say else Zh.type.ticketTitle)
                         Note(sub)
                     }
                     if (wide) search(Modifier.width(260.dp))
@@ -215,7 +218,7 @@ internal fun GraphScreen(here: Here) {
             },
             map = {
                 if (showNodes) Screen(wide = Wide.WORDS) {
-                    items(visible, key = { it.key }) { one -> ListRow(one.label, listOf(one.kindWords(), words(one)).distinct().joinToString(" · "), { leave(one.key) }) }
+                    items(visible, key = { it.key }) { one -> DeskRow(AnnotatedString(one.label), { leave(one.key) }, Modifier.wider(10.dp), note = listOf(one.kindWords(), words(one)).distinct().joinToString(" · "), on = one.key == selected, alone = false, line = false) }
                 } else DeskCanvas(here.company.name, visible, edges, selected, reset, graph::degree, tone, words, leave) {
                     hidden = setOf("task")
                     linksOff = emptySet()

@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -58,10 +59,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import app.zerohead.mobile.desktop.AIR
 import app.zerohead.mobile.desktop.Bar
+import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.FloatShape
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.OnKey
 import app.zerohead.mobile.desktop.Shortcut
+import app.zerohead.mobile.desktop.floats
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.CompanyConstellation
 import app.zerohead.mobile.lib.CompanyEdge
@@ -70,7 +75,6 @@ import app.zerohead.mobile.lib.GraphPoint
 import app.zerohead.mobile.lib.LINK_WORDS
 import app.zerohead.mobile.lib.placeConstellation
 import app.zerohead.mobile.parts.CardShape
-import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
@@ -78,6 +82,8 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
+import app.zerohead.mobile.parts.wider
+import app.zerohead.mobile.theme.Turned
 import app.zerohead.mobile.theme.Zh
 import kotlin.math.abs
 import kotlin.math.exp
@@ -92,23 +98,22 @@ internal fun DeskGraph(head: @Composable (wide: Boolean) -> Unit, foot: @Composa
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 820.dp
         Column(Modifier.fillMaxSize()) {
-            Column(Modifier.padding(horizontal = if (wide) 28.dp else 16.dp).padding(top = 18.dp, bottom = 10.dp)) { head(wide) }
-            Hairline()
+            Column(Modifier.padding(horizontal = if (wide) 28.dp else 20.dp).padding(top = 26.dp, bottom = 10.dp)) { head(wide) }
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 // Where both do not fit the panel stands over the map.
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     map()
-                    if (panel != null && !wide) Box(Modifier.align(Alignment.CenterEnd).width(PANEL).fillMaxHeight().background(Zh.colors.page).border(1.dp, Zh.colors.line)) { panel() }
+                    if (panel != null && !wide) Floating(Modifier.align(Alignment.CenterEnd), panel)
                 }
-                if (panel != null && wide) {
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(Zh.colors.line))
-                    Box(Modifier.width(PANEL).fillMaxHeight()) { panel() }
-                }
+                if (panel != null && wide) Floating(Modifier, panel)
             }
-            Hairline()
-            Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 28.dp else 16.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { foot() }
+            Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 28.dp else 20.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { foot() }
         }
     }
+
+/** As what is opened beside a list. */
+@Composable
+private fun Floating(modifier: Modifier, panel: @Composable () -> Unit) = Box(modifier.width(PANEL).fillMaxHeight().padding(start = 6.dp, end = AIR, bottom = 4.dp).floats().clip(FloatShape)) { Turned(true, panel) }
 
 @Composable
 internal fun GraphPanel(title: String, over: String?, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -120,7 +125,7 @@ internal fun GraphPanel(title: String, over: String?, close: () -> Unit, content
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f).padding(top = 6.dp)) {
                     if (over != null) Note(over)
-                    Text(title, Modifier.semantics { heading() }, Zh.type.cardTitle)
+                    Text(title, Modifier.semantics { heading() }, Zh.type.label)
                 }
                 IconButton(Lucide.X, "Close", key = Shortcut.CLOSE, onClick = close)
             }
@@ -146,7 +151,7 @@ internal fun NodeLinks(graph: CompanyConstellation, node: CompanyNode, linksOff:
         var all by remember(node.key, name) { mutableStateOf(false) }
         Label("$name  ${others.size}", top = 18.dp)
         if (name == LINK_WORDS.getValue("attached").from || name == LINK_WORDS.getValue("attached").to) Note("Attached means the agent can work in it. It does not mean ownership.")
-        for (other in if (all) others else others.take(LISTED)) ListRow(other.label, words(other), { pick(other.key) })
+        for (other in if (all) others else others.take(LISTED)) DeskRow(AnnotatedString(other.label), { pick(other.key) }, Modifier.wider(10.dp), note = words(other), line = false)
         if (!all && others.size > LISTED) PlainButton("Show all ${others.size}") { all = true }
     }
 }
@@ -245,7 +250,7 @@ internal fun DeskCanvas(
     val measurer = rememberTextMeasurer(cacheSize = (nodes.size * 2).coerceIn(16, 1200))
     Box(Modifier.fillMaxSize()) {
         Canvas(
-            Modifier.fillMaxSize().clipToBounds().background(colors.page).onSizeChanged { size = it.toSize() }
+            Modifier.fillMaxSize().clipToBounds().onSizeChanged { size = it.toSize() }
                 .pointerHoverIcon(if (hovered != null && !held) PointerIcon.Hand else PointerIcon.Default)
                 .pointerInput(Unit) {
                     awaitPointerEventScope {

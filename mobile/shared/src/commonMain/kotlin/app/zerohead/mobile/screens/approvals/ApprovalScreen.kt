@@ -10,35 +10,36 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.rememberLive
-import app.zerohead.mobile.lib.approvalActor
+import app.zerohead.mobile.desktop.PaneHead
 import app.zerohead.mobile.lib.actorWords
 import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.lib.approvalActor
 import app.zerohead.mobile.lib.decisionPage
 import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Fact
 import app.zerohead.mobile.parts.Facts
-import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Label
-import app.zerohead.mobile.screens.tasks.TaskRoute
-import app.zerohead.mobile.screens.memory.MemoryPageRoute
-import app.zerohead.mobile.screens.tasks.RunRoute
-import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
-import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
+import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.screens.memory.MemoryPageRoute
+import app.zerohead.mobile.screens.tasks.RunRoute
+import app.zerohead.mobile.screens.tasks.TaskRoute
+import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
@@ -48,12 +49,23 @@ fun ApprovalScreen(here: Here, id: String) {
     val approval = rememberLive(here.computer, here.key("approval/$id"), { ApprovalChanges.one(it, id) }) { here.api.approvals.get(id) }
     var deciding by remember { mutableStateOf<Boolean?>(null) }
     var decided by remember { mutableStateOf<String?>(null) }
-    Screen(here.onBack, "Back") {
+    val back = here.onBack
+    val desk = Zh.desk
+    Screen(if (desk) null else back, "Back") {
+        if (desk) item("head") {
+            val request = approval.value
+            val bot = request?.let { approvalActor(it, here.all::nameOf) }.orEmpty()
+            val open = request?.status == "pending" && decided == null
+            PaneHead(
+                request?.title.orEmpty(), back, sub = request?.let { AnnotatedString(decided ?: (kindLine(it, bot) + ".")) },
+                leading = request?.agentId?.takeIf(String::isNotBlank)?.let { who -> { PathFace(who, bot, open) } },
+            )
+        }
         live(approval, "Loading…", "request") { request ->
             val bot = approvalActor(request, here.all::nameOf)
             val task = here.all.task(request.taskId)
-            item {
-                if (!Zh.desk) AskerFace(request.agentId, bot, request.status == "pending" && decided == null)
+            if (!desk) item {
+                AskerFace(request.agentId, bot, request.status == "pending" && decided == null)
                 Say(request.title, kindLine(request, bot) + ".") {
                     decided?.let { Note(it) }
                 }
@@ -105,11 +117,10 @@ fun ApprovalScreen(here: Here, id: String) {
     }
 }
 
-/** On a phone what waits lies over the page, and what is decided is a part of it. */
+/** What waits lies over the page, and what is decided is a part of it. */
 @Composable
 private fun Plate(raised: Boolean, content: @Composable ColumnScope.() -> Unit) = when {
-    Zh.desk -> Raised(Modifier.padding(top = 16.dp), content)
-    raised -> Column(Modifier.padding(top = 18.dp).needs().padding(16.dp), Arrangement.spacedBy(10.dp), content = content)
+    raised -> Column(Modifier.padding(top = 18.dp).needs().padding(if (Zh.desk) 18.dp else 16.dp), Arrangement.spacedBy(10.dp), content = content)
     else -> Column(Modifier.padding(top = 10.dp), Arrangement.spacedBy(10.dp), content = content)
 }
 

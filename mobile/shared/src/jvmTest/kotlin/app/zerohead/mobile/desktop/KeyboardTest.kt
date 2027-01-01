@@ -173,9 +173,9 @@ private val PARTS = mapOf(
             Opening(Section.LIBRARY, MemorySearchRoute()), Opening(Section.LIBRARY, MemoryChangesRoute()), Opening(Section.LIBRARY, MemoryProposalsRoute()),
         ),
         listOf(
-            Shown(Opening(Section.LIBRARY, MemoryPageRoute("decisions/prices.md"))) { press("Edit"); type("Markdown content", "Another price"); press("Cancel") },
+            Shown(Opening(Section.LIBRARY, MemoryPageRoute("decisions/prices.md"))) { press("Change it"); type("Markdown content", "Another price"); press("Cancel") },
             Shown(Opening(Section.LIBRARY, MemoryPageRoute("decisions/prices.md"), mapOf("memory.write" to "!This page was changed."))) {
-                press("Edit"); type("Markdown content", "Another price"); press("Save page"); press("Load the new version")
+                press("Change it"); type("Markdown content", "Another price"); press("Save page"); press("Load the new version")
             },
         ),
     ),

@@ -38,6 +38,7 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.toRoute
+import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.Text
@@ -96,10 +97,12 @@ internal fun DeskRow(
 ) = RowActs(title.text, acts) { more ->
     val colors = Zh.colors
     val focus = rememberWayBack(on, alone)
+    // An open list has the corner of `OpenRow`.
+    val shape = if (line) ControlShape else CardShape
     Column(modifier.focusRequester(focus).throughRows()) {
         Row(
-            Modifier.fillMaxWidth().background(if (on) colors.current else Color.Transparent, ControlShape)
-                .then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier).semantics { if (on) selected = true }
+            Modifier.fillMaxWidth().background(if (on) colors.current else Color.Transparent, shape)
+                .then(if (onClick != null) Modifier.press(shape = shape, onClick = onClick) else Modifier).semantics { if (on) selected = true }
                 .heightIn(min = 50.dp).padding(horizontal = 10.dp, vertical = 8.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
