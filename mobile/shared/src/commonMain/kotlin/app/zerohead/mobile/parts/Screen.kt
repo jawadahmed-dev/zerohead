@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -24,6 +25,7 @@ import app.zerohead.mobile.desktop.LocalPane
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.shell.LocalBarRoom
 import app.zerohead.mobile.theme.Zh
 
 /** The room on both sides of a screen (`.home-body` on a phone). */
@@ -51,10 +53,12 @@ fun Screen(
     content: LazyListScope.() -> Unit,
 ) {
     if (Zh.desk) return DeskScreen(onBack, backTo, state, dock, wide, content)
-    Column(Modifier.fillMaxSize()) {
+    // The bar floats over the end of the list, and what is docked stands over the bar.
+    val bar = LocalBarRoom.current
+    Column(Modifier.fillMaxSize().padding(bottom = if (dock != null) bar else 0.dp)) {
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(), state,
-            PaddingValues(Sides, if (onBack != null) 6.dp else top, Sides, if (dock != null) 14.dp else 32.dp),
+            PaddingValues(Sides, if (onBack != null) 6.dp else top, Sides, if (dock != null) 14.dp else 32.dp + bar),
         ) {
             if (onBack != null) item(key = "back") { BackLink(backTo, onBack) }
             content()

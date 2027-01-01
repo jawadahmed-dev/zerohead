@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -39,6 +40,7 @@ import app.zerohead.mobile.parts.Input
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Sheet
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
@@ -53,8 +55,8 @@ internal fun BarScale(content: @Composable () -> Unit) {
 
 /** The top of the app or of a conversation, up to the edge of the phone (`.side`). */
 @Composable
-fun TopSurface(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(
-    modifier.fillMaxWidth().background(Zh.colors.side).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
+fun TopSurface(modifier: Modifier = Modifier, color: Color = Zh.colors.side, content: @Composable ColumnScope.() -> Unit) = Column(
+    modifier.fillMaxWidth().background(color).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
     content = content,
 )
 
@@ -79,12 +81,13 @@ fun Mark(running: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** The company, search, a note, and everything that is not at the bottom. */
+/** The company, search, a note, and everything that is not at the bottom. Over Today it says which day is read. */
 @Composable
-internal fun TopOfApp(here: Here) = TopSurface {
+internal fun TopOfApp(here: Here, cover: TopCover? = null) = TopSurface(color = if (cover?.clear == true) Color.Transparent else Zh.colors.page) {
     BarScale {
         Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
             CompanyButton(here, Modifier.weight(1f))
+            cover?.day?.let { Text(it, Modifier.padding(horizontal = 6.dp), Zh.type.cardTitle, maxLines = 1) }
             val ink = Zh.colors.textSecondary
             IconButton(Lucide.Search, "Search workspace", color = ink, size = 20.dp) { here.go(SearchRoute) }
             IconButton(Lucide.NotebookPen, "Capture", color = ink, size = 20.dp) { here.go(CaptureRoute) }

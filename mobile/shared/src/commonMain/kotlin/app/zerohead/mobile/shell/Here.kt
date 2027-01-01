@@ -97,6 +97,9 @@ class Sections internal constructor(private val current: androidx.compose.runtim
     /** [waiting] is opened over the first screen of its section, and over nothing that was there. */
     internal var fresh = false
 
+    /** Who Talk in the bar leads to. The lead, until the owner picks somebody else. */
+    internal var talk by mutableStateOf<String?>(null)
+
     fun open(section: Section, over: Any? = null) {
         fresh = false
         waiting = over

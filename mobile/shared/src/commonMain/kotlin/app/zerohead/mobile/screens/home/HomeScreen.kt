@@ -101,6 +101,7 @@ import app.zerohead.mobile.theme.Zh
  */
 @Composable
 fun HomeScreen(here: Here) {
+    if (!Zh.desk) return FeedScreen(here)
     val all = here.all
     val now = all.now
     val result = all.result
@@ -237,7 +238,7 @@ internal fun SlipWords(say: AnnotatedString, meta: AnnotatedString, content: @Co
 }
 
 @Composable
-private fun RunningRow(here: Here, run: Run) {
+internal fun RunningRow(here: Here, run: Run) {
     val all = here.all
     val task = all.task(run.taskId)
     // The computer says of a bot's newest run what kind of step it is at.
@@ -313,7 +314,7 @@ private fun RunRow(here: Here, run: Run, ring: Ring?, mood: Mood?, title: Annota
 
 /** Once after an update. Putting it away is only for this phone, until the app is opened again. */
 @Composable
-private fun WhatsNew(here: Here, status: UpdateStatus) {
+internal fun WhatsNew(here: Here, status: UpdateStatus) {
     var open by rememberSaveable { mutableStateOf(false) }
     val gone = here.phone.newsPutAway
     if (gone == status.running) return

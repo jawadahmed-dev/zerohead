@@ -140,7 +140,7 @@ internal fun Scene(sun: Boolean, team: List<Agent>, lines: Map<String, AgentLine
     }
 }
 
-private fun DrawScope.dots(color: Color, within: Rect, apart: Float, radius: Float) {
+internal fun DrawScope.dots(color: Color, within: Rect, apart: Float, radius: Float) {
     var y = within.top
     while (y <= within.bottom) {
         var x = within.left

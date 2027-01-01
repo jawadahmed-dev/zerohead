@@ -27,7 +27,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -57,6 +59,7 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.data.HoldBanner
+import app.zerohead.mobile.screens.home.HomeRoute
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.start.FirstCompanyScreen
 import app.zerohead.mobile.screens.start.ReachScreen
@@ -213,17 +216,34 @@ private fun CompanyShell(
             val frame: Frame = { whole, entry, content ->
                 // A page of a computer needs all of the phone.
                 val browsing = entry.destination.hasRoute<BrowserRoute>()
-                Column(Modifier.fillMaxSize().imePadding()) {
-                    if (company.id.isNotEmpty() && !whole) TopOfApp(here)
-                    Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                val inCompany = company.id.isNotEmpty()
+                // The landscape of Today reaches the edge of the phone, under the row at the top.
+                val under = inCompany && entry.destination.hasRoute<HomeRoute>()
+                // While something is typed the keyboard has the place of the bar.
+                val bar = inCompany && !whole && WindowInsets.ime.getBottom(LocalDensity.current) == 0
+                val cover = remember { TopCover() }
+                val density = LocalDensity.current
+                var topRoom by remember { mutableStateOf(0.dp) }
+                val top: @Composable () -> Unit = {
+                    if (inCompany && !whole) TopOfApp(here, cover.takeIf { under })
+                    Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                         if (!whole) Notices(notice, computer.rpc::retryNow)
                         if (!browsing) TelemetryNotice(computer, levels, telemetry, sections)
-                        if (!browsing) HoldBanner(computer, levels, sections, inCompany = company.id.isNotEmpty())
-                        Box(Modifier.weight(1f)) { content() }
-                        if (whole) Notices(notice, computer.rpc::retryNow)
+                        if (!browsing) HoldBanner(computer, levels, sections, inCompany = inCompany)
                     }
-                    // While something is typed the keyboard has their place.
-                    if (company.id.isNotEmpty() && !whole && WindowInsets.ime.getBottom(LocalDensity.current) == 0) BottomBar(here)
+                }
+                Box(Modifier.fillMaxSize().imePadding()) {
+                    Column(Modifier.fillMaxSize()) {
+                        if (!under) top()
+                        Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                            CompositionLocalProvider(LocalBarRoom provides if (bar) barRoom() else 0.dp, LocalTopRoom provides if (under) topRoom else 0.dp, LocalTopCover provides cover) {
+                                Box(Modifier.weight(1f)) { content() }
+                            }
+                            if (whole) Notices(notice, computer.rpc::retryNow)
+                        }
+                    }
+                    if (under) Column(Modifier.onSizeChanged { topRoom = with(density) { it.height.toDp() } }) { top() }
+                    if (bar) BottomBar(here, Modifier.align(Alignment.BottomCenter))
                 }
             }
             val still = Zh.still
