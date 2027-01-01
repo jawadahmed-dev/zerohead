@@ -191,6 +191,7 @@ internal fun FeedScreen(here: Here) {
     val bar = LocalBarRoom.current
     Follow(list, shown)
     Box(Modifier.fillMaxSize()) {
+        if (result != null) Onward(list)
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = bar + 20.dp)) {
             item(HEAD) { Head(weekdayOf(now), room, result?.needs.orEmpty().isNotEmpty()) }
             if (after.isNotEmpty()) {
@@ -345,10 +346,7 @@ private fun Step(
         modifier.fillMaxWidth().drawBehind {
             val x = trailX.toPx()
             val by = swing * 8.dp.toPx()
-            val line = Path().apply {
-                moveTo(x, 0f)
-                cubicTo(x + by, size.height / 3, x + by, size.height * 2 / 3, x, size.height)
-            }
+            val line = Path().apply { bend(x, by, 0f, size.height) }
             if (turn) {
                 drawPath(Path().apply { moveTo(x, 0f); lineTo(x, 26.dp.toPx()) }, color, style = trail(true))
                 drawPath(Path().apply { moveTo(x, 26.dp.toPx()); lineTo(x, size.height) }, color, style = trail(false))
@@ -357,6 +355,35 @@ private fun Step(
     ) {
         Box(Modifier.width(Gutter), Alignment.TopCenter) { node?.invoke(this) }
         Column(Modifier.weight(1f), content = content)
+    }
+}
+
+/** One bend to the side and back. It begins and ends straight, so that every piece fits the next. */
+private fun Path.bend(x: Float, by: Float, top: Float, bottom: Float) {
+    val quarter = (bottom - top) / 4
+    moveTo(x, top)
+    cubicTo(x, top + quarter, x + by, top + quarter, x + by, top + 2 * quarter)
+    cubicTo(x + by, top + 3 * quarter, x, top + 3 * quarter, x, bottom)
+}
+
+/** Under the last row the path goes on to the edge of the phone. */
+@Composable
+private fun Onward(list: LazyListState) {
+    val color = Zh.colors.fieldLine
+    val trailX = TrailX
+    Canvas(Modifier.fillMaxSize()) {
+        val info = list.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 } ?: return@Canvas
+        val each = 84.dp.toPx()
+        var top = (last.offset + last.size).toFloat()
+        var side = -1f
+        val line = Path()
+        while (top < size.height) {
+            line.bend(trailX.toPx(), side * 8.dp.toPx(), top, top + each)
+            top += each
+            side = -side
+        }
+        drawPath(line, color, style = trail(false))
     }
 }
 
