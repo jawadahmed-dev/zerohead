@@ -57,7 +57,7 @@ private fun DrawScope.softShadow(corner: Dp, each: Float) {
 internal fun Modifier.needs(): Modifier {
     val shape = corner(18.dp)
     val dark = Zh.look.dark
-    return fillMaxWidth().then(if (Zh.look.printed) Modifier else Modifier.drawBehind { softShadow(18.dp, if (dark) 0.05f else 0.011f) }).background(Zh.colors.raised, shape)
+    return fillMaxWidth().then(if (Zh.look.printed) Modifier else Modifier.drawBehind { softShadow(18.dp, if (dark) 0.03f else 0.011f) }).background(Zh.colors.raised, shape)
         .then(if (Zh.look.printed) Modifier.border(1.dp, Zh.colors.fieldLine, shape) else Modifier)
 }
 
