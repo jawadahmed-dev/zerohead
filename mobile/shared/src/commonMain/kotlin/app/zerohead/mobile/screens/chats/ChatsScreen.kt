@@ -342,7 +342,7 @@ private fun LazyListScope.arranging(here: Here, arrange: Arrange, bots: List<Bot
     val named = parts.count { it.team != null } > 1
     parts.forEachIndexed { part, section ->
         val title = section.team?.takeIf { named }?.let { teamPath(it, teams) }
-        if (title != null) item("part/${section.team?.id}") { TeamName(title, first = part == 0) }
+        if (title != null) item("part/${section.team.id}") { TeamName(title, first = part == 0) }
         section.agents.forEachIndexed { at, agent ->
             item("bot/${agent.id}") {
                 Branch(
