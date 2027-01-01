@@ -1,7 +1,10 @@
 package app.zerohead.mobile.screens.chats
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -70,6 +75,7 @@ import app.zerohead.mobile.shared.PickedFiles
 import app.zerohead.mobile.shared.PageConversation
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
+import kotlin.math.abs
 
 /* What a chat and a task have in common (`plan/63`): how their messages stand and scroll, and the box below them. */
 
@@ -99,10 +105,10 @@ internal fun ColumnScope.TalkList(
     Box(Modifier.weight(1f)) {
         // First, so that Tab comes to it before the messages.
         if (Zh.desk && head != null) Box(Modifier.zIndex(1f)) { head() }
-        PageConversation(list) {
+        PageConversation(list) { UnderHead(list, room) {
             LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(sides, 12.dp + room, sides, 12.dp),
                 reverseLayout = true, verticalArrangement = Arrangement.spacedBy(TalkGap, if (filling) Alignment.Bottom else Alignment.Top)) { if (arriving == null) content() else arriving.some(this, content) }
-        }
+        } }
         if (!Zh.desk) head?.invoke()
         else {
             Bar(list, reversed = true)
@@ -112,6 +118,24 @@ internal fun ColumnScope.TalkList(
             ) { latest() }
         }
     }
+
+/** What gets the focus with a key is scrolled to below the head and not under it. Only the messages themselves, not what scrolls in one of them. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun UnderHead(list: LazyListState, room: Dp, content: @Composable () -> Unit) {
+    if (!Zh.desk) return content()
+    val covered = with(LocalDensity.current) { room.toPx() }
+    val usual = LocalBringIntoViewSpec.current
+    val spec = remember(list, covered, usual) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val mine = abs(containerSize - list.layoutInfo.viewportSize.height) < 1.5f && size < containerSize - covered
+                return if (mine && offset < covered) offset - covered else usual.calculateScrollDistance(offset, size, containerSize)
+            }
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
+}
 
 private fun latestWords(news: Boolean) = if (news) "New messages" else "Back to latest"
 
