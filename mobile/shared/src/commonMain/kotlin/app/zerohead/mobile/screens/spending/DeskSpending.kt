@@ -15,6 +15,7 @@ import app.zerohead.mobile.desktop.TwoParts
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.CostRow
+import app.zerohead.mobile.model.IncidentPage
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section

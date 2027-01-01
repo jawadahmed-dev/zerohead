@@ -247,6 +247,7 @@ internal fun TaskFace(task: Task, state: TaskState, who: String?, size: Dp = 37.
 /** The tick of a todo of his own. */
 @Composable
 internal fun TodoTick(task: Task, enabled: Boolean, modifier: Modifier = Modifier, move: (String) -> Unit) {
+    val colors = Zh.colors
     val done = task.status == "done"
     Box(
         modifier.size(if (Zh.desk) 40.dp else 44.dp).clip(ControlShape).toggleable(done, enabled = enabled, role = Role.Checkbox) { move(if (it) "done" else "todo") }
