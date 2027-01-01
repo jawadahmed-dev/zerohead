@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
 /** The screens of the work and the team as the owner of a computer uses them. */
 class WorkScreensTest {
     private fun TestPhone.place(name: String) {
-        see("Spent this month")
+        see("Everybody")
         press("More")
         press(name)
     }
@@ -45,8 +45,8 @@ class WorkScreensTest {
         "approval" to { place("Approvals"); press("Send the order to the supplier"); see("Please send 30 housings to our workshop.") },
         "runs" to { place("Runs"); see("The first page has its text") },
         "run" to { place("Runs"); press("Nia on Write the text of the first page"); see("Two pictures are still missing.") },
-        "team" to { see("Spent this month"); press("Team"); see("New agent") },
-        "agent" to { see("Spent this month"); press("Team"); see("New agent"); press("Bo"); see("Talk to") },
+        "team" to { see("Everybody"); press("Team"); see("New agent") },
+        "agent" to { see("Everybody"); press("Team"); see("New agent"); press("Bo"); see("Talk to") },
         "week" to { press("Tasks"); scroll("Every week, 5"); press("Every week, 5"); scroll("Add something regular"); scroll("Look at the shop") },
         "routines" to { place("Routines"); see("Friday numbers") },
         "routine" to { place("Routines"); press("Morning brief"); see("Tasks it made") },
@@ -117,7 +117,7 @@ class WorkScreensTest {
     }
 
     private fun TestPhone.team() {
-        see("Spent this month")
+        see("Everybody")
         press("Team")
         see("New agent")
     }

@@ -4,6 +4,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -139,6 +143,10 @@ import app.zerohead.mobile.desktop.nowShowing
 import app.zerohead.mobile.desktop.LocalBackdrop
 import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.desktop.BACKDROP
+import app.zerohead.mobile.desktop.TOP_ROW
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -175,6 +183,7 @@ fun HomeScreen(here: Here) {
     val views = rememberLive(here.computer, here.key("views"), { false }) { here.api.views.list() }
     val routines = rememberLive(here.computer, here.key("routines"), ProjectChanges::routines) { here.api.projects.routines() }
     val pictures = rememberLive(here.computer, here.key("feed/pictures"), MediaChanges::list) { here.api.media.list(MediaFilter("image", "", "", "", null)) }
+    val made = rememberLive(here.computer, here.key("feed/made"), MediaChanges::list, ask = Zh.desk) { here.api.media.list(MediaFilter("all", "", "", "", null)) }
     var showAll by rememberSaveable { mutableStateOf(false) }
     var ahead by rememberSaveable { mutableStateOf(false) }
     var moreDays by rememberSaveable { mutableIntStateOf(0) }
@@ -213,11 +222,14 @@ fun HomeScreen(here: Here) {
     }
     // What is open beside the path, in a window.
     val showing = if (desk) here.nowShowing() else null
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    OverTheBar(if (desk) bar else 0.dp) { BoxWithConstraints(Modifier.fillMaxSize()) {
         val start = if (desk) 22.dp else 0.dp
-        val beside = desk && maxWidth >= 860.dp
-        val rail = minOf(320.dp, maxWidth * 0.32f)
-        val end = if (!desk) 0.dp else if (beside) maxOf(rail + 64.dp, maxWidth - start - 780.dp) else maxOf(8.dp, maxWidth - start - 780.dp)
+        // With room for both, what was made stands between the path and what is open at the right.
+        val wide = desk && maxWidth >= 1180.dp
+        val beside = wide || desk && maxWidth >= 860.dp && result?.running.orEmpty().isNotEmpty()
+        val rail = if (wide) minOf(720.dp, maxWidth - start - 620.dp) else minOf(320.dp, maxWidth * 0.32f)
+        val path = if (wide) minOf(860.dp, maxWidth - start - rail - 70.dp) else 780.dp
+        val end = if (!desk) 0.dp else if (beside) maxOf(rail + 64.dp, maxWidth - start - path) else maxOf(8.dp, maxWidth - start - path)
         if (result != null) Onward(list, start)
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = start, end = end, bottom = bar + 20.dp)) {
             item(HEAD) { if (desk) DeskHead(weekdayOf(now), end) else Head(weekdayOf(now), room, sun) }
@@ -309,7 +321,12 @@ fun HomeScreen(here: Here) {
                 }
             }
         }
-        if (beside && result?.running.orEmpty().isNotEmpty()) AtWork(here, list, result!!.running, rail, 30.dp)
+        if (beside && !wide) AtWork(here, list, result!!.running, rail, 30.dp)
+        if (wide && result != null) Glance(list, start + path + 56.dp, rail, bar) {
+            if (result.running.isNotEmpty()) Column(Modifier.padding(bottom = 26.dp)) { RunningNow(here, result.running) }
+            MadeLately(here, made.value?.items.orEmpty(), if (rail >= 620.dp) 3 else 2, made::refresh)
+            SevenDays(here, Modifier.padding(top = 18.dp))
+        }
         if (desk) Bar(list)
         val before = 1 + (if (after.isNotEmpty()) 1 + (if (ahead) after.size else 0) else 0) + today.size
         val away by remember(before) { derivedStateOf { list.layoutInfo.visibleItemsInfo.let { seen -> seen.isNotEmpty() && seen.none { it.key == NOW } } } }
@@ -320,7 +337,7 @@ fun HomeScreen(here: Here) {
                 }.heightIn(min = 44.dp).padding(horizontal = 18.dp),
             Alignment.Center,
         ) { Text("Back to now", style = Zh.type.button, color = Zh.colors.actionText) }
-    }
+    } }
 
     val close = { sheet = null }
     when (val open = sheet) {
@@ -332,6 +349,22 @@ fun HomeScreen(here: Here) {
         is HomeSheet.RaiseBudget -> BudgetSheet(here, open, close)
         null -> Unit
     }
+}
+
+/** What gets the keyboard is scrolled to above the bar, which floats over the foot of these lists. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OverTheBar(bar: Dp, content: @Composable () -> Unit) {
+    val covered = with(LocalDensity.current) { bar.toPx() }
+    val usual = LocalBringIntoViewSpec.current
+    val spec = remember(covered, usual) {
+        object : BringIntoViewSpec {
+            // A small box that scrolls in itself is not under the bar.
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) =
+                usual.calculateScrollDistance(offset, size, if (containerSize > covered * 3) containerSize - covered else containerSize)
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
 
 private const val HEAD = "head"
@@ -461,12 +494,12 @@ private fun Head(day: String, room: Dp, sun: Boolean) {
 }
 
 /** The sky, the sun behind the peaks on the right, [up] from 0 (risen) to 1.5 (set), and the way it fades into the page. */
-internal fun DrawScope.mountainScene(size: Size, colors: Colors, printed: Boolean, art: ImageBitmap, grain: Brush, up: Float, wide: Float, radius: Float, fade: Float) {
+internal fun DrawScope.mountainScene(size: Size, colors: Colors, printed: Boolean, art: ImageBitmap, grain: Brush, up: Float, wide: Float, radius: Float, fade: Float, aside: Float = 0f) {
     drawRect(if (printed) SolidColor(colors.sky) else Brush.verticalGradient(listOf(lerp(colors.sky, colors.page, 0.78f), colors.sky), 0f, size.height), size = size)
     drawRect(grain, size = size, alpha = 0.55f)
     if (printed) dots(lerp(colors.sky, colors.text, 0.17f), Rect(Offset.Zero, size), 5.dp.toPx(), 0.8.dp.toPx())
     val height = wide * 876 / 1800
-    val left = size.width - wide
+    val left = size.width - wide - aside
     // A wide one is cut at its foot and not at its peaks.
     val top = maxOf(size.height - height, -height * 0.1f)
     val middle = Offset(left + wide * 0.7f, top + height * 0.24f + 2 * radius * up)
@@ -497,7 +530,7 @@ private fun DeskHead(day: String, end: Dp) {
     val color = Zh.colors.fieldLine
     val trailX = TrailX
     Box(
-        Modifier.fillMaxWidth().height(BACKDROP).drawBehind {
+        Modifier.fillMaxWidth().height(BACKDROP - TOP_ROW).drawBehind {
             val x = trailX.toPx()
             val right = size.width + end.toPx()
             val y = size.height - 22.dp.toPx()
@@ -509,7 +542,7 @@ private fun DeskHead(day: String, end: Dp) {
                 color, dotted = true,
             )
         },
-    ) { Text(day, Modifier.padding(start = 18.dp, top = 34.dp).semantics { heading() }, Zh.type.say.copy(fontSize = 38.sp)) }
+    ) { Text(day, Modifier.padding(start = 18.dp, top = 14.dp).semantics { heading() }, Zh.type.say.copy(fontSize = 38.sp)) }
 }
 
 /** Beside the path where there is room: it goes along with "now", and stays in view further down. */
@@ -517,12 +550,26 @@ private fun DeskHead(day: String, end: Dp) {
 private fun BoxScope.AtWork(here: Here, list: LazyListState, runs: List<Run>, width: Dp, end: Dp) = Column(
     Modifier.align(Alignment.TopEnd).offset {
         val now = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == NOW }?.offset
-        IntOffset(0, maxOf(now ?: if (list.firstVisibleItemIndex == 0) BACKDROP.roundToPx() else 0, 24.dp.roundToPx()))
+        IntOffset(0, maxOf(now ?: if (list.firstVisibleItemIndex == 0) (BACKDROP - TOP_ROW).roundToPx() else 0, 24.dp.roundToPx()))
     }.padding(end = end).width(width),
 ) {
+    RunningNow(here, runs)
+}
+
+@Composable
+private fun RunningNow(here: Here, runs: List<Run>) {
     Text("At work", Modifier.padding(start = 4.dp, top = 9.dp, bottom = 6.dp).semantics { heading() }, Zh.type.label)
     for (run in runs.take(AT_WORK)) RunningRow(here, run)
     if (runs.size > AT_WORK) PlainButton("And ${runs.size - AT_WORK} more") { here.sections.open(Section.RUNS) }
+}
+
+/** The column between the path and what is open. It begins under the landscape, goes up with it, and is read by itself. */
+@Composable
+private fun Glance(list: LazyListState, from: Dp, width: Dp, bar: Dp, content: @Composable ColumnScope.() -> Unit) {
+    val density = LocalDensity.current
+    val under = BACKDROP - TOP_ROW + 8.dp
+    val top by remember(list, density) { derivedStateOf { if (list.firstVisibleItemIndex > 0) 16.dp else maxOf(16.dp, under - with(density) { list.firstVisibleItemScrollOffset.toDp() }) } }
+    Column(Modifier.padding(start = from, top = top).width(width).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = bar + 20.dp), content = content)
 }
 
 /** Where the middle of the mark is, from the top of its row. */

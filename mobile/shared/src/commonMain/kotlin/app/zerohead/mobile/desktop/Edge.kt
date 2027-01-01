@@ -34,13 +34,11 @@ import app.zerohead.mobile.theme.Zh
 import kotlin.math.roundToInt
 
 /** A part of the window whose width the owner sets. [name] is what it is kept under on this computer. */
-internal class Sized(val name: String, val label: String, val usual: Dp, val least: Dp, val most: Dp, /** What the rest keeps. */ val rest: Dp)
+internal class Sized(val name: String, val label: String, val usual: Dp, val least: Dp, val most: Dp, /** What the rest keeps. */ val rest: Dp, /** In a very wide window. */ val large: Dp = usual)
 
-internal val SIDEBAR = Sized("zerohead.sidebar_width", "Width of the sidebar", 256.dp, 200.dp, 440.dp, 380.dp)
 internal val CHAT_PANEL = Sized("zerohead.bot_panel_width", "Width of the panel", 300.dp, 264.dp, 720.dp, 380.dp)
-/** Today's path beside what is opened from it. */
-internal val TODAY_PANE = Sized("zerohead.today_width", "Width of Today", 560.dp, 400.dp, 860.dp, 400.dp)
-internal val LIST_PANE = Sized("zerohead.list_width", "Width of the list", 452.dp, 300.dp, 720.dp, 440.dp)
+/** What is open at the right, the same in every section. */
+internal val OPEN_PANE = Sized("zerohead.open_width", "Width of what is open", 560.dp, 400.dp, 960.dp, 400.dp, large = 720.dp)
 
 /** How wide a [Sized] part is now, kept as soon as it changes. */
 @Stable
@@ -48,7 +46,7 @@ internal class KeptWidth(private val part: Sized, private val store: SettingsSto
     private var chosen by mutableStateOf(store.get(part.name)?.toIntOrNull()?.dp?.takeIf { it in part.least..part.most })
 
     /** In a window with [room] for it and the rest. */
-    fun now(room: Dp): Dp = fit(chosen ?: part.usual, room)
+    fun now(room: Dp): Dp = fit(chosen ?: if (room >= 1800.dp) part.large else part.usual, room)
 
     fun choose(width: Dp?, room: Dp) {
         chosen = width?.let { fit(it, room) }

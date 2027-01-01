@@ -23,6 +23,7 @@ import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.desktop.Over
+import app.zerohead.mobile.desktop.hasPane
 import app.zerohead.mobile.desktop.THIS_SYSTEM
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.Company
@@ -106,7 +107,7 @@ class Sections internal constructor(private val current: androidx.compose.runtim
         current.value = section
     }
 
-    /** As the sidebar of the desktop app opens a chat: the one before it is not under it. */
+    /** As the bar of the desktop app opens a chat: the one before it is not under it. */
     internal fun start(section: Section, over: Any) {
         open(section, over)
         fresh = true
@@ -152,6 +153,7 @@ class Here(
         }
         if (inside) over?.route = null
         if (!settled) return
+        over?.way = 1
         if (route is TaskRoute && openTask != null) return openTask(route.id)
         if (under != null) nav.popBackStack(under, inclusive = false)
         nav.navigate(route)
@@ -173,7 +175,10 @@ class Here(
 
     fun back() {
         if (inside) over?.route = null
-        else if (settled) nav.popBackStack()
+        else if (settled) {
+            over?.way = -1
+            nav.popBackStack()
+        }
     }
 
     /** The way back for the top of a screen, or null for the first one of its section. */
@@ -190,8 +195,8 @@ class Here(
     /** A conversation, in Team, where its way back is the list of everybody. */
     fun openChat(task: String, bot: String, create: Boolean = false) {
         val route = ChatRoute(task, bot, create = create)
-        // In a window it opens beside Today.
-        if (sections.now == Section.TEAM || over != null && sections.now == Section.TODAY) go(route) else sections.open(Section.TEAM, route)
+        // In a window it opens at the right of what is open.
+        if (sections.now == Section.TEAM || over != null && hasPane(sections.now)) go(route) else sections.open(Section.TEAM, route)
     }
 
     /** The chat of the lead, where work begins. With [create] the dialog for a task is open there. */

@@ -1,5 +1,7 @@
 package app.zerohead.mobile.lib
 
+import app.zerohead.mobile.model.MediaItem
+import app.zerohead.mobile.model.MemoryPageInfo
 import app.zerohead.mobile.model.Routine
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.Task
@@ -55,4 +57,25 @@ fun planned(routines: List<Routine>, now: Long, zone: TimeZone = here, most: Int
         val words = if (away == 0L) clockTime(routine.nextDueAt, now, zone) else if (away < 7) date.weekday().take(3) else "${date.day} ${date.inMonth().substringAfter(' ').take(3)}"
         Planned(routine, words, away == 0L)
     }.asReversed()
+}
+
+/** What the team made, the newest first: of today when there is something, or else of before. */
+fun madeLately(media: List<MediaItem>, pages: List<MemoryPageInfo>, now: Long, most: Int, zone: TimeZone = here): List<LibraryItem> {
+    val all = (media.map { LibraryItem.File(it) } + pages.map { LibraryItem.Page(it) }).filter { it.maker != null && it.maker != "owner" }.sortedByDescending { it.at }
+    return all.filter { sameDay(it.at, now, zone) }.ifEmpty { all }.take(most)
+}
+
+fun sameDay(one: Long, other: Long, zone: TimeZone = here): Boolean = dayOf(one, zone) == dayOf(other, zone)
+
+/** [short] is "Fri", and [long] the whole name. */
+data class DayCount(val short: String, val long: String, val count: Int)
+
+/** The last seven days with today at the end. A task counts where it was changed last, as its own words say it. */
+fun finishedByDay(tasks: List<Task>, now: Long, zone: TimeZone = here): List<DayCount> {
+    val counts = tasks.filter { it.status == "done" }.groupingBy { dayOf(it.updatedAt, zone).toEpochDays() }.eachCount()
+    val today = dayOf(now, zone).toEpochDays()
+    return (6 downTo 0).map { back ->
+        val day = LocalDate.fromEpochDays(today - back)
+        DayCount(day.weekday().take(3), day.weekday(), counts[today - back] ?: 0)
+    }
 }

@@ -81,9 +81,12 @@ private fun TestDesk.kept(): Map<String, String> = listOf("zerohead.draft.c1/cha
     .mapNotNull { name -> platform.settings.get(name)?.let { name to it } }.toMap()
 
 class ChatDeskTest {
+    private fun TestPhone.everybody() = press(labels().first { it.startsWith("Everybody,") })
+
     @Test
     fun threadsStandUnderTheirBot() = openDesk(CHAT) { at ->
         openAda()
+        everybody()
         see("The new label, thread with Ada, Needs you")
         assertTrue(top("The new label, thread with Ada, Needs you") < top("Launch letter, thread with Ada, Working"), "what needs him is first")
         assertEquals(0, count("Supplier prices, thread with Ada, Done"))
@@ -96,6 +99,7 @@ class ChatDeskTest {
         press("Turn off")
         assertEquals("ask", sent("bot_chats.settings").word("threads_return"))
         // What can be done with it is a right click or a key away.
+        everybody()
         val row = ui.onAllNodes(SemanticsMatcher("the open thread") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() == "Launch letter, thread with Ada, Working" && SemanticsActions.RequestFocus in node.config })
             .fetchSemanticsNodes().first()
         main { assertTrue(row.config[SemanticsActions.RequestFocus].action!!()) }
@@ -224,6 +228,7 @@ class ChatDeskTest {
     @Test
     fun thePanelHasThreadsAndResults() = openDesk(CHAT, width = 1500, height = 1000) {
         openAda()
+        press("Hide the list")
         see("What Ada is on")
         scrollPanelTo("Archived threads · 1")
         press("Archived threads · 1")
@@ -246,6 +251,7 @@ class ChatDeskTest {
     fun inEveryLook() {
         for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) openDesk(CHAT, look, 1500, 1000, chosen = mapOf("zerohead.design" to design)) {
             openAda()
+            press("Hide the list")
             see("What Ada is on")
             see("Ada wants to ask Kit")
             picture("desk-chat-$design-${look.file}")
@@ -268,6 +274,7 @@ class ChatDeskTest {
             }
             openDesk(MORNING, look, 1440, 900, chosen) {
                 openAda()
+                press("Hide the list")
                 see("Hi Marta, sorry about the bent corner.")
                 see("What Ada is on")
                 picture("chat-team-panel-$design-${look.file}")

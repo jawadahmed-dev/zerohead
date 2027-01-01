@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -23,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
@@ -34,11 +37,14 @@ import app.zerohead.mobile.character.LocalCast
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Live
 import app.zerohead.mobile.data.telemetry
+import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.approvals.ApprovalsScreen
+import app.zerohead.mobile.screens.chats.ChatAndTask
 import app.zerohead.mobile.screens.chats.ChatRoute
+import app.zerohead.mobile.screens.chats.ChatScreen
 import app.zerohead.mobile.screens.chats.KeepSending
 import app.zerohead.mobile.screens.connectors.ConnectorsScreen
 import app.zerohead.mobile.screens.data.HoldBanner
@@ -53,8 +59,10 @@ import app.zerohead.mobile.screens.tasks.RunsScreen
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.tasks.TasksScreen
 import app.zerohead.mobile.screens.team.AgentRoute
+import app.zerohead.mobile.screens.team.TeamScreen
 import app.zerohead.mobile.screens.work.RoutinesScreen
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.shell.LocalBarRoom
 import app.zerohead.mobile.shell.LocalTelemetry
 import app.zerohead.mobile.shell.Notices
 import app.zerohead.mobile.shell.Phone
@@ -79,6 +87,7 @@ import kotlinx.serialization.Serializable
 private fun listOf(section: Section): (@Composable (Here) -> Unit)? = when (section) {
     Section.TODAY -> { here -> HomeScreen(here) }
     Section.TASKS -> { here -> TasksScreen(here) }
+    Section.TEAM -> { here -> TeamScreen(here) }
     Section.INBOX -> { here -> InboxScreen(here) }
     Section.RUNS -> { here -> RunsScreen(here) }
     Section.APPROVALS -> { here -> ApprovalsScreen(here) }
@@ -87,6 +96,8 @@ private fun listOf(section: Section): (@Composable (Here) -> Unit)? = when (sect
     Section.CONNECTORS -> { here -> ConnectorsScreen(here) }
     else -> null
 }
+
+internal fun hasPane(section: Section) = listOf(section) != null
 
 /** The pane on the right of a list, for what is in it. Null outside of one. */
 internal class Pane(
@@ -102,7 +113,7 @@ internal class Pane(
 
 internal val LocalPane = staticCompositionLocalOf<Pane?> { null }
 
-/** One company in a window: the sidebar, and beside it the section that is open. */
+/** One company in a window: the company at the top, the section that is open with what was opened from it, and the bar over its foot. */
 @Composable
 internal fun DesktopCompany(
     phone: Phone,
@@ -119,7 +130,7 @@ internal fun DesktopCompany(
     LaunchedEffect(api) { computer.rpc.follow(if (company.id.isEmpty()) emptySet() else setOf(company.id)) }
     val all = rememberOverview(api)
     val kept = rememberSaveableStateHolder()
-    // The sidebar stays while the sections change, so it is told which one it works with.
+    // The bar stays while the sections change, so it is told which one it works with.
     var here by remember(company, companies, all, levels) { mutableStateOf<Here?>(null) }
     var keysShown by remember { mutableStateOf(false) }
     val over = remember { Over() }
@@ -129,12 +140,12 @@ internal fun DesktopCompany(
     CompositionLocalProvider(LocalCast provides all.cast, LocalTelemetry provides telemetry, LocalBackdrop provides backdrop) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val room = maxWidth
-            val side = rememberWidth(SIDEBAR)
-            Landscape(backdrop)
-            Row(Modifier.fillMaxSize()) {
-                Box(Modifier.width(side.now(room)).fillMaxHeight().padding(start = AIR, top = AIR, bottom = AIR).floats().semantics { isTraversalGroup = true }) { here?.let { Sidebar(it) } }
-                Edge(SIDEBAR, side, room)
-                Column(Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }) {
+            val high = maxHeight
+            val foot = if (company.id.isEmpty()) 0.dp else dockRoom(high)
+            Landscape(backdrop, over.taken)
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth().height(TOP_ROW)) { here?.let { TopRow(it, room) } }
+                Column(Modifier.weight(1f).fillMaxWidth().semantics { isTraversalGroup = true }) {
                     Notices(rememberNotice(connection), computer.rpc::retryNow)
                     TelemetryNotice(computer, levels, telemetry, sections)
                     HoldBanner(computer, levels, sections, inCompany = company.id.isNotEmpty())
@@ -150,8 +161,10 @@ internal fun DesktopCompany(
                         }
                         Box(Modifier.weight(1f)) {
                             val list = listOf(section)
-                            if (list == null || company.id.isEmpty()) NavHost(nav, section.root, Modifier.fillMaxSize()) { allScreens(now) }
-                            else ListAndDetail(now, nav, if (section == Section.TODAY) TODAY_PANE else LIST_PANE, list)
+                            if (list == null || company.id.isEmpty()) {
+                                SideEffect { over.nothing() }
+                                NavHost(nav, section.root, Modifier.fillMaxSize().padding(bottom = foot)) { allScreens(now) }
+                            } else ListAndDetail(now, nav, foot, under = section == Section.TODAY, list)
                         }
                         LaunchedEffect(sections.waiting) {
                             sections.waiting?.let {
@@ -164,6 +177,7 @@ internal fun DesktopCompany(
                     }
                 }
             }
+            if (company.id.isNotEmpty()) here?.let { DockPlace(it, room - over.taken, high) }
         }
         val open = here
         if (open != null) KeepSending(open)
@@ -184,41 +198,70 @@ internal fun DesktopCompany(
 internal val Section.first: Any get() = if (listOf(this) == null) root else NothingRoute
 
 @Composable
-private fun paneSurface(floats: Boolean): Modifier {
-    val floating = Modifier.padding(start = 6.dp, top = AIR, end = AIR, bottom = AIR).floats().clip(FloatShape)
-    // The page is under it already. Another one would lie over the shadow of the sidebar.
-    return if (floats) floating else Modifier
+private fun paneSurface(floats: Boolean, foot: Dp): Modifier {
+    val floating = Modifier.padding(start = 6.dp, end = AIR, bottom = AIR).floats().clip(FloatShape)
+    // The page is under it already, and the bar lies over its foot.
+    return if (floats) floating else Modifier.padding(bottom = foot)
 }
 
-/** A list, and beside it what was opened from it. */
+/** From here on there is room for the lead beside a list without taking it from the list. */
+private val FOR_LEAD = 1040.dp
+private const val LEAD_OPEN = "zerohead.lead_open"
+
+/**
+ * A list, and at the right what was opened from it. While nothing is, the lead's chat stands there, until
+ * the owner closes it. A list that goes on [under] the bar leaves the room for it itself.
+ */
 @Composable
-private fun ListAndDetail(here: Here, nav: NavHostController, part: Sized, list: @Composable (Here) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+private fun ListAndDetail(here: Here, nav: NavHostController, foot: Dp, under: Boolean, list: @Composable (Here) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val at by nav.currentBackStackEntryAsState()
     val open = at?.destination?.hasRoute<NothingRoute>() == false
     val room = maxWidth
-    val both = room >= part.least + part.rest
+    val both = room >= OPEN_PANE.least + OPEN_PANE.rest
+    val settings = LocalDesk.current?.settings
+    var wanted by remember(settings) { mutableStateOf(settings?.get(LEAD_OPEN) != "off") }
+    val bots = here.all.bots.value?.bots
+    val lead = bots.orEmpty().filter { it.closed == null && it.taskId != null }.let { some -> some.firstOrNull { it.lead } ?: some.firstOrNull() }
+    val rests = wanted && room >= FOR_LEAD && (lead != null || bots == null)
     var whole by rememberSaveable { mutableStateOf(false) }
-    val width = rememberWidth(part)
+    val width = rememberWidth(OPEN_PANE)
     val first = remember(at) { nav.previousBackStackEntry?.destination?.hasRoute<NothingRoute>() != false }
-    val pane = Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) { nav.popBackStack(NothingRoute, inclusive = false) }
+    fun leadStays(stays: Boolean) {
+        wanted = stays
+        settings?.set(LEAD_OPEN, if (stays) null else "off")
+    }
+    // Before the first screen is known this is no rest yet, and what comes back takes its pane from here.
+    val atRest = at?.destination?.hasRoute<NothingRoute>() == true
+    val pane = if (!atRest) Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) {
+        here.over?.way = -1
+        nav.popBackStack(NothingRoute, inclusive = false)
+    } else Pane(false, lead?.taskId?.let { task -> { whole = true; nav.navigate(ChatRoute(task, lead.name)) } }, true) { leadStays(false) }
+    // Who opens the lead wants him back at the right afterwards.
+    val showing = at?.takeIf { it.destination.hasRoute<ChatRoute>() }?.toRoute<ChatRoute>()?.task
+    LaunchedEffect(showing) { if (showing != null && showing == lead?.taskId && !wanted) leadStays(true) }
     val beside = remember(here) { here.beside(NothingRoute) }
+    val way = remember(here) { { here.over?.way ?: 1 } }
+    val floats = if (open) both && !whole else rests
+    val right = width.now(room)
+    SideEffect {
+        here.over?.resting = lead?.taskId.takeIf { !open && rests }
+        here.over?.taken = if (floats) right else 0.dp
+    }
     // In a narrow window it goes away while something is open, and comes back as it was.
     val kept = rememberSaveableStateHolder()
     Row(Modifier.fillMaxSize()) {
-        if (!open || (both && !whole)) Box(if (open) Modifier.width(width.now(room)).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) { kept.SaveableStateProvider("list") { list(beside) } }
-        val floats = open && both && !whole
-        if (floats) Edge(part, width, room)
+        if (!open || (both && !whole)) Box(Modifier.weight(1f).fillMaxHeight().padding(bottom = if (under) 0.dp else foot).slidesIn(Unit, 24.dp)) {
+            CompositionLocalProvider(LocalBarRoom provides if (under) foot else 0.dp) { kept.SaveableStateProvider("list") { list(beside) } }
+        }
+        if (floats) Edge(OPEN_PANE, width, room, wider = -1)
         // Asked for in the same way in both cases, or what is open in it forgets what it was doing when it changes.
-        val surface = paneSurface(floats)
+        val surface = paneSurface(floats, foot)
         // Always there, because it is what a press in the list opens something in.
-        Box(
-            if (!open) Modifier.width(0.dp)
-            else Modifier.weight(1f).fillMaxHeight().then(surface),
-        ) {
+        Box((if (floats) Modifier.width(right) else if (open) Modifier.weight(1f) else Modifier.width(0.dp)).fillMaxHeight().slidesIn(floats, 90.dp).then(surface)) {
             Turned(floats) {
-                CompositionLocalProvider(LocalPane provides pane) {
+                CompositionLocalProvider(LocalPane provides pane, LocalWay provides way) {
                     NavHost(nav, NothingRoute, Modifier.fillMaxSize()) {
-                        screen<NothingRoute> {}
+                        screen<NothingRoute>(whole = true) { Resting(here, rests, lead) }
                         allScreens(here)
                     }
                 }
@@ -227,11 +270,19 @@ private fun ListAndDetail(here: Here, nav: NavHostController, part: Sized, list:
     }
 }
 
-/** The chat, or the agent's page, that Team shows now: a conversation's ID or an agent's. */
+/** What stands at the right while nothing is open. */
+@Composable
+private fun Resting(here: Here, rests: Boolean, lead: BotRow?) {
+    val task = lead?.taskId
+    if (rests && task != null) ChatAndTask(here, task) { chat -> ChatScreen(chat, task, lead.name, resting = true) }
+}
+
+/** What stands at the right now: the ID of a conversation, a task, an item or an agent. */
 @Composable
 internal fun Here.nowShowing(): String? {
     val at by nav.currentBackStackEntryAsState()
-    val entry = at?.takeIf { sections.now == Section.TEAM || sections.now == Section.TODAY } ?: return null
+    val entry = at ?: return null
+    if (entry.destination.hasRoute<NothingRoute>()) return over?.resting
     return remember(entry) {
         when {
             entry.destination.hasRoute<ChatRoute>() -> entry.toRoute<ChatRoute>().task

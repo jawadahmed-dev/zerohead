@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
@@ -361,7 +362,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         open(opening)
         val over = layers().size > floor
         if (over) opened += title(layers().last())
-        mine = { it.positionInWindow.x >= SIDEBAR.usual.value - 1 }
+        mine = { !frames(it) }
         val began = System.currentTimeMillis()
         val names = only ?: (around(where) - but)
         press(where, names, if (over) 1 else 0, over) {
@@ -373,11 +374,18 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         return names
     }
 
-    /** What is beside every screen. */
+    /** In the row at the top of the window, or in the bar at its foot. */
+    private fun frames(node: SemanticsNode): Boolean {
+        val window = generateSequence(node) { it.parent }.last().size.height
+        val y = node.positionInWindow.y
+        return y + node.size.height <= TOP_ROW.value + 1 || node.size.width <= 92 && y >= window - dockRoom(window.dp).value + 8
+    }
+
+    /** What is around every screen. */
     fun sidebar() {
         open(Opening(Section.TODAY))
-        mine = { it.positionInWindow.x + it.size.width <= SIDEBAR.usual.value + 1 }
-        val names = around("The sidebar")
-        press("The sidebar", names) { open(Opening(Section.TODAY)) }
+        mine = ::frames
+        val names = around("Around every screen")
+        press("Around every screen", names) { open(Opening(Section.TODAY)) }
     }
 }

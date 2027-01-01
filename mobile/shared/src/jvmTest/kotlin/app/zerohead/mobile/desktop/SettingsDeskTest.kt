@@ -108,7 +108,7 @@ class SettingsDeskTest {
         val system = object : DeskSystem by DeskSystem.None {
             override var appUpdate: AppUpdate? by mutableStateOf(AppUpdate.Preparing("0.44.0"))
         }
-        openDesk(SETTINGS_DESK, system = system) { at ->
+        openDesk(SETTINGS_DESK, height = 1100, system = system) { at ->
             settings()
             see("The app is getting its own update to 0.44.0.")
             val recording = { true }
@@ -154,7 +154,7 @@ class SettingsDeskTest {
 
     @Test
     fun anAnswerThatIsNotSentIsThereAfterTheAppUpdate() = keptOverTheUpdate("Your answer", "Blue, but only for the first thirty", "answer/i2") {
-        see("Spent this month")
+        see("Everybody")
         press("More")
         press("Inbox")
         see("Which colour should the housing be?")
@@ -273,7 +273,7 @@ class SettingsDeskTest {
     fun theFirstStartFitsTheWindow() = everyWindow("first-start", SETTINGS_DESK + ("companies.list" to """{"companies":[]}""")) { see("Start with one bot") }
 
     @Test
-    fun zeroheadIsUpdatedFromHere() = openDesk(SETTINGS_DESK) { at ->
+    fun zeroheadIsUpdatedFromHere() = openDesk(SETTINGS_DESK, height = 1100) { at ->
         see("zerohead 0.36.0 is available.")
         settings()
         press("Automatic")

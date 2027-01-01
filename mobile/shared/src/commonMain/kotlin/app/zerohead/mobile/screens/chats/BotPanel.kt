@@ -1,5 +1,6 @@
 package app.zerohead.mobile.screens.chats
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -116,7 +117,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Uni
     @Composable
     fun Group(text: String, count: Int = 0) = if (desk) GroupName(text, count) else Label(text)
 
-    Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.statusBarsPadding().navigationBarsPadding().then(if (Zh.desk && !Zh.still) Modifier.animateContentSize() else Modifier)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (close == null) IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
             Text("What ${bot?.name ?: name} is on", if (close == null) Modifier else Modifier.weight(1f).padding(start = 14.dp), if (close == null) Zh.type.strong else Zh.type.label.copy(fontSize = 17.sp))

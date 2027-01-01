@@ -122,6 +122,6 @@ internal fun PaneHead(
     }
 }
 
-/** A line over every screen, beside the sidebar and as far from the edge of the window. */
+/** A line over every screen, as far from the edge of the window. */
 @Composable
 internal fun Modifier.plate(): Modifier = padding(start = AIR, end = AIR, top = AIR).clip(CardShape).background(Zh.colors.raised)

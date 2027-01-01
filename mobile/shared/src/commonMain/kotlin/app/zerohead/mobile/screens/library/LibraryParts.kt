@@ -183,7 +183,7 @@ internal fun LazyListScope.fileGrid(here: Here, all: List<MediaItem>, columns: I
     }
 
 @Composable
-private fun FileTile(here: Here, item: MediaItem, open: () -> Unit) {
+internal fun FileTile(here: Here, item: MediaItem, open: () -> Unit) {
     val file = item.attachment
     val picture = rememberPicture(here, file)
     val colors = Zh.colors

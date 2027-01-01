@@ -57,7 +57,7 @@ internal val BUSY: Map<String, String> = OFFICE + mapOf(
 /** The open lists of a window: tasks with their board and week, runs, routines and spending. */
 class ListsDeskTest {
     private fun TestPhone.place(name: String) {
-        see("Spent this month")
+        see("Everybody")
         press("More")
         press(name)
     }

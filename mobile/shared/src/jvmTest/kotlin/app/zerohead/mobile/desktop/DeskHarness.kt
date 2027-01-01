@@ -71,11 +71,13 @@ internal fun openDesk(
     local: ThisComputer = ThisComputer.None,
     /** The files of messages that were not sent. They stay with the app's folder when it ends. */
     waiting: WaitingFiles = InMemory(),
+    /** Whether the lead's chat stands at the right by itself. Without it a test sees only what it opened. */
+    lead: Boolean = false,
     painter: app.zerohead.mobile.shared.PagePainter? = null,
     test: TestPhone.(TestDesk) -> Unit,
 ) {
     val computer = TableComputer(answers)
-    val platform = MemoryPlatform(chosen = chosen + mapOf("zerohead.theme" to look.file))
+    val platform = MemoryPlatform(chosen = mapOf("zerohead.lead_open" to if (lead) "on" else "off") + chosen + mapOf("zerohead.theme" to look.file))
     val files = GivenFiles()
     // A test opens nobody's browser.
     val links = object : UriHandler {

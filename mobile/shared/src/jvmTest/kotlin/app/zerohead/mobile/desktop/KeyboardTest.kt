@@ -90,7 +90,7 @@ private val PARTS = mapOf(
         ),
         listOf(
             Shown(Opening(Section.TODAY, SearchRoute)) { type("Search workspace", "pause"); press("Pause all routines") },
-            Shown(Opening(Section.TODAY, with = mapOf("memory.list" to """{"pages":[]}"""))) { press("1 setup step left") },
+            Shown(Opening(Section.TODAY, with = mapOf("memory.list" to """{"pages":[]}"""))) { press("More"); press("1 setup step left") },
             Shown(Opening(Section.TODAY, with = mapOf("agents.list" to """{"agents":[${agentJson("a1", "Ada", "Writes", ""","holds":[{"type":"budget_reached","budget_id":"b1","scope":"company"}]""")}]}"""))) { press("Raise budget") },
         ),
     ),
@@ -120,6 +120,7 @@ private val PARTS = mapOf(
     "panel" to Part(
         listOf("screens/chats/BotPanel.kt", "screens/chats/BotCharacter.kt", "screens/chats/OldChatsScreen.kt"),
         listOf(Opening(Section.TEAM), Opening(Section.TEAM, BotPanelRoute("a1", "Ada")), Opening(Section.TEAM, BotPanelRoute("a6", "Sol")), Opening(Section.TEAM, OldChatsRoute), Opening(Section.TEAM, OldChatRoute("old"))),
+        listOf(Shown(Opening(Section.TEAM)) { press(labels().first { it.startsWith("Everybody,") }); press("Add a teammate") }),
     ),
     "team" to Part(
         listOf("screens/team"),
@@ -352,7 +353,7 @@ class KeyboardTest {
     @Test fun devices() = part("devices")
 
     @Test
-    fun theSidebar() {
+    fun theBar() {
         var wrong = emptySet<String>()
         openDesk(EVERYTHING, height = 900, chosen = emptyMap()) { at ->
             see("need you")

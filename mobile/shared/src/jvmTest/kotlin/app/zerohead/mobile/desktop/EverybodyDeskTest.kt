@@ -9,7 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performMouseInput
 import app.zerohead.mobile.screens.NOW
 import app.zerohead.mobile.screens.TestLook
@@ -52,21 +52,22 @@ internal val CROWD = WORKING + mapOf(
     "inbox.list" to asks("Cy", "Dee"),
 )
 
-/** The sidebar of a team that does not fit into it. */
-class SidebarDeskTest {
+/** Everybody behind the last button of the bar, in a team that does not fit into it. */
+class EverybodyDeskTest {
     private fun TestPhone.rows(name: String) = ui.onAllNodes(hasContentDescription("$name,", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
-        .fetchSemanticsNodes().filter { node -> node.boundsInRoot.right < SIDEBAR.usual.value && node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.any { it.startsWith("$name,") } }.map { it.boundsInRoot }
+        .fetchSemanticsNodes().filter { node -> node.boundsInRoot.width > 250 && node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.any { it.startsWith("$name,") } }.map { it.boundsInRoot }
 
     private fun TestPhone.y(name: String) = rows(name).single().center.y
 
     private fun TestPhone.mouse(to: Offset) {
-        ui.onAllNodes(isRoot()).onFirst().performMouseInput { moveTo(to) }
+        ui.onAllNodes(isRoot()).onLast().performMouseInput { moveTo(to) }
         ui.waitForIdle()
     }
 
     @Test
     fun whoNeedsTheOwnerStandsFirstAndOnlyOnce() {
         for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) openDesk(CROWD, look, 1440, 900, chosen = mapOf("zerohead.design" to design)) {
+            press(labels().first { it.startsWith("Everybody,") })
             see("Need you")
             assertTrue(y("Cy") < y("Dee") && y("Dee") < y("Ada"), "they stand over everybody else")
             for ((name) in CREW.take(9)) assertEquals(1, rows(name).size, name)
@@ -78,6 +79,7 @@ class SidebarDeskTest {
 
     @Test
     fun aSmallTeamStaysAsItIs() = openDesk(CROWD + ("agents.list" to """{"agents":[${CREW.take(7).joinToString(",") { (name, role, team) -> agentJson(id(name), name, role, ""","team_id":"$team"""") }}]}""")) {
+        press(labels().first { it.startsWith("Everybody,") })
         see("Ada,")
         waitFor("the one who asks") { "1 thing needs you" in labels().first { it.startsWith("Cy, ") } }
         assertEquals(0, count("Need you"))
@@ -86,6 +88,7 @@ class SidebarDeskTest {
 
     @Test
     fun nobodyMovesUnderTheMouse() = openDesk(CROWD, width = 1440, height = 900) {
+        press(labels().first { it.startsWith("Everybody,") })
         see("Need you")
         val ada = y("Ada")
         mouse(rows("Ada").single().center)
@@ -105,11 +108,12 @@ class SidebarDeskTest {
 
     /** By itself a list goes along with its first row, and Kit would take the whole list to the top. */
     @Test
-    fun theListStaysWhereItIsRead() = openDesk(CROWD, width = 1440, height = 560) {
+    fun theListStaysWhereItIsRead() = openDesk(CROWD, width = 1440, height = 420) {
+        press(labels().first { it.startsWith("Everybody,") })
         see("Need you")
-        ui.onAllNodes(isRoot()).onFirst().performMouseInput { moveTo(Offset(120f, 300f)); scroll(40f) }
+        ui.onAllNodes(isRoot()).onLast().performMouseInput { moveTo(rows("Ada").single().center); scroll(40f) }
         ui.waitForIdle()
-        mouse(Offset(900f, 400f))
+        mouse(Offset(1400f, 300f))
         waitFor("the end of the list") { rows("Kit").size == 1 && rows("Kit").single().height > 20f }
         val eli = y("Eli")
         computer.answers["inbox.list"] = asks("Cy", "Dee", "Kit")
@@ -121,12 +125,13 @@ class SidebarDeskTest {
 
     @Test
     fun theOrderIsOfTheWholeTeam() = openDesk(CROWD, width = 1440, height = 900) {
+        press(labels().first { it.startsWith("Everybody,") })
         see("Need you")
         val from = rows("Ida").single().center
         val to = rows("Hal").single().center - Offset(0f, 12f)
-        ui.onAllNodes(isRoot()).onFirst().performMouseInput { moveTo(from); press(); moveTo(from + Offset(3f, 20f)); moveTo(from + (to - from) / 2f); moveTo(to - Offset(1f, 0f)); moveTo(to) }
+        ui.onAllNodes(isRoot()).onLast().performMouseInput { moveTo(from); press(); moveTo(from + Offset(3f, 20f)); moveTo(from + (to - from) / 2f); moveTo(to - Offset(1f, 0f)); moveTo(to) }
         ui.waitForIdle()
-        ui.onAllNodes(isRoot()).onFirst().performMouseInput { release() }
+        ui.onAllNodes(isRoot()).onLast().performMouseInput { release() }
         ui.waitForIdle()
         // Cy is not in Design now, and keeps its place there.
         assertEquals("""["ada","bo","fay","gus","cy","ida","hal","dee","eli","jo","kit"]""", sent("agents.arrange").getValue("agent_ids").toString())
@@ -134,6 +139,7 @@ class SidebarDeskTest {
 
     @Test
     fun aThreadOfSomebodyWhoStandsFirstOpens() = openDesk(CROWD, width = 1440, height = 900) {
+        press(labels().first { it.startsWith("Everybody,") })
         see("Need you")
         press("Spring covers, thread with Cy, ${labels().first { it.startsWith("Spring covers, thread with Cy, ") }.substringAfterLast(", ")}")
         waitFor("the thread to be asked for") { computer.params("bot_chats.entries").any { it.word("task_id") == "th1" } }

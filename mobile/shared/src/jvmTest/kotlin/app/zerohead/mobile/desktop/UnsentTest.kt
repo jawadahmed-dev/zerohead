@@ -17,7 +17,7 @@ class UnsentTest {
 
     @Test
     fun whatIsSentIsNotKept() = openDesk(OFFICE) { at ->
-        see("Spent this month")
+        see("Everybody")
         press("More")
         press("Inbox")
         see("Which colour should the housing be?")
@@ -98,7 +98,7 @@ class UnsentTest {
         var quits = 0
         var shown = 0
         fun quit() = main { at.desk.quitOrAsk({ shown++ }) { quits++ } }
-        see("Spent this month")
+        see("Everybody")
         quit()
         assertEquals(1 to 0, quits to shown)
         openAda()
@@ -122,7 +122,7 @@ class UnsentTest {
     /** A key is never written to the disk, so the update waits for it, and only for as long as it stands there. */
     @Test
     fun anUpdateWaitsForAKeyThatIsTyped() = openDesk(OFFICE + ("openrouter.status" to """{"key":{"set":false}}""")) { at ->
-        see("Spent this month")
+        see("Everybody")
         press("Settings")
         press("Apps and tools")
         scrollLast("Save and test key")

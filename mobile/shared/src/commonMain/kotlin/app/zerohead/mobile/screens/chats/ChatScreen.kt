@@ -91,7 +91,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 
 @Composable
-fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocus: Boolean = false, create: Boolean = false) {
+fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocus: Boolean = false, create: Boolean = false, /** It is there by itself, so it does not take the keyboard. */ resting: Boolean = false) {
     val api = here.api.chats
     val scope = here.key("chat/$task")
     val livePage = rememberLive(here.computer, scope, { BotChatChanges.one(it, task) }) { api.entries(task) }
@@ -106,13 +106,13 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     val files = rememberFiles(here, task, draft = scope)
     val focus = remember { FocusRequester() }
 
-    val desk = rememberDeskChat()
+    val desk = rememberDeskChat(beside = LocalPane.current?.whole == false)
     val drafts = LocalDesk.current?.drafts
     val draft = rememberTextFieldState(drafts?.get(scope).orEmpty())
     if (drafts != null) LaunchedEffect(draft, scope) { snapshotFlow { draft.text.toString() }.collect { drafts.set(scope, it) } }
     var key by rememberSaveable(scope) { mutableStateOf(newKey()) }
     var lastSubmission by rememberSaveable(scope) { mutableStateOf<String?>(null) }
-    var focusBox by remember(scope) { mutableStateOf(autofocus || desk != null) }
+    var focusBox by remember(scope) { mutableStateOf(autofocus || desk != null && !resting) }
     val threadKeys = remember(scope) { mutableMapOf<Long?, String>() }
     var quote by rememberSaveable(scope) { mutableStateOf(drafts?.quote(scope)?.seq) }
     var quoteText by rememberSaveable(scope) { mutableStateOf(drafts?.quote(scope)?.text.orEmpty()) }
@@ -509,8 +509,9 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     if (desk != null) {
         ChatKeys(desk, { latest() }) { (writable && giving != null).also { if (it) newTask() } }
         OlderByItself(list, live != null && jump == null && !filling && paging.error == null && (older ?: page?.hasBefore ?: false)) { loadOlder(OLDER_AT_ONCE) }
-        // The sidebar is the way to the others, so Esc does not leave a main chat. It drops a quote.
-        Back(quote != null || chat?.isMain == true) { quote = null }
+        // The bar is the way to the others, so Esc does not leave a main chat. It drops a quote.
+        // It belongs to what stands over the chat first.
+        Back((quote != null || chat?.isMain == true) && here.over?.everybody != true) { quote = null }
     }
     ChatFrame(here, desk, chat?.agentId, name, taskResults) { sides ->
     Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(writable && !sending.busy, { over = it }, files::select)) {
@@ -546,7 +547,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     chat.retrySeq?.let { seq ->
                         OutlineButton("Try again", enabled = !work.busy) { work.run { api.retry(task, seq); refresh() } }
                     }
-                    // In a window the sidebar and the panel have them.
+                    // In a window the list of everybody and the panel have them.
                     if (chat.isMain && desk == null) {
                         val knownWork = entries.flatMap { it.work }.mapNotNull { it.thread?.taskId }.toSet()
                         ChatWork(here, orderedThreads(row?.threads.orEmpty()).filter { it.taskId !in knownWork && it.state != "not_sent" }.map { thread ->

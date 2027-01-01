@@ -5,11 +5,13 @@ package app.zerohead.mobile.desktop
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performMouseInput
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.TestPhone
@@ -19,7 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The owner's order of the team in the sidebar. */
+/** The owner's order of the team in the list of everybody. */
 class TeamDragTest {
     private val team = ANSWERS + mapOf(
         "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":86"),
@@ -35,7 +37,11 @@ class TeamDragTest {
             ${agentJson("a4", "Mo", "Draws", ""","team_id":"g1"""")},${agentJson("a1", "Ada", "Writes", ""","team_id":"g1"""")}]}"""
 
     private fun TestPhone.row(name: String): Offset =
-        ui.onAllNodes(hasContentDescription("$name,", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).onFirst().fetchSemanticsNode().boundsInRoot.center
+// The last one is in the list, and the first one in the bar.
+        ui.onAllNodes(SemanticsMatcher("$name’s row") { node -> SemanticsActions.OnClick in node.config && node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.any { it.startsWith("$name,") } })
+            .fetchSemanticsNodes().last().boundsInRoot.center
+
+    private fun TestPhone.everybody() = press(labels().first { it.startsWith("Everybody,") })
 
     private fun TestPhone.carry(from: Offset, to: Offset, picture: String? = null) {
         ui.onAllNodes(isRoot()).onFirst().performMouseInput {
@@ -50,6 +56,7 @@ class TeamDragTest {
     @Test
     fun aRowIsDraggedToAnotherPlace() = openDesk(team) {
         see("Lea,")
+        everybody()
         computer.answers["agents.list"] = moved
         carry(row("Mo"), row("Ada") - Offset(0f, 12f), "desk-team-held")
         assertEquals("""["a0","a3","a4","a1"]""", sent("agents.arrange").getValue("agent_ids").toString())
@@ -57,16 +64,17 @@ class TeamDragTest {
         assertTrue(computer.params("bot_chats.open").isEmpty() && computer.params("agents.update").isEmpty(), "a drag is no press")
         // Back where it was is no change, and beside the list is nowhere.
         carry(row("Mo"), row("Mo") + Offset(8f, 6f))
-        carry(row("Mo"), Offset(700f, 300f))
+        carry(row("Mo"), Offset(1200f, 300f))
         assertEquals(1, computer.params("agents.arrange").size)
     }
 
-    /** Each section is another [app.zerohead.mobile.shell.Here], and the sidebar stays. */
+    /** Each section is another [app.zerohead.mobile.shell.Here], and the bar stays. */
     @Test
     fun itIsDraggedFromAnySection() = openDesk(team) {
         see("Lea,")
         press("Tasks")
         press("Library")
+        everybody()
         carry(row("Mo"), row("Ada") - Offset(0f, 12f))
         assertEquals("""["a0","a3","a4","a1"]""", sent("agents.arrange").getValue("agent_ids").toString())
     }
@@ -74,6 +82,7 @@ class TeamDragTest {
     @Test
     fun anotherTeamIsAskedAbout() = openDesk(team) {
         see("Lea,")
+        everybody()
         // Her threads belong to her, so "after Ada" is under them.
         carry(row("Lea"), row("Supplier prices"))
         see("Move Lea to Design?")
@@ -88,6 +97,7 @@ class TeamDragTest {
     @Test
     fun nobodyGoesIntoATeamUnderThemselves() = openDesk(team) {
         see("Lea,")
+        everybody()
         carry(row("Kit"), row("Ada"))
         assertEquals(0, count("Move Kit to Design?"))
         // And out of one is asked about too.
@@ -100,7 +110,8 @@ class TeamDragTest {
     @Test
     fun altAndAnArrowMoveTheOneWithTheFocus() = openDesk(team) { at ->
         see("Lea,")
-        val row = ui.onAllNodes(hasContentDescription("Mo,", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus)).onFirst().fetchSemanticsNode()
+        everybody()
+        val row = ui.onAllNodes(hasContentDescription("Mo,", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus)).onLast().fetchSemanticsNode()
         main { assertTrue(row.config[SemanticsActions.RequestFocus].action!!()) }
         ui.waitForIdle()
         computer.answers["agents.list"] = moved
@@ -115,6 +126,7 @@ class TeamDragTest {
     @Test
     fun aComputerWithoutAnOrderHasNothingToDrag() = openDesk(team + ("connect.status" to ANSWERS.getValue("connect.status"))) {
         see("Lea,")
+        everybody()
         carry(row("Mo"), row("Ada") - Offset(0f, 12f))
         assertTrue(computer.params("agents.arrange").isEmpty())
     }

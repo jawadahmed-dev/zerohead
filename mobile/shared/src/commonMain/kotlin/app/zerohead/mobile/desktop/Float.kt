@@ -1,5 +1,6 @@
 package app.zerohead.mobile.desktop
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.mountains
@@ -35,7 +37,7 @@ import app.zerohead.mobile.theme.Ease
 import app.zerohead.mobile.theme.Zh
 import org.jetbrains.compose.resources.imageResource
 
-/* In a window the sidebar and what is opened beside a list float over the page, as the bar does on a phone. */
+/* In a window the bar at the bottom and what is opened beside a list float over the page, as the bar does on a phone. */
 
 /** Between what floats and the edge of the window. */
 internal val AIR = 10.dp
@@ -44,13 +46,12 @@ internal val FloatShape: Shape @Composable get() = corner(20.dp)
 
 /** Photocopy has no shadow, so it has a line. */
 @Composable
-internal fun Modifier.floats(): Modifier {
-    val shape = FloatShape
+internal fun Modifier.floats(shape: Shape = FloatShape): Modifier {
     return if (Zh.look.printed) background(Zh.colors.raised, shape).border(1.dp, Zh.colors.fieldLine, shape)
     else shadow(12.dp, shape, clip = false).background(Zh.colors.raised, shape).border(1.dp, Zh.colors.line, shape)
 }
 
-/** The landscape of Today lies under the sidebar too, so the window draws it and Today says how it stands. */
+/** The landscape of Today lies under the row at the top and the pane too, so the window draws it and Today says how it stands. */
 @Stable
 internal class Backdrop {
     /** Today's list, which carries the landscape away with it. Null while another section is open. */
@@ -64,7 +65,7 @@ internal val LocalBackdrop = staticCompositionLocalOf { Backdrop() }
 internal val BACKDROP = 216.dp
 
 @Composable
-internal fun Landscape(backdrop: Backdrop) {
+internal fun Landscape(backdrop: Backdrop, /** What lies over it at the right. The peaks stand beside that. */ taken: Dp) {
     val list = backdrop.list ?: return
     val colors = Zh.colors
     val printed = Zh.look.printed
@@ -72,11 +73,12 @@ internal fun Landscape(backdrop: Backdrop) {
     val noise = imageResource(Res.drawable.grain)
     val grain = remember(noise) { ShaderBrush(ImageShader(noise, TileMode.Repeated, TileMode.Repeated)) }
     val up by animateFloatAsState(if (backdrop.sun) 0f else 1.5f, if (Zh.still) snap() else tween(1400, easing = Ease), label = "sun")
+    val aside by animateDpAsState(if (taken > 0.dp) taken - 140.dp else 0.dp, if (Zh.still) snap() else tween(420, easing = Ease), label = "peaks")
     Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
         val high = BACKDROP.toPx()
         val gone = if (list.firstVisibleItemIndex > 0) high else list.firstVisibleItemScrollOffset.toFloat()
         if (gone < high) clipRect(bottom = high - gone) {
-            translate(top = -gone) { mountainScene(Size(size.width, high), colors, printed, art, grain, up, wide = 820.dp.toPx(), radius = 46.dp.toPx(), fade = 84.dp.toPx()) }
+            translate(top = -gone) { mountainScene(Size(size.width, high), colors, printed, art, grain, up, wide = 820.dp.toPx(), radius = 46.dp.toPx(), fade = 84.dp.toPx(), aside = aside.toPx()) }
         }
     }
 }

@@ -165,7 +165,7 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     }
 }
 
-/** What the switcher in the sidebar shows. */
+/** What the switcher at the top shows. */
 internal class Places(
     val all: List<Place>,
     val now: Place?,
@@ -245,7 +245,7 @@ private fun Nowhere(all: List<Place>, state: DesktopState) {
     }
     Frame("Which one do you want to open?", "zerohead runs in more than one place on this computer") {
         Card { Column { all.forEachIndexed { at, place -> ListRow(place.name, place.note, { state.show(place) }, line = at < all.lastIndex) } } }
-        Text("You can change this later, at the top of the sidebar.", style = Zh.type.small, color = Zh.colors.textMuted)
+        Text("You can change this later, at the top left of the window.", style = Zh.type.small, color = Zh.colors.textMuted)
     }
 }
 
