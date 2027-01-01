@@ -38,7 +38,9 @@ internal class Sized(val name: String, val label: String, val usual: Dp, val lea
 
 internal val SIDEBAR = Sized("zerohead.sidebar_width", "Width of the sidebar", 256.dp, 200.dp, 440.dp, 380.dp)
 internal val CHAT_PANEL = Sized("zerohead.bot_panel_width", "Width of the panel", 300.dp, 264.dp, 720.dp, 380.dp)
-internal val LIST_PANE = Sized("zerohead.list_width", "Width of the list", 392.dp, 300.dp, 720.dp, 440.dp)
+/** Today's path beside what is opened from it. */
+internal val TODAY_PANE = Sized("zerohead.today_width", "Width of Today", 560.dp, 400.dp, 860.dp, 400.dp)
+internal val LIST_PANE = Sized("zerohead.list_width", "Width of the list", 452.dp, 300.dp, 720.dp, 440.dp)
 
 /** How wide a [Sized] part is now, kept as soon as it changes. */
 @Stable
@@ -79,7 +81,7 @@ internal fun Edge(part: Sized, width: KeptWidth, room: Dp, wider: Int = 1, line:
     var dragged by remember { mutableStateOf(false) }
     val colors = Zh.colors
     val now = width.now(room)
-    Box(Modifier.zIndex(1f).width(if (line) 1.dp else 0.dp).fillMaxHeight().background(if (line) colors.line else colors.page), Alignment.Center) {
+    Box(Modifier.zIndex(1f).width(if (line) 1.dp else 0.dp).fillMaxHeight().then(if (line) Modifier.background(colors.line) else Modifier), Alignment.Center) {
         Box(
             Modifier.requiredWidth(11.dp).fillMaxHeight().hoverable(source).pointerHoverIcon(desk.sideways)
                 .pointerInput(part, room, wider) {

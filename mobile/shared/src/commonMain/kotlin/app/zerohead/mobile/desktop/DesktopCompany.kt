@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -41,12 +43,14 @@ import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.chats.KeepSending
 import app.zerohead.mobile.screens.connectors.ConnectorsScreen
 import app.zerohead.mobile.screens.data.HoldBanner
+import app.zerohead.mobile.screens.home.HomeScreen
 import app.zerohead.mobile.screens.inbox.InboxScreen
 import app.zerohead.mobile.screens.library.LibraryScreen
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
 import app.zerohead.mobile.screens.settings.UpdateLine
 import app.zerohead.mobile.screens.tasks.RunsScreen
+import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.tasks.TasksScreen
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutinesScreen
@@ -61,6 +65,7 @@ import app.zerohead.mobile.shell.allScreens
 import app.zerohead.mobile.shell.rememberNotice
 import app.zerohead.mobile.shell.rememberOverview
 import app.zerohead.mobile.shell.screen
+import app.zerohead.mobile.theme.Turned
 import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.Serializable
 
@@ -73,6 +78,7 @@ import kotlinx.serialization.Serializable
  * right, and on a narrow one the whole place, as on a phone.
  */
 private fun listOf(section: Section): (@Composable (Here) -> Unit)? = when (section) {
+    Section.TODAY -> { here -> HomeScreen(here) }
     Section.TASKS -> { here -> TasksScreen(here) }
     Section.INBOX -> { here -> InboxScreen(here) }
     Section.RUNS -> { here -> RunsScreen(here) }
@@ -119,12 +125,15 @@ internal fun DesktopCompany(
     var keysShown by remember { mutableStateOf(false) }
     val over = remember { Over() }
 
-    CompositionLocalProvider(LocalCast provides all.cast, LocalTelemetry provides telemetry) {
+    val backdrop = remember { Backdrop() }
+
+    CompositionLocalProvider(LocalCast provides all.cast, LocalTelemetry provides telemetry, LocalBackdrop provides backdrop) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val room = maxWidth
             val side = rememberWidth(SIDEBAR)
+            Landscape(backdrop)
             Row(Modifier.fillMaxSize()) {
-                Box(Modifier.width(side.now(room)).fillMaxHeight().background(Zh.colors.side).semantics { isTraversalGroup = true }) { here?.let { Sidebar(it) } }
+                Box(Modifier.width(side.now(room)).fillMaxHeight().padding(start = AIR, top = AIR, bottom = AIR).floats().semantics { isTraversalGroup = true }) { here?.let { Sidebar(it) } }
                 Edge(SIDEBAR, side, room)
                 Column(Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }) {
                     Notices(rememberNotice(connection), computer.rpc::retryNow)
@@ -181,9 +190,10 @@ private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable 
     val at by nav.currentBackStackEntryAsState()
     val open = at?.destination?.hasRoute<NothingRoute>() == false
     val room = maxWidth
-    val both = room >= LIST_PANE.least + LIST_PANE.rest
+    val both = room >= part.least + part.rest
     var whole by rememberSaveable { mutableStateOf(false) }
-    val width = rememberWidth(LIST_PANE)
+    val part = if (here.sections.now == Section.TODAY) TODAY_PANE else LIST_PANE
+    val width = rememberWidth(part)
     val first = remember(at) { nav.previousBackStackEntry?.destination?.hasRoute<NothingRoute>() != false }
     val pane = Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) { nav.popBackStack(NothingRoute, inclusive = false) }
     val beside = remember(here) { here.beside(NothingRoute) }
@@ -191,13 +201,19 @@ private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable 
     val kept = rememberSaveableStateHolder()
     Row(Modifier.fillMaxSize()) {
         if (!open || (both && !whole)) Box(if (open) Modifier.width(width.now(room)).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) { kept.SaveableStateProvider("list") { list(beside) } }
-        if (open && both && !whole) Edge(LIST_PANE, width, room, line = true)
+        val floats = open && both && !whole
+        if (floats) Edge(part, width, room)
         // Always there, because it is what a press in the list opens something in.
-        Box(if (open) Modifier.weight(1f).fillMaxHeight() else Modifier.width(0.dp)) {
-            CompositionLocalProvider(LocalPane provides pane) {
-                NavHost(nav, NothingRoute, Modifier.fillMaxSize()) {
-                    screen<NothingRoute> {}
-                    allScreens(here)
+        Box(
+            if (!open) Modifier.width(0.dp)
+            else Modifier.weight(1f).fillMaxHeight().then(if (floats) Modifier.padding(start = 6.dp, top = AIR, end = AIR, bottom = AIR).floats().clip(FloatShape) else Modifier.background(Zh.colors.page)),
+        ) {
+            Turned(floats) {
+                CompositionLocalProvider(LocalPane provides pane) {
+                    NavHost(nav, NothingRoute, Modifier.fillMaxSize()) {
+                        screen<NothingRoute> {}
+                        allScreens(here)
+                    }
                 }
             }
         }
@@ -208,10 +224,11 @@ private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable 
 @Composable
 internal fun Here.nowShowing(): String? {
     val at by nav.currentBackStackEntryAsState()
-    val entry = at?.takeIf { sections.now == Section.TEAM } ?: return null
+    val entry = at?.takeIf { sections.now == Section.TEAM || sections.now == Section.TODAY } ?: return null
     return remember(entry) {
         when {
             entry.destination.hasRoute<ChatRoute>() -> entry.toRoute<ChatRoute>().task
+            entry.destination.hasRoute<TaskRoute>() -> entry.toRoute<TaskRoute>().id
             entry.destination.hasRoute<AgentRoute>() -> entry.toRoute<AgentRoute>().id
             else -> null
         }

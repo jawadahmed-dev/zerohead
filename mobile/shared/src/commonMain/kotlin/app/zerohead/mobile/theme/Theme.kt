@@ -89,7 +89,7 @@ val Ease = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 fun ZeroheadTheme(dark: Boolean = isSystemInDarkTheme(), choice: LookChoice = LookChoice.ASHFALL, still: Boolean = false, desk: Boolean = false, content: @Composable () -> Unit) {
     val look = remember(dark, choice) { Look(dark, choice) }
     val type = rememberType(look.printed, desk)
-    val colors = if (look.printed) if (dark) PhotocopyDark else PhotocopyLight else if (dark) AshfallDark else AshfallLight
+    val colors = colorsOf(look)
     CompositionLocalProvider(LocalLook provides look, LocalType provides type, LocalStill provides still, LocalMouse provides desk) {
         Painted(colors, content)
     }
@@ -106,6 +106,18 @@ private fun Painted(colors: Colors, content: @Composable () -> Unit) {
         LocalIndication provides press,
         content = content,
     )
+}
+
+private fun colorsOf(look: Look) = if (look.printed) if (look.dark) PhotocopyDark else PhotocopyLight else if (look.dark) AshfallDark else AshfallLight
+
+/**
+ * What floats over the page in a window is raised itself. Then what is a [Colors.page] in it is the
+ * surface it stands on, and what is [Colors.raised] is one step back. Off, and in a dialog, all is as usual.
+ */
+@Composable
+internal fun Turned(on: Boolean, content: @Composable () -> Unit) {
+    val look = Zh.look
+    Painted(remember(look, on) { colorsOf(look).let { if (on) it.turned() else it } }, content)
 }
 
 /** Another colour for the words and icons inside. */

@@ -39,6 +39,7 @@ import androidx.compose.ui.window.PopupProperties
 import app.zerohead.mobile.desktop.arrowKeys
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.theme.Turned
 import app.zerohead.mobile.theme.Zh
 
 /** Under what opened it, or above where there is no room, and never over the edge of the screen. With [at] from that point in it. */
@@ -78,13 +79,15 @@ fun Menu(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val place = with(density) { Beside(end, 8.dp.roundToPx(), 8.dp.roundToPx(), at) }
     Popup(place, onClose, PopupProperties(focusable = true)) {
-        val colors = Zh.colors
-        Column(
-            Modifier.arrowKeys().width(IntrinsicSize.Max).widthIn(min = minWidth, max = maxWidth).heightIn(max = 640.dp).clip(CardShape)
-                .background(colors.raised).border(1.dp, if (LocalInTicket.current) colors.fieldLine else colors.line, CardShape)
-                .verticalScroll(rememberScrollState()).padding(pad).semantics { paneTitle = title },
-            content = content,
-        )
+        Turned(false) {
+            val colors = Zh.colors
+            Column(
+                Modifier.arrowKeys().width(IntrinsicSize.Max).widthIn(min = minWidth, max = maxWidth).heightIn(max = 640.dp).clip(CardShape)
+                    .background(colors.raised).border(1.dp, if (LocalInTicket.current) colors.fieldLine else colors.line, CardShape)
+                    .verticalScroll(rememberScrollState()).padding(pad).semantics { paneTitle = title },
+                content = content,
+            )
+        }
     }
 }
 

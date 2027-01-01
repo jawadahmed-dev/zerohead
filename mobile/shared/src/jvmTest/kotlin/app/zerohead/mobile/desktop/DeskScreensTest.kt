@@ -37,8 +37,10 @@ private fun longChat(count: Int): String {
     return """{"has_before":false,"chat":{"task_id":"ch1","agent_id":"a1","title":"Ada","is_main":true,"generation":4,"last_seq":$count,"last_read_seq":$count,"state":"idle","asks":[]},"entries":[$entries]}"""
 }
 
+/** From Team, where a chat has all the room. From Today it opens beside the path. */
 internal fun TestPhone.openAda() {
     see("need you")
+    press("Team")
     press(ui.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes()
         .flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }.first { it.startsWith("Ada, ") })
     see("Message Ada")
@@ -184,7 +186,7 @@ class DeskScreensTest {
             val name = "$design-${look.file}"
             openDesk(WORKING, look, chosen = mapOf("zerohead.design" to design)) {
                 see("working")
-                see("Finished today")
+                see("Earlier today")
                 picture("today-$name")
                 check("Today, $name")
                 press("Tasks")

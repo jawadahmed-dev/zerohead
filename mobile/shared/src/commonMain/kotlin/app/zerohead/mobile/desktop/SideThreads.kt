@@ -52,7 +52,6 @@ import app.zerohead.mobile.screens.chats.ArchiveAnyway
 import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.chats.threadTone
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.json.JsonObject
 
@@ -103,12 +102,12 @@ private fun ThreadRow(here: Here, bot: BotRow, thread: BotThread, on: Boolean, l
     var going by remember { mutableStateOf<JsonObject?>(null) }
     val word = threadWord(thread)
     val tone = threadTone(thread.state)
-    val open = { here.sections.start(Section.TEAM, ChatRoute(thread.taskId, bot.name)) }
+    val open = { here.startBeside(ChatRoute(thread.taskId, bot.name)) }
     /** Its chat may be open, and then there is nothing to read in it any more. */
     fun gone() {
         here.all.bots.refresh()
         val main = bot.taskId
-        if (on && main != null) here.sections.start(Section.TEAM, ChatRoute(main, bot.name))
+        if (on && main != null) here.startBeside(ChatRoute(main, bot.name))
     }
     val acts = listOfNotNull(
         Act("Open", run = open),

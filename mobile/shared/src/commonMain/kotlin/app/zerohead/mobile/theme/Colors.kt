@@ -36,6 +36,11 @@ class Colors(
     val needsDisc: Color,
     val needsDiscText: Color,
 ) {
+    /** With the page and what is raised in each other's place (`Turned`). */
+    internal fun turned() = Colors(
+        page = raised, side = raised, raised = page, hover = hover, current = current, line = line, text = text, textSecondary = textSecondary, textMuted = textMuted, water = water, light = light, done = done, chart = chart, action = action, actionText = actionText, actionHover = actionHover, fieldLine = fieldLine, sky = sky, sceneGround = sceneGround, groundText = groundText, groundMuted = groundMuted, overlay = overlay, needsDisc = needsDisc, needsDiscText = needsDiscText,
+    )
+
     /** The sky behind a dialog's ridge. [calm] is the one for what stops or goes. */
     internal fun ticketSky(calm: Boolean): Color = if (calm) sky.copy(alpha = 0.6f).compositeOver(raised) else sky
 }

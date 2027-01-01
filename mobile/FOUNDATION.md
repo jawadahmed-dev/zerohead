@@ -71,7 +71,7 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 
 ## On a phone
 
-Some screens are the phone's own, chosen with `Zh.desk` where the two begin: `FeedScreen.kt` (Today), `PhoneTasks.kt`, `PhoneSpending.kt`, `PhoneTalk.kt`, `PhoneBrowser.kt`. Rules and words stay in `lib/` for both.
+Some screens are the phone's own, chosen with `Zh.desk` where the two begin: `PhoneTasks.kt`, `PhoneSpending.kt`, `PhoneTalk.kt`, `PhoneBrowser.kt`. Rules and words stay in `lib/` for both.
 
 - The path: `bend` and `trail` in `parts/Trail.kt`, and for lists `PathStep`, `PathName` and `PathFace` (`screens/approvals/NeedPath.kt`).
 - `Modifier.needs()` is the card of something that needs the owner, and nothing else.

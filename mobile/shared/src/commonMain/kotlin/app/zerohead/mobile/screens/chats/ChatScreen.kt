@@ -42,6 +42,7 @@ import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.field
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.startBeside
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.OutState
 import app.zerohead.mobile.desktop.Outgoing
@@ -72,6 +73,7 @@ import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
+import app.zerohead.mobile.parts.PaneButtons
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.RoleTag
 import app.zerohead.mobile.parts.Sides
@@ -89,7 +91,6 @@ import app.zerohead.mobile.screens.tasks.rememberAttempt
 import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
@@ -507,7 +508,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     // Also from a link, where the main chat is not under it.
                     val main = row?.taskId
                     if (main == null || here.nav.previousBackStackEntry?.destination?.hasRoute<ChatRoute>() == true) here.back()
-                    else here.sections.start(Section.TEAM, ChatRoute(main, name))
+                    else here.startBeside(ChatRoute(main, name))
                 }
                 chat?.let { AgentFace(it.agentId, name, ring = if (it.reply != null) Ring.WORKING else null, size = 46.dp) }
                 Column(Modifier.weight(1f)) {
@@ -534,6 +535,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     if (desk.fits) IconButton(Lucide.PanelRight, if (desk.panel) "Close $name’s panel" else "Open $name’s panel", key = Shortcut.PANEL, onClick = desk::turnPanel)
                     else IconButton(Lucide.PanelRight, "Open $name’s panel") { here.go(BotPanelRoute(it.agentId, name, task)) }
                 }
+                PaneButtons()
             }
             Hairline()
         }

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -56,7 +59,7 @@ import app.zerohead.mobile.lib.BudgetLevel
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.parts.BudgetBar
-import app.zerohead.mobile.parts.ControlShape
+import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
@@ -93,7 +96,7 @@ private fun needsWords(n: Int) = "$n ${if (n == 1) "thing needs" else "things ne
  * team with what each does now, and at the foot what is left of the money, More and Settings.
  */
 @Composable
-internal fun Sidebar(here: Here) = Column(Modifier.fillMaxSize().padding(6.dp)) {
+internal fun Sidebar(here: Here) = Column(Modifier.fillMaxSize().padding(8.dp)) {
     val sections = here.sections
     val some = here.company.id.isNotEmpty()
     Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
@@ -116,6 +119,14 @@ internal fun Sidebar(here: Here) = Column(Modifier.fillMaxSize().padding(6.dp)) 
     NavItem(Lucide.Settings, "Settings", sections.now == Section.SETTINGS) { go(here, Section.SETTINGS) }
 }
 
+private val RowShape: Shape @Composable get() = corner(12.dp)
+
+/**
+ * A chat or an agent's page from the sidebar. From Today it opens beside the path, and from anywhere
+ * else in Team, where it has all the room. Nothing that was open there is under it.
+ */
+internal fun Here.startBeside(route: Any) = sections.start(if (sections.now == Section.TODAY) Section.TODAY else Section.TEAM, route)
+
 /** Pressing the section that is open goes back to its first screen. */
 private fun go(here: Here, section: Section) {
     if (here.sections.now == section) here.nav.popBackStack(section.first, inclusive = false) else here.sections.open(section)
@@ -125,15 +136,15 @@ private fun go(here: Here, section: Section) {
 private fun NavItem(icon: ImageVector, text: String, on: Boolean, needs: Int = 0, onClick: () -> Unit) {
     val colors = Zh.colors
     Row(
-        Modifier.fillMaxWidth().clip(ControlShape).background(if (on) colors.current else Color.Transparent)
+        Modifier.fillMaxWidth().clip(RowShape).background(if (on) colors.current else Color.Transparent)
             .pointerHoverIcon(PointerIcon.Hand).selectable(on, role = Role.Tab, onClick = onClick)
             .semantics(mergeDescendants = true) { if (needs > 0) contentDescription = "$text, ${needsWords(needs)}" }
-            .heightIn(min = 28.dp).padding(horizontal = 8.dp),
-        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+            .heightIn(min = 32.dp).padding(horizontal = 10.dp),
+        Arrangement.spacedBy(11.dp), Alignment.CenterVertically,
     ) {
-        Icon(icon, size = 17.dp, color = colors.text)
+        if (needs > 0) Box(Modifier.size(17.dp), Alignment.Center) { NeedsDisc(needs, Modifier.requiredHeight(22.dp).requiredWidthIn(min = 22.dp)) }
+        else Icon(icon, size = 17.dp, color = colors.text)
         Text(text, Modifier.weight(1f), Zh.type.body.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight(if (on) 650 else 500)), colors.text, maxLines = 1)
-        if (needs > 0) NeedsDisc(needs)
     }
 }
 
@@ -172,8 +183,8 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
                     // The threads belong to it, so they are carried with it and a line to drop at stands under them.
                     Column(drag?.row(agent, keys) ?: Modifier) {
                         TeammateRow(agent, bot, all.lines[agent.id], all.needsOf[agent.id] ?: 0, here.showing(agent, bot)) {
-                            if (!canChat(agent)) here.sections.start(Section.TEAM, AgentRoute(agent.id))
-                            else work.run { here.sections.start(Section.TEAM, ChatRoute(bot?.taskId ?: here.api.chats.open(agent.id).taskId, agent.name)) }
+                            if (!canChat(agent)) here.startBeside(AgentRoute(agent.id))
+                            else work.run { here.startBeside(ChatRoute(bot?.taskId ?: here.api.chats.open(agent.id).taskId, agent.name)) }
                         }
                         if (bot != null) SideThreads(here, bot)
                     }
@@ -211,7 +222,7 @@ private fun TeammateRow(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int
         agent.name, tag.takeIf { it.isNotEmpty() && line?.text?.startsWith("$it, ") != true }, line?.text, if (waits > 0) needsWords(waits) else if (new > 0) "$new new" else null,
     ).joinToString(", ")
     Row(
-        modifier.fillMaxWidth().clip(ControlShape).background(if (on) colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
+        modifier.fillMaxWidth().clip(RowShape).background(if (on) colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
             .selectable(on, role = Role.Tab, onClick = onClick).semantics(mergeDescendants = true) { contentDescription = words }
             .heightIn(min = 34.dp).padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
         Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
