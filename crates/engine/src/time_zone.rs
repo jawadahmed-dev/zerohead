@@ -109,6 +109,13 @@ fn words(zone: &TimeZone, ms: i64, pattern: &str) -> String {
     )
 }
 
+/// When the day of `ms` began there.
+pub fn day_began(zone: &TimeZone, ms: i64) -> i64 {
+    Timestamp::from_millisecond(ms)
+        .and_then(|at| at.to_zoned_datetime(zone.clone()).start_of_day())
+        .map_or(ms, |day| day.timestamp().as_millisecond())
+}
+
 pub fn time_in_words(zone: &TimeZone, ms: i64) -> String {
     words(zone, ms, "%F %T")
 }
@@ -146,6 +153,16 @@ mod tests {
             None
         );
         assert_eq!(program_zone_for(&host, &json!({}), &host), None);
+    }
+
+    #[test]
+    fn a_day_begins_at_the_owners_midnight() {
+        let at = |s: &str| s.parse::<Timestamp>().unwrap().as_millisecond();
+        let zone = named("America/New_York").unwrap();
+        assert_eq!(
+            day_began(&zone, at("2026-07-01T03:45:00Z")),
+            at("2026-06-30T04:00:00Z")
+        );
     }
 
     #[test]

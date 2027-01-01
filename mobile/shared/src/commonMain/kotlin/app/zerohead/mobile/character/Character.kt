@@ -52,7 +52,7 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /** A second in which each pose says what it is, for one that stands still. */
-private const val STILL_AT = 1.6f
+internal const val STILL_AT = 1.6f
 
 /** The web draws its fur at no more than two pixels for each of its own. The eyes stay sharp. */
 private const val MOST_DENSE = 2f

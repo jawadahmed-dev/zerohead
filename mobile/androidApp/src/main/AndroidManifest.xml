@@ -7,6 +7,9 @@
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- The live status may stay on the lock screen and beside the clock (Android 16). Android asks nobody for it. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+
     <!-- Before this phone changes who can open the computers it asks for the finger, the face or the screen lock. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 

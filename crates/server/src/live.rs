@@ -7,16 +7,17 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 use zerohead_core::{
-    Agent, AgentHold, AgentStatus, Approval, ApprovalId, ApprovalStatus, BudgetScope, CompanyId,
-    Connector, ConnectorKind, Event, InboxItem, InboxItemKind, InboxItemSource, LiveState, Purpose,
-    RoutineNotify, Run, RunEvent, RunId, RunStatus, Task, TaskId, TaskStatus, TriggerRule,
-    WorkStep, enum_str, inbox_body_preview, now_ms, text_contains_question,
+    Agent, AgentHold, AgentId, AgentStatus, Approval, ApprovalId, ApprovalStatus, BudgetScope,
+    CompanyId, Connector, ConnectorKind, Event, InboxItem, InboxItemKind, InboxItemSource,
+    LiveState, Purpose, RoutineNotify, Run, RunEvent, RunId, RunStatus, Task, TaskId, TaskStatus,
+    TriggerRule, WorkStep, enum_str, inbox_body_preview, now_ms, text_contains_question,
 };
 use zerohead_engine::Published;
 use zerohead_engine::openrouter::needs_install_key;
 use zerohead_store::{RunFilter, TaskFilter, WorkEnd};
 
 use crate::AppState;
+use crate::live_card::{self, Act, Busy, Card, Halt, Steps, Waits};
 use crate::push::{self, Notice};
 
 const WINDOW_MS: i64 = 30_000;
@@ -57,6 +58,8 @@ struct Need {
     key: String,
     kind: NeedKind,
     task_id: Option<TaskId>,
+    /// Who waits, where it is one agent.
+    agent_id: Option<AgentId>,
 }
 
 struct Worker {
@@ -68,6 +71,8 @@ struct Worker {
 struct Alert {
     id: String,
     notice: Notice,
+    /// Who asks, when it waits for an answer.
+    asks: Option<AgentId>,
 }
 
 struct Picture {
@@ -91,6 +96,7 @@ struct LiveNotice {
     navigate: String,
     fingerprint: String,
     need_keys: BTreeSet<String>,
+    card: Option<Card>,
 }
 
 #[derive(Default)]
@@ -383,6 +389,7 @@ fn queue_live(state: &AppState, company: &CompanyId, notice: &LiveNotice) {
             &notice.title,
             &notice.body,
             &notice.navigate,
+            notice.card.as_ref(),
         );
     });
 }
@@ -487,12 +494,14 @@ fn load(
             key: "spend_fault".into(),
             kind: NeedKind::SpendFault,
             task_id: None,
+            agent_id: None,
         });
     } else if company_budget {
         needs.push(Need {
             key: "company_budget".into(),
             kind: NeedKind::CompanyBudget,
             task_id: None,
+            agent_id: None,
         });
     }
 
@@ -515,6 +524,7 @@ fn load(
                 key: format!("tool:{}", enum_str(&harness.harness)),
                 kind: NeedKind::Tool,
                 task_id: None,
+                agent_id: None,
             });
         }
     }
@@ -534,6 +544,7 @@ fn load(
             key: "openrouter".into(),
             kind: NeedKind::OpenRouter,
             task_id: None,
+            agent_id: None,
         });
     }
 
@@ -544,6 +555,7 @@ fn load(
             key: format!("approval:{}", approval.id),
             kind: NeedKind::Approval,
             task_id: approval.task_id.clone(),
+            agent_id: Some(approval.agent_id.clone()),
         });
     }
 
@@ -571,6 +583,7 @@ fn load(
             key: format!("team_task:{}", task.id),
             kind: NeedKind::TeamTask,
             task_id: Some(task.id.clone()),
+            agent_id: None,
         });
         // A bot can have made it in a chat, and its title is written there.
         let from_chat = db
@@ -592,6 +605,7 @@ fn load(
                 body: clip(&body, 200),
                 navigate: format!("/tasks/{}", task.id),
             },
+            asks: None,
         });
     }
 
@@ -616,6 +630,7 @@ fn load(
             key: format!("composio:{}", connector.id),
             kind: NeedKind::ExpiredAccount,
             task_id: None,
+            agent_id: None,
         });
         if needed.contains(&connector.id.to_string()) {
             accounts.push(Alert {
@@ -625,6 +640,7 @@ fn load(
                     body: clip(&format!("{} needs signing in again.", connector.name), 200),
                     navigate: format!("/connectors/{}", connector.id),
                 },
+                asks: None,
             });
         }
     }
@@ -635,6 +651,7 @@ fn load(
                 key: format!("trigger:{}", trigger.id),
                 kind: NeedKind::HeldTrigger,
                 task_id: None,
+                agent_id: None,
             });
         }
     }
@@ -660,6 +677,7 @@ fn load(
                 key: format!("held_team:{}", budget.id),
                 kind: NeedKind::HeldTeam,
                 task_id: None,
+                agent_id: None,
             });
         }
     }
@@ -670,6 +688,7 @@ fn load(
                 key: format!("held:{}", agent.id),
                 kind: NeedKind::HeldAgent,
                 task_id: None,
+                agent_id: Some(agent.id.clone()),
             });
         }
     }
@@ -686,6 +705,7 @@ fn load(
                 key: format!("proposal:{}", proposal.id),
                 kind: NeedKind::Proposal,
                 task_id: None,
+                agent_id: None,
             });
         }
     }
@@ -696,6 +716,7 @@ fn load(
                 key: format!("run:{}", run.id),
                 kind: NeedKind::FailedRun,
                 task_id: run.task_id.clone(),
+                agent_id: Some(run.agent_id.clone()),
             });
         }
     }
@@ -725,6 +746,48 @@ fn load(
     );
     let working = workers_of(state, company, &db, &agents, &running, steps);
 
+    let halt = if spend_fault {
+        Some(Halt::Fault)
+    } else {
+        company_budget.then_some(Halt::Budget)
+    };
+    let asks: Vec<&Alert> = (questions.iter())
+        .chain(&action_needed)
+        .chain(&summary.alerts)
+        .collect();
+    let total_questions = questions.len() + summary.extra_questions;
+    let total_action_needed = action_needed.len() + summary.extra_action_needed;
+    let waiting = (needs.iter().find_map(|need| need.agent_id.as_ref()))
+        .or_else(|| asks.iter().find_map(|alert| alert.asks.as_ref()))
+        .and_then(|id| agents.iter().find(|agent| agent.id == *id))
+        .map(|agent| (agent.id.clone(), agent.name.clone()));
+    let what = count_line(
+        &needs,
+        summary.decisions,
+        total_questions,
+        total_action_needed,
+        0,
+    );
+    let busy = busy_of(state, &db, &agents, &running);
+    let mut card = live_card::card(
+        halt,
+        Waits {
+            count: needs.len() + summary.decisions + total_questions + total_action_needed,
+            agent: waiting,
+            what: what.as_deref(),
+        },
+        &busy,
+        done_today(state, &tasks, &recent),
+        steps_of(&db, &busy),
+        agents.first().map(|agent| &agent.id),
+    );
+    if let Some(face) = card.as_mut().and_then(|card| card.face.as_mut())
+        && let Ok(bot) = db.bot(&face.id)
+        && let Some(look) = bot.look
+    {
+        (face.shape, face.color) = (Some(look.shape), Some(look.color));
+    }
+
     let mut picture = compose(
         spend_fault || company_budget,
         needs,
@@ -740,7 +803,85 @@ fn load(
         summary.alerts,
     );
     picture.work = work_news(state, company, &db, &agents);
+    if picture.phase != Phase::Quiet
+        && let Some(card) = card
+    {
+        let drawn = serde_json::to_string(&card).map_err(|error| error.to_string())?;
+        picture.notice.fingerprint.push_str(&drawn);
+        picture.notice.card = Some(card);
+    }
     Ok(picture)
+}
+
+/// Who is at work, for the card. A bot the owner muted is not shown for what it does in a chat.
+fn busy_of(
+    state: &AppState,
+    db: &zerohead_store::CompanyDb,
+    agents: &[Agent],
+    running: &[Run],
+) -> Vec<Busy> {
+    let mut busy: Vec<Busy> = Vec::new();
+    for run in running {
+        if busy.iter().any(|busy| busy.id == run.agent_id)
+            || matches!(chat_step(state, db, run), Some(None))
+        {
+            continue;
+        }
+        let Some(agent) = agents.iter().find(|agent| agent.id == run.agent_id) else {
+            continue;
+        };
+        let doing = state.engine.doing_of_run(&run.id);
+        busy.push(Busy {
+            id: agent.id.clone(),
+            name: agent.name.clone(),
+            task_id: run.task_id.clone(),
+            step: doing.map(|(step, _)| step),
+            act: match run.purpose {
+                Some(Purpose::Summary) => Act::SumUp,
+                _ if doing.is_some_and(|(_, asking)| asking) => Act::Ask,
+                Some(Purpose::Chat) => Act::Answer,
+                _ => Act::Work,
+            },
+        });
+    }
+    // The one at the front stays there when another one begins.
+    busy.reverse();
+    busy
+}
+
+/// Tasks that are done and had their last run today, in the owner's time zone.
+fn done_today(state: &AppState, tasks: &[Task], recent: &[Run]) -> usize {
+    let began = zerohead_engine::time_zone::day_began(&state.engine.time_zone(), now_ms());
+    let ended: HashSet<&TaskId> = recent
+        .iter()
+        .filter(|run| run.finished_at.is_some_and(|at| at >= began))
+        .filter_map(|run| run.task_id.as_ref())
+        .collect();
+    tasks
+        .iter()
+        .filter(|task| task.status == TaskStatus::Done && ended.contains(&task.id))
+        .count()
+}
+
+/// Where the only one at work is, when its task is one of several steps (`plan/59`).
+fn steps_of(db: &zerohead_store::CompanyDb, busy: &[Busy]) -> Option<Steps> {
+    let [
+        Busy {
+            task_id: Some(task),
+            ..
+        },
+    ] = busy
+    else {
+        return None;
+    };
+    let steps = db.occasion_of_task(task).ok()??.steps;
+    let at = steps
+        .iter()
+        .position(|step| step.task_id.as_ref() == Some(task))?;
+    (steps.len() > 1).then_some(Steps {
+        at: at + 1,
+        of: steps.len(),
+    })
 }
 
 /// The end of work a bot started from a chat, once each. A name in a chat is what the owner or the
@@ -948,6 +1089,7 @@ fn inbox_summary(
                         body: clip(&format!("{agent_name}: {}", one_line(&item.title)), 200),
                         navigate: nav,
                     },
+                    asks: item.agent_id.clone(),
                 });
             }
             (InboxItemSource::Agent, InboxItemKind::ActionNeeded) => {
@@ -967,6 +1109,7 @@ fn inbox_summary(
                         body: clip(&format!("{agent_name}: {}", one_line(&item.title)), 200),
                         navigate: nav,
                     },
+                    asks: item.agent_id.clone(),
                 });
             }
             (InboxItemSource::Agent, InboxItemKind::Decision) => {
@@ -998,6 +1141,7 @@ fn inbox_summary(
                         body: clip(&body, 200),
                         navigate: "/inbox".into(),
                     },
+                    asks: item.agent_id.clone(),
                 });
             }
             (InboxItemSource::Agent, InboxItemKind::Review) => {
@@ -1019,6 +1163,7 @@ fn inbox_summary(
                         body: clip(&format!("{agent_name}: {}", one_line(&item.title)), 200),
                         navigate: nav,
                     },
+                    asks: None,
                 });
             }
             (InboxItemSource::Agent, InboxItemKind::Note) => {
@@ -1064,6 +1209,7 @@ fn inbox_summary(
                             body: clip(&body, 200),
                             navigate: nav,
                         },
+                        asks: None,
                     });
                 }
             }
@@ -1096,6 +1242,7 @@ fn inbox_summary(
                             body: clip(&body, 200),
                             navigate: nav,
                         },
+                        asks: None,
                     });
                 }
             }
@@ -1123,6 +1270,7 @@ fn inbox_summary(
                             body: clip(&one_line(&item.title), 200),
                             navigate: nav,
                         },
+                        asks: None,
                     });
                 }
             }
@@ -1137,6 +1285,7 @@ fn inbox_summary(
                         body: clip(&format!("{agent_name}: {}", item.title), 200),
                         navigate: "/inbox".into(),
                     },
+                    asks: None,
                 });
             }
             // Work of a chat is told there when it ends.
@@ -1170,6 +1319,7 @@ fn inbox_summary(
                         body,
                         navigate,
                     },
+                    asks: None,
                 });
             }
             (_, InboxItemKind::BotFile) => {
@@ -1201,6 +1351,7 @@ fn inbox_summary(
                         body: clip(&one_line(&item.title), 200),
                         navigate: nav,
                     },
+                    asks: None,
                 });
             }
             (_, InboxItemKind::SpendAnomaly) => {
@@ -1215,6 +1366,7 @@ fn inbox_summary(
                         body: clip(&body, 200),
                         navigate: "/inbox".into(),
                     },
+                    asks: None,
                 });
             }
             _ => {}
@@ -1352,6 +1504,7 @@ fn questions_of(
                 body,
                 navigate,
             },
+            asks: item.agent_id.clone(),
         });
     }
     out
@@ -1392,6 +1545,7 @@ fn action_needed_of(
                     body: "A part of your task failed and needs your help.".into(),
                     navigate: task_link(db, task_id),
                 },
+                asks: item.agent_id.clone(),
             });
             continue;
         }
@@ -1429,6 +1583,7 @@ fn action_needed_of(
                 body,
                 navigate,
             },
+            asks: item.agent_id.clone(),
         });
     }
     out
@@ -1589,6 +1744,7 @@ fn compose(
             navigate,
             fingerprint,
             need_keys,
+            card: None,
         },
         questions,
         action_needed,
@@ -1787,10 +1943,11 @@ fn close_notice() -> LiveNotice {
         navigate: "/".into(),
         fingerprint: "close".into(),
         need_keys: BTreeSet::new(),
+        card: None,
     }
 }
 
-fn count_word(n: usize) -> String {
+pub(crate) fn count_word(n: usize) -> String {
     NUMBER_WORDS
         .get(n)
         .copied()
@@ -1798,7 +1955,7 @@ fn count_word(n: usize) -> String {
         .unwrap_or_else(|| n.to_string())
 }
 
-fn capitalize(text: &str) -> String {
+pub(crate) fn capitalize(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
@@ -1810,7 +1967,7 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
@@ -1865,6 +2022,7 @@ mod tests {
             navigate: "/tasks/t1".into(),
             fingerprint: format!("work:{step}"),
             need_keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            card: None,
         }
     }
 
@@ -1911,6 +2069,7 @@ mod tests {
             key: "approval:1".into(),
             kind: NeedKind::Approval,
             task_id: None,
+            agent_id: None,
         }];
         let working = vec![
             Worker {
@@ -1958,6 +2117,7 @@ mod tests {
             key: "team_task:task-2".into(),
             kind: NeedKind::TeamTask,
             task_id: Some(TaskId::from("task-2")),
+            agent_id: None,
         }];
         assert_eq!(navigate_of(&needs, &[], 0, 0, 0), "/tasks/task-2");
     }
@@ -2032,6 +2192,7 @@ mod tests {
                 body: "Ada asks: the refund page?".into(),
                 navigate: "/tasks/task-1".into(),
             },
+            asks: None,
         };
         let team = Alert {
             id: "task-2".into(),
@@ -2040,6 +2201,7 @@ mod tests {
                 body: "Design has a task waiting: Landing.".into(),
                 navigate: "/tasks/task-2".into(),
             },
+            asks: None,
         };
         let account = Alert {
             id: "conn-1".into(),
@@ -2048,6 +2210,7 @@ mod tests {
                 body: "Gmail needs signing in again.".into(),
                 navigate: "/connectors/conn-1".into(),
             },
+            asks: None,
         };
         let picture = Picture {
             phase: Phase::Needs,
@@ -2077,6 +2240,7 @@ mod tests {
                     body: "Bo asks: which price?".into(),
                     navigate: "/tasks/task-9".into(),
                 },
+                asks: None,
             }],
             ..picture
         };
@@ -2121,6 +2285,7 @@ mod tests {
             key: "approval:1".into(),
             kind: NeedKind::Approval,
             task_id: None,
+            agent_id: None,
         }];
         let body = body_of(&needs, 1, 0, 1, 0, &[]);
         assert_eq!(body, "1 approval, 1 decision, 1 action needed waiting");

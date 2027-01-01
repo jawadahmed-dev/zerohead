@@ -10,6 +10,7 @@ import kotlinx.serialization.json.booleanOrNull
  * One notification. [path] is the place in the app it leads to. The live status has a [tag]: it
  * takes the place of the one with the same tag without a sound, or with [close] takes it away.
  * [computer] sent it, or null when nobody can tell. [from] is its name, where there are several.
+ * [card] is how a phone draws the live status, and null from a computer that does not say.
  */
 class PushNotice(
     val title: String,
@@ -19,8 +20,9 @@ class PushNotice(
     val close: Boolean = false,
     val computer: String? = null,
     val from: String? = null,
+    val card: LiveCard? = null,
 ) {
-    fun sentBy(computer: String?, from: String?) = PushNotice(title, body, path, tag, close, computer, from)
+    fun sentBy(computer: String?, from: String?) = PushNotice(title, body, path, tag, close, computer, from, card)
 
     /** Only the live status says which company it is about. */
     val company: String? get() = tag?.removePrefix(LIVE)
@@ -42,10 +44,10 @@ fun readNotice(text: String): PushNotice? {
     }
     val tag = message.text("tag")?.takeIf(liveTag::matches) ?: return null
     val close = (message["close"] as? JsonPrimitive)?.booleanOrNull == true
-    return PushNotice(shape?.text("title").clip(200, "zerohead"), shape?.text("body").clip(600, ""), path, tag, close)
+    return PushNotice(shape?.text("title").clip(200, "zerohead"), shape?.text("body").clip(600, ""), path, tag, close, card = readCard(message["card"] as? JsonObject))
 }
 
-private fun String?.clip(most: Int, otherwise: String): String {
+internal fun String?.clip(most: Int, otherwise: String): String {
     val clean = this?.map { if (it < ' ' && it != '\n' || it == '\u007f') ' ' else it }?.joinToString("")?.trim()
     return if (clean.isNullOrEmpty()) otherwise else if (clean.length > most) clean.take(most - 1) + "…" else clean
 }
