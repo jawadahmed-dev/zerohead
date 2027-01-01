@@ -3,7 +3,7 @@ title: Privacy policy
 description: What zerohead, this website and your zerohead account keep about you, why, and for how long.
 ---
 
-Updated 31 December 2026.
+Updated 1 January 2027.
 
 zerohead runs on your own computer. It stores your companies there. The AI tools and apps you use can receive messages, files and other parts of your work.
 
@@ -31,7 +31,7 @@ Your computer keeps each page with the company. When the card comes into view, y
 
 The desktop app keeps the last 12 pages you opened in memory until you quit. Anyone on that computer who knows a page’s local address can open it while it is there. Your browser may keep the address in its history. The page itself has no network access. If you choose to follow a link, your browser visits that address.
 
-Once a day, zerohead asks our download server for the latest version for your system. The server sees the network address and time of the request. You can turn the check off in **Settings → General → Updates**.
+Once a day, zerohead asks our download server for the latest version for your system. The server sees the network address and time of the request. In version 0.45.0 and older you can turn the check off in **Settings → General → Updates**. Later versions keep it in every mode, to update a zerohead that is 5 versions behind.
 
 ### Usage statistics
 

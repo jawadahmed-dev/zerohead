@@ -455,10 +455,10 @@ fn commands(
             "zerohead updates itself; `zerohead update --mode notify` to choose yourself.\n",
         ),
         Some(UpdateMode::Notify) => out.push_str(
-            "zerohead tells you when an update is ready; `zerohead update --mode auto` to let it update itself.\n",
+            "zerohead tells you when an update is ready, and installs it once it is 5 versions behind; `zerohead update --mode auto` to let it update itself.\n",
         ),
         Some(UpdateMode::Off) => out.push_str(
-            "zerohead updates only when you ask; `zerohead update --mode auto` to let it update itself.\n",
+            "zerohead updates only when you ask, or once it is 5 versions behind; `zerohead update --mode auto` to let it update itself.\n",
         ),
         None => {}
     }

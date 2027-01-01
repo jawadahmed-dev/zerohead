@@ -31,9 +31,10 @@ pub fn set_test_version(version: &str) {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum UpdateMode {
-    /// Only when the owner asks.
+    /// Only when the owner asks, or once the program is 5 releases behind.
     Off,
-    /// Checks every day; installs only when the owner presses Update.
+    /// Checks every day; installs only when the owner presses Update, or once it is
+    /// 5 releases behind.
     Notify,
     /// Checks every day and installs by itself.
     Auto,

@@ -153,9 +153,11 @@ An update must never cut a run short, never make an agent run again, and never w
 
 | Mode | Checks | Downloads | Applies |
 |---|---|---|---|
-| Off | Only when the owner asks | Only when the owner asks | Only when the owner asks |
+| Off | Every day, only to count (since 2027-01-01) | Only when the owner asks | Only when the owner asks |
 | Notify | Every day | Only when the owner presses Update | Only when the owner presses Update |
 | Automatic | Every day | When a later signed release appears | By itself, as in §5 |
+
+**Forced after 5 releases** (the owner, 2027-01-01): a program that is `FORCED_AFTER` (5) releases behind or more updates by itself in every mode, in the steps of automatic mode, so no run is cut short. The daily check counts the entries of the signed `notes.json` after the running version. Without verified notes nothing is forced. A skipped version (rolled back, unusable or unfinished) is never forced, so nothing is tried in a loop. Releases up to 0.45.0 do not have this.
 
 **Proposed default: automatic** (§10, question 1). An unset mode reads as the default, so the owner who installed with the command and never opened Settings is kept up to date.
 
