@@ -172,7 +172,7 @@ internal fun PhoneTasks(here: Here) {
                     }
                     group.label.isNotEmpty() -> item("group/${group.name}") { QuietHead("${group.label}, ${group.tasks.size}", Modifier.padding(top = 20.dp, bottom = 4.dp)) }
                 }
-                if (unfolded) jobRows(group.tasks, jobs, states, opened, { opened = opened.turned(it) }) { task, state, modifier -> Line(task, moving().then(modifier), state, part = jobs == null) }
+                if (unfolded) jobRows(group.tasks, jobs, states, opened, { opened = opened.turned(it) }) { task, state, modifier -> Line(task, moving().then(modifier), state, part = jobs?.alone(task) != false) }
             }
             item("week") {
                 val many = routines.value?.size ?: 0

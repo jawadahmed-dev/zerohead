@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -18,10 +20,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
@@ -34,6 +39,7 @@ import app.zerohead.mobile.lib.TaskState
 import app.zerohead.mobile.lib.TaskStates
 import app.zerohead.mobile.lib.partsNow
 import app.zerohead.mobile.lib.taskDescendants
+import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.lib.trailEnds
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.TaskBegan
@@ -71,7 +77,8 @@ internal fun trailWords(here: Here, trail: Trail): String {
     return when {
         top != null -> "Part of ${top.title}" + top.assigneeAgentId?.let { ", for ${here.all.nameOf(it)}" }.orEmpty()
         began?.kind == "chat" -> if (began.title.isEmpty()) "From your chat with ${here.all.nameOf(began.agentId)}" else "From “${began.title}”"
-        else -> "From ${began?.title.orEmpty()}"
+        began == null -> "Parts that need you or work now"
+        else -> "From ${began.title}"
     }
 }
 
@@ -125,7 +132,7 @@ private fun TaskStep(here: Here, task: Task, states: TaskStates, waits: Boolean 
     // What asks is further down, and it says so itself.
     val below = if (state.tone == Tone.YOU && !state.failed) taskDescendants(all, task.id) else emptySet()
     val who = task.assigneeAgentId?.let(here.all::nameOf) ?: here.all.teams.value.orEmpty().firstOrNull { it.id == task.assigneeTeamId }?.name
-    val words = if (below.isNotEmpty() && all.any { it.id in below && states(it).tone == Tone.YOU }) "A part needs you" else if (waits && task.open && state.tone == Tone.NONE && !state.failed) "Waits for the next step" else state.text
+    val words = if (below.isNotEmpty() && all.any { it.id in below && states(it).tone == Tone.YOU }) "A part needs you" else if (waits && task.open && (state.text == "Next up" || state.text == taskStatus(task.status))) "Waits for the next step" else state.text
     val light = Zh.colors.light
     Step(task.title, rich {
         if (who != null) append("$who · ")
@@ -184,9 +191,12 @@ internal fun TrailParts(here: Here, task: Task, all: List<Task>, states: TaskSta
 
 /** On a phone the way is one line with its faces until it is pressed. */
 @Composable
-internal fun TrailFold(here: Here, task: Task, trail: Trail, all: List<Task>, states: TaskStates, modifier: Modifier = Modifier.padding(horizontal = 16.dp)) {
+internal fun TrailFold(here: Here, task: Task, trail: Trail, all: List<Task>, states: TaskStates, share: Float, sides: Dp) {
+    if (trail.empty && partsNow(task, all, states).isEmpty()) return
     var open by rememberSaveable(task.id) { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth()) {
+    val high = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    // The characters go over the edge of their place, so the room beside them scrolls too.
+    Column(Modifier.fillMaxWidth().wider(10.dp).heightIn(max = high * share).verticalScroll(rememberScrollState()).padding(horizontal = sides + 10.dp)) {
         Row(
             Modifier.fillMaxWidth().press { open = !open }.semantics { stateDescription = if (open) "Open" else "Folded" }.heightIn(min = Finger),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
@@ -198,8 +208,10 @@ internal fun TrailFold(here: Here, task: Task, trail: Trail, all: List<Task>, st
             Icon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, size = 16.dp, color = Zh.colors.textMuted)
         }
         if (open) {
-            TrailSteps(here, task, trail, states)
-            TaskStep(here, task, states, current = true)
+            if (!trail.empty) {
+                TrailSteps(here, task, trail, states)
+                TaskStep(here, task, states, current = true)
+            }
             TrailParts(here, task, all, states)
         }
     }

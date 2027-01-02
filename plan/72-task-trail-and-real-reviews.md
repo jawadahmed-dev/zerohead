@@ -24,7 +24,7 @@ At the top of a task stands how it came to be: the chat, routine or trigger it b
 * On a phone and in a low window it is one line with the faces until it is pressed.
 * A long trail shows the first step and the last two, with the rest behind "2 more".
 * Under the title stand only the parts that go on or need the owner. The others are one line, "9 of 14 done".
-* A task from before its chat was kept begins with the top task.
+* A task from before its chat was kept begins with the top task. So does one of a trigger without steps after 30 days, when its event is deleted.
 
 ## 4. The list by job
 

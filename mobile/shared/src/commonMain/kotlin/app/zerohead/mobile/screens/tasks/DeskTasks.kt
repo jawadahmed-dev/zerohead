@@ -231,7 +231,7 @@ private fun TasksPage(here: Here, room: Dp) {
                     }
                 }
                 if (unfolded) jobRows(group.tasks, jobs, states, opened, { turn(it, it) }) { task, state, modifier ->
-                    DeskTaskRow(here, task, state, runs[task.id].orEmpty(), links[task.id].orEmpty(), costs[task.id], free, jobs == null, moving().then(modifier), on = task.id == open, alone = beside == null) { moves.move(task, it) }
+                    DeskTaskRow(here, task, state, runs[task.id].orEmpty(), links[task.id].orEmpty(), costs[task.id], free, jobs?.alone(task) != false, moving().then(modifier), on = task.id == open, alone = beside == null) { moves.move(task, it) }
                 }
             }
             // It has nothing to do with what was searched for.

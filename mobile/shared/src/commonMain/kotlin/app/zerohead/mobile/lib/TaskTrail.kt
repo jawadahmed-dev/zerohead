@@ -33,10 +33,18 @@ fun jobsOf(tasks: List<Task>): List<Job> {
     return parts[null].orEmpty().map { whole -> seen.add(whole.id); Job(whole, under(whole.id, 0)) }
 }
 
-/** What a whole is doing. One that waits for a part is at work while that part is. */
+/** What a whole is doing. A part that needs the owner, works or failed is named, because it is folded under it. */
 fun jobState(job: Job, state: (Task) -> TaskState, nameOf: (String) -> String): TaskState {
     val own = state(job.whole)
-    if (own.tone != Tone.NONE || own.failed || !job.whole.open) return own
-    val part = job.parts.firstOrNull { state(it.first).tone == Tone.ALIVE }?.first ?: return own
-    return TaskState("${part.assigneeAgentId?.let(nameOf) ?: "Somebody"} works on “${part.title}”", Tone.ALIVE)
+    if (own.tone == Tone.YOU || !job.whole.open) return own
+    val parts = job.parts.map { it.first to state(it.first) }
+    val (part, its) = parts.firstOrNull { it.second.tone == Tone.YOU }
+        ?: if (own.tone == Tone.ALIVE || own.failed) return own else parts.firstOrNull { it.second.tone == Tone.ALIVE } ?: parts.firstOrNull { it.second.failed } ?: return own
+    val who = part.assigneeAgentId?.let(nameOf) ?: "Somebody"
+    val words = when {
+        its.failed -> "$who could not finish “${part.title}”"
+        its.tone == Tone.YOU -> "$who needs you, for “${part.title}”"
+        else -> "$who works on “${part.title}”"
+    }
+    return TaskState(words, its.tone, its.failed)
 }

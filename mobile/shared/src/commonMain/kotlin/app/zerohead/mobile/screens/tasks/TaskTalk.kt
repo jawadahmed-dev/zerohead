@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -420,7 +419,7 @@ internal fun TaskTalk(here: Here, task: Task, changed: () -> Unit) {
             },
             typing || moved, room, here.onBack,
             { size -> AgentFace(task.assigneeAgentId, who ?: "Nobody", ring = when (state.tone) { Tone.YOU -> Ring.YOU; Tone.ALIVE -> Ring.WORKING; else -> null }, size = size) },
-            under = if (trail.empty) null else ({ TrailFold(here, task, trail, all, states) }),
+            under = { TrailFold(here, task, trail, all, states, 0.45f, 16.dp) },
         ) {
             IconButton(Lucide.PanelRight, "Details", color = Zh.colors.textSecondary, size = 19.dp) { details = true }
             more()
@@ -702,7 +701,7 @@ private fun TaskHead(here: Here, task: Task, tone: Tone, state: String, trail: T
                 }
             }
             if (!low) TrailParts(here, task, all, states)
-            else if (!trail.empty) TrailFold(here, task, trail, all, states, Modifier.heightIn(max = high * 0.3f).verticalScroll(rememberScrollState()))
+            else TrailFold(here, task, trail, all, states, 0.3f, 0.dp)
         }
     }
 

@@ -128,6 +128,8 @@ internal class Jobs(here: Here, tasks: List<Task>, private val states: TaskState
     ).map { it.whole }
 
     fun state(task: Task): TaskState = now[task.id] ?: states(task)
+    /** It has a row of its own, so that row says what it is a part of. */
+    fun alone(task: Task) = task.id in byId
     fun parts(task: Task): List<Pair<Task, Int>> = byId[task.id]?.parts.orEmpty()
 }
 
