@@ -280,6 +280,34 @@ class TasksTest {
         see("Ada gave Bo")
     }
 
+    private val fromAChat = PARTS + ("tasks.get" to PARTS.getValue("tasks.get").dropLast(1) + ""","began_in":{"kind":"chat","id":"main1","title":"","agent_id":"a3","words":"We need a launch page"}}""")
+
+    @Test
+    fun theWayToATaskFoldsOutOnAPhone() = openApp(fromAChat) {
+        open()
+        assertFalse(has("We need a launch page"))
+        press("Part of Launch page, for Kit")
+        see("Your chat with Kit")
+        see("You wrote: “We need a launch page”")
+        assertTrue(top("Your chat with Kit") < top("Launch page"))
+        picture("task-trail")
+        check("the way to a task")
+    }
+
+    /** One row for the whole, which says whose part needs him, and its parts when they are asked for. */
+    @Test
+    fun theListHasOneRowForAWhole() = openApp(PARTS) {
+        press("Tasks")
+        see("Launch page")
+        see("Bo asks, for “Buy one of each”")
+        assertFalse(has("Write down what shipping costs"))
+        picture("tasks-by-job")
+        press("1 of 5 parts done")
+        see("Write down what shipping costs")
+        picture("tasks-by-job-open")
+        check("the list by the whole")
+    }
+
     @Test
     fun theResultOfAPartFoldsOutInItsLine() = openApp(PARTS) {
         open()
@@ -422,7 +450,7 @@ class TasksTest {
     private fun TestPhone.open() {
         press("Tasks")
         see("View and filters")
-        if (!has("Compare the prices of three suppliers")) press("Finished, 1")
+        if (!has("Compare the prices of three suppliers")) press(if (has("1 of 5 parts done")) "1 of 5 parts done" else "Finished, 1")
         press("Compare the prices of three suppliers")
         see("Write to this task")
     }
