@@ -1,11 +1,20 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.49.1, including updates to the apps, the local server, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.49.2, including updates to the apps, the local server, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to choose when it installs them, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.49.2 — 2027-01-02
+
+### Fixed
+
+- **On Android, a page that an agent made opens in full** instead of an empty screen. This is in version 0.4.7 of the Android app.
+- **In chats and tasks, text wraps inside table cells** on the phone and desktop. If a table is still too wide, its headings and rows scroll sideways together.
+
+The Android app has version 0.4.8.
 
 ## 0.49.1 — 2027-01-02
 
