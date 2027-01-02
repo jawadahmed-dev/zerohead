@@ -1287,6 +1287,30 @@ impl CompanyDb {
                 comment.created_at,
                 Input::new(start, "comment", comment.id.as_str()),
             )?;
+            // He answered, so it waits for its agent now and its run can finish it.
+            if actor == &Actor::User && tool_run.is_none() && task.status == TaskStatus::InReview {
+                let patch = TaskPatch {
+                    status: Some(TaskStatus::Todo),
+                    ..TaskPatch::default()
+                };
+                let (before, after) = update_task_inner(&tx, task_id, patch)?;
+                insert_activity(
+                    &tx,
+                    &Actor::System,
+                    "task.updated",
+                    "task",
+                    task_id.as_str(),
+                    json!({"status": {"from": before.status, "to": after.status}}),
+                    comment.created_at,
+                )?;
+                super::inbox::sync_task_inbox(
+                    &tx,
+                    Some(&before),
+                    &after,
+                    &Actor::System,
+                    comment.created_at,
+                )?;
+            }
         }
         if actor == &Actor::User {
             super::inbox::close_open_questions_for_task(&tx, task_id, comment.created_at)?;

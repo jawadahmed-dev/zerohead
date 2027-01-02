@@ -549,6 +549,28 @@ async fn in_review_needs_something_for_the_owner_and_a_ready_part_is_done() {
         .find(|item| item["kind"] == "in_review" && item["task_id"] == task["id"])
         .expect("an Inbox item for the owner");
     assert_eq!(item["body"], "Check the draft before I send it.");
+    // A new ask takes the place of the old one in the Inbox.
+    let again = json!({"task_id": task["id"], "status": "in_review", "owner_action": "Pick one."});
+    org.tool("Worker", "task_update", again).await.unwrap();
+    let items = json!({"company_id": org.company_id});
+    let inbox = org.client.ok("inbox.list", items).await;
+    assert!(
+        inbox["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "in_review" && item["body"] == "Pick one.")
+    );
+    // His answer takes it out of review, so the run it starts can finish it.
+    let said = json!({"company_id": org.company_id, "task_id": task["id"], "body": "The first."});
+    org.client.ok("tasks.comment", said).await;
+    let now = org.task(&task).await;
+    assert_eq!(now["status"], "todo");
+    assert!(now.get("review_ask").is_none());
+    let mixed = json!({"task_id": task["id"], "status": "in_review", "parent_task_id": null});
+    let refused = org.tool("Worker", "task_update", mixed).await.unwrap_err();
+    assert!(refused.contains("first"), "{refused}");
+
     let on = json!({"task_id": task["id"], "status": "in_progress"});
     org.tool("Worker", "task_set_status", on).await.unwrap();
     assert!(org.task(&task).await.get("review_ask").is_none());
@@ -576,7 +598,7 @@ async fn in_review_needs_something_for_the_owner_and_a_ready_part_is_done() {
         .tool("Worker", "task_set_status", review.clone())
         .await
         .unwrap();
-    assert!(answer.contains("stays open"), "{answer}");
+    assert!(answer.contains("still open"), "{answer}");
     assert_eq!(org.task(&task).await["status"], "in_progress");
     let close = json!({"company_id": org.company_id, "task_id": part["id"], "status": "cancelled"});
     org.client.ok("tasks.update", close).await;

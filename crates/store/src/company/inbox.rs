@@ -1261,8 +1261,11 @@ pub(super) fn sync_task_inbox(
     // 2. Agent moved a task to In review.
     let review_cause = format!("task_in_review:{}", after.id);
     if after.status == TaskStatus::InReview {
-        let just_entered = before.is_none_or(|b| b.status != TaskStatus::InReview);
-        if just_entered && matches!(actor, Actor::Agent(_)) {
+        let asks_anew = before.is_none_or(|b| {
+            b.status != TaskStatus::InReview
+                || after.review_ask.is_some() && b.review_ask != after.review_ask
+        });
+        if asks_anew && matches!(actor, Actor::Agent(_)) {
             let mut body = match &after.review_ask {
                 Some(ask) => ask.clone(),
                 None => last_agent_comment_for_task(tx, &after.id)?

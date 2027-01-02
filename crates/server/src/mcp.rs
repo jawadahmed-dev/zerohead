@@ -1296,7 +1296,7 @@ const OWNER_ACTION_CHARS: usize = 300;
 
 fn stays_open(task: &Task) -> String {
     format!(
-        "Task #{} stays open until its parts, blockers and questions are over. You go on then.",
+        "Task #{} was left as it is: a part, a blocker or a question in it is still open.",
         task.number
     )
 }
@@ -3839,33 +3839,35 @@ impl Caller<'_> {
         if status != TaskStatus::InReview {
             return Ok(Ready::Set(status, None));
         }
+        if task.status.is_closed() {
+            return Err(format!("Task #{} is closed already.", task.number));
+        }
         let ask = owner_action
             .map(|ask| {
-                clip_error(
-                    &ask.split_whitespace().collect::<Vec<_>>().join(" "),
-                    OWNER_ACTION_CHARS,
-                )
+                let words = ask.split_whitespace().collect::<Vec<_>>().join(" ");
+                clip_error(&words, OWNER_ACTION_CHARS)
             })
             .filter(|ask| !ask.is_empty());
-        let to = self
+        let (to, ready) = self
             .db
             .hand_in(&task.id)
             .map_err(|error| error.to_string())?;
         match (to, ask) {
-            (HandIn::Owner, Some(ask)) => Ok(Ready::Set(status, Some(ask))),
+            (HandIn::Owner | HandIn::Same, Some(ask)) => Ok(Ready::Set(status, Some(ask))),
             (HandIn::Owner, None) => Err(format!(
                 "Task #{} was not changed: in_review means that the owner has to do something. \
                  When the work is finished, leave the status: zerohead marks it done when your run \
-                 ends. When he really has to act, call this again with owner_action.",
+                 ends. If it is in review already and he did what you asked, set it to done. When \
+                 he really has to act, call this again with owner_action.",
                 task.number
             )),
-            (_, Some(_)) => Err(format!(
+            (HandIn::Other, Some(_)) => Err(format!(
                 "Task #{} was not changed: it is work for another agent, which checks it. When \
                  only the owner can do something, call flag_for_owner with wait: true.",
                 task.number
             )),
-            (HandIn::Above, None) => Ok(Ready::Set(TaskStatus::Done, None)),
-            (HandIn::NotYet, None) => Ok(Ready::Stays),
+            (_, None) if ready => Ok(Ready::Set(TaskStatus::Done, None)),
+            (_, None) => Ok(Ready::Stays),
         }
     }
 
@@ -4086,6 +4088,19 @@ impl Caller<'_> {
                     open.join(", ")
                 ));
             }
+        }
+        // Who it is for depends on these, so they are changed first.
+        if status == Some(TaskStatus::InReview)
+            && (args.parent_task_id.is_some()
+                || args.assignee_agent_id.is_some()
+                || args.assignee_team_id.is_some()
+                || blocked_by.is_some())
+        {
+            return Err(
+                "Change the parent, the assignee or the blockers first, and set in_review in a \
+                 call of its own."
+                    .into(),
+            );
         }
         let (status, review_ask, note) = match status {
             Some(status) => match self.hand_in(&task, status, args.owner_action)? {

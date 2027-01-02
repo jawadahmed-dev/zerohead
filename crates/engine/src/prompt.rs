@@ -1435,7 +1435,8 @@ Use the zerohead tools:
 `include_subtasks: true` with `status: done` atomically marks open in-scope subtasks done too). A \
 task with open blockers cannot be set to done. When your run finishes and nothing is pending on \
 your task, zerohead marks it done, so leave finished work as it is. Use in_review only when the \
-owner has to do something before the work is over, and say what in `owner_action`. Work for another \
+owner has to do something before the work is over, and say what in `owner_action`. Once he did it, \
+set the task to done. Work for another \
 agent never goes to the owner for review: that agent checks it once it is done. Open child tasks \
 already keep a parent task open while delegated work runs — do not mark a parent task blocked just \
 because child tasks are open.
