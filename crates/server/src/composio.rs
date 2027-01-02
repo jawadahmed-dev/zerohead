@@ -442,7 +442,7 @@ pub(crate) async fn require_key(state: &AppState) -> Outcome<zc::Secret> {
     secret.ok_or_else(|| RpcError::invalid("Add your Composio API key in Settings first.").into())
 }
 
-/// The approved apps (`plan/72`). Nothing is asked of Composio, so the list is there before
+/// The approved apps (`plan/73`). Nothing is asked of Composio, so the list is there before
 /// anybody signed in, and while Composio is down.
 pub(crate) fn toolkits(p: &ComposioToolkitsParams) -> ComposioToolkitsResult {
     let words = p
@@ -1656,7 +1656,7 @@ async fn import_companies(
 
         let mut to_import = Vec::with_capacity(candidates.len());
         for acct in candidates {
-            // Only approved apps come in (`plan/72`).
+            // Only approved apps come in (`plan/73`).
             if zc::approved_app(&acct.toolkit_slug).is_none() {
                 skipped_all += 1;
                 continue;

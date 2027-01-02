@@ -989,7 +989,7 @@ async fn ask_for(server: &TestServer, token: &str, app: &str) -> (bool, String) 
     )
 }
 
-/// `plan/72`: a bot asks, the owner signs in, and only his answer goes on.
+/// `plan/73`: a bot asks, the owner signs in, and only his answer goes on.
 #[tokio::test]
 async fn a_bot_asks_for_an_app_and_only_a_connected_one_goes_on() {
     for chat in [true, false] {

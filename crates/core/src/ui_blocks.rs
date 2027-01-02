@@ -80,7 +80,7 @@ pub enum UiBlockPayload {
         #[serde(default)]
         interactive: bool,
     },
-    /// A bot asks for an approved app (`plan/72`, API level 91). Only the tool `connect_app` makes
+    /// A bot asks for an approved app (`plan/73`, API level 92). Only the tool `connect_app` makes
     /// it. The owner signs in from the card, and his answer goes on with the work.
     ConnectApp {
         app: String,

@@ -9,6 +9,6 @@ export type ComposioToolkit = { slug: string, name: string, description: string,
  */
 featured: boolean, 
 /**
- * The group it is listed under (API level 91).
+ * The group it is listed under (API level 92).
  */
 category?: string, };

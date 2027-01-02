@@ -85,7 +85,7 @@ pub struct ComposioToolkit {
     pub latest_version: Option<String>,
     /// Shown before the owner searches or opens a group.
     pub featured: bool,
-    /// The group it is listed under (API level 91).
+    /// The group it is listed under (API level 92).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
 }

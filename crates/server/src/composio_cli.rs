@@ -1,5 +1,5 @@
 //! Composio's CLI: find it, install it after the command is shown, sign in, and connect an app
-//! through it (`plan/28`, `plan/72`). Nothing here starts a run. The project key stays for triggers
+//! through it (`plan/28`, `plan/73`). Nothing here starts a run. The project key stays for triggers
 //! and for owners who already have one.
 //!
 //! A session key from `login --no-wait` lives only inside the task that waits with `login --key`.

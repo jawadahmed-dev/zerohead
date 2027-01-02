@@ -20,7 +20,7 @@ internal val APPROVED_APPS: String = run {
     }
 }
 
-private fun Map<String, String>.level91() = this + ("connect.status" to getValue("connect.status").replace(Regex("\"api_level\":\\d+"), "\"api_level\":91"))
+private fun Map<String, String>.level92() = this + ("connect.status" to getValue("connect.status").replace(Regex("\"api_level\":\\d+"), "\"api_level\":92"))
 
 internal val APPS = (ANSWERS + mapOf(
     "composio.toolkits" to APPROVED_APPS,
@@ -31,7 +31,7 @@ internal val APPS = (ANSWERS + mapOf(
     "connectors.list" to """{"connectors":[{"id":"k1","kind":"composio","name":"Google Drive","enabled":true,"composio":{"toolkit":"googledrive","account_status":"active","version":"unversioned"}}]}""",
     "connectors.calls" to """{"calls":[]}""",
     "connectors.grants" to """{"grants":[]}""",
-)).level91()
+)).level92()
 
 private const val MAIL_CONNECTED = """{"id":"k9","kind":"composio","name":"Gmail","enabled":true,"composio":{"toolkit":"gmail","account_status":"active","version":"unversioned"}}"""
 

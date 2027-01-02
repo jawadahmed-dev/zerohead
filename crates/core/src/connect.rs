@@ -224,9 +224,11 @@ use crate::ids::{AttachmentId, DeviceId, StandaloneChatId};
 /// Charts, page cards and `ui_blocks.read_page` (`plan/64`).
 /// Also the owner's time zone in `instance.settings`, `also` on daily and weekday routines,
 /// and `routine_times` on approvals of changes to several times a day (`plan/65`).
-pub const API_LEVEL: u32 = 91;
-/// The approved apps with their groups, and cards with which a bot asks for one (`plan/72`).
-pub const APPROVED_APPS_API_LEVEL: u32 = 91;
+/// 91: `review_ask` on `Task`, what the owner has to do on one in review, and `began_in` of
+/// `tasks.get`, the chat, routine or trigger the work came from (`plan/72`).
+/// 92: the approved apps with their groups, and cards with which a bot asks for one (`plan/73`).
+pub const API_LEVEL: u32 = 92;
+pub const APPROVED_APPS_API_LEVEL: u32 = 92;
 pub const TIME_ZONE_API_LEVEL: u32 = 90;
 pub const ACCOUNT_API_LEVEL: u32 = 90;
 pub const STEPS_API_LEVEL: u32 = 89;

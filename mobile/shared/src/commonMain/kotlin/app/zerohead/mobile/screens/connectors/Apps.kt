@@ -38,7 +38,7 @@ import app.zerohead.mobile.model.ComposioToolkit
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.theme.Zh
 
-/** How the apps to connect are shown. The owner chooses one (`plan/72`), and [appsLook] is that choice. */
+/** How the apps to connect are shown. The owner chooses one (`plan/73`), and [appsLook] is that choice. */
 internal enum class AppsLook {
     /** The popular ones, and the others folded by what they are for. */
     GROUPS,

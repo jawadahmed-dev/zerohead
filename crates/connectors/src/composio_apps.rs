@@ -1,4 +1,4 @@
-//! The apps an owner can connect, and nothing else (`plan/72`). The owner approves this list.
+//! The apps an owner can connect, and nothing else (`plan/73`). The owner approves this list.
 //! Each one signs in with a button: Composio provides its sign-in, so nobody registers anything.
 //! Checked against Composio's own list (`docs.composio.dev/toolkits`) on 2027-01-02.
 

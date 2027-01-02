@@ -35,7 +35,7 @@ import app.zerohead.mobile.theme.Zh
 internal val UiBlock.waits get() = status == "active" && (kind == "decision_card" || kind == "connect_app")
 
 /**
- * A bot asks for an app (`plan/72`). Signing in starts nothing: only **Go on** answers the bot, and
+ * A bot asks for an app (`plan/73`). Signing in starts nothing: only **Go on** answers the bot, and
  * the computer looks whether the app is connected before it does.
  */
 @Composable

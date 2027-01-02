@@ -94,7 +94,7 @@ impl CliError {
     }
 }
 
-/// Composio has a program for all three (`plan/72`). It calls the one for Windows experimental.
+/// Composio has a program for all three (`plan/73`). It calls the one for Windows experimental.
 pub fn sign_in_offered() -> bool {
     cfg!(any(
         target_os = "linux",
