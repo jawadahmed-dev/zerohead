@@ -1,7 +1,8 @@
 //! Where the work began that a task belongs to (`plan/72` §3), read from what was kept anyway.
 
 use rusqlite::{Connection, OptionalExtension};
-use zerohead_core::{TaskBegan, TaskBeganKind, TaskId};
+use zerohead_core::TaskId;
+use zerohead_core::rpc::{TaskBegan, TaskBeganKind};
 
 use crate::Result;
 use crate::company::CompanyDb;

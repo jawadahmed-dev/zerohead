@@ -280,16 +280,15 @@ class TasksTest {
         see("Ada gave Bo")
     }
 
-    private val fromAChat = PARTS + ("tasks.get" to PARTS.getValue("tasks.get").dropLast(1) + ""","began_in":{"kind":"chat","id":"main1","title":"","agent_id":"a3","words":"We need a launch page"}}""")
-
     @Test
-    fun theWayToATaskFoldsOutOnAPhone() = openApp(fromAChat) {
+    fun theWayToATaskFoldsOutOnAPhone() = openApp(PARTS) {
         open()
         assertFalse(has("We need a launch page"))
         press("Part of Launch page, for Kit")
         see("Your chat with Kit")
         see("You wrote: “We need a launch page”")
         assertTrue(top("Your chat with Kit") < top("Launch page"))
+        see("Kit · A part needs you")
         picture("task-trail")
         check("the way to a task")
     }

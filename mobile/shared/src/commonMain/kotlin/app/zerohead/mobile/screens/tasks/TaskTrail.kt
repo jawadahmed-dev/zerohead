@@ -33,6 +33,7 @@ import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.TaskState
 import app.zerohead.mobile.lib.TaskStates
 import app.zerohead.mobile.lib.partsNow
+import app.zerohead.mobile.lib.taskDescendants
 import app.zerohead.mobile.lib.trailEnds
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.TaskBegan
@@ -43,6 +44,7 @@ import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.rich
+import app.zerohead.mobile.parts.wider
 import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
@@ -83,7 +85,7 @@ internal fun TrailSteps(here: Here, task: Task, trail: Trail, states: TaskStates
     shown.forEachIndexed { index, step ->
         when (step) {
             is TaskBegan -> BeganStep(here, step)
-            is Task -> TaskStep(here, step, states(step), (trail.above.getOrNull(trail.above.indexOf(step) + 1) ?: task).open)
+            is Task -> TaskStep(here, step, states, waits = (trail.above.getOrNull(trail.above.indexOf(step) + 1) ?: task).open)
         }
         if (ends != null && index == 0) Box(Modifier.trailLine(0f).padding(start = FACE + 12.dp)) { TextLink("${steps.size - 3} more steps") { whole = true } }
     }
@@ -117,14 +119,18 @@ private fun BeganStep(here: Here, began: TaskBegan) {
 
 /** [waits]: what comes after it on the way is not over. */
 @Composable
-private fun TaskStep(here: Here, task: Task, state: TaskState, waits: Boolean = false) {
+private fun TaskStep(here: Here, task: Task, states: TaskStates, waits: Boolean = false, current: Boolean = false) {
+    val state = states(task)
+    val all = here.all.tasks.value.orEmpty()
+    // What asks is further down, and it says so itself.
+    val below = if (state.tone == Tone.YOU && !state.failed) taskDescendants(all, task.id) else emptySet()
     val who = task.assigneeAgentId?.let(here.all::nameOf) ?: here.all.teams.value.orEmpty().firstOrNull { it.id == task.assigneeTeamId }?.name
-    val words = if (waits && task.open && state.tone == Tone.NONE && !state.failed) "Waits for the next step" else state.text
+    val words = if (below.isNotEmpty() && all.any { it.id in below && states(it).tone == Tone.YOU }) "A part needs you" else if (waits && task.open && state.tone == Tone.NONE && !state.failed) "Waits for the next step" else state.text
     val light = Zh.colors.light
     Step(task.title, rich {
         if (who != null) append("$who · ")
         if (state.tone == Tone.YOU) colored(words, light) else append(words)
-    }, { here.go(TaskRoute(task.id)) }) { StepFace(here, task, state) }
+    }, if (current) null else ({ here.go(TaskRoute(task.id)) }), last = current, large = current) { StepFace(here, task, state) }
 }
 
 @Composable
@@ -134,13 +140,13 @@ private fun StepFace(here: Here, task: Task, state: TaskState) = AgentFace(
 )
 
 @Composable
-private fun Step(title: String, line: AnnotatedString, open: (() -> Unit)?, last: Boolean = false, face: @Composable () -> Unit) = Row(
-    (if (last) Modifier else Modifier.trailLine(38f)).fillMaxWidth().then(if (open != null) Modifier.press(onClick = open) else Modifier).heightIn(min = Finger).padding(top = 4.dp, bottom = 8.dp),
+private fun Step(title: String, line: AnnotatedString, open: (() -> Unit)?, last: Boolean = false, large: Boolean = false, face: @Composable () -> Unit) = Row(
+    (if (last) Modifier else Modifier.trailLine(40f)).fillMaxWidth().wider(10.dp).then(if (open != null) Modifier.press(onClick = open) else Modifier).heightIn(min = Finger).padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
     Arrangement.spacedBy(12.dp),
 ) {
     Box(Modifier.size(FACE), Alignment.Center) { face() }
     Column(Modifier.weight(1f)) {
-        Text(title, style = Zh.type.body.copy(lineHeight = 19.sp, fontWeight = FontWeight(600)), maxLines = 2)
+        Text(title, style = if (large) Zh.type.label else Zh.type.body.copy(lineHeight = 19.sp, fontWeight = FontWeight(600)), maxLines = 2)
         Text(line, style = Zh.type.small, color = Zh.colors.textSecondary, maxLines = 2)
     }
 }
@@ -161,7 +167,8 @@ internal fun Modifier.trailLine(from: Float): Modifier {
 internal fun TrailParts(here: Here, task: Task, all: List<Task>, states: TaskStates) {
     val now = partsNow(task, all, states)
     val shown = now.take(PARTS_NOW)
-    Column(Modifier.fillMaxWidth()) {
+    if (shown.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text("Parts that need you or work now", style = Zh.type.small, color = Zh.colors.textMuted)
         shown.forEachIndexed { index, part -> key(part.id) {
             val state = states(part)
             val who = part.assigneeAgentId?.let(here.all::nameOf)
@@ -171,7 +178,7 @@ internal fun TrailParts(here: Here, task: Task, all: List<Task>, states: TaskSta
                 if (state.tone == Tone.YOU) colored(state.text, light) else append(state.text)
             }, { here.go(TaskRoute(part.id)) }, last = index == shown.lastIndex) { StepFace(here, part, state) }
         } }
-        if (now.size > shown.size) Text("${now.size - shown.size} more parts need you or work now.", Modifier.padding(start = FACE + 12.dp), Zh.type.small, Zh.colors.textMuted)
+        if (now.size > shown.size) Text("And ${now.size - shown.size} more.", Modifier.padding(start = FACE + 12.dp), Zh.type.small, Zh.colors.textMuted)
     }
 }
 
@@ -192,7 +199,7 @@ internal fun TrailFold(here: Here, task: Task, trail: Trail, all: List<Task>, st
         }
         if (open) {
             TrailSteps(here, task, trail, states)
-            TaskStep(here, task, states(task))
+            TaskStep(here, task, states, current = true)
             TrailParts(here, task, all, states)
         }
     }
