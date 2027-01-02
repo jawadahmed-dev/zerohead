@@ -71,7 +71,7 @@ class LayoutTest {
         picture("desk-task")
         // Another one takes its place, and Back has nothing of the first one.
         press("Order the parts")
-        waitFor("the other task to be asked for") { computer.params("tasks.get").last().word("id") == "t1" || computer.params("tasks.get").last().word("task_id") == "t1" }
+        waitFor("the other task to be asked for") { computer.params("tasks.get").any { it.word("task_id") == "t1" } }
         assertEquals(1, count("Hide the list"))
         press("Hide the list")
         gone("More filters")
