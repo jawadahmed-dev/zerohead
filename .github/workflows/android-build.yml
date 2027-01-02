@@ -1,5 +1,8 @@
 name: Unsigned Android build
+# release-build.yml and release-android.yml call this. Run it by hand for a Google Play bundle of a branch:
+# `gh workflow run android-build.yml --ref <branch>`, artifact android-bundle. Neither file is signed.
 on:
+  workflow_dispatch:
   workflow_call:
     secrets:
       GOOGLE_SERVICES_JSON:
@@ -26,13 +29,21 @@ jobs:
           printf '%s' "$GOOGLE_SERVICES_JSON" > mobile/androidApp/google-services.json
       - name: Build
         working-directory: mobile
-        run: ./gradlew :androidApp:assembleRelease
+        run: ./gradlew :androidApp:assembleRelease :androidApp:bundleRelease
       - name: Check the package, version and build number
         run: bash scripts/check-apk.sh mobile/androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: android-unsigned
           path: mobile/androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 21
+          compression-level: 0
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-bundle
+          path: mobile/androidApp/build/outputs/bundle/release/androidApp-release.aab
           if-no-files-found: error
           retention-days: 21
           compression-level: 0
