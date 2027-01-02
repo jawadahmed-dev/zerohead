@@ -13,9 +13,19 @@ on:
     branches: [main]
     paths: ["mobile/**", "!**.md", ".github/workflows/mobile.yml"]
   workflow_dispatch:
+    inputs:
+      iphone_on:
+        description: 'The machine of the iPhone job. Blacksmith uses up the free minutes of the organization'
+        type: choice
+        options: [github, blacksmith]
+        default: github
+      iphone_only:
+        description: 'Run the iPhone job alone'
+        type: boolean
+        default: false
 
 concurrency:
-  group: mobile-${{ github.ref }}
+  group: mobile-${{ github.ref }}-${{ inputs.iphone_on }}
   cancel-in-progress: true
 
 permissions:
@@ -28,6 +38,7 @@ defaults:
 jobs:
   android:
     name: Android
+    if: ${{ !inputs.iphone_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -63,7 +74,7 @@ jobs:
   ios:
     name: iPhone
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: ${{ inputs.iphone_on == 'blacksmith' && 'blacksmith-6vcpu-macos-latest' || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -116,6 +127,7 @@ jobs:
 
   desktop:
     name: Desktop (${{ matrix.system }})
+    if: ${{ !inputs.iphone_only }}
     strategy:
       fail-fast: false
       matrix:
