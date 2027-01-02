@@ -493,6 +493,7 @@ fn calls(tool: &str, p: &Places) -> Option<Vec<Value>> {
         | "trigger_types" => vec![nobody],
         "budget_set" => vec![json!({"agent_id": "nobody", "limit_e7": 1})],
         "budget_delete" => vec![json!({"budget_id": "none"})],
+        "connect_app" => vec![json!({"app": "none", "reason": "x"})],
         "team_create" => vec![json!({"name": "x", "parent_agent_id": "nobody"})],
         "team_update" | "team_delete" => vec![json!({"team_id": "none"})],
         "routine_update" | "routine_pause" | "routine_resume" | "routine_delete"

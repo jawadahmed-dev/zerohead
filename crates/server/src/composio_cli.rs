@@ -1,6 +1,6 @@
 //! Composio's CLI: find it, install it after the command is shown, sign in, and connect an app
-//! through it (`plan/28`). Nothing here starts a run. The project key stays for triggers, Windows
-//! and **Use a project key instead**.
+//! through it (`plan/28`, `plan/72`). Nothing here starts a run. The project key stays for triggers
+//! and for owners who already have one.
 //!
 //! A session key from `login --no-wait` lives only inside the task that waits with `login --key`.
 //! It is not stored, logged or returned. The address the owner opens is returned while the wait
@@ -20,8 +20,7 @@ use zerohead_connectors as zc;
 use zerohead_core::{
     Actor, ComposioAccountStatus, ComposioCalls, ComposioCliInstall, ComposioCliPhase,
     ComposioCliStatus, ComposioConnectParams, ComposioConnectResult, ComposioKeyState,
-    ComposioToolkit, ComposioToolkitsParams, ComposioToolkitsResult, ConnectorApproval,
-    ConnectorId, Event, RpcError,
+    ConnectorApproval, ConnectorId, Event, RpcError,
 };
 use zerohead_store::{ComposioConnectorPatch, NewComposioConnector};
 
@@ -33,8 +32,7 @@ const CONSUMER_NOTICE: &str = "Sign-in through Composio's CLI uses your consumer
      you connected with a project key are not in this list. Use a project key instead to see those.";
 const NOT_INSTALLED: &str =
     "Composio's CLI is not installed. Read the command, then press Install.";
-const WINDOWS: &str = "On Windows, Composio uses a project key. Paste it under Use a project key \
-     instead.";
+const NO_PROGRAM: &str = "Composio has no program for this system.";
 
 /// What a test (or a later caller) uses instead of the real installer and the `PATH` lookup.
 #[derive(Clone, Debug)]
@@ -121,7 +119,7 @@ pub(crate) async fn status(state: &AppState) -> Outcome<ComposioCliStatus> {
 
 pub(crate) async fn login(state: &AppState) -> Outcome<ComposioCliStatus> {
     if !zc::sign_in_offered() {
-        return Err(RpcError::invalid(WINDOWS).into());
+        return Err(RpcError::invalid(NO_PROGRAM).into());
     }
     let program = match resolve_program(state) {
         Some(path) => path,
@@ -196,7 +194,7 @@ pub(crate) async fn logout(state: &AppState) -> Outcome<ComposioCliStatus> {
 
 pub(crate) async fn install(state: &AppState, confirm: &str) -> Outcome<ComposioCliStatus> {
     if !zc::sign_in_offered() {
-        return Err(RpcError::invalid(WINDOWS).into());
+        return Err(RpcError::invalid(NO_PROGRAM).into());
     }
     let command = install_command(state);
     if confirm != command {
@@ -251,18 +249,18 @@ pub(crate) async fn connect(
         return Err(RpcError::invalid(zc::version_words(&version)).into());
     }
     state.connectors.gateway.set_composio_cli_program(program);
-    let info = cli.toolkit(&toolkit_slug, cancel).await.map_err(cli_err)?;
+    // An account the owner connected at Composio before needs no second sign-in.
+    if let Some(connected) = adopt(state, &p, &cli, &toolkit_slug, cancel).await? {
+        return Ok(connected);
+    }
     let link = cli.link(&toolkit_slug, cancel).await.map_err(cli_err)?;
-    let pinned = info
-        .latest_version
-        .clone()
-        .unwrap_or_else(|| "unversioned".to_owned());
+    let pinned = UNVERSIONED.to_owned();
     let display_name = p
         .name
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(&info.name)
+        .unwrap_or_else(|| app_name(&toolkit_slug))
         .to_owned();
     let account_id = link.connected_account_id.clone();
     let prior_active_ids: HashSet<String> = if account_id.is_none() {
@@ -373,37 +371,129 @@ pub(crate) async fn connect(
     })
 }
 
-pub(crate) async fn toolkits(
+/// The CLI runs the newest version of a tool, so there is none to pin.
+const UNVERSIONED: &str = "unversioned";
+
+fn app_name(toolkit: &str) -> &str {
+    zc::approved_app(toolkit).map_or(toolkit, |app| app.name)
+}
+
+/// Uses an account of this app that is signed in at Composio and that no connector of the company
+/// has. None: the owner has to sign in. One that works already is left alone, because then the
+/// owner wants another account.
+async fn adopt(
     state: &AppState,
-    p: ComposioToolkitsParams,
+    p: &ComposioConnectParams,
+    cli: &zc::ComposioCli,
+    toolkit: &str,
     cancel: &CancellationToken,
-) -> Outcome<ComposioToolkitsResult> {
-    let program = resolve_program(state).ok_or_else(|| RpcError::invalid(NOT_INSTALLED))?;
-    let cli = zc::ComposioCli::new(program);
-    let search = p.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let mut items = cli.toolkits(search, cancel).await.map_err(cli_err)?;
-    if search.is_none() {
-        items.sort_by_key(|item| {
-            let pos = zc::FEATURED_TOOLKITS
-                .iter()
-                .position(|slug| *slug == item.slug)
-                .unwrap_or(usize::MAX);
-            (pos, item.name.to_ascii_lowercase())
-        });
-    }
-    let toolkits = items
+) -> Outcome<Option<ComposioConnectResult>> {
+    let Ok(accounts) = cli.accounts(cancel).await else {
+        return Ok(None);
+    };
+    let active: Vec<String> = accounts
         .into_iter()
-        .map(|item| ComposioToolkit {
-            featured: zc::FEATURED_TOOLKITS.contains(&item.slug.as_str()),
-            slug: item.slug,
-            name: item.name,
-            description: item.description,
-            auth_schemes: item.auth_schemes,
-            managed_auth_schemes: item.managed_auth_schemes,
-            latest_version: item.latest_version,
+        .filter(|account| {
+            account.toolkit_slug.eq_ignore_ascii_case(toolkit)
+                && composio::map_status(&account.status) == ComposioAccountStatus::Active
         })
+        .map(|account| account.id)
         .collect();
-    Ok(ComposioToolkitsResult { toolkits })
+    if active.is_empty() {
+        return Ok(None);
+    }
+    let store = state.store.clone();
+    let (company_id, toolkit) = (p.company_id.clone(), toolkit.to_owned());
+    let (again, slug, name) = (p.connector_id.clone(), p.slug.clone(), p.name.clone());
+    let made = blocking(move || {
+        let db = store.company(&company_id)?;
+        let all = db.list_connectors()?;
+        let previous = match again {
+            Some(id) => Some(db.get_stored_connector(&id)?),
+            None => db.find_composio_connector_by_toolkit(&toolkit)?,
+        };
+        let previous = previous.map(|stored| stored.connector);
+        let own = previous
+            .as_ref()
+            .and_then(|connector| connector.composio.as_ref());
+        if own.is_some_and(|composio| composio.account_status == ComposioAccountStatus::Active) {
+            return Ok(None);
+        }
+        let used: HashSet<&str> = all
+            .iter()
+            .filter(|connector| {
+                previous
+                    .as_ref()
+                    .is_none_or(|previous| previous.id != connector.id)
+            })
+            .filter_map(|connector| connector.composio.as_ref()?.account_id.as_deref())
+            .collect();
+        let before = own.and_then(|composio| composio.account_id.as_deref());
+        let free = || active.iter().filter(|id| !used.contains(id.as_str()));
+        let Some(account) = free()
+            .find(|id| Some(id.as_str()) == before)
+            .or_else(|| free().next())
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        let (connector, what) = if let Some(previous) = previous {
+            let updated = db.update_composio_connector(
+                &previous.id,
+                ComposioConnectorPatch {
+                    account_id: Some(Some(account.clone())),
+                    account_status: Some(ComposioAccountStatus::Active),
+                    user_id: Some(Some(zc::CLI_USER_ID.to_owned())),
+                    retire_approvals: true,
+                    ..ComposioConnectorPatch::default()
+                },
+            )?;
+            (updated, "composio.reconnected")
+        } else {
+            let slugs: Vec<String> = all.iter().map(|c| c.slug.clone()).collect();
+            let name = name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let created = db.create_composio_connector(NewComposioConnector {
+                id: ConnectorId::new(),
+                slug: composio::pick_unique_slug(slug.as_deref(), &toolkit, &slugs)?,
+                name: name.unwrap_or_else(|| app_name(&toolkit)).to_owned(),
+                toolkit: toolkit.clone(),
+                version: UNVERSIONED.to_owned(),
+                account_id: Some(account.clone()),
+                account_status: ComposioAccountStatus::Active,
+                auth_config_id: None,
+                user_id: Some(zc::CLI_USER_ID.to_owned()),
+                imported: false,
+                approval: ConnectorApproval::Always,
+            })?;
+            (created, "composio.connected")
+        };
+        let _ = db.add_activity(
+            &Actor::User,
+            what,
+            "connector",
+            connector.id.as_str(),
+            json!({"toolkit": toolkit, "status": "active"}),
+        );
+        Ok(Some((connector, account, what == "composio.connected")))
+    })
+    .await?;
+    Ok(made.map(|(connector, account, created)| {
+        let told = connector.clone();
+        state.engine.publish(
+            &p.company_id,
+            if created {
+                Event::ConnectorCreated { connector: told }
+            } else {
+                Event::ConnectorUpdated { connector: told }
+            },
+        );
+        ComposioConnectResult {
+            connector,
+            redirect_url: None,
+            connected_account_id: Some(account),
+            status: ComposioAccountStatus::Active,
+        }
+    }))
 }
 
 /// Refreshes CLI-connected accounts from `connected-accounts list`. Project-key accounts are
@@ -642,7 +732,10 @@ fn resolve_program(state: &AppState) -> Option<PathBuf> {
     if !options.search_path {
         return None;
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = ["HOME", "USERPROFILE"]
+        .iter()
+        .find_map(std::env::var_os)
+        .map(PathBuf::from);
     zc::locate_composio_cli(home.as_deref())
 }
 
@@ -660,8 +753,26 @@ fn cli_err(error: zc::CliError) -> Failure {
 }
 
 async fn run_install(command: &str) -> Result<Vec<String>, String> {
-    let mut child = Command::new("bash")
-        .args(["-o", "pipefail", "-c", command])
+    let mut installer = if cfg!(windows) {
+        let strict = zerohead_runner::harness::strict_powershell(command);
+        let mut powershell = Command::new("powershell");
+        powershell.args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &strict,
+        ]);
+        powershell
+    } else {
+        let mut bash = Command::new("bash");
+        bash.args(["-o", "pipefail", "-c", command]);
+        bash
+    };
+    // CREATE_NO_WINDOW: the server has no console, so the installer would open one.
+    #[cfg(windows)]
+    installer.creation_flags(0x0800_0000);
+    let mut child = installer
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

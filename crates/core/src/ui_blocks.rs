@@ -39,6 +39,7 @@ pub enum UiBlockKind {
     MetricTable,
     Chart,
     ChecklistCard,
+    ConnectApp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -79,6 +80,13 @@ pub enum UiBlockPayload {
         #[serde(default)]
         interactive: bool,
     },
+    /// A bot asks for an approved app (`plan/72`, API level 91). Only the tool `connect_app` makes
+    /// it. The owner signs in from the card, and his answer goes on with the work.
+    ConnectApp {
+        app: String,
+        name: String,
+        reason: String,
+    },
 }
 
 impl UiBlockPayload {
@@ -91,6 +99,7 @@ impl UiBlockPayload {
             Self::MetricTable { .. } => UiBlockKind::MetricTable,
             Self::Chart(_) => UiBlockKind::Chart,
             Self::ChecklistCard { .. } => UiBlockKind::ChecklistCard,
+            Self::ConnectApp { .. } => UiBlockKind::ConnectApp,
         }
     }
 }

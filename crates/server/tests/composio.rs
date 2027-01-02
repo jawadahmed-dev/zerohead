@@ -268,32 +268,17 @@ async fn milestone_1_key_is_sealed_tested_lists_toolkits_and_never_leaks() {
     let tested = rig.client.ok("composio.test_key", json!({})).await;
     assert_eq!(tested["ok"], true);
 
-    // Toolkits list surfaces featured toolkits first and supports search.
-    let toolkits = rig.client.ok("composio.toolkits", json!({})).await;
-    let slugs: Vec<&str> = toolkits["toolkits"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .take(6)
-        .map(|t| t["slug"].as_str().unwrap())
-        .collect();
+    // The list is the approved one, with or without a key.
+    let listed = rig.client.ok("composio.toolkits", json!({})).await;
     assert_eq!(
-        slugs,
-        [
-            "gmail",
-            "googlecalendar",
-            "slack",
-            "github",
-            "linear",
-            "notion"
-        ]
+        listed["toolkits"].as_array().unwrap().len(),
+        zerohead_connectors::APPROVED_APPS.len()
     );
-    let searched = rig
+    let other = rig
         .client
         .ok("composio.toolkits", json!({"search": "serp"}))
         .await;
-    assert_eq!(searched["toolkits"].as_array().unwrap().len(), 1);
-    assert_eq!(searched["toolkits"][0]["slug"], "serpapi");
+    assert_eq!(other["toolkits"], json!([]));
 
     // Rotating the key on Composio causes test_key to report ok: false.
     rig.standin

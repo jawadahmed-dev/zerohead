@@ -341,7 +341,7 @@ struct Tool {
     required: &'static [&'static str],
 }
 
-const TOOLS: [Tool; 50] = [
+const TOOLS: [Tool; 51] = [
     Tool {
         name: "task_get",
         description: "Read a task with its comments and blockers. Only tasks assigned to you \
@@ -745,9 +745,18 @@ const TOOLS: [Tool; 50] = [
         description: "List enabled connectors you are allowed to access with safe metadata only \
                       (never secrets, credentials, or signing keys), including whether each \
                       Composio connector supports triggers and whether triggers are enabled on \
-                      this install.",
+                      this install. To ask the owner for an app that is missing here, use connect_app.",
         properties: r#"{}"#,
         required: &[],
+    },
+    Tool {
+        name: "connect_app",
+        description: "Ask the owner to connect an app, or to sign in to it again, when your work \
+                      needs it and connector_list does not have it. He gets a card with a button \
+                      that signs him in. Then end your turn: his answer wakes you. Never ask him \
+                      for a password, a key or a token. Apps: APPROVED_APPS.",
+        properties: r#"{"app": {"type": "string", "description": "The app, for example Gmail."}, "reason": {"type": "string", "maxLength": 300, "description": "One plain sentence for the owner: what you will do with it."}}"#,
+        required: &["app", "reason"],
     },
     Tool {
         name: "trigger_types",
@@ -1041,9 +1050,18 @@ fn described(tool: &Tool, gated: bool) -> Value {
     }
     json!({
         "name": tool.name,
-        "description": tool.description,
+        "description": match tool.name {
+            "connect_app" => tool.description.replace("APPROVED_APPS", &approved_names()),
+            _ => tool.description.to_owned(),
+        },
         "inputSchema": {"type": "object", "properties": properties, "required": tool.required},
     })
+}
+
+fn approved_names() -> String {
+    zerohead_connectors::APPROVED_APPS
+        .map(|app| app.name)
+        .join(", ")
 }
 
 /// A tool's answer: text for the agent, or why the call was refused.
@@ -1146,6 +1164,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         "routine_delete" => parse(arguments).and_then(|args| caller.routine_delete(args)),
         "routine_run_now" => parse(arguments).and_then(|args| caller.routine_run_now(args)),
         "connector_list" => parse(arguments).and_then(|args| caller.connector_list(args)),
+        "connect_app" => parse(arguments).and_then(|args| caller.connect_app(args)),
         "trigger_list" => parse(arguments).and_then(|args| caller.trigger_list(args)),
         "trigger_events" => parse(arguments).and_then(|args| caller.trigger_events(args)),
         "agent_get" => parse(arguments).and_then(|args| caller.agent_get(args)),
@@ -1420,6 +1439,12 @@ struct ApprovalRequestArgs {
     details: String,
     kind: Option<String>,
     task_id: Option<TaskId>,
+}
+
+#[derive(Deserialize)]
+struct ConnectAppArgs {
+    app: String,
+    reason: String,
 }
 
 #[derive(Deserialize)]
@@ -1829,6 +1854,9 @@ impl Caller<'_> {
                 arguments,
             );
         }
+        if arguments["block"]["kind"] == "connect_app" {
+            return Err("Use the tool connect_app.".into());
+        }
         let args: crate::ui_blocks::Present = parse(arguments)?;
         for named in args.block_tasks() {
             match self.db.get_task(&named) {
@@ -1853,6 +1881,70 @@ impl Caller<'_> {
         } else {
             format!("Presented card {id}.")
         })
+    }
+
+    /// Puts a card in the conversation. It signs in to nothing and wakes nobody.
+    fn connect_app(&self, args: ConnectAppArgs) -> ToolOutcome {
+        let app = zerohead_connectors::approved_app_named(&args.app)
+            .ok_or("zerohead cannot connect this app yet. Say so, and go on without it.")?;
+        let task_id = self
+            .default_task()?
+            .ok_or("connect_app needs a task or a chat")?;
+        let task = self.task_in_scope(&task_id)?;
+        let connected: Vec<_> = self
+            .db
+            .list_connectors()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|connector| crate::ui_blocks::is_connected(connector, app.slug))
+            .collect();
+        if !connected.is_empty() {
+            let mine = accessible_connectors(self.db, &self.context.agent_id)?;
+            return if connected.iter().any(|c| mine.contains_key(&c.id)) {
+                Ok(format!(
+                    "{} is connected already. Its tools are offered to you from your next run.",
+                    app.name
+                ))
+            } else {
+                Err(format!(
+                    "{} is connected, but the owner has not given it to you. Ask him to.",
+                    app.name
+                ))
+            };
+        }
+        let chat = task.kind == TaskKind::Chat;
+        let waiting = self
+            .db
+            .list_ui_blocks(&zerohead_core::UiBlocksListParams {
+                company_id: self.context.company_id.clone(),
+                task_id: (!chat).then(|| task.id.clone()),
+                assistant_thread_id: chat.then(|| task.id.clone()),
+                status: Some(zerohead_core::UiBlockStatus::Active),
+            })
+            .map_err(|e| e.to_string())?
+            .iter()
+            .any(|block| {
+                matches!(&block.payload, zerohead_core::UiBlockPayload::ConnectApp { app: asked, .. } if asked == app.slug)
+            });
+        if waiting {
+            return Ok(format!(
+                "The owner already has a card here to connect {}. End your turn and wait for him.",
+                app.name
+            ));
+        }
+        crate::ui_blocks::present(
+            self.state,
+            self.db,
+            self.context,
+            &task,
+            crate::ui_blocks::Present::connect_app(app, args.reason, !chat),
+            zerohead_core::UiBlockId::new(),
+        )
+        .map_err(|e| e.0.message)?;
+        Ok(format!(
+            "The owner has a card to connect {}. End your turn. His answer wakes you.",
+            app.name
+        ))
     }
 
     fn attach_media(&self, args: AttachMediaArgs) -> ToolOutcome {

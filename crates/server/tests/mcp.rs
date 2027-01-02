@@ -271,6 +271,7 @@ async fn the_endpoint_works_only_with_the_token_of_an_active_run() {
             "routine_delete",
             "routine_run_now",
             "connector_list",
+            "connect_app",
             "trigger_types",
             "trigger_list",
             "trigger_create",

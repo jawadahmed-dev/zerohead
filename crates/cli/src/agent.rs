@@ -101,6 +101,14 @@ pub(crate) enum AgentAction {
     },
     /// List enabled connectors you are allowed to access (`connector_list`).
     Connectors,
+    /// Ask the owner to connect an app (`connect_app`).
+    ConnectApp {
+        /// The app, for example "Gmail".
+        app: String,
+        /// One plain sentence for the owner: what you will do with it.
+        #[arg(long)]
+        reason: String,
+    },
     /// List in-scope Composio triggers on connectors you can access (`trigger_list`).
     Triggers {
         /// Only triggers on this accessible connector.
@@ -1254,6 +1262,9 @@ fn outcome(action: AgentAction) -> Result<String, String> {
             }
         },
         AgentAction::Connectors => ("connector_list".into(), json!({})),
+        AgentAction::ConnectApp { app, reason } => {
+            ("connect_app".into(), json!({"app": app, "reason": reason}))
+        }
         AgentAction::Triggers { connector } => {
             ("trigger_list".into(), object([("connector_id", connector)]))
         }

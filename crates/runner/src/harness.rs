@@ -309,7 +309,7 @@ pub fn install_plan(kind: AdapterKind) -> Option<InstallPlan> {
 /// it. `npm` says how it went with its exit code. A script ends in an error or its own `exit` when
 /// it fails: the code left behind by the last program it started can be of a step it does not mind
 /// (Antigravity's), and may not be there at all.
-fn strict_powershell(line: &str) -> String {
+pub fn strict_powershell(line: &str) -> String {
     let ended = if line.starts_with("npm ") {
         "$LASTEXITCODE"
     } else {

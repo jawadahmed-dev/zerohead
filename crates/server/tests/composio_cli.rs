@@ -76,6 +76,8 @@ async fn sign_in_install_and_connect_go_through_the_stand_in() {
 
     let company = client.ok("companies.create", json!({"name": "Ada"})).await;
     let company_id = company["company"]["id"].clone();
+    // Nobody has signed in to Gmail at Composio, so the owner has to.
+    std::fs::write(home.path().join("state/accounts.json"), "{}").unwrap();
     let connected = client
         .ok(
             "composio.connect",
@@ -247,5 +249,88 @@ async fn bare_url_link_output_connects_and_discovers_account_via_poller() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
+    server.stop().await;
+}
+
+async fn signed_in(home: &Path) -> (TestServer, common::Client, serde_json::Value) {
+    let bin = stand_in(home);
+    std::fs::write(home.join("state/email"), "ada@example.com").unwrap();
+    let server = TestServer::start_unconnected_with(move |config| {
+        config.composio_cli.program = Some(bin);
+        config.composio_cli.search_path = false;
+    })
+    .await;
+    let mut client = server.client().await;
+    client.ok("composio.cli_login", json!({})).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while client.ok("composio.cli_status", json!({})).await["phase"] != "signed_in" {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("signed in");
+    let company = client.ok("companies.create", json!({"name": "Ada"})).await;
+    let id = company["company"]["id"].clone();
+    (server, client, id)
+}
+
+#[tokio::test]
+async fn only_approved_apps_are_listed_and_connected() {
+    let home = tempfile::tempdir().unwrap();
+    let (server, mut client, company) = signed_in(home.path()).await;
+    let all = client.ok("composio.toolkits", json!({})).await;
+    let all = all["toolkits"].as_array().unwrap();
+    assert_eq!(all.len(), zerohead_connectors::APPROVED_APPS.len());
+    assert_eq!(all[0]["name"], "Gmail");
+    assert_eq!(all[0]["featured"], true);
+    assert_eq!(all[0]["category"], "Email, chat and meetings");
+    let found = client
+        .ok("composio.toolkits", json!({"search": " CALENDAR "}))
+        .await;
+    assert_eq!(found["toolkits"][0]["slug"], "googlecalendar");
+
+    let refused = client
+        .fails(
+            "composio.connect",
+            json!({"company_id": company, "toolkit": "twitter"}),
+        )
+        .await;
+    assert_eq!(refused, "invalid");
+    let listed = client
+        .ok("connectors.list", json!({"company_id": company}))
+        .await;
+    assert_eq!(listed["connectors"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_account_that_is_signed_in_at_composio_is_used_without_a_browser() {
+    let home = tempfile::tempdir().unwrap();
+    let (server, mut client, company) = signed_in(home.path()).await;
+    let connected = client
+        .ok(
+            "composio.connect",
+            json!({"company_id": company, "toolkit": "gmail"}),
+        )
+        .await;
+    assert!(connected["redirect_url"].is_null(), "{connected}");
+    assert_eq!(connected["status"], "active");
+    assert_eq!(connected["connected_account_id"], "ca_test");
+    assert_eq!(connected["connector"]["name"], "Gmail");
+    assert_eq!(connected["connector"]["approval"]["type"], "always");
+
+    // It works, so asking again means another account, and that needs the browser.
+    let again = client
+        .ok(
+            "composio.connect",
+            json!({"company_id": company, "toolkit": "gmail"}),
+        )
+        .await;
+    assert!(
+        again["redirect_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://")
+    );
     server.stop().await;
 }

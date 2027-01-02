@@ -83,8 +83,11 @@ pub struct ComposioToolkit {
     pub managed_auth_schemes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_version: Option<String>,
-    /// One of the six toolkits shown by name before searching (`plan/11` §9 Q6).
+    /// Shown before the owner searches or opens a group.
     pub featured: bool,
+    /// The group it is listed under (API level 91).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 /// Summary of one Composio toolkit connector and its account for a company.

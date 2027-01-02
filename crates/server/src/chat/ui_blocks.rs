@@ -124,6 +124,7 @@ pub(crate) fn format_run_informational_blocks(
                     | UiBlockKind::Page
                     | UiBlockKind::Chart
                     | UiBlockKind::ChecklistCard
+                    | UiBlockKind::ConnectApp
             )
     }) {
         if parts.len() >= MAX_ATTACHED_INFO_BLOCKS {
@@ -592,6 +593,14 @@ pub(crate) fn format_ui_block_plain(
                 for entity in refs {
                     out.push_str(&format!("\n• {}", describe_entity_ref(db, entity)));
                 }
+            }
+            out
+        }
+        UiBlockPayload::ConnectApp { name, reason, .. } => {
+            let mut out = format!("Connect {name}");
+            if !titles_only {
+                out.push_str(&format!("\n{}", clip(reason, 300)));
+                out.push_str("\n\nOpen zerohead to sign in.");
             }
             out
         }
