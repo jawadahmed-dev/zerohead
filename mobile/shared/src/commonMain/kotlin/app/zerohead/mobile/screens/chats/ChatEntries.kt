@@ -186,7 +186,7 @@ internal fun ChatEntry(
                     else -> "Finished without a message."
                 })
                 if (!text.isNullOrBlank()) {
-                    if (owner) Selectable { Text(text) } else MarkdownText(text)
+                    if (owner) Selectable { Text(text) } else MarkdownText(text, chat = true)
                 }
                 if (entry.more && whole == null) PlainButton("Show the whole message", enabled = !work.busy) {
                     work.run { whole = api.entryText(chat.taskId, entry.seq) }

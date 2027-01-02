@@ -120,7 +120,7 @@ internal fun OldChatScreen(here: Here, id: String) {
                     val owner = message.role == "user"
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (owner) Alignment.End else Alignment.Start) {
                         ChatBubble(owner, Modifier.fillMaxWidth(0.9f)) {
-                            MarkdownText(message.content)
+                            MarkdownText(message.content, chat = true)
                             Text(clockTime(message.createdAt, here.all.now), style = Zh.type.small)
                             message.model?.let { Text(it, style = Zh.type.small) }
                             if (message.status == "failed" || message.status == "cancelled") {
