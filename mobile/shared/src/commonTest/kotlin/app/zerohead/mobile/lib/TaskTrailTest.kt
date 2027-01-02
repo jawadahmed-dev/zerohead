@@ -33,7 +33,8 @@ class TaskTrailTest {
         val tasks = listOf(task("whole", 1), task("part", 2, "whole"), task("asks", 3, "whole"), task("below", 4, "asks"))
         val states = mapOf("part" to TaskState("Running", Tone.ALIVE), "asks" to TaskState("Waiting on you", Tone.YOU), "below" to TaskState("Waiting on you", Tone.YOU))
         val state = { task: Task -> states[task.id] ?: TaskState("Next up") }
-        assertEquals(TaskState("Ada works on “part”", Tone.ALIVE), jobState(jobsOf(tasks).single(), state) { "Ada" })
+        assertEquals(TaskState("Ada works on “part”", Tone.ALIVE), jobState(jobsOf(tasks.take(2)).single(), state) { "Ada" })
+        assertEquals(TaskState("Ada needs you, for “asks”", Tone.YOU), jobState(jobsOf(tasks).single(), state) { "Ada" })
         val one = jobsOf(tasks.take(2)).single()
         fun whole(part: TaskState, own: TaskState = TaskState("In progress")) = jobState(one, { if (it.id == "part") part else own }) { "Ada" }
         // Nothing that needs him may hide under a calm row, also while the whole works.

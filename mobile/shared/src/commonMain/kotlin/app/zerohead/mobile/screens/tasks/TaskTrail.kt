@@ -196,7 +196,8 @@ internal fun TrailFold(here: Here, task: Task, trail: Trail, all: List<Task>, st
     var open by rememberSaveable(task.id) { mutableStateOf(false) }
     val high = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     // The characters go over the edge of their place, so the room beside them scrolls too.
-    Column(Modifier.fillMaxWidth().wider(10.dp).heightIn(max = high * share).verticalScroll(rememberScrollState()).padding(horizontal = sides + 10.dp)) {
+    val more = if (sides < 10.dp) 10.dp else 0.dp
+    Column(Modifier.fillMaxWidth().wider(more).heightIn(max = high * share).verticalScroll(rememberScrollState()).padding(horizontal = sides + more)) {
         Row(
             Modifier.fillMaxWidth().press { open = !open }.semantics { stateDescription = if (open) "Open" else "Folded" }.heightIn(min = Finger),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,

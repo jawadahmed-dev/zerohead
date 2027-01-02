@@ -701,7 +701,7 @@ private fun TaskHead(here: Here, task: Task, tone: Tone, state: String, trail: T
                 }
             }
             if (!low) TrailParts(here, task, all, states)
-            else TrailFold(here, task, trail, all, states, 0.3f, 0.dp)
+            else TrailFold(here, task, trail, all, states, 0.24f, 0.dp)
         }
     }
 
