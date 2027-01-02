@@ -93,6 +93,8 @@ pub struct TaskPatch {
     pub title: Option<String>,
     pub description: Option<String>,
     pub status: Option<TaskStatus>,
+    /// Kept only while the task is in review.
+    pub review_ask: Option<String>,
     pub priority: Option<TaskPriority>,
     pub project_id: Option<Option<ProjectId>>,
     pub assignee_agent_id: Option<Option<AgentId>>,
@@ -667,7 +669,8 @@ impl CompanyDb {
         let mut cascaded_pairs: Vec<(Task, Task)> = Vec::with_capacity(open_descendants.len());
         for desc_before in open_descendants {
             tx.execute(
-                "UPDATE tasks SET status = ?3, status_version = status_version + 1, updated_at = ?2
+                "UPDATE tasks SET status = ?3, review_ask = NULL,
+                     status_version = status_version + 1, updated_at = ?2
                  WHERE id = ?1",
                 params![desc_before.id.as_str(), now, enum_str(&closed)],
             )?;
@@ -1683,6 +1686,12 @@ fn update_task_inner_at(
     if let Some(status) = patch.status {
         after.status = status;
     }
+    if after.status != TaskStatus::InReview || after.status != before.status {
+        after.review_ask = None;
+    }
+    if after.status == TaskStatus::InReview && patch.review_ask.is_some() {
+        after.review_ask = patch.review_ask;
+    }
     if let Some(priority) = patch.priority {
         after.priority = priority;
     }
@@ -1757,6 +1766,7 @@ fn update_task_inner_at(
              project_id = ?6, assignee_agent_id = ?7, parent_task_id = ?8,
              assignee_team_id = ?10, asked_agent_id = ?11, workspace_mode = ?12,
              model_override = ?13, effort_override = ?14, model_override_set_by = ?15, kind = ?16,
+             review_ask = ?17,
              status_version = status_version + (status <> ?4), updated_at = ?9 WHERE id = ?1",
         params![
             id.as_str(),
@@ -1775,6 +1785,7 @@ fn update_task_inner_at(
             after.effort_override,
             after.model_override_set_by.as_ref().map(Actor::to_string),
             enum_str(&after.kind),
+            after.review_ask,
         ],
     )?;
     if let Some(blocked_by) = &patch.blocked_by {
@@ -1844,7 +1855,7 @@ pub(super) fn get_task(conn: &Connection, id: &TaskId) -> Result<Task> {
         .ok_or_else(|| StoreError::NotFound(format!("task {id}")))
 }
 
-const TASK_COLUMNS: &str = "id, number, title, description, status, kind, priority, project_id, \
+const TASK_COLUMNS: &str = "id, number, title, description, status, review_ask, kind, priority, project_id, \
     assignee_agent_id, assignee_team_id, asked_agent_id, parent_task_id, created_by, \
     checkout_run_id, status_version, last_message_at, promoted_from_task_id, workspace_mode, \
     model_override, effort_override, model_override_set_by, invoked_skill_path, invocation_json, \
@@ -2288,6 +2299,7 @@ fn task_from_row(row: &Row<'_>) -> rusqlite::Result<Task> {
         title: row.get("title")?,
         description: row.get("description")?,
         status: get_enum(row, "status")?,
+        review_ask: row.get("review_ask")?,
         kind: get_enum(row, "kind")?,
         priority: get_enum(row, "priority")?,
         project_id: get_opt_id(row, "project_id")?,

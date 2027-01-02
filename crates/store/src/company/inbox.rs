@@ -1263,9 +1263,12 @@ pub(super) fn sync_task_inbox(
     if after.status == TaskStatus::InReview {
         let just_entered = before.is_none_or(|b| b.status != TaskStatus::InReview);
         if just_entered && matches!(actor, Actor::Agent(_)) {
-            let mut body = last_agent_comment_for_task(tx, &after.id)?
-                .or(last_run_result_for_task(tx, &after.id)?)
-                .unwrap_or_default();
+            let mut body = match &after.review_ask {
+                Some(ask) => ask.clone(),
+                None => last_agent_comment_for_task(tx, &after.id)?
+                    .or(last_run_result_for_task(tx, &after.id)?)
+                    .unwrap_or_default(),
+            };
             if is_of_a_routine(tx, &after.id)? {
                 let room = INBOX_BODY_CHARS - ROUTINE_WAITS.len() - 2;
                 body = format!("{}\n\n{ROUTINE_WAITS}", clip_chars(body.trim(), room));
