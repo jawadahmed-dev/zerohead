@@ -5,6 +5,10 @@
  */
 export type ComposioToolkit = { slug: string, name: string, description: string, auth_schemes: Array<string>, managed_auth_schemes: Array<string>, latest_version?: string, 
 /**
- * One of the six toolkits shown by name before searching (`plan/11` §9 Q6).
+ * Shown before the owner searches or opens a group.
  */
-featured: boolean, };
+featured: boolean, 
+/**
+ * The group it is listed under (API level 91).
+ */
+category?: string, };
