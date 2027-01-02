@@ -1036,6 +1036,7 @@ async fn a_bot_asks_for_an_app_and_only_a_connected_one_goes_on() {
             "conflict"
         );
         server
+            .server
             .store()
             .company(&zerohead_core::CompanyId::from(c.as_str().unwrap()))
             .unwrap()
