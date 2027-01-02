@@ -36,7 +36,11 @@ internal val APPS = (ANSWERS + mapOf(
 private const val MAIL_CONNECTED = """{"id":"k9","kind":"composio","name":"Gmail","enabled":true,"composio":{"toolkit":"gmail","account_status":"active","version":"unversioned"}}"""
 
 class AppsTest {
-    @AfterTest fun theOwnersLook() { appsLook = AppsLook.GROUPS }
+    private val chosen = appsLook
+
+    @kotlin.test.BeforeTest fun groups() { appsLook = AppsLook.GROUPS }
+
+    @AfterTest fun theOwnersLook() { appsLook = chosen }
 
     private fun TestPhone.apps() { press("More"); press("Connectors"); see("The apps your bots can use.") }
 
