@@ -3,6 +3,7 @@ package app.zerohead.mobile.shared
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,9 +64,11 @@ internal fun PageBlock(here: Here, block: UiBlock, old: Boolean) {
         Dialog({ page = null }, overTheApp()) {
             OverTheApp()
             Column(Modifier.fillMaxSize().background(Zh.colors.raised).windowInsetsPadding(WindowInsets.safeDrawing)) {
-                BackLink { page = null }
-                Note(maker)
-                Label(title)
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    BackLink { page = null }
+                    Note(maker)
+                    Label(title)
+                }
                 PageView(html, Modifier.weight(1f).fillMaxWidth())
             }
         }

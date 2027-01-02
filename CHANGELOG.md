@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **On Android, a page that an agent made opens in full** instead of an empty screen. This is in version 0.4.7 of the Android app.
+
 ## [0.49.1] - 2027-01-02
 
 ### Fixed
