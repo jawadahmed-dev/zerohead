@@ -19,6 +19,13 @@ Blacksmith bills that as 7 Mac minutes, which is 140 free minutes. The organizat
 the open-source program (the owner, 2027-01-02), enough for about 71 such runs. GitHub stays the default:
 `gh workflow run mobile.yml --ref <branch> -f iphone_only=true -f iphone_on=blacksmith`.
 
+## When GitHub has no Mac (the owner, 2027-01-02)
+
+GitHub stays first. When it gives up on a Mac job after 15 minutes, `mac-retry.yml` runs that job again in the
+same run, on Blacksmith, once. A job that ran and failed, a run that someone cancelled and the code of a fork
+never go there. It covers Mobile, Tests, Branch tests and Desktop build, except the bridge test and the
+measured starts, which stay on GitHub's machines. Releases stay there too, with `release-retry.yml`.
+
 ## The idea
 
 Run some GitHub Actions jobs on Blacksmith's faster machines, inside its free minutes. When those are

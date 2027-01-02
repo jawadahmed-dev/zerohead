@@ -74,7 +74,7 @@ jobs:
   ios:
     name: iPhone
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ${{ inputs.iphone_on == 'blacksmith' && 'blacksmith-6vcpu-macos-latest' || 'macos-latest' }}
+    runs-on: ${{ (inputs.iphone_on == 'blacksmith' || github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]') && 'blacksmith-6vcpu-macos-latest' || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -135,7 +135,7 @@ jobs:
           - { system: Linux, os: ubuntu-latest }
           - { system: macOS, os: macos-latest }
           - { system: Windows, os: windows-latest }
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ startsWith(matrix.os, 'macos') && github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]' && 'blacksmith-6vcpu-macos-latest' || matrix.os }}
     timeout-minutes: 45
     defaults:
       run:

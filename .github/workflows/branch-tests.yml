@@ -94,7 +94,7 @@ jobs:
           persist-credentials: false
       - run: |
           python3 scripts/test-release-stage.py
-          for test in scripts/test-release-*.sh scripts/test-desktop-update-sign.py; do "$test"; done
+          for test in scripts/test-release-*.sh scripts/test-mac-retry.sh scripts/test-desktop-update-sign.py; do "$test"; done
 
   pictures:
     if: contains(inputs.rust, 'zerohead-page')
@@ -102,7 +102,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ startsWith(matrix.os, 'macos') && github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]' && 'blacksmith-6vcpu-macos-latest' || matrix.os }}
     timeout-minutes: 18
     defaults:
       run:
@@ -361,7 +361,7 @@ jobs:
   rust:
     name: Rust tests
     if: inputs.rust != ''
-    runs-on: ${{ inputs.system }}
+    runs-on: ${{ startsWith(inputs.system, 'macos') && github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]' && 'blacksmith-6vcpu-macos-latest' || inputs.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -757,7 +757,7 @@ jobs:
       fail-fast: false
       matrix:
         system: [windows-latest, macos-15]
-    runs-on: ${{ matrix.system }}
+    runs-on: ${{ startsWith(matrix.system, 'macos') && github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]' && 'blacksmith-6vcpu-macos-15' || matrix.system }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
