@@ -1,6 +1,7 @@
 package app.zerohead.mobile.shared
 
 import android.annotation.SuppressLint
+import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -30,6 +31,8 @@ internal actual fun PageView(html: String, modifier: Modifier) {
     }
     AndroidView(modifier = modifier, factory = { context ->
         WebView(context).apply {
+            // With Compose's default, WRAP_CONTENT, Android lays the page out with a height of 0 and 100vh shows nothing.
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             settings.apply {
                 blockNetworkLoads = true
                 allowFileAccess = false
