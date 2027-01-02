@@ -321,7 +321,7 @@ Today is one line from top to bottom. It comes out of the mountains dotted, with
 
 ### The trail of a task (signature)
 
-Above the title of a task stands how it came to be: the chat, routine or trigger it began with, then each task above it, with the character that has it and its state. Dots join one face to the next and end at the title. On a phone it is one line with the faces until it is pressed. In the list of tasks a whole is one row, and its parts fold out under it (`screens/tasks/TaskTrail.kt`).
+Above the title of a task stands how it came to be: the chat, routine or trigger it began with, then each task above it, with the character that has it and its state. Dots join one face to the next and end at the title. On a phone, and in a window less than 820 dp high, it is one line with the faces until it is pressed. In the list of tasks a whole is one row, and its parts fold out under it (`screens/tasks/TaskTrail.kt`).
 
 ### Motion in a window
 

@@ -184,9 +184,9 @@ internal fun TrailParts(here: Here, task: Task, all: List<Task>, states: TaskSta
 
 /** On a phone the way is one line with its faces until it is pressed. */
 @Composable
-internal fun TrailFold(here: Here, task: Task, trail: Trail, all: List<Task>, states: TaskStates) {
+internal fun TrailFold(here: Here, task: Task, trail: Trail, all: List<Task>, states: TaskStates, modifier: Modifier = Modifier.padding(horizontal = 16.dp)) {
     var open by rememberSaveable(task.id) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Column(modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().press { open = !open }.semantics { stateDescription = if (open) "Open" else "Folded" }.heightIn(min = Finger),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,

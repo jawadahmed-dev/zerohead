@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -683,10 +686,13 @@ private fun TaskHead(here: Here, task: Task, tone: Tone, state: String, trail: T
             acts()
             PaneButtons()
         }
+        // A low window keeps its room for the talk and the box.
+        val high = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+        val low = high < LOW
         Column(Modifier.padding(end = sides)) {
-            if (!trail.empty) TrailSteps(here, task, trail, states)
+            if (!trail.empty && !low) TrailSteps(here, task, trail, states)
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-                if (!trail.empty) AgentFace(task.assigneeAgentId, who, Modifier.padding(top = 1.dp), ring = when (tone) { Tone.YOU -> Ring.YOU; Tone.ALIVE -> Ring.WORKING; else -> null }, size = 30.dp)
+                if (!trail.empty && !low) AgentFace(task.assigneeAgentId, who, Modifier.padding(top = 1.dp), ring = when (tone) { Tone.YOU -> Ring.YOU; Tone.ALIVE -> Ring.WORKING; else -> null }, size = 30.dp)
                 Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                     Text(task.title, Modifier.semantics { heading() }, Zh.type.label.copy(fontSize = 22.sp, lineHeight = 27.sp), maxLines = 3)
                     Row(Modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
@@ -695,9 +701,13 @@ private fun TaskHead(here: Here, task: Task, tone: Tone, state: String, trail: T
                     }
                 }
             }
-            TrailParts(here, task, all, states)
+            if (!low) TrailParts(here, task, all, states)
+            else if (!trail.empty) TrailFold(here, task, trail, all, states, Modifier.heightIn(max = high * 0.3f).verticalScroll(rememberScrollState()))
         }
     }
+
+/** In a window that is less high the way to a task is one line. */
+private val LOW = 820.dp
 
 /** Why nobody starts, and what to press. */
 @Composable

@@ -76,6 +76,11 @@ class TaskDeskTest {
         for (width in listOf(700, 1000, 2000)) for (answers in listOf(WAITS, PARTS)) openDesk(answers, width = width, height = 700) {
             openTask(part = answers === PARTS)
             check("a task at $width")
+            if (answers === PARTS) {
+                press("Part of Launch page, for Kit")
+                see("Your chat with Kit")
+                check("a task with its way at $width")
+            }
         }
     }
 
