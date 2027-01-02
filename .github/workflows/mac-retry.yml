@@ -1,0 +1,38 @@
+# Moves a Mac job to Blacksmith when GitHub had no Mac for it within 15 minutes.
+#
+# It runs the job again once, in the same run. The workflows below take a Blacksmith Mac only for such
+# an attempt, which github-actions[bot] starts. What ran and failed is left alone (scripts/mac-retry.sh).
+# Releases have their own release-retry.yml and stay on GitHub's machines.
+name: Mac retry
+
+on:
+  workflow_run:
+    workflows: [Mobile, Tests, Branch tests, Desktop build]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write # runs the jobs again
+
+jobs:
+  retry:
+    name: Run again what got no Mac
+    # A run that someone cancelled ends as cancelled, not as failure. Code of a fork never goes to Blacksmith.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Run again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          WORKFLOW: ${{ github.event.workflow.name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: scripts/mac-retry.sh "$RUN_ID" "$WORKFLOW_ID" "$WORKFLOW" "$BRANCH"

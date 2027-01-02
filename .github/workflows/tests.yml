@@ -27,7 +27,7 @@ jobs:
   rust:
     if: ${{ !inputs.install_only }}
     name: Rust tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ startsWith(matrix.os, 'macos') && github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]' && 'blacksmith-6vcpu-macos-latest' || matrix.os }}
     # Windows builds and runs them slowest.
     timeout-minutes: 90
     strategy:
@@ -95,7 +95,7 @@ jobs:
         run: scripts/test-release-notes.sh
 
       - name: The release on GitHub, and running a release again
-        run: scripts/test-release-github.sh && scripts/test-release-retry.sh
+        run: scripts/test-release-github.sh && scripts/test-release-retry.sh && scripts/test-mac-retry.sh
 
       - name: The release features check
         run: scripts/test-release-features.sh
@@ -119,7 +119,7 @@ jobs:
   # (app.zerohead.zerohead-installtest-<pid>) in a temporary HOME and a free port.
   install-macos:
     name: install.sh end to end (macOS)
-    runs-on: macos-latest
+    runs-on: ${{ github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]' && 'blacksmith-6vcpu-macos-latest' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
