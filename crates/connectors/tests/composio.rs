@@ -24,7 +24,7 @@ fn made_up_key() -> String {
 }
 
 fn made_up_provider_key() -> String {
-    ["made", "up", "serpapi", "token", "12345"].join("-")
+    ["made", "up", "sentry", "token", "12345"].join("-")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -125,9 +125,9 @@ async fn composio_client_verifies_key_lists_toolkits_and_manages_connections() {
         .unwrap();
     assert!(standin.accounts().is_empty());
 
-    // API key flow for a non-OAuth toolkit (serpapi).
+    // API key flow for a non-OAuth toolkit (sentry).
     let api_ac = client
-        .ensure_api_key_auth_config(&Secret::new(&key), "serpapi", &cancel)
+        .ensure_api_key_auth_config(&Secret::new(&key), "sentry", &cancel)
         .await
         .unwrap();
     let acct = client

@@ -1056,8 +1056,11 @@ async fn a_bot_asks_for_an_app_and_only_a_connected_one_goes_on() {
             .unwrap();
         let done = client.ok("ui_blocks.resolve", go_on).await;
         assert_eq!(done["block"]["status"], "resolved");
-        let said = event(&mut client, "comment.created").await;
-        assert_eq!(said["body"], "Gmail is connected. Please go on.");
+        let said = client.event_named("comment.created").await;
+        assert_eq!(
+            said["data"]["comment"]["body"],
+            "Gmail is connected. Please go on."
+        );
         let (made, words) = ask_for(&server, &token, "Gmail").await;
         assert!(made && words.contains("connected already"), "{words}");
         server.stop().await;
