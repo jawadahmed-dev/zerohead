@@ -99,7 +99,7 @@ Each computer seals with a secret of its own (`SavedPush.auths` in `data/Notific
 ## Release builds
 
 - **Version:** `zerohead.version` and `zerohead.build` in `gradle.properties`, and the same two in `iosApp/Configuration/Config.xcconfig`. The build number goes up with every upload.
-- **Android:** `./gradlew :androidApp:bundleRelease` signs with your upload key when `ZEROHEAD_ANDROID_KEYSTORE`, `ZEROHEAD_ANDROID_KEYSTORE_PASSWORD`, `ZEROHEAD_ANDROID_KEY_ALIAS` and `ZEROHEAD_ANDROID_KEY_PASSWORD` are set. Keep the key outside the repository.
+- **Android:** `./gradlew :androidApp:bundleRelease` signs with your upload key when `ZEROHEAD_ANDROID_KEYSTORE`, `ZEROHEAD_ANDROID_KEYSTORE_PASSWORD`, `ZEROHEAD_ANDROID_KEY_ALIAS` and `ZEROHEAD_ANDROID_KEY_PASSWORD` are set. Keep the key outside the repository. For Google Play, `gh workflow run mobile.yml --ref main -f bundle=true` builds `android-bundle-unsigned` with the Firebase project. Sign it with `jarsigner` and the key `zerohead` in `~/.zerohead-android/`. In Play App Signing choose that same key as the app signing key, or Google Play and the website's download cannot update each other.
 - **The website's download** (`https://zerohead.app/download/android`): `.github/workflows/release-android.yml` builds, signs and publishes the app when `gradle.properties` changes on `main`. A published version is never replaced, so raise both numbers for a new one. Its key is in the GitHub environment `release` and, with its password, on the owner's computer in `~/.zerohead-android/`. Without that key no phone can be updated. The app does not update itself yet: people download the new one.
 - **iPhone:** Product → Archive in Xcode.
 
