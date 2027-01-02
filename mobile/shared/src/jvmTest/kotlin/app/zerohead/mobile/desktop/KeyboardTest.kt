@@ -416,7 +416,6 @@ class KeyboardTest {
 
         /** Dialogs the walk does not open, with why. */
         val NOT_WALKED = mapOf(
-            "Apps.kt: \"Connect an app\"" to "Only in the look `AppsLook.BUTTON`. `AppsTest` opens it.",
             "SignedIn.kt: \"Let your agents work again?\"" to "Before the company opens. SignedInTest walks this question, the form and local setup with stops.",
             "NewAgentScreen.kt: \"Meet \${agent.name}\"" to "Only after an agent was made, which the walk does not do. `MobileTeamScreensTest` has it.",
             "FallbackLine.kt: \"Add paid fallback?\"" to "Only after a paid model was chosen and saved in Fallback models, which is walked.",

@@ -45,7 +45,7 @@ class KnowledgeScreensTest {
     fun connectors() = everyLook("knowledge-connectors", answers) {
         section("Connectors")
         see("The apps your bots can use.")
-        see("Gmail")
+        see("Connect an app")
     }
 
     @Test

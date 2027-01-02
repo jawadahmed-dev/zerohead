@@ -326,20 +326,20 @@ class SettingsDeskTest {
 
     @Test
     fun connectorsStandBesideTheirPage() {
-        everyWindow("connectors", SETTINGS_DESK) { see("need you"); press("More"); press("Connectors"); see("Gmail") }
+        everyWindow("connectors", SETTINGS_DESK) { see("need you"); press("More"); press("Connectors"); see("Connect an app") }
         everyWindow("connectors-page", SETTINGS_DESK) {
             see("need you"); press("More"); press("Connectors"); press("Linear")
             press("Test connection")
             see("create_issue")
         }
         openDesk(SETTINGS_DESK) {
-            see("need you"); press("More"); press("Connectors"); see("Gmail")
+            see("need you"); press("More"); press("Connectors"); see("Connect an app")
             // These words are only for who opens Advanced.
             for (word in listOf("API key", "token", "webhook", "MCP")) assertFalse(has(word), word)
             press("Linear")
             press("Turn off")
             assertEquals("k1", sent("connectors.update").word("connector_id"))
-            assertTrue(has("Gmail"), "the list is still there")
+            assertTrue(has("Connect an app"), "the list is still there")
         }
     }
 
