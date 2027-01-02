@@ -22,6 +22,18 @@ pub(crate) struct Present {
 }
 
 impl Present {
+    /// A task waits for the owner's answer. In a chat he answers when he likes.
+    pub fn connect_app(app: &zerohead_connectors::ApprovedApp, reason: String, wait: bool) -> Self {
+        Self {
+            block: UiBlockPayload::ConnectApp {
+                app: app.slug.to_owned(),
+                name: app.name.to_owned(),
+                reason,
+            },
+            wait_for_owner: wait,
+        }
+    }
+
     /// The tasks a card names. What is said in another conversation is not shown on a card either.
     pub fn block_tasks(&self) -> Vec<TaskId> {
         match &self.block {
@@ -54,7 +66,11 @@ pub(crate) fn present(
 ) -> Outcome<UiBlockId> {
     validation::validate(&mut args.block)?;
     let chat = task.kind == TaskKind::Chat;
-    if args.wait_for_owner && (chat || args.block.kind() != UiBlockKind::DecisionCard) {
+    let can_wait = matches!(
+        args.block.kind(),
+        UiBlockKind::DecisionCard | UiBlockKind::ConnectApp
+    );
+    if args.wait_for_owner && (chat || !can_wait) {
         return Err(
             RpcError::invalid("wait_for_owner requires a decision_card on a work task.").into(),
         );
@@ -158,6 +174,31 @@ fn reply(state: &AppState, db: &CompanyDb, b: &UiBlockRecord, text: &str) -> Out
     Ok(())
 }
 
+/// What the owner says when he goes on after connecting an app. The card's word for it is never
+/// enough: the app has to be connected and on.
+fn connected_words(db: &CompanyDb, payload: &UiBlockPayload) -> Outcome<String> {
+    let UiBlockPayload::ConnectApp { app, name, .. } = payload else {
+        return Err(RpcError::invalid("Expected an app to connect.").into());
+    };
+    if !db
+        .list_connectors()?
+        .iter()
+        .any(|connector| is_connected(connector, app))
+    {
+        return Err(RpcError::conflict(format!("{name} is not connected yet.")).into());
+    }
+    Ok(format!("{name} is connected. Please go on."))
+}
+
+/// Whether bots can use `app` through this connector, if it is given to them.
+pub(crate) fn is_connected(connector: &Connector, app: &str) -> bool {
+    connector.enabled
+        && connector.composio.as_ref().is_some_and(|composio| {
+            composio.toolkit.eq_ignore_ascii_case(app)
+                && composio.account_status == ComposioAccountStatus::Active
+        })
+}
+
 pub(crate) fn resolve(
     state: &AppState,
     p: UiBlocksResolveParams,
@@ -175,6 +216,11 @@ pub(crate) fn resolve(
                     .as_ref()
                     .map(|_| "I dismissed this question without choosing an answer.".to_owned()),
             ),
+            UiBlockAction::Submit if b.kind == UiBlockKind::ConnectApp => {
+                let text = connected_words(&db, &b.payload)?;
+                let answers = DecisionAnswers(Default::default());
+                (UiBlockResolution::Submit { answers }, Some(text))
+            }
             UiBlockAction::Submit => {
                 let (r, text) = validation::answer(&b.payload, p.answers)?;
                 (r, Some(text))

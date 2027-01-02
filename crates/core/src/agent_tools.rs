@@ -3,7 +3,7 @@
 //! their own.
 
 /// Every tool but those of the browser, the gated ones after the fixed ones.
-pub const AGENT_TOOL_NAMES: [&str; 75] = [
+pub const AGENT_TOOL_NAMES: [&str; 76] = [
     "task_get",
     "task_list_mine",
     "task_list_below",
@@ -48,6 +48,7 @@ pub const AGENT_TOOL_NAMES: [&str; 75] = [
     "routine_delete",
     "routine_run_now",
     "connector_list",
+    "connect_app",
     "trigger_types",
     "trigger_list",
     "trigger_create",

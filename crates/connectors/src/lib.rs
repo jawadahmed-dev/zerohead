@@ -19,6 +19,7 @@
 mod apps;
 mod catalog;
 mod composio;
+mod composio_apps;
 mod composio_cli;
 mod config;
 mod gateway;
@@ -39,10 +40,11 @@ pub use composio::sign_composio_webhook;
 pub use composio::{
     COMPOSIO_ACCOUNT_EXPIRED_EVENT, COMPOSIO_BASE_URL, COMPOSIO_TRIGGER_EVENT, ComposioAccountInfo,
     ComposioClient, ComposioConnectLink, ComposioEvent, ComposioTarget, ComposioToolkitInfo,
-    ComposioTriggerType, ComposioWebhookSubscription, FEATURED_TOOLKITS, WEBHOOK_MAX_AGE_MS,
-    WEBHOOK_TOLERANCE_MS, parse_composio_event, suggest_composio_slug, validate_composio_key,
-    verify_composio_webhook, webhook_timestamp_fits,
+    ComposioTriggerType, ComposioWebhookSubscription, WEBHOOK_MAX_AGE_MS, WEBHOOK_TOLERANCE_MS,
+    parse_composio_event, suggest_composio_slug, validate_composio_key, verify_composio_webhook,
+    webhook_timestamp_fits,
 };
+pub use composio_apps::{APPROVED_APPS, ApprovedApp, approved_app, approved_app_named};
 pub use composio_cli::{
     CLI_INSTALL_COMMAND, CLI_USER_ID, Cli as ComposioCli, CliConnectLink, CliError, LOGIN_WAIT,
     LoginStart, PINNED_CLI_VERSION, locate as locate_composio_cli, platform_name,

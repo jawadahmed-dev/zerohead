@@ -23,10 +23,16 @@ use crate::composio::{COMPOSIO_UNREACHABLE_MSG, ComposioAccountInfo, ComposioToo
 /// The only CLI version zerohead will install or run.
 pub const PINNED_CLI_VERSION: &str = "0.6.6";
 
-/// What **Turn on Composio** shows, and the only install command it will run.
-/// Plugins for coding agents are skipped (`COMPOSIO_INSTALL_PLUGINS=0`).
+/// What connecting an app shows under Advanced, and the only install command it will run.
+/// Plugins for coding agents are skipped (`COMPOSIO_INSTALL_PLUGINS=0`). Windows takes Composio's
+/// own PowerShell installer from the release's tag, because `composio.dev` serves none.
+#[cfg(not(windows))]
 pub const CLI_INSTALL_COMMAND: &str = "curl -fsSL https://composio.dev/install | \
      COMPOSIO_INSTALL_VERSION=0.6.6 COMPOSIO_INSTALL_PLUGINS=0 sh";
+#[cfg(windows)]
+pub const CLI_INSTALL_COMMAND: &str = "$env:COMPOSIO_INSTALL_VERSION='0.6.6'; \
+     $env:COMPOSIO_INSTALL_PLUGINS='0'; irm \
+     'https://raw.githubusercontent.com/ComposioHQ/composio/@composio/cli@0.6.6/install.ps1' | iex";
 
 /// `user_id` stored on a connector that was connected through the CLI, so tool calls for it
 /// go through the CLI and a project-key import does not treat the account as vanished.
@@ -88,9 +94,13 @@ impl CliError {
     }
 }
 
-/// Linux and macOS. Windows keeps the project key: Composio marks the CLI experimental there.
+/// Composio has a program for all three (`plan/73`). It calls the one for Windows experimental.
 pub fn sign_in_offered() -> bool {
-    cfg!(any(target_os = "linux", target_os = "macos"))
+    cfg!(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    ))
 }
 
 pub fn platform_name() -> &'static str {
@@ -196,7 +206,8 @@ fn starts_key_prefix(lower: &str) -> bool {
     lower.starts_with("uak_") || lower.starts_with("ak_") || lower.starts_with("ck_")
 }
 
-/// Finds `composio` on `PATH`, then in `~/.local/bin` under `home`.
+/// Finds `composio` on `PATH`, then where Composio's installers put it under `home`: a server that
+/// was running during the install still has the old `PATH`.
 pub fn locate(home: Option<&Path>) -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "composio.exe"
@@ -211,13 +222,13 @@ pub fn locate(home: Option<&Path>) -> Option<PathBuf> {
             }
         }
     }
-    if let Some(home) = home {
-        let candidate = home.join(".local").join("bin").join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+    let home = home?;
+    [
+        home.join(".local").join("bin").join(name),
+        home.join(".composio").join(name),
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_file())
 }
 
 pub struct Cli {
@@ -490,7 +501,13 @@ impl Cli {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            // A large answer is printed too. Otherwise the CLI writes it to a file of its own and
+            // prints only where.
+            .env("COMPOSIO_CLI_INVOCATION_ORIGIN", "run")
             .kill_on_drop(true);
+        // CREATE_NO_WINDOW: the server has no console, so each call would open one.
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000);
         let mut child = command.spawn().map_err(|_| CliError::unreachable())?;
         if let Some(bytes) = stdin {
             if let Some(mut pipe) = child.stdin.take() {
@@ -838,6 +855,14 @@ pub fn parse_execute(text: &str) -> Option<Value> {
             continue;
         };
         if successful {
+            // An answer that stayed in the CLI's own file is no empty answer.
+            if obj.get("storedInFile").and_then(Value::as_bool) == Some(true) {
+                return Some(json!({
+                    "content": [{ "type": "text", "text": "The app's answer was too large to read. \
+                        Ask for less, such as fewer results." }],
+                    "isError": true,
+                }));
+            }
             let data = obj.get("data").cloned().unwrap_or(Value::Null);
             if data.is_null() {
                 return Some(json!({ "content": [], "isError": false }));

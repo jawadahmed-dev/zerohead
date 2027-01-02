@@ -58,16 +58,6 @@ pub const COMPOSIO_BASE_URL: &str = "https://backend.composio.dev";
 /// Plain-word error surfaced when Composio returns 429, 5xx, times out, or sends an unreadable answer.
 pub const COMPOSIO_UNREACHABLE_MSG: &str = "Composio could not be reached. Try again later.";
 
-/// Toolkits surfaced by name before searching (`plan/11` §9 Q6).
-pub const FEATURED_TOOLKITS: &[&str] = &[
-    "gmail",
-    "googlecalendar",
-    "slack",
-    "github",
-    "linear",
-    "notion",
-];
-
 const MAX_KEY_LEN: usize = 8192;
 const MAX_TOOLKIT_DESC: usize = 512;
 const MAX_DETAIL: usize = 512;

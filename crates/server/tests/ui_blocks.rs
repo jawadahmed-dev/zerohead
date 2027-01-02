@@ -972,3 +972,97 @@ async fn review2_a_network_path_is_refused_before_anything_looks_for_it() {
         );
     }
 }
+
+async fn ask_for(server: &TestServer, token: &str, app: &str) -> (bool, String) {
+    let body = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "connect_app", "arguments": {"app": app, "reason": "To read your new orders."}}
+    });
+    let (status, resp) = post(&server.url("/mcp"), Some(token), body).await;
+    assert_eq!(status, 200, "{resp}");
+    (
+        resp["result"]["isError"] == false,
+        resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    )
+}
+
+/// `plan/73`: a bot asks, the owner signs in, and only his answer goes on.
+#[tokio::test]
+async fn a_bot_asks_for_an_app_and_only_a_connected_one_goes_on() {
+    for chat in [true, false] {
+        let (server, mut client, c, _, t, token) = setup(chat).await;
+        let (made, words) = ask_for(&server, &token, "Telegram").await;
+        assert!(!made, "{words}");
+        // The card comes only from its own tool, which looks first.
+        let forged = json!({"kind":"connect_app","app":"gmail","name":"Gmail","reason":"Now"});
+        assert!(emit(&server, &token, forged, false).await.is_err());
+
+        let (made, words) = ask_for(&server, &token, "google mail").await;
+        assert!(!made, "{words}");
+        let (made, words) = ask_for(&server, &token, "Gmail").await;
+        assert!(made, "{words}");
+        let card = event(&mut client, "ui_block.created").await;
+        assert_eq!(card["kind"], "connect_app");
+        assert_eq!(
+            card["payload"],
+            json!({"kind":"connect_app","app":"gmail","name":"Gmail","reason":"To read your new orders."})
+        );
+        let (made, words) = ask_for(&server, &token, "gmail").await;
+        assert!(made && words.contains("already has a card"), "{words}");
+        let cards = client.ok("ui_blocks.list", json!({"company_id":c})).await;
+        assert_eq!(cards.as_array().unwrap().len(), 1);
+
+        // A task waits for the answer. A chat does not stand in the Inbox.
+        let inbox = client.ok("inbox.list", json!({"company_id":c})).await;
+        assert_eq!(
+            inbox["items"].as_array().unwrap().len(),
+            usize::from(!chat),
+            "{inbox}"
+        );
+        if !chat {
+            assert_eq!(inbox["items"][0]["title"], "Connect Gmail");
+            let task = client
+                .ok("tasks.get", json!({"company_id":c,"task_id":t}))
+                .await;
+            assert_eq!(task["task"]["status"], "blocked");
+        }
+
+        let go_on = json!({"company_id":c,"block_id":card["id"],"action":"submit"});
+        assert_eq!(
+            client.fails("ui_blocks.resolve", go_on.clone()).await,
+            "conflict"
+        );
+        server
+            .server
+            .store()
+            .company(&zerohead_core::CompanyId::from(c.as_str().unwrap()))
+            .unwrap()
+            .create_composio_connector(zerohead_store::NewComposioConnector {
+                id: zerohead_core::ConnectorId::new(),
+                slug: "gmail".into(),
+                name: "Gmail".into(),
+                toolkit: "gmail".into(),
+                version: "unversioned".into(),
+                account_id: Some("ca_test".into()),
+                account_status: zerohead_core::ComposioAccountStatus::Active,
+                auth_config_id: None,
+                user_id: Some(zerohead_connectors::CLI_USER_ID.into()),
+                imported: false,
+                approval: zerohead_core::ConnectorApproval::Always,
+            })
+            .unwrap();
+        let done = client.ok("ui_blocks.resolve", go_on).await;
+        assert_eq!(done["block"]["status"], "resolved");
+        let said = client.event_named("comment.created").await;
+        assert_eq!(
+            said["data"]["comment"]["body"],
+            "Gmail is connected. Please go on."
+        );
+        let (made, words) = ask_for(&server, &token, "Gmail").await;
+        assert!(made && words.contains("connected already"), "{words}");
+        server.stop().await;
+    }
+}

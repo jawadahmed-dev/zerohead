@@ -410,12 +410,13 @@ class KeyboardTest {
             "ApproveSheet.kt: approval.title.trim().ifEmpty { \"Approve this request?\" }" to "Send the order to the supplier",
             "ConnectorDetailScreen.kt: call.exposedName" to "x_gmail_.*",
             "ConnectorTriggers.kt: if (trigger == null) \"Add a trigger\" else \"Edit \${trigger.name}\"" to "Add a trigger",
-            "ConnectorsScreen.kt: if (connector == null) \"Sign in to \${app.name}\" else \"Sign in to \${app.name} again\"" to "Sign in to ClickUp",
+            "ConnectorsScreen.kt: if (connector == null) \"Sign in to \${app.name}\" else \"Sign in to \${app.name} again\"" to "Sign in to Linear again",
             "ConnectorsScreen.kt: if (connector == null) \"Any other MCP server\" else \"Edit connector\"" to "Edit connector",
         ).mapValues { Regex(it.value) }
 
         /** Dialogs the walk does not open, with why. */
         val NOT_WALKED = mapOf(
+            "Apps.kt: \"Connect an app\"" to "Only in the look `AppsLook.BUTTON`. `AppsTest` opens it.",
             "SignedIn.kt: \"Let your agents work again?\"" to "Before the company opens. SignedInTest walks this question, the form and local setup with stops.",
             "NewAgentScreen.kt: \"Meet \${agent.name}\"" to "Only after an agent was made, which the walk does not do. `MobileTeamScreensTest` has it.",
             "FallbackLine.kt: \"Add paid fallback?\"" to "Only after a paid model was chosen and saved in Fallback models, which is walked.",

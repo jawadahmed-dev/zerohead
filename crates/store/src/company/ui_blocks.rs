@@ -54,8 +54,14 @@ impl CompanyDb {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_insert(&tx, &b.run_id, b.kind == UiBlockKind::Page)?;
         let flag = if wait {
-            let UiBlockPayload::DecisionCard { title, summary, .. } = &b.payload else {
-                return Err(StoreError::Invalid("Expected a decision card.".into()));
+            let (title, body) = match &b.payload {
+                UiBlockPayload::DecisionCard { title, summary, .. } => {
+                    (title.clone(), summary.clone().unwrap_or_default())
+                }
+                UiBlockPayload::ConnectApp { name, reason, .. } => {
+                    (format!("Connect {name}"), reason.clone())
+                }
+                _ => return Err(StoreError::Invalid("Expected a decision card.".into())),
             };
             let task = b
                 .task_id
@@ -80,7 +86,7 @@ impl CompanyDb {
                 kind: AgentFlagKind::Question,
                 wait: true,
                 title: title.chars().take(INBOX_TITLE_CHARS).collect(),
-                body: summary.clone().unwrap_or_default(),
+                body,
                 options: vec![],
             };
             let (title, body, options) = inbox::validate_agent_notice(&params)?;

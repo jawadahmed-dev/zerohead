@@ -561,6 +561,7 @@ async fn every_method_in_the_design_is_implemented() {
                 | "browser.status"
                 | "update.status"
                 | "composio.status"
+                | "composio.toolkits"
                 | "composio.remove_key"
                 | "composio.test_key"
                 | "composio.cli_status"

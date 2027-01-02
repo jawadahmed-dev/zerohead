@@ -24,7 +24,7 @@ fn made_up_key() -> String {
 }
 
 fn made_up_serp_key() -> String {
-    ["made", "up", "serpapi", "server", "key", "999999"].join("-")
+    ["made", "up", "sentry", "server", "key", "999999"].join("-")
 }
 
 fn config(dir: &tempfile::TempDir) -> Config {
@@ -268,32 +268,17 @@ async fn milestone_1_key_is_sealed_tested_lists_toolkits_and_never_leaks() {
     let tested = rig.client.ok("composio.test_key", json!({})).await;
     assert_eq!(tested["ok"], true);
 
-    // Toolkits list surfaces featured toolkits first and supports search.
-    let toolkits = rig.client.ok("composio.toolkits", json!({})).await;
-    let slugs: Vec<&str> = toolkits["toolkits"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .take(6)
-        .map(|t| t["slug"].as_str().unwrap())
-        .collect();
+    // The list is the approved one, with or without a key.
+    let listed = rig.client.ok("composio.toolkits", json!({})).await;
     assert_eq!(
-        slugs,
-        [
-            "gmail",
-            "googlecalendar",
-            "slack",
-            "github",
-            "linear",
-            "notion"
-        ]
+        listed["toolkits"].as_array().unwrap().len(),
+        zerohead_connectors::APPROVED_APPS.len()
     );
-    let searched = rig
+    let other = rig
         .client
         .ok("composio.toolkits", json!({"search": "serp"}))
         .await;
-    assert_eq!(searched["toolkits"].as_array().unwrap().len(), 1);
-    assert_eq!(searched["toolkits"][0]["slug"], "serpapi");
+    assert_eq!(other["toolkits"], json!([]));
 
     // Rotating the key on Composio causes test_key to report ok: false.
     rig.standin
@@ -370,7 +355,7 @@ async fn milestone_2_and_3_connect_poll_tools_approvals_versions_expiry_and_usag
     let active_conn = rig.wait_connector_status(&connector_id, "active").await;
     assert_eq!(active_conn["composio"]["account_status"], "active");
 
-    // 2. API-key toolkit (SerpApi) connects immediately without storing provider key locally.
+    // 2. API-key toolkit (Sentry) connects immediately without storing provider key locally.
     let serp_key = made_up_serp_key();
     let serp = rig
         .client
@@ -378,7 +363,7 @@ async fn milestone_2_and_3_connect_poll_tools_approvals_versions_expiry_and_usag
             "composio.connect",
             json!({
                 "company_id": rig.company_id,
-                "toolkit": "serpapi",
+                "toolkit": "sentry",
                 "api_key": serp_key,
             }),
         )
@@ -1067,7 +1052,7 @@ async fn disconnected_call_not_counted_missing_version_refused_and_failed_discon
 
     // Minor 2: toolkit with no reported version is refused instead of inventing "20260101_00".
     rig.standin.add_toolkit(FakeToolkit {
-        slug: "noversion".into(),
+        slug: "miro".into(),
         name: "No Version App".into(),
         description: "Reports no version.".into(),
         auth_schemes: vec!["OAUTH2".into()],
@@ -1079,7 +1064,7 @@ async fn disconnected_call_not_counted_missing_version_refused_and_failed_discon
         .client
         .call(
             "composio.connect",
-            json!({"company_id": rig.company_id, "toolkit": "noversion"}),
+            json!({"company_id": rig.company_id, "toolkit": "miro"}),
         )
         .await
         .expect_err("toolkit with no version must be refused");
@@ -1181,7 +1166,7 @@ async fn disconnected_call_not_counted_missing_version_refused_and_failed_discon
 }
 
 impl Rig {
-    async fn connect_serpapi(&mut self) -> String {
+    async fn connect_sentry(&mut self) -> String {
         self.client
             .ok("composio.set_key", json!({"api_key": self.api_key}))
             .await;
@@ -1191,7 +1176,7 @@ impl Rig {
                 "composio.connect",
                 json!({
                     "company_id": self.company_id,
-                    "toolkit": "serpapi",
+                    "toolkit": "sentry",
                     "api_key": made_up_serp_key(),
                 }),
             )
@@ -1208,7 +1193,7 @@ impl Rig {
                     "company_id": self.company_id,
                     "connector_id": connector_id,
                     "agent_id": agent_id,
-                    "scope": {"type": "tools", "tools": ["SERPAPI_SEARCH"]},
+                    "scope": {"type": "tools", "tools": ["SENTRY_SEARCH"]},
                 }),
             )
             .await
@@ -1267,7 +1252,7 @@ impl Rig {
 #[tokio::test]
 async fn archived_and_deleted_agents_get_no_composio_tools_grants_or_approvals() {
     let mut rig = Rig::new().await;
-    let connector_id = rig.connect_serpapi().await;
+    let connector_id = rig.connect_sentry().await;
     let bo = rig.create_agent("Bo").await;
     rig.grant(&connector_id, &bo).await.unwrap();
 
@@ -1276,10 +1261,10 @@ async fn archived_and_deleted_agents_get_no_composio_tools_grants_or_approvals()
     assert!(
         rig.tool_names(&spec)
             .await
-            .contains(&"x_serpapi_SERPAPI_SEARCH".to_owned())
+            .contains(&"x_sentry_SENTRY_SEARCH".to_owned())
     );
     let asked = rig
-        .call_tool(&spec, "x_serpapi_SERPAPI_SEARCH", json!({"q": "zerohead"}))
+        .call_tool(&spec, "x_sentry_SENTRY_SEARCH", json!({"q": "zerohead"}))
         .await;
     assert!(
         asked["result"]["content"][0]["text"]
@@ -1390,7 +1375,7 @@ async fn archived_and_deleted_agents_get_no_composio_tools_grants_or_approvals()
 #[tokio::test]
 async fn an_agent_on_its_own_is_granted_and_calls_composio_tools() {
     let mut rig = Rig::new().await;
-    let connector_id = rig.connect_serpapi().await;
+    let connector_id = rig.connect_sentry().await;
     let sol = rig
         .client
         .ok(
@@ -1414,7 +1399,7 @@ async fn an_agent_on_its_own_is_granted_and_calls_composio_tools() {
             json!({
                 "company_id": rig.company_id,
                 "connector_id": connector_id,
-                "tool": "SERPAPI_SEARCH",
+                "tool": "SENTRY_SEARCH",
                 "needs_approval": false,
             }),
         )
@@ -1424,10 +1409,10 @@ async fn an_agent_on_its_own_is_granted_and_calls_composio_tools() {
     assert!(
         rig.tool_names(&spec)
             .await
-            .contains(&"x_serpapi_SERPAPI_SEARCH".to_owned())
+            .contains(&"x_sentry_SENTRY_SEARCH".to_owned())
     );
     let called = rig
-        .call_tool(&spec, "x_serpapi_SERPAPI_SEARCH", json!({"q": "zerohead"}))
+        .call_tool(&spec, "x_sentry_SENTRY_SEARCH", json!({"q": "zerohead"}))
         .await;
     assert_eq!(called["result"]["isError"], false, "{called}");
     assert_eq!(rig.standin.executions().len(), 1);
@@ -1717,14 +1702,14 @@ async fn import_dedupes_accounts_skips_missing_user_id_races_safely_and_validate
     assert!(rig.standin.executions().is_empty());
     rig.end_run(&spec).await;
 
-    // Concurrent race with `composio.connect`: `composio.connect` on serpapi allocates `ca_1`
+    // Concurrent race with `composio.connect`: `composio.connect` on sentry allocates `ca_1`
     // while `composio.import` is paused inside `get_toolkit("gmail")`.
     rig.standin.set_duplicate_accounts_across_pages(false);
     rig.standin.set_page_size(50);
     rig.standin.add_account(FakeAccount {
         id: "ca_2".into(),
         user_id: "owner-serp".into(),
-        toolkit_slug: "serpapi".into(),
+        toolkit_slug: "sentry".into(),
         auth_config_id: "ac_serp".into(),
         auth_scheme: "API_KEY".into(),
         status: "ACTIVE".into(),
@@ -1758,7 +1743,7 @@ async fn import_dedupes_accounts_skips_missing_user_id_races_safely_and_validate
             "composio.connect",
             json!({
                 "company_id": rig.company_id,
-                "toolkit": "serpapi",
+                "toolkit": "sentry",
                 "api_key": made_up_serp_key(),
             }),
         )
@@ -1812,7 +1797,7 @@ async fn import_isolates_companies_and_transient_errors_do_not_expire_active_acc
         .unwrap()
         .to_owned();
 
-    // Company A connects SerpApi (`user_id: zh-<company_a>`), plus accounts for Company B and an
+    // Company A connects Sentry (`user_id: zh-<company_a>`), plus accounts for Company B and an
     // external owner user.
     let serp = rig
         .client
@@ -1820,7 +1805,7 @@ async fn import_isolates_companies_and_transient_errors_do_not_expire_active_acc
             "composio.connect",
             json!({
                 "company_id": rig.company_id,
-                "toolkit": "serpapi",
+                "toolkit": "sentry",
                 "api_key": made_up_serp_key(),
             }),
         )

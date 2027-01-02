@@ -117,7 +117,7 @@ company.task_ends: task_id agent_id turn chat_id seq ended run_id routine_id ear
 company.task_marks: task_id due thread_id
 company.task_tries: run_id note model effort
 company.task_worktrees: task_id project_id path branch base_branch base_commit status pr_url created_at updated_at cleaned_at stale_notified_at
-company.tasks: id number title description status kind priority project_id assignee_agent_id parent_task_id created_by checkout_run_id status_version created_at updated_at routine_id routine_slot_at assignee_team_id asked_agent_id last_message_at promoted_from_task_id workspace_mode model_override effort_override model_override_set_by invoked_skill_path invocation_json origin_chat_id origin_chat_generation origin_chat_epoch
+company.tasks: id number title description status kind priority project_id assignee_agent_id parent_task_id created_by checkout_run_id status_version created_at updated_at routine_id routine_slot_at assignee_team_id asked_agent_id last_message_at promoted_from_task_id workspace_mode model_override effort_override model_override_set_by invoked_skill_path invocation_json origin_chat_id origin_chat_generation origin_chat_epoch review_ask
 company.teams: id name parent_agent_id parent_team_id created_at updated_at
 company.tracker_comment_echoes: id link_id external_comment_id content_hash source_comment_id created_at
 company.tracker_exclusions: integration_id external_id

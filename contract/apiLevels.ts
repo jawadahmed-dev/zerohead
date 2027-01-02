@@ -463,3 +463,6 @@ export const PAGE_CARD_API_LEVEL = 90;
 
 /** The owner's time zone, and the local desktop's report. */
 export const TIME_ZONE_API_LEVEL = 90;
+
+/** The approved apps with their groups, and a bot's card that asks to connect one (`plan/73`). */
+export const APPROVED_APPS_API_LEVEL = 92;

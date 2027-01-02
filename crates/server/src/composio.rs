@@ -256,7 +256,7 @@ pub(crate) async fn dispatch(
         "composio.test_key" => rpc::result(test_key(state, cancel).await?),
         "composio.toolkits" => {
             let p: ComposioToolkitsParams = rpc::params(raw)?;
-            rpc::result(toolkits(state, p, cancel).await?)
+            rpc::result(toolkits(&p))
         }
         "composio.connect" => {
             let provider_key = take_api_key(&mut raw)?;
@@ -442,55 +442,60 @@ pub(crate) async fn require_key(state: &AppState) -> Outcome<zc::Secret> {
     secret.ok_or_else(|| RpcError::invalid("Add your Composio API key in Settings first.").into())
 }
 
-async fn toolkits(
-    state: &AppState,
-    p: ComposioToolkitsParams,
-    cancel: &CancellationToken,
-) -> Outcome<ComposioToolkitsResult> {
-    if crate::composio_cli::calls_use_cli(state).await? {
-        return crate::composio_cli::toolkits(state, p, cancel).await;
-    }
-    let api_key = require_key(state).await?;
-    let client = state.connectors.gateway.composio_client();
-    let search = p.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let mut items = client
-        .list_toolkits(&api_key, search, cancel)
-        .await
-        .map_err(|f| {
-            RpcError::invalid(format!("Could not list Composio toolkits: {}", f.detail))
-        })?;
-
-    // When browsing without a search query, make sure all 6 featured toolkits appear first in order.
-    if search.is_none() {
-        for &slug in zc::FEATURED_TOOLKITS {
-            if !items.iter().any(|t| t.slug == slug)
-                && let Ok(tk) = client.get_toolkit(&api_key, slug, cancel).await
-            {
-                items.push(tk);
-            }
-        }
-        items.sort_by_key(|t| {
-            let pos = zc::FEATURED_TOOLKITS
+/// The approved apps (`plan/73`). Nothing is asked of Composio, so the list is there before
+/// anybody signed in, and while Composio is down.
+pub(crate) fn toolkits(p: &ComposioToolkitsParams) -> ComposioToolkitsResult {
+    let words = p
+        .search
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let toolkits = zc::APPROVED_APPS
+        .iter()
+        .filter(|app| {
+            [app.name, app.slug, app.summary, app.category]
                 .iter()
-                .position(|&f| f == t.slug)
-                .unwrap_or(usize::MAX);
-            (pos, t.name.to_ascii_lowercase())
-        });
-    }
-
-    let toolkits = items
-        .into_iter()
-        .map(|t| ComposioToolkit {
-            featured: zc::FEATURED_TOOLKITS.contains(&t.slug.as_str()),
-            slug: t.slug,
-            name: t.name,
-            description: t.description,
-            auth_schemes: t.auth_schemes,
-            managed_auth_schemes: t.managed_auth_schemes,
-            latest_version: t.latest_version,
+                .any(|text| text.to_lowercase().contains(&words))
+        })
+        .map(|app| ComposioToolkit {
+            slug: app.slug.to_owned(),
+            name: app.name.to_owned(),
+            description: app.summary.to_owned(),
+            auth_schemes: vec!["OAUTH2".to_owned()],
+            managed_auth_schemes: vec!["OAUTH2".to_owned()],
+            latest_version: None,
+            featured: app.popular,
+            category: Some(app.category.to_owned()),
         })
         .collect();
-    Ok(ComposioToolkitsResult { toolkits })
+    ComposioToolkitsResult { toolkits }
+}
+
+/// Only an approved app can be connected. One that is connected already may sign in again.
+async fn require_approved(state: &AppState, p: &ComposioConnectParams) -> Outcome<()> {
+    if zc::approved_app(&p.toolkit).is_some() {
+        return Ok(());
+    }
+    let store = state.store.clone();
+    let (company, toolkit) = (p.company_id.clone(), p.toolkit.trim().to_ascii_lowercase());
+    let again = p.connector_id.clone();
+    let known = blocking(move || {
+        let db = store.company(&company)?;
+        let stored = match again {
+            Some(id) => Some(db.get_stored_connector(&id)?),
+            None => db.find_composio_connector_by_toolkit(&toolkit)?,
+        };
+        Ok(stored
+            .and_then(|stored| stored.connector.composio)
+            .is_some_and(|composio| composio.toolkit.eq_ignore_ascii_case(&toolkit)))
+    })
+    .await?;
+    if known {
+        Ok(())
+    } else {
+        Err(RpcError::invalid("zerohead cannot connect this app yet.").into())
+    }
 }
 
 async fn connect(
@@ -503,6 +508,7 @@ async fn connect(
     if toolkit_slug.is_empty() {
         return Err(RpcError::invalid("choose a toolkit first").into());
     }
+    require_approved(state, &p).await?;
     if provider_key.is_none() && crate::composio_cli::calls_use_cli(state).await? {
         return crate::composio_cli::connect(state, p, cancel).await;
     }
@@ -1650,6 +1656,11 @@ async fn import_companies(
 
         let mut to_import = Vec::with_capacity(candidates.len());
         for acct in candidates {
+            // Only approved apps come in (`plan/73`).
+            if zc::approved_app(&acct.toolkit_slug).is_none() {
+                skipped_all += 1;
+                continue;
+            }
             if acct.user_id.trim().is_empty() {
                 tracing::warn!(
                     account_id = %acct.id,

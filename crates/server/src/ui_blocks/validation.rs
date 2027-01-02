@@ -296,6 +296,13 @@ pub(crate) fn validate(payload: &mut UiBlockPayload) -> Outcome<()> {
                 optional(&mut i.note, 600, true)?;
             }
         }
+        UiBlockPayload::ConnectApp { app, name, reason } => {
+            let known = zerohead_connectors::approved_app(app)
+                .ok_or_else(|| RpcError::invalid("zerohead cannot connect this app yet."))?;
+            *app = known.slug.to_owned();
+            *name = known.name.to_owned();
+            required(reason, 300)?;
+        }
     }
     Ok(())
 }

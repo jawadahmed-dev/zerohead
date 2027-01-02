@@ -45,26 +45,28 @@ class KnowledgeScreensTest {
     fun connectors() = everyLook("knowledge-connectors", answers) {
         section("Connectors")
         see("The apps your bots can use.")
-        see("Linear")
+        see("Gmail")
     }
 
     @Test
     fun signInCompletesWithoutSavingAddress() = openApp(answers + mapOf(
+        // Only a connection from before still signs in to its app without Composio.
+        "connectors.list" to """{"connectors":[{"id":"k1","kind":"mcp","name":"Linear","enabled":true,"sign_in":{"app_id":"linear","needs_sign_in":true}}]}""",
         "app_sign_in.start" to """{"sign_in":{"id":"s1","state":"waiting"}}""",
         "app_sign_in.get" to """{"sign_in":{"id":"s1","state":"waiting"}}""",
     )) {
         section("Connectors")
         press("Linear")
+        press("Sign in again")
         see("Read issues.")
         picture("knowledge-sign-in")
         press("Sign in to Linear")
-        assertEquals("linear", sent("app_sign_in.start").word("app_id"))
+        assertEquals("k1", sent("app_sign_in.start").word("connector_id"))
         computer.answers["app_sign_in.get"] = """{"sign_in":{"id":"s1","state":"connected","connector_id":"k1"}}"""
         computer.event("app_sign_in.changed", """{"sign_in_id":"s1"}""")
         see("Linear is connected.")
         see("Your bots ask you before everything they do in it.")
         press("Done")
-        see("Print shop")
         picture("knowledge-connector-detail")
     }
 

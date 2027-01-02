@@ -1912,9 +1912,9 @@ fn default_toolkits() -> Vec<FakeToolkit> {
         )]),
     };
 
-    let serpapi = FakeToolkit {
-        slug: "serpapi".to_owned(),
-        name: "SerpApi".to_owned(),
+    let sentry = FakeToolkit {
+        slug: "sentry".to_owned(),
+        name: "Sentry".to_owned(),
         description: "Web search through an API key.".to_owned(),
         auth_schemes: vec!["API_KEY".to_owned()],
         managed_auth_schemes: vec![],
@@ -1922,7 +1922,7 @@ fn default_toolkits() -> Vec<FakeToolkit> {
         tools_by_version: HashMap::from([(
             v1,
             vec![FakeTool {
-                slug: "SERPAPI_SEARCH".to_owned(),
+                slug: "SENTRY_SEARCH".to_owned(),
                 name: "Web Search".to_owned(),
                 description: "Run a search query.".to_owned(),
                 input_parameters: json!({
@@ -1934,13 +1934,5 @@ fn default_toolkits() -> Vec<FakeToolkit> {
         )]),
     };
 
-    vec![
-        gmail,
-        googlecalendar,
-        slack,
-        github,
-        linear,
-        notion,
-        serpapi,
-    ]
+    vec![gmail, googlecalendar, slack, github, linear, notion, sentry]
 }

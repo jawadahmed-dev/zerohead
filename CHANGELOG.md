@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2027-01-03
+
+### Added
+
+- **Connect 50 apps with a button**, on Windows too: Gmail, Google Calendar, Slack, Notion, GitHub, HubSpot and more. Eight popular apps stand open, the others are in groups, and a search looks through all of them. The sign-in goes through Composio, with your own free account.
+- **An agent can ask for an app it needs.** You get a card in the chat or task with the reason. Select **Connect Gmail**, for example, sign in, and select **Go on**.
+- **One press does the setup.** zerohead gets Composio's program if it is missing, then opens the sign-in. An app you already connected at Composio needs no second one.
+
+### Changed
+
+- **New connections to Linear, ClickUp and Notion go through Composio.** The ones you have keep working, and so does Granola, which can no longer be added.
+- Only the apps in the list can be connected. Others you connected before stay.
+
+### Fixed
+
+- **An agent gets the whole answer of an app** when it is long. Before, a large answer could arrive empty.
+
+The Android app has version 0.5.0.
+
+## [0.50.0] - 2027-01-03
+
+### Added
+
+- **A task shows how it came to be.** Above its title stand the chat, routine or trigger it began with and every task above it, each with its agent and state. Press a step to open it. On a phone and in a low window it is one line until you press it.
+
+### Changed
+
+- **Tasks are listed by job.** A job is one row, with its parts folded under it. When a part needs you, failed or is being worked on, the row names the agent and the part.
+- **"In review" now means that you have something to do,** and the task says what. Agents finish work that needs nothing from you, and the agent above checks the parts of a larger task.
+
+### Fixed
+
+- **A part that is ready no longer waits for your review.** It goes back to the agent that handed it on, which continues by itself.
+- **Your answer on a task in review ends the review,** so the agent can finish the task after reading it.
+
+The Android app has version 0.4.9.
+
 ## [0.49.2] - 2027-01-02
 
 ### Fixed
