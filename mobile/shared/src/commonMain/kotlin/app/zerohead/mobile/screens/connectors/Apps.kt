@@ -51,7 +51,7 @@ internal enum class AppsLook {
 }
 
 /** Only the tests, which draw all of them, set it. */
-internal var appsLook = AppsLook.GROUPS
+internal var appsLook = AppsLook.BUTTON
 
 internal const val THROUGH = "You sign in through Composio, another company. What bots read and send there passes through it."
 
