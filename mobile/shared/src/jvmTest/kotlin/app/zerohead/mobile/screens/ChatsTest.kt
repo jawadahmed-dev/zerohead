@@ -505,4 +505,37 @@ class ChatsTest {
         press("Count the boxes")
         assertTrue(sent("ui_blocks.toggle_check").toString().contains("b1"))
     }
+
+    private fun asks(status: String) = """{"id":"b1","company_id":"c1","agent_id":"a1","kind":"connect_app","status":"$status","created_at":$NOW,"payload":{"kind":"connect_app","app":"gmail","name":"Gmail","reason":"To read new orders and draft your replies."}}"""
+    private fun asksForGmail() = answers + APPS.filterKeys { it.startsWith("composio") || it.startsWith("connect") || it == "companies.settings" } + mapOf(
+        "connectors.list" to """{"connectors":[]}""",
+        "ui_blocks.resolve" to """{"block":${asks("resolved")},"drifted":false}""",
+        "composio.connect" to """{"connector":{"id":"k9","kind":"composio","name":"Gmail","enabled":true},"redirect_url":"https://example.invalid/app"}""",
+        "bot_chats.entries" to """{"entries":[{"seq":5,"kind":"card","at":$NOW,"card":${asks("active")}}],"chat":{"task_id":"ch1","agent_id":"a1","title":"Ada","is_main":true,"generation":1,"state":"done"}}""",
+    )
+
+    @Test
+    fun aBotAsksForAnAppInTheChat() {
+        for (look in TestLook.entries) openApp(asksForGmail(), look) {
+            press("Team, 1 with something new"); press("Ada"); see("Connect Gmail")
+            picture("apps-chat-card-${look.file}")
+        }
+        openApp(asksForGmail()) {
+            press("Team, 1 with something new"); press("Ada")
+            see("To read new orders and draft your replies.")
+            press("Connect Gmail")
+            see("You sign in through Composio, another company.")
+            // The sheet has the same button, over the one of the card.
+            press("Connect Gmail")
+            waitFor("the sign-in") { computer.params("composio.connect").isNotEmpty() }
+            assertTrue(computer.params("ui_blocks.resolve").isEmpty())
+            computer.answers["connectors.list"] = """{"connectors":[{"id":"k9","kind":"composio","name":"Gmail","enabled":true,"composio":{"toolkit":"gmail","account_status":"active","version":"unversioned"}}]}"""
+            computer.answers["composio.accounts"] = """{"accounts":[{"connector_id":"k9","status":"active","pinned_version":"unversioned"}],"calls_this_month":0}"""
+            computer.event("connector.updated")
+            see("Gmail is connected.")
+            press("Go on")
+            waitFor("the answer") { computer.params("ui_blocks.resolve").isNotEmpty() }
+            assertEquals("submit", sent("ui_blocks.resolve").word("action"))
+        }
+    }
 }

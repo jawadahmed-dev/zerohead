@@ -46,6 +46,7 @@ import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
+import app.zerohead.mobile.shared.waits
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
@@ -105,7 +106,7 @@ internal fun NeedCard(here: Here, need: Need, first: Boolean, open: (HomeSheet) 
             SlipWords(AnnotatedString(title), AnnotatedString((if (item.kind == "time_limit") "$bot ran out of time." else "$bot asks this.") + if (first || body.isEmpty()) "" else " ${inboxPreview(body, title, true).text}")) {
                 if (first && body.isNotEmpty()) MarkdownText(body)
                 // A decision with several fields has its own controls in the Inbox.
-                if (blocks.value.orEmpty().any { it.inboxItemId == item.id && it.kind == "decision_card" && it.status == "active" }) {
+                if (blocks.value.orEmpty().any { it.inboxItemId == item.id && it.waits }) {
                     OutlineButton("Decide") { here.go(ItemRoute(item.id)) }
                 } else {
                     if (answering || item.kind == "decision" || item.kind == "run_limit" || item.kind == "time_limit") InboxAnswer(here, item)

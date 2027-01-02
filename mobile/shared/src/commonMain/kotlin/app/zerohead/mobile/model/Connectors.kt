@@ -156,11 +156,9 @@ data class ComposioToolkit(
     val slug: String,
     val name: String,
     val description: String = "",
-    @SerialName("auth_schemes") val authSchemes: List<String> = emptyList(),
-    @SerialName("managed_auth_schemes") val managed: List<String> = emptyList(),
-) {
-    val needsKey get() = managed.none { it.equals("oauth2", true) || it.equals("oauth1", true) } && authSchemes.any { it.equals("api_key", true) }
-}
+    val featured: Boolean = false,
+    val category: String? = null,
+)
 
 @Serializable
 data class ComposioAccount(
@@ -209,6 +207,7 @@ data class ComposioCliView(
     val offered: Boolean = false,
     val calls: String = "none",
     val install: ComposioInstaller = ComposioInstaller(),
+    val error: String? = null,
 )
 
 @Serializable

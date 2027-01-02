@@ -74,6 +74,7 @@ fun UiBlocks(here: Here, blocks: List<UiBlock>, old: Boolean = false) {
                             "page" -> PageBlock(here, block, old)
                             "chart" -> Chart(block.payload)
                             "checklist_card" -> ChecklistBlock(here, block)
+                            "connect_app" -> ConnectCard(here, block, old)
                             else -> Note(UPDATE_TO_ANSWER)
                         }
                     }

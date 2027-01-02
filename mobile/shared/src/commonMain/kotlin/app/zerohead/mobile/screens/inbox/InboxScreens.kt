@@ -121,6 +121,7 @@ import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.LocalInTaskCard
 import app.zerohead.mobile.shared.UiBlocks
+import app.zerohead.mobile.shared.waits
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
@@ -295,7 +296,7 @@ private fun isTrackerBody(item: InboxItem, approval: Approval?): Boolean =
 
 @Composable
 private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approval: Approval?, names: Map<String, String>) {
-    val activeDecision = blocks.any { it.kind == "decision_card" && it.status == "active" }
+    val activeDecision = blocks.any { it.waits }
     var expanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val open = expanded ?: activeDecision
     val work = rememberWork()
@@ -607,7 +608,7 @@ fun ItemScreen(here: Here, id: String) {
                     UiBlocks(here, shown)
                     if (item.needsYou && item.proposalId != null) InboxProposal(here, item)
                     if (item.needsYou && item.kind == "bot_file") InboxBotFile(here, item)
-                    if (shown.none { it.kind == "decision_card" && it.status == "active" }) InboxAnswer(here, item, here::back)
+                    if (shown.none { it.waits }) InboxAnswer(here, item, here::back)
                     item.runId?.takeUnless { item.kind == "skill_proposal" }?.let { RunFeedback(here, it, item.agentId, title, body, item.id) }
                     if (item.kind != "bot_file") InboxTarget(here, item, !work.busy) { openInboxTarget(here, item) }
                 }

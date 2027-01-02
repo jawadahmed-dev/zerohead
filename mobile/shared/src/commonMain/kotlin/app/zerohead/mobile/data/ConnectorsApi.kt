@@ -122,7 +122,7 @@ class ConnectorsApi internal constructor(private val company: CompanyApi) {
         if (url != null) open(url) else error("The sign-in page is unavailable. Try again.")
     }
 
-    suspend fun toolkits(query: String): List<ComposioToolkit> = company.computer.read("composio.toolkits") {
+    suspend fun toolkits(query: String = ""): List<ComposioToolkit> = company.computer.read("composio.toolkits") {
         if (query.isNotBlank()) put("search", query)
     }.field("toolkits")
 

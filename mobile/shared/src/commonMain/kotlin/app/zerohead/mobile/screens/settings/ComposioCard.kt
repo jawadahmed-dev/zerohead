@@ -54,8 +54,7 @@ internal fun ComposioCard(here: Here) {
             else -> "Checking…"
         })
     }) {
-        Note(if (offered) "Connect Gmail, Slack and other apps by signing in to Composio on the computer. zerohead runs Composio's CLI on the computer."
-            else "Connect Gmail, Google Calendar, Slack, GitHub, Linear, Notion and other apps through your own Composio project. zerohead seals your project key on the computer and never sends it back to the app.")
+        Note("Composio signs your bots in to Gmail, Slack and the other apps under Connectors. Its program runs on the computer, with your own free account.")
         cli.error?.let { Trouble(it); PlainButton("Try again", onClick = cli::refresh) }
         if (current != null && offered) {
             if (phase == "signed_in") Note("Signed in as ${current.word("email") ?: "your Composio account"}.")
@@ -80,7 +79,7 @@ internal fun ComposioCard(here: Here) {
                     act { cli.value = api.logout() }
                 }
             }
-        } else if (current != null) Note("On Windows, Composio uses a project key.")
+        } else if (current != null) Note("This zerohead is older and uses a project key on Windows. Update it to sign in with a button.")
         status?.millis("verified_at")?.let { Note("Last verified ${clockTime(it, here.all.now)}.") }
         status?.word("error")?.let { Alert(it) }
         data.error?.let { Trouble(it); PlainButton("Try again", onClick = data::refresh) }
@@ -88,8 +87,7 @@ internal fun ComposioCard(here: Here) {
         notice?.let { Note(it) }
         if (offered && !keySet && !replacing && !showKey) {
             Hairline()
-            Note("CLI sign-in connects one account per app for tools. Triggers and multiple accounts for the same app need a Composio project API key.")
-            if (mayChange) PlainButton("Use a project key instead") { showKey = true }
+            if (mayChange) PlainButton("Advanced") { showKey = true }
         }
         if (!mayChange) Note(ON_THE_COMPUTER)
         if (mayChange && status != null && (!offered || keySet || showKey)) {
@@ -106,6 +104,7 @@ internal fun ComposioCard(here: Here) {
                         }
                     }
                 }
+                if (offered && !keySet) Note("Triggers, and several accounts of one app, need a Composio project key.")
                 Field("Composio API key", hint = "Open your Composio project, then Settings, API Keys. The project key starts with ak_. zerohead verifies it once and seals it on the computer.") {
                     PasswordInput(secret, "Composio API key", enabled = !work.busy, onGo = save)
                 }

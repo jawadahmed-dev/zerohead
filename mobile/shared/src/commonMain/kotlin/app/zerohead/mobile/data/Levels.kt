@@ -47,7 +47,11 @@ class Levels(val level: Int) {
     /** A task made in a chat stands there as a card, and the same key makes it once (`chat_task_id` and `key` of `tasks.create`). */
     val hasTasksInChat: Boolean get() = level >= ACCOUNT_API_LEVEL
 
+    /** The approved apps with their groups, and the card with which a bot asks for one. */
+    val hasApprovedApps: Boolean get() = level >= APPROVED_APPS_API_LEVEL
+
     companion object {
+        const val APPROVED_APPS_API_LEVEL = 91
         const val BACKUP_API_LEVEL = 90
         const val BOT_CHARACTER_API_LEVEL = 79
         const val REMOTE_SETTINGS_API_LEVEL = 80

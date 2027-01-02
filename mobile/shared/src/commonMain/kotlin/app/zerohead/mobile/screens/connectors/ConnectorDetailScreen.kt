@@ -117,13 +117,7 @@ internal fun ConnectorDetailScreen(here: Here, id: String) {
     }
     if (connector != null && canChange) {
         if (composio && toolkit != null) {
-            val detail = rememberLive(here.computer, here.key("composio/catalog/${toolkit.toolkit}"), ConnectorChanges::list) {
-                api.toolkits(toolkit.toolkit)
-            }
-            val selected = detail.value?.firstOrNull { it.slug == toolkit.toolkit }
-            if (selected == null) Sheet("Connect ${connector.name}", { composio = false }, out = { PlainButton("Close") { composio = false } }, main = {}) {
-                Loaded(detail, "Looking for the app…") { Note("This app is unavailable in the catalog.") }
-            } else ComposioSignIn(here, selected, id, { composio = false }) { composio = false }
+            ComposioSignIn(here, ComposioToolkit(toolkit.toolkit, connector.name), id, { composio = false }) { composio = false }
         }
         if (disconnect) ConfirmSheet("Disconnect ${connector.name}?", "Your bots can no longer use this account.", "Disconnect", { disconnect = false }, calm = true) {
             api.composioDisconnect(id)
