@@ -172,38 +172,40 @@ impl Facts {
     }
 }
 
-/// Who looks at a task next when its agent says it is ready (`plan/72`).
+/// Who a task goes to when its agent says it is ready (`plan/72`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandIn {
     /// Nobody but the owner.
     Owner,
-    /// The agent it came from, which goes on once the task is done.
-    Above,
-    /// The same, but something in the task is still open, or asks.
-    NotYet,
+    /// Its own agent goes on with the larger work.
+    Same,
+    /// Another agent, which checks it.
+    Other,
 }
 
 impl CompanyDb {
-    pub fn hand_in(&self, task: &TaskId) -> Result<HandIn> {
+    /// Who it goes to, and whether nothing in it is open or asks.
+    pub fn hand_in(&self, task: &TaskId) -> Result<(HandIn, bool)> {
         let conn = self.conn();
-        let above = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM tasks t JOIN tasks p ON p.id = t.parent_task_id
-                 WHERE t.id = ?1 AND p.kind IN ('work', 'routine_run')
-                   AND p.status NOT IN ('done', 'cancelled')
-                   AND coalesce(p.assignee_agent_id, p.asked_agent_id) IS NOT NULL)
-                 OR EXISTS (SELECT 1 FROM handoffs WHERE task_id = ?1 AND state = 'open')",
-            [task.as_str()],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if !above {
-            return Ok(HandIn::Owner);
-        }
+        let to = conn
+            .query_row(
+                "SELECT max(other) FROM (
+                     SELECT coalesce(p.assignee_agent_id, p.asked_agent_id)
+                         IS NOT t.assignee_agent_id AS other
+                     FROM tasks t JOIN tasks p ON p.id = t.parent_task_id
+                     WHERE t.id = ?1 AND p.kind IN ('work', 'routine_run')
+                       AND p.status NOT IN ('done', 'cancelled')
+                       AND coalesce(p.assignee_agent_id, p.asked_agent_id) IS NOT NULL
+                     UNION ALL SELECT asking_agent_id != target_agent_id FROM handoffs
+                     WHERE task_id = ?1 AND state = 'open')",
+                [task.as_str()],
+                |row| row.get::<_, Option<bool>>(0),
+            )?
+            .map_or(HandIn::Owner, |other| {
+                if other { HandIn::Other } else { HandIn::Same }
+            });
         let facts = facts(&conn, task)?;
-        Ok(if facts.held_up || facts.asks || facts.left_open {
-            HandIn::NotYet
-        } else {
-            HandIn::Above
-        })
+        Ok((to, !(facts.held_up || facts.asks || facts.left_open)))
     }
 }
 
