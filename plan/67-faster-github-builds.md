@@ -1,7 +1,23 @@
 # 67. Faster GitHub builds with Blacksmith
 
-**Status:** a note for later (the owner, 2026-12-30). Not designed in detail, not built. Look at it after
-the release of `plan/61-three-apps-and-sign-in.md`.
+**Status:** the iPhone job can run on a Blacksmith Mac when asked (2027-01-02). The rest is a note for later
+(the owner, 2026-12-30).
+
+## The iPhone job, measured on 2027-01-02
+
+The same commit, once on each machine, both without a saved Kotlin/Native cache:
+
+| | GitHub `macos-latest` | `blacksmith-6vcpu-macos-latest` |
+|---|---|---|
+| Waiting for a Mac | 4 s | 29 s |
+| Tests in the simulator | 493 s | 181 s |
+| Build the app | 216 s | 65 s |
+| The app starts | 303 s | 68 s |
+| The whole job | 18 min 42 s | 6 min 2 s |
+
+Blacksmith bills that as 7 Mac minutes, which is 140 free minutes. The organization has 10,000 a month through
+the open-source program (the owner, 2027-01-02), enough for about 71 such runs. GitHub stays the default:
+`gh workflow run mobile.yml --ref <branch> -f iphone_only=true -f iphone_on=blacksmith`.
 
 ## The idea
 
@@ -20,7 +36,7 @@ used up, run them on GitHub's own machines again, as today.
 
 - 3,000 free minutes a month for each organization, counted in minutes of its smallest Linux x64 machine.
   A minute of its smallest Windows machine counts as 2, and one of its smallest Mac as 20, so the
-  allowance is 150 Mac minutes. Use it for the Linux tests of the apps, not for Macs.
+  allowance is 150 Mac minutes. With the 10,000 of the open-source program it is 500.
 - It has no fallback. At a spend limit that blocks, new jobs fail and are not sent to GitHub.
 - With a limit of $0 set to **Block new work**, runner minutes are never charged.
 
@@ -39,10 +55,10 @@ when Blacksmith does not answer. The $0 limit stays on as a safety stop.
 - **Jobs at the limit.** Several jobs that start together can still pass the limit, and then need to be
   started again.
 
-## First step
+## Next step
 
-Time one Linux test on Blacksmith in a separate test organization. Go on only if it is really about twice
-as fast.
+Time one Linux test and one Windows build on Blacksmith, with machines of 4 cores or more: GitHub gives
+public repositories 4. Go on only if they are really about twice as fast.
 
 Sources: [machines and free minutes](https://docs.blacksmith.sh/blacksmith-runners/overview.md),
 [spend limits](https://docs.blacksmith.sh/blacksmith-administration/spend-limits.md),
