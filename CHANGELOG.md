@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.2] - 2027-01-02
+
 ### Fixed
 
 - **On Android, a page that an agent made opens in full** instead of an empty screen. This is in version 0.4.7 of the Android app.
+- **In chats and tasks, text wraps inside table cells** on the phone and desktop. If a table is still too wide, its headings and rows scroll sideways together.
+
+The Android app has version 0.4.8.
 
 ## [0.49.1] - 2027-01-02
 
