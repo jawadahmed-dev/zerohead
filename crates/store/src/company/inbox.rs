@@ -3404,6 +3404,7 @@ mod tests {
                 title: title.into(),
                 description: String::new(),
                 status,
+                review_ask: None,
                 kind: zerohead_core::TaskKind::Work,
                 priority: zerohead_core::TaskPriority::Medium,
                 project_id: None,
