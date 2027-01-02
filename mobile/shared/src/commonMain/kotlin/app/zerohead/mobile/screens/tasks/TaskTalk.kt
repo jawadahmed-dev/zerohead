@@ -761,7 +761,7 @@ private fun Words(here: Here, task: Task, said: Said, rest: String?) = Near {
         // An answer can have a table in it, so it gets all the room.
         ChatBubble(said.owner, if (!said.owner) Modifier.fillMaxWidth() else if (desk) Modifier.weight(1f, fill = false).widthIn(max = 540.dp) else Modifier.weight(1f, fill = false)) {
             if (by != null) Note(if (said.key == "asked") "$by asked for this" else by)
-            if (text.isNotBlank()) { if (said.owner && said.key != "asked") Selectable { Text(text) } else MarkdownText(text) }
+            if (text.isNotBlank()) { if (said.owner && said.key != "asked") Selectable { Text(text) } else MarkdownText(text, chat = true) }
             if (said.files.isNotEmpty()) Gallery(here, said.files)
             if (!said.owner) Row(if (desk) Modifier.closer() else Modifier.fillMaxWidth(), if (desk) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Text(at, style = Zh.type.small, color = if (desk) Zh.colors.textMuted else Zh.ink)

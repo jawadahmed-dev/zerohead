@@ -81,7 +81,7 @@ internal fun ChatLiveWords(here: Here, task: String, generation: Long, run: Stri
         }
     }
     if (words.isNotEmpty() && previous !in finished && (run == null || run == previous)) {
-        Column { ChatBubble(owner = false) { MarkdownText(words) } }
+        Column { ChatBubble(owner = false) { MarkdownText(words, chat = true) } }
     }
 }
 

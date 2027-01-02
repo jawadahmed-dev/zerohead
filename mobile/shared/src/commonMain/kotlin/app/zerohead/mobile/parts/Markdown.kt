@@ -44,7 +44,14 @@ internal fun safeAddress(raw: String): String? = raw.trim().takeIf { address ->
  * fetched, because that would tell its server that it was read.
  */
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier, /** Follows an address that is one of the app's own, and says whether it was. */ onLink: ((String) -> Boolean)? = null, /** A page that is read, with titles of its own. */ reads: Boolean = false) {
+fun MarkdownText(
+    text: String, modifier: Modifier = Modifier,
+    /** Follows an address that is one of the app's own, and says whether it was. */
+    onLink: ((String) -> Boolean)? = null,
+    /** A page that is read, with titles of its own. */
+    reads: Boolean = false,
+    chat: Boolean = false,
+) {
     val colors = Zh.colors
     val type = Zh.type
     val opens = LocalUriHandler.current
@@ -76,8 +83,10 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, /** Follows an add
             )
             val room = markdownPadding(block = 5.dp, list = 2.dp, listItemTop = 2.dp, listItemBottom = 2.dp, codeBlock = PaddingValues(12.dp))
             // Parsed once and at once: a message that gets its height a moment later moves what is being read.
-            if (Zh.desk) Markdown(parsed(text), inks, sizes, padding = room, animations = markdownAnimations { this }, components = markedLists())
-            else Markdown(text, colors = inks, typography = sizes, padding = room)
+            val components = if (Zh.desk) markedLists() else markdownComponents()
+            val drawing = if (chat) markdownComponents(table = { ChatTable(it) }, orderedList = components.orderedList, unorderedList = components.unorderedList) else components
+            if (Zh.desk) Markdown(parsed(text), inks, sizes, padding = room, animations = markdownAnimations { this }, components = drawing)
+            else Markdown(text, colors = inks, typography = sizes, padding = room, components = drawing)
         }
     }
 }
