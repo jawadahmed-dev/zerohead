@@ -45,7 +45,7 @@ class AppsTest {
         for (one in AppsLook.entries) {
             appsLook = one
             val name = "apps-${one.name.lowercase()}"
-            everyLook(name, APPS) { apps(); see(if (one == AppsLook.BUTTON) "Connect an app" else "Gmail") }
+            everyLook(name, APPS) { apps(); see(if (one == AppsLook.GROUPS) "Gmail" else "Connect an app") }
             for (look in TestLook.entries) for (printed in listOf(false, true)) openDesk(
                 SETTINGS_DESK + APPS.filterKeys { it.startsWith("compos") || it.startsWith("connect") }, look, 1280, 860,
                 if (printed) mapOf("zerohead.design" to "photocopy") else emptyMap(),
@@ -91,6 +91,7 @@ class AppsTest {
         press("Gmail")
         see("You sign in through Composio, another company.")
         picture("apps-connect")
+        computer.answers["composio.cli_status"] = """{"phase":"installing","install":{"command":"install it"}}"""
         press("Connect Gmail")
         waitFor("the install") { computer.params("composio.cli_install").isNotEmpty() }
         computer.answers["composio.cli_status"] = """{"phase":"signed_out"}"""
@@ -116,6 +117,7 @@ class AppsTest {
     )) {
         apps()
         press("Gmail")
+        computer.answers["composio.cli_status"] = """{"phase":"installing","install":{"command":"install it"}}"""
         press("Connect Gmail")
         waitFor("the install") { computer.params("composio.cli_install").isNotEmpty() }
         computer.answers["composio.cli_status"] = """{"phase":"missing","install":{"command":"install it","error":"Composio's CLI could not be installed."}}"""

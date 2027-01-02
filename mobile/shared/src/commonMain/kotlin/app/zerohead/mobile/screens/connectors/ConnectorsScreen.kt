@@ -46,6 +46,7 @@ internal fun ConnectorsScreen(here: Here) {
     val connected = connectors.filter { connector -> listOf(connector.name, connector.signIn?.account.orEmpty()).any { it.contains(needle, ignoreCase = true) } }
         .sortedWith(compareBy({ !it.expires() }, { it.name.lowercase() }))
     val available = approvedApps(toolkits.value).filter { toolkit -> connectors.none { it.composio?.toolkit == toolkit.slug || it.signIn?.appId == toolkit.slug } }
+    val across = if (Zh.desk) 3 else 2
     val opened = here.standsBeside().idOf<ConnectorRoute> { it.id }
     Screen(here.onBack) {
         item {
@@ -72,7 +73,7 @@ internal fun ConnectorsScreen(here: Here) {
                     AppLine(connector.name, connector.stateWords() + who, connector.composio?.toolkit ?: connector.signIn?.appId, opened == connector.id) { here.go(ConnectorRoute(connector.id)) }
                 }
             }
-            appsToConnect(available, query, shown) { app = it }
+            appsToConnect(available, query, shown, across) { app = it }
             item {
                 if (toolkits.error != null) Failed("The list of apps could not be loaded.", onRetry = toolkits::refresh)
                 if (needle.isNotEmpty() && connected.isEmpty() && available.none { it.matches(query) }) Note(noApp(query))
@@ -227,6 +228,7 @@ internal fun ComposioSignIn(here: Here, app: ComposioToolkit, existing: String?,
         ask = may && ready.value == false, every = 3.seconds) { api.composioCli() }
     val phase = cli.value?.phase
     val install = cli.value?.install?.command
+    val policy = rememberLive(here.computer, here.key("work/settings"), ProjectChanges::settings) { here.api.projects.settings() }
     val browser = LocalUriHandler.current
     var browserError by remember { mutableStateOf(false) }
     var going by rememberSaveable { mutableStateOf(false) }
@@ -237,7 +239,7 @@ internal fun ComposioSignIn(here: Here, app: ComposioToolkit, existing: String?,
     }
     val active = made != null && current?.status == "active"
     LaunchedEffect(active) { if (active) here.all.connectors.refresh() }
-    LaunchedEffect(going, ready.value, phase, work.busy) {
+    LaunchedEffect(going, asked, ready.value, phase, work.busy) {
         if (!going || work.busy) return@LaunchedEffect
         val step = when {
             work.error != null -> ""
@@ -267,7 +269,8 @@ internal fun ComposioSignIn(here: Here, app: ComposioToolkit, existing: String?,
                     here.all.connectors.refresh()
                 }
             }
-            if (step != "connect") { cli.refresh(); ready.refresh() }
+            // Read before the next step is chosen: what was known says the step is still missing.
+            if (step != "connect") { cli.value = api.composioCli(); ready.refresh() }
         }
     }
     Sheet("Connect ${app.name}", close, busy = work.busy && ready.value == true, error = work.error,
@@ -291,7 +294,7 @@ internal fun ComposioSignIn(here: Here, app: ComposioToolkit, existing: String?,
         },
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            AppMark(app.slug, app.name, 44.dp)
+            AppMark(app.slug, app.name, 28.dp, bare = true)
             Text(app.description.ifEmpty { app.name })
         }
         when {
@@ -308,7 +311,7 @@ internal fun ComposioSignIn(here: Here, app: ComposioToolkit, existing: String?,
                 PlainButton("Composio settings") { close(); here.go(SettingsRoute("tools")) }
             }
             else -> {
-                Note("Bots can read. They ask you before they change or send anything, unless you decide otherwise.")
+                Note(if (policy.value?.outsideCallsNeedApproval == false) "Your bots may use it without asking you, as your company's settings say." else "Your bots ask you before everything they do in it. You can change that later.")
                 Note(THROUGH)
                 if (ready.value == false && phase != null && phase != "signed_in") Note("The first time, you also sign in to Composio. It’s free.")
                 if (phase == "missing" && install != null) {

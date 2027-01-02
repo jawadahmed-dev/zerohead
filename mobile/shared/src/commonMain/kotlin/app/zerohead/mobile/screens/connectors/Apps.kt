@@ -84,10 +84,10 @@ private fun markOf(app: String): ImageVector? = drawn.getOrPut(app) {
 
 /** An app's mark in the colour of the words, so a page of them stays calm. Without one, its first letter. */
 @Composable
-internal fun AppMark(app: String?, name: String, size: Dp = 34.dp) =
-    Box(Modifier.size(size).background(Zh.colors.raised, if (app == null) CircleShape else corner(8.dp)), contentAlignment = Alignment.Center) {
+internal fun AppMark(app: String?, name: String, size: Dp = 34.dp, bare: Boolean = false) =
+    Box(Modifier.size(size).then(if (bare) Modifier else Modifier.background(Zh.colors.raised, if (app == null) CircleShape else corner(8.dp))), contentAlignment = Alignment.Center) {
         val mark = app?.let { markOf(it.removeSuffix("_mcp")) }
-        if (mark != null) Icon(mark, size = size * 0.53f)
+        if (mark != null) Icon(mark, size = if (bare) size * 0.86f else size * 0.53f)
         else Text(name.firstOrNull()?.uppercase().orEmpty(), style = Zh.type.small)
     }
 
@@ -111,11 +111,11 @@ private fun AppTile(app: ComposioToolkit, modifier: Modifier, open: () -> Unit) 
     Text(app.description, style = Zh.type.small, color = Zh.colors.textMuted)
 }
 
-private fun LazyListScope.tiles(apps: List<ComposioToolkit>, open: (ComposioToolkit) -> Unit) =
-    items(apps.chunked(2), key = { "tiles/${it.first().slug}" }) { pair ->
+private fun LazyListScope.tiles(apps: List<ComposioToolkit>, across: Int, open: (ComposioToolkit) -> Unit) =
+    items(apps.chunked(across), key = { "tiles/${it.first().slug}" }) { row ->
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
-            pair.forEach { app -> AppTile(app, Modifier.weight(1f).fillMaxHeight()) { open(app) } }
-            if (pair.size == 1) Box(Modifier.weight(1f))
+            row.forEach { app -> AppTile(app, Modifier.weight(1f).fillMaxHeight()) { open(app) } }
+            repeat(across - row.size) { Box(Modifier.weight(1f)) }
         }
     }
 
@@ -150,11 +150,11 @@ private fun LazyListScope.groups(apps: List<ComposioToolkit>, shown: AppsShown, 
 }
 
 /** The apps to connect, without those that are connected. Words to look for stand above all looks. */
-internal fun LazyListScope.appsToConnect(apps: List<ComposioToolkit>, words: String, shown: AppsShown, open: (ComposioToolkit) -> Unit) {
+internal fun LazyListScope.appsToConnect(apps: List<ComposioToolkit>, words: String, shown: AppsShown, across: Int, open: (ComposioToolkit) -> Unit) {
     val found = apps.filter { it.matches(words) }
     if (words.isNotBlank()) {
         if (found.isNotEmpty()) item("found") { Label("Apps to connect") }
-        if (appsLook == AppsLook.TILES) tiles(found, open) else lines(found, open)
+        if (appsLook == AppsLook.TILES) tiles(found, across, open) else lines(found, open)
         return
     }
     when (appsLook) {
@@ -163,12 +163,9 @@ internal fun LazyListScope.appsToConnect(apps: List<ComposioToolkit>, words: Str
             item("groups") {
                 Label("Connect an app")
                 val names = apps.mapNotNull { it.category }.distinct()
-                Actions(Modifier.padding(bottom = 10.dp)) {
-                    Chip("Popular", shown.group == null) { shown.group = null }
-                    names.forEach { name -> Chip(name, shown.group == name) { shown.group = name } }
-                }
+                Filters(listOf(Filter<String?>(null, "Popular")) + names.map { Filter<String?>(it, it) }, shown.group, { shown.group = it }, Modifier.padding(bottom = 10.dp))
             }
-            tiles(apps.filter { app -> shown.group?.let { it == app.category } ?: app.featured }, open)
+            tiles(apps.filter { app -> shown.group?.let { it == app.category } ?: app.featured }, across, open)
         }
         AppsLook.BUTTON -> item("add") {
             OutlineButton("Connect an app", Modifier.padding(top = 18.dp), icon = Lucide.Plus) { shown.all = true }

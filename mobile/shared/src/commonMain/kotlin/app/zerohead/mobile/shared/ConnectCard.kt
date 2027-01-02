@@ -56,7 +56,7 @@ internal fun ConnectCard(here: Here, block: UiBlock, old: Boolean) {
         here.api.uiBlocks.resolve(block.id, "submit")
     }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        AppMark(app, name, 40.dp)
+        AppMark(app, name, 32.dp, bare = true)
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text(if (open && connector == null) "Connect $name" else name, style = Zh.type.strong)
             Note(
