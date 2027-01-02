@@ -14,7 +14,7 @@ Agents work as employees in an org tree. Each one has a role, a manager and inst
 - **Runs that always end.** The server starts an agent for one run, shows its log live, and stops it at a time limit. A task that reaches the limit can continue once before it asks you.
 - **Company memory.** Markdown pages in a git repository for each company. Agents read and write them through tools. Every change is a commit you can undo, and the changes of an agent you trust less wait for your approval.
 - **Budgets and approvals.** Monthly dollar budgets and subscription usage windows hold agents when they are reached. Agents ask for approval before risky steps, you decide in the app, and the app can notify your phone.
-- **Connectors.** Agents can use the tools of outside MCP servers and of apps connected through Composio, such as GitHub or Gmail, but only the ones you grant. A tool can need your approval for every call, and every call leaves a record.
+- **Connectors.** Connect 50 apps such as Gmail, Slack or GitHub with a button, through Composio, or any outside MCP server. An agent can ask for an app it needs. Agents use only the tools you grant. A tool can need your approval for every call, and every call leaves a record.
 - **Your computer, your data.** Your agents and everything they make stay on your own computer, in SQLite files and git repositories in your data folder.
 - **No account needed on one computer.** Use a free account for other devices, WhatsApp messages or Composio events. Approve a new device by comparing six digits on both screens. What passes between your devices goes through zerohead Connect (`https://connect.zerohead.app`), which cannot read it. When Connect is down, zerohead on your computer keeps working.
 
