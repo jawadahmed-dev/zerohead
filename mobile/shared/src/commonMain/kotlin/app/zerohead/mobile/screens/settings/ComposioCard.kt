@@ -87,7 +87,7 @@ internal fun ComposioCard(here: Here) {
         notice?.let { Note(it) }
         if (offered && !keySet && !replacing && !showKey) {
             Hairline()
-            if (mayChange) PlainButton("Advanced") { showKey = true }
+            if (mayChange) PlainButton("Use your own Composio project") { showKey = true }
         }
         if (!mayChange) Note(ON_THE_COMPUTER)
         if (mayChange && status != null && (!offered || keySet || showKey)) {

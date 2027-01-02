@@ -49,5 +49,5 @@ On Windows the program comes from `install.ps1` of the release's tag, which chec
 
 ## Not in this
 
-- **Triggers** still need a project key, under Advanced. Composio's program can listen for events, but it loses those that come while the computer is off, Composio advises against building on it, and an open report says that its Gmail events never arrived. A trigger starts paid work, so it waits for a test with a real account.
+- **Triggers** still need a project key, under Settings. Composio's program can listen for events, but it loses those that come while the computer is off, Composio advises against building on it, and an open report says that its Gmail events never arrived. A trigger starts paid work, so it waits for a test with a real account.
 - **Google's rule of 1 February 2027** (agents must use Google's own servers) is Composio's to meet. It had not said how on 2027-01-02.
